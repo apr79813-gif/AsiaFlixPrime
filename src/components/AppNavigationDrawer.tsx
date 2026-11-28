@@ -15,6 +15,7 @@ import {
   Volume2,
   Check,
   Download,
+  BookOpen,
 } from 'lucide-react';
 import { useTransparentLogo } from './AnimatedChannelLogo';
 
@@ -42,6 +43,7 @@ interface AppNavigationDrawerProps {
   onOpenNotifications: () => void;
   onOpenAdmin: () => void;
   onOpenAppDownloadModal?: () => void;
+  onOpenAsiaFlixUse?: () => void;
 }
 
 export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
@@ -68,6 +70,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
   onOpenNotifications,
   onOpenAdmin,
   onOpenAppDownloadModal,
+  onOpenAsiaFlixUse,
 }) => {
   const transparentLogoSrc = useTransparentLogo(logoUrl);
   if (!isOpen) return null;
@@ -290,6 +293,17 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <Headphones className="w-4 h-4 text-sky-400 shrink-0" />
             <span>🎧 Support & Report Issue</span>
           </button>
+
+          {onOpenAsiaFlixUse && (
+            <button
+              type="button"
+              onClick={() => runAction(onOpenAsiaFlixUse)}
+              className="w-full px-3 py-2.5 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 hover:text-white border border-sky-400/25 text-sm font-semibold flex items-center gap-3 transition-colors cursor-pointer text-left"
+            >
+              <BookOpen className="w-4 h-4 text-sky-400 shrink-0" />
+              <span>📘 AsiaFlix Use (Guide &amp; Tutorials)</span>
+            </button>
+          )}
 
           <a
             href="https://t.me/+yJH68LvfrT9hZDVl"

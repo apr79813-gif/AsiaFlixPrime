@@ -17,6 +17,7 @@ import {
   MoreVertical,
   Clapperboard,
   Dices,
+  BookOpen,
 } from 'lucide-react';
 import { ParticleMode } from './SakuraCanvas';
 import { VipProfile } from '../types/drama';
@@ -55,6 +56,8 @@ interface NavbarProps {
   onOpenAppMenu?: () => void;
   activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule') => void;
+  onOpenAsiaFlixUse?: () => void;
+  onLogoTripleTap?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -89,6 +92,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAppMenu,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
+  onOpenAsiaFlixUse,
+  onLogoTripleTap,
 }) => {
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -126,24 +131,23 @@ export const Navbar: React.FC<NavbarProps> = ({
   const handleOpenSearchAction = onOpenSearchModal || onOpenSearch;
 
   const handleLogoClick = (e: React.MouseEvent) => {
-    if (isAdminAuthenticated) {
-      onOpenAdmin();
-      return;
-    }
-
     logoClicksRef.current += 1;
     if (logoTimerRef.current) clearTimeout(logoTimerRef.current);
 
-    if (logoClicksRef.current >= 2) {
+    if (logoClicksRef.current >= 3) {
       e.preventDefault();
       logoClicksRef.current = 0;
-      onOpenAdmin();
+      if (onLogoTripleTap) {
+        onLogoTripleTap();
+      } else {
+        onOpenAdmin();
+      }
       return;
     }
 
     logoTimerRef.current = setTimeout(() => {
       logoClicksRef.current = 0;
-    }, 1200);
+    }, 900);
   };
 
   if (isInstalledApp) {
@@ -416,15 +420,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* ALWAYS-VISIBLE PROMINENT CLIPS BUTTON */}
-          {onOpenClips && (
+          {/* PROMINENT ASIAFLIX USE GUIDE BUTTON (WEBSITE MODE) */}
+          {onOpenAsiaFlixUse && (
             <button
-              onClick={onOpenClips}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-gradient-to-r from-[#ff2a85]/20 to-[#e50914]/25 hover:from-[#ff2a85]/40 hover:to-[#e50914]/45 border border-pink-400/40 text-xs md:text-[13px] font-extrabold text-pink-200 hover:text-white transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-              title="Watch Vertical VIP Drama Clips"
+              onClick={onOpenAsiaFlixUse}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-sky-500/15 hover:bg-sky-600/30 border border-sky-400/40 text-xs md:text-[13px] font-extrabold text-sky-200 hover:text-white transition-all shadow-[0_0_12px_rgba(56,189,248,0.2)] cursor-pointer whitespace-nowrap shrink-0"
+              title="AsiaFlix Use — Step-by-Step Video Tutorials & Guide"
             >
-              <Clapperboard className="w-3.5 h-3.5 text-pink-400" />
-              <span>Clips</span>
+              <BookOpen className="w-3.5 h-3.5 text-sky-300" />
+              <span>📘 AsiaFlix Use</span>
             </button>
           )}
 
@@ -437,24 +441,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <Search className="w-3.5 h-3.5 text-white" />
               <span>Search</span>
-            </button>
-          )}
-
-          {/* VIP Profile Avatar Button (Website Mode) */}
-          {onOpenProfile && (
-            <button
-              onClick={onOpenProfile}
-              className="flex items-center gap-1.5 px-2.5 py-1 md:py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs md:text-[13px] font-extrabold text-white transition-all cursor-pointer whitespace-nowrap shrink-0"
-              title="My VIP Profile, Liked Clips & History"
-            >
-              <span className="w-5 h-5 rounded-full bg-gradient-to-br from-[#e50914] to-rose-700 flex items-center justify-center text-[10px] font-black text-white overflow-hidden">
-                {vipProfile?.avatar && (vipProfile.avatar.startsWith('data:image') || vipProfile.avatar.startsWith('http')) ? (
-                  <img src={vipProfile.avatar} alt={vipProfile.name} className="w-full h-full object-cover" />
-                ) : (
-                  (vipProfile?.name?.trim()?.[0] || 'A').toUpperCase()
-                )}
-              </span>
-              <span className="max-w-[78px] truncate">{vipProfile?.name || 'Account'}</span>
             </button>
           )}
 

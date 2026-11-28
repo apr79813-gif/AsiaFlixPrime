@@ -23,6 +23,7 @@ interface HeroBannerProps {
   isWatchlisted: (dramaId: string) => boolean;
   onOpenAdminBanners?: () => void;
   isAdminAuthenticated?: boolean;
+  isPhoneDevice?: boolean;
 }
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({
@@ -33,6 +34,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   isWatchlisted,
   onOpenAdminBanners,
   isAdminAuthenticated = false,
+  isPhoneDevice = false,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -49,6 +51,8 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
       id: d.id,
       title: d.title,
       backdropUrl: d.backdrop || d.poster,
+      heroBanner2: d.heroBanner2,
+      mobileBackdropUrl: d.heroBanner2 || d.backdrop || d.poster,
       posterUrl: d.poster,
       audio: d.defaultAudio,
       category: d.category,
@@ -89,6 +93,29 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const inWatchlist = associatedDrama ? isWatchlisted(associatedDrama.id) : false;
   const isTopOne = currentIndex === 0 || currentSlide.badge?.includes('TOP 1');
 
+  const phoneBannerSrc =
+    currentSlide.heroBanner2 ||
+    currentSlide.mobileBackdropUrl ||
+    associatedDrama?.heroBanner2 ||
+    currentSlide.backdropUrl ||
+    associatedDrama?.backdrop ||
+    associatedDrama?.thumbnailUrl ||
+    associatedDrama?.poster ||
+    currentSlide.posterUrl;
+
+  const desktopBannerSrc =
+    currentSlide.backdropUrl ||
+    associatedDrama?.heroBanner ||
+    associatedDrama?.backdrop ||
+    currentSlide.heroBanner2 ||
+    currentSlide.mobileBackdropUrl ||
+    associatedDrama?.heroBanner2 ||
+    associatedDrama?.thumbnailUrl ||
+    associatedDrama?.poster ||
+    currentSlide.posterUrl;
+
+  const activeBannerSrc = isPhoneDevice ? phoneBannerSrc : desktopBannerSrc;
+
   return (
     <section
       onTouchStart={(e) => {
@@ -107,156 +134,198 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           }
         }
       }}
-      className="relative overflow-hidden border-b border-white/[0.08] aspect-[16/10] sm:aspect-auto min-h-[300px] sm:min-h-[460px] lg:min-h-[540px] flex items-end sm:items-center bg-[#050509]"
+      className={
+        isPhoneDevice
+          ? 'relative overflow-hidden border-b border-white/[0.08] aspect-[16/9] min-h-[225px] w-full rounded-2xl flex items-end bg-[#050509]'
+          : 'relative overflow-hidden border-b border-white/[0.08] aspect-[16/9] md:aspect-[21/9] min-h-[225px] md:min-h-[420px] lg:min-h-[500px] w-full rounded-2xl md:rounded-none flex items-end md:items-center bg-[#050509]'
+      }
     >
-      {/* Cinematic 16:9 Backdrop Image with Smooth Seamless Gradients (Right Side Bright & Crisp) */}
+      {/* Cinematic 16:9 Phone / 21:9 Desktop Backdrop Image with Face-Safe Framing */}
       <div className="absolute inset-0 z-0">
         <img
-          key={currentSlide.id + currentSlide.backdropUrl}
-          src={currentSlide.backdropUrl}
+          key={currentSlide.id + activeBannerSrc}
+          src={activeBannerSrc}
           alt={currentSlide.title}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover object-center transition-all duration-1000"
+          className="w-full h-full object-cover object-[center_15%] transition-all duration-1000"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#050509]/95 via-[#050509]/50 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#050509] via-[#050509]/25 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#050509]/95 via-[#050509]/55 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050509] via-[#050509]/35 to-transparent" />
       </div>
 
-      <div className="relative z-20 max-w-[1600px] mx-auto px-3 py-2.5 sm:px-8 sm:py-14 lg:py-16 w-full">
+      <div
+        className={
+          isPhoneDevice
+            ? 'relative z-20 mx-auto px-4 py-4 w-full'
+            : 'relative z-20 max-w-[1600px] mx-auto px-4 py-4 md:px-8 md:py-14 lg:py-16 w-full'
+        }
+      >
         {/* Header Badges Row */}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-2.5 mb-1 sm:mb-5">
+        <div className={`flex flex-wrap items-center ${isPhoneDevice ? 'gap-1.5 mb-2' : 'gap-1.5 md:gap-2.5 mb-2 md:mb-5'}`}>
           {/* Top 1 / VIP Pick Badge */}
           {isTopOne ? (
-            <div className="inline-flex items-center gap-1 px-1.5 py-0.5 sm:px-3.5 sm:py-1.5 rounded sm:rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-black text-[8px] sm:text-xs font-black shadow-[0_0_20px_rgba(245,158,11,0.6)] uppercase tracking-wider animate-pulse">
+            <div className={`inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black shadow-[0_0_20px_rgba(245,158,11,0.6)] uppercase tracking-wider animate-pulse ${isPhoneDevice ? 'px-2.5 py-0.5 text-[10px]' : 'px-2.5 py-0.5 md:px-3.5 md:py-1.5 text-[10px] md:text-xs'}`}>
               <span>👑 TOP 1</span>
-              <span className="hidden sm:inline">IN ASIAFLIX</span>
+              <span className={isPhoneDevice ? 'hidden' : 'hidden md:inline'}>IN ASIAFLIX</span>
             </div>
           ) : (
-            <div className="inline-flex items-center gap-1 px-1.5 py-0.5 sm:px-3.5 sm:py-1.5 rounded sm:rounded-full bg-[#e50914] text-white text-[8px] sm:text-xs font-black tracking-wider uppercase shadow-md">
+            <div className={`inline-flex items-center gap-1 rounded-full bg-[#e50914] text-white font-black tracking-wider uppercase shadow-md ${isPhoneDevice ? 'px-2.5 py-0.5 text-[10px]' : 'px-2.5 py-0.5 md:px-3.5 md:py-1.5 text-[10px] md:text-xs'}`}>
               <span>{currentSlide.badge && !currentSlide.badge.includes(',') && currentSlide.badge.length < 25 ? currentSlide.badge : '🔥 VIP PICK'}</span>
             </div>
           )}
 
           {/* Network Notice (desktop/tablet) */}
-          <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-md text-xs text-zinc-300 font-semibold shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Weekend Mega Lineup is Active!</span>
-            <span className="text-zinc-500">·</span>
-            <span className="text-amber-400 font-bold flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> VIP High Speed
-            </span>
-          </div>
+          {!isPhoneDevice && (
+            <div className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-md text-xs text-zinc-300 font-semibold shadow-sm">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>Weekend Mega Lineup is Active!</span>
+              <span className="text-zinc-500">·</span>
+              <span className="text-amber-400 font-bold flex items-center gap-1">
+                <Sparkles className="w-3 h-3" /> VIP High Speed
+              </span>
+            </div>
+          )}
 
           {/* Admin Edit Banners Quick Trigger (ONLY shown to authenticated admin) */}
           {isAdminAuthenticated && onOpenAdminBanners && (
             <button
               onClick={onOpenAdminBanners}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 rounded-full bg-red-600/30 hover:bg-red-600 border border-red-500/50 text-white text-[10px] sm:text-xs font-bold transition-all shadow-md ml-auto"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 md:px-3 rounded-full bg-red-600/30 hover:bg-red-600 border border-red-500/50 text-white text-[10px] md:text-xs font-bold transition-all shadow-md ml-auto cursor-pointer"
               title="Add or edit homepage background posters and banners"
             >
-              <ImageIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-red-300" />
-              <span className="hidden sm:inline">Edit Background Posters</span>
-              <span className="sm:hidden">Edit</span>
+              <ImageIcon className="w-3 h-3 md:w-3.5 md:h-3.5 text-red-300" />
+              <span className={isPhoneDevice ? 'hidden' : 'hidden md:inline'}>Edit Background Posters</span>
+              <span className={isPhoneDevice ? 'inline' : 'md:hidden'}>Edit</span>
             </button>
           )}
         </div>
 
         <div className="max-w-2xl">
           {/* Audio & Category tags */}
-          <div className="flex flex-wrap items-center gap-1 sm:gap-2 mb-1 sm:mb-3">
+          <div className={`flex flex-wrap items-center ${isPhoneDevice ? 'gap-1.5 mb-1.5' : 'gap-1.5 md:gap-2 mb-1.5 md:mb-3'}`}>
             {currentSlide.audio && (
-              <span className="bg-[#e50914] text-white text-[8px] sm:text-[11px] font-black uppercase tracking-wider px-1.5 py-0.5 sm:px-2.5 rounded shadow-sm">
+              <span className={`bg-[#e50914] text-white font-black uppercase tracking-wider rounded shadow-sm ${isPhoneDevice ? 'text-[10px] px-2 py-0.5' : 'text-[10px] md:text-xs px-2 py-0.5 md:px-2.5'}`}>
                 {currentSlide.audio}
               </span>
             )}
             {currentSlide.category && (
-              <span className="bg-white/10 text-white text-[8px] sm:text-[11px] font-bold px-1.5 py-0.5 sm:px-2 rounded backdrop-blur-sm">
+              <span className={`bg-white/15 text-white font-bold rounded backdrop-blur-sm ${isPhoneDevice ? 'text-[10px] px-2 py-0.5' : 'text-[10px] md:text-xs px-2 py-0.5'}`}>
                 {currentSlide.category}
               </span>
             )}
-            {associatedDrama?.ageRating && (() => {
+            {associatedDrama?.ageRating && !isPhoneDevice && (() => {
               const ageInfo = getAgeRatingMeta(associatedDrama.ageRating);
               return (
-                <span className={`hidden sm:inline-block text-[11px] font-black px-2 py-0.5 rounded ${ageInfo.pillClass}`}>
+                <span className={`hidden md:inline-block text-xs font-black px-2 py-0.5 rounded ${ageInfo.pillClass}`}>
                   {ageInfo.label}
                 </span>
               );
             })()}
-            {associatedDrama?.subCategory && (
-              <span className="hidden sm:inline-block bg-white/10 text-zinc-200 text-[11px] font-semibold px-2 py-0.5 rounded backdrop-blur-sm">
+            {associatedDrama?.subCategory && !isPhoneDevice && (
+              <span className="hidden md:inline-block bg-white/10 text-zinc-200 text-xs font-semibold px-2 py-0.5 rounded backdrop-blur-sm">
                 {associatedDrama.subCategory}
               </span>
             )}
             {currentSlide.releaseYear && (
-              <span className="text-zinc-300 sm:text-zinc-400 text-[8.5px] sm:text-xs font-semibold">
+              <span className={`text-zinc-200 font-semibold ${isPhoneDevice ? 'text-[10px]' : 'text-[10px] md:text-xs md:text-zinc-300'}`}>
                 {currentSlide.releaseYear}
               </span>
             )}
             {currentSlide.rating && (
               <>
-                <span className="text-zinc-500 text-[9px] sm:text-xs">·</span>
-                <div className="flex items-center text-amber-400 text-[8.5px] sm:text-xs font-bold gap-0.5 sm:gap-1">
-                  <Star className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 fill-amber-400 text-amber-400" />
+                <span className="text-zinc-400 text-[10px] md:text-xs">·</span>
+                <div className={`flex items-center text-amber-400 font-bold gap-1 ${isPhoneDevice ? 'text-[10px]' : 'text-[10px] md:text-xs'}`}>
+                  <Star className="w-3 h-3 md:w-3.5 md:h-3.5 fill-amber-400 text-amber-400" />
                   <span>{currentSlide.rating}</span>
                 </div>
               </>
             )}
-            {(associatedDrama?.details || currentSlide.scheduleInfo) && (
+            {(associatedDrama?.details || currentSlide.scheduleInfo) && !isPhoneDevice && (
               <>
-                <span className="hidden sm:inline text-zinc-500">·</span>
-                <span className="hidden sm:inline text-sky-400 text-xs font-bold">
+                <span className="hidden md:inline text-zinc-500">·</span>
+                <span className="hidden md:inline text-sky-400 text-xs font-bold">
                   {associatedDrama?.details || currentSlide.scheduleInfo}
                 </span>
               </>
             )}
-            {associatedDrama?.statusText && (
-              <span className="hidden sm:inline-block bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2 py-0.5 rounded">
+            {associatedDrama?.statusText && !isPhoneDevice && (
+              <span className="hidden md:inline-block bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2 py-0.5 rounded">
                 {associatedDrama.statusText}
               </span>
             )}
           </div>
 
           {/* Main Title */}
-          <h1 className="text-xs sm:text-5xl lg:text-6xl font-extrabold sm:font-black text-white tracking-tight leading-tight sm:leading-[1.1] mb-0.5 sm:mb-4 line-clamp-1 sm:line-clamp-none text-balance">
+          <h1
+            className={
+              isPhoneDevice
+                ? 'text-xl font-extrabold text-white tracking-tight leading-tight mb-1.5 drop-shadow-lg line-clamp-2 text-balance'
+                : 'text-xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight md:leading-[1.1] mb-1.5 md:mb-4 drop-shadow-lg line-clamp-2 md:line-clamp-none text-balance'
+            }
+          >
             {currentSlide.title}
           </h1>
 
           {/* Synopsis */}
-          <p className="text-zinc-200 sm:text-zinc-300 text-[9.5px] sm:text-base leading-snug sm:leading-relaxed line-clamp-1 sm:line-clamp-3 mb-2 sm:mb-8 max-w-[72%] sm:max-w-xl text-balance">
+          <p
+            className={
+              isPhoneDevice
+                ? 'text-xs text-gray-200 leading-snug line-clamp-2 max-w-[85%] mb-3 drop-shadow text-balance'
+                : 'text-xs sm:text-sm text-gray-200 leading-snug md:leading-relaxed line-clamp-2 md:line-clamp-3 mb-3 md:mb-7 max-w-[85%] sm:max-w-xl drop-shadow text-balance'
+            }
+          >
             {currentSlide.synopsis}
           </p>
 
           {/* CTA Action Buttons */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-3">
-            <a
-              href={currentSlide.telegramUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1 sm:gap-2 px-2.5 py-1 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white text-[10px] sm:text-sm font-black shadow-[0_0_25px_rgba(229,9,20,0.5)] hover:shadow-[0_0_35px_rgba(229,9,20,0.8)] hover:scale-[1.02] active:scale-[0.98] transition-all"
-            >
-              <Play className="w-3 h-3 sm:w-4 sm:h-4 fill-white" />
-              <span className="sm:hidden">Telegram</span>
-              <span className="hidden sm:inline">Open in Telegram</span>
-            </a>
-
-            {associatedDrama && (
+          <div className="flex flex-wrap items-center gap-2 md:gap-3">
+            {associatedDrama ? (
               <button
+                type="button"
                 onClick={() => onSelectDrama(associatedDrama)}
-                className="flex items-center gap-1 sm:gap-2 px-2.5 py-1 sm:px-5 sm:py-3 rounded-lg sm:rounded-xl bg-white/[0.12] sm:bg-white/[0.08] hover:bg-white/[0.14] text-white text-[10px] sm:text-sm font-bold border border-white/15 sm:border-white/10 backdrop-blur-md transition-all hover:scale-[1.02]"
+                className={`flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer ${
+                  isPhoneDevice ? 'px-4 py-2 text-xs' : 'px-4 py-2 md:px-6 md:py-3 text-xs md:text-sm'
+                }`}
               >
-                <Info className="w-3 h-3 sm:w-4 sm:h-4 text-zinc-200 sm:text-zinc-300" />
-                <span className="sm:hidden">Watch HD</span>
-                <span className="hidden sm:inline">Episodes & Audio</span>
+                <Play className="w-3.5 h-3.5 md:w-4 md:h-4 fill-white" />
+                <span>Play</span>
               </button>
+            ) : (
+              <a
+                href={currentSlide.telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all ${
+                  isPhoneDevice ? 'px-4 py-2 text-xs' : 'px-4 py-2 md:px-6 md:py-3 text-xs md:text-sm'
+                }`}
+              >
+                <Play className="w-3.5 h-3.5 md:w-4 md:h-4 fill-white" />
+                <span>Play</span>
+              </a>
+            )}
+
+            {associatedDrama && currentSlide.telegramUrl && (
+              <a
+                href={currentSlide.telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`flex items-center gap-1.5 rounded-xl bg-white/[0.12] hover:bg-white/[0.2] text-white font-bold border border-white/15 backdrop-blur-md transition-all hover:scale-[1.02] ${
+                  isPhoneDevice ? 'px-3 py-2 text-xs' : 'px-3.5 py-2 md:px-5 md:py-3 text-xs md:text-sm'
+                }`}
+              >
+                <Info className="w-3.5 h-3.5 md:w-4 md:h-4 text-zinc-200" />
+                <span className={isPhoneDevice ? 'inline' : 'md:hidden'}>Telegram</span>
+                <span className={isPhoneDevice ? 'hidden' : 'hidden md:inline'}>Open in Telegram</span>
+              </a>
             )}
 
             {associatedDrama && (
               <button
                 onClick={() => onToggleWatchlist(associatedDrama)}
-                className={`flex items-center gap-1 sm:gap-2 px-2 py-1 sm:px-4 sm:py-3 rounded-lg sm:rounded-xl border text-[10px] sm:text-sm font-bold backdrop-blur-md transition-all ${
+                className={`flex items-center gap-1.5 px-3 py-2 md:px-4 md:py-3 rounded-xl border text-xs md:text-sm font-bold backdrop-blur-md transition-all cursor-pointer ${
                   inWatchlist
                     ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                    : 'bg-white/[0.06] sm:bg-white/[0.04] hover:bg-white/[0.08] border-white/15 sm:border-white/10 text-zinc-200 sm:text-zinc-300 hover:text-white'
+                    : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/15 text-zinc-200 hover:text-white'
                 }`}
                 title={inWatchlist ? 'In your Watchlist' : 'Add to Watchlist'}
               >

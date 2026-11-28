@@ -121,17 +121,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span>Home</span>
       </button>
 
-      {onOpenClips && (
-        <button
-          onClick={onOpenClips}
-          className="px-3.5 py-2.5 rounded-2xl bg-pink-500/20 hover:bg-[#ff2a85] border border-pink-400/40 text-pink-200 hover:text-white text-[13px] font-black flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-          title="Watch Short Drama Clips Feed"
-        >
-          <Clapperboard className="w-4 h-4" />
-          <span>Clips</span>
-        </button>
-      )}
-
       <button
         onClick={onFocusSearch}
         className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-[13px] font-black flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.45)] transition-all hover:scale-105 active:scale-95 cursor-pointer"
@@ -140,17 +129,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <Search className="w-4 h-4" />
         <span>Search</span>
       </button>
-
-      {onOpenProfile && (
-        <button
-          onClick={onOpenProfile}
-          className="px-3 py-2.5 rounded-2xl bg-white/[0.08] hover:bg-white/[0.16] text-white text-[13px] font-black flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-          title="Open VIP Profile"
-        >
-          <User className="w-4 h-4 text-amber-300" />
-          <span className="hidden sm:inline">Profile</span>
-        </button>
-      )}
     </aside>
   );
 };

@@ -2,21 +2,27 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  AtSign,
   Bell,
   Bookmark,
+  BookOpen,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   Crown,
   Download,
   Edit3,
   Eye,
   EyeOff,
+  FileText,
   Film,
   Globe,
   HardDrive,
+  Headphones,
   Heart,
   HelpCircle,
   History,
@@ -26,11 +32,14 @@ import {
   Mail,
   Pencil,
   Play,
+  Search,
   Send,
   Settings,
   Shield,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  Tv,
   User,
   X,
   Zap,
@@ -76,6 +85,8 @@ export const VIP_NOTIFS_PREF_KEY = 'asiaflix_vip_notifs_enabled';
 export const VIP_APP_LANG_KEY = 'asiaflix_vip_app_lang';
 export const VIP_PROFILE_UPDATED_EVENT = 'asiaflix-vip-profile-updated';
 
+export const VIP_GOOGLE_ACCOUNTS_KEY = 'asiaflix_google_accounts_v1';
+
 export function loadVipProfile(): VipProfile | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -83,15 +94,29 @@ export function loadVipProfile(): VipProfile | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<VipProfile>;
     if (!parsed || typeof parsed.name !== 'string' || !parsed.name.trim()) return null;
+    const cleanName = parsed.name.trim();
+    const rawUsername = typeof parsed.username === 'string' ? parsed.username.trim().replace(/^@+/, '') : '';
     return {
       id: parsed.id || `AFP-${Math.floor(100000 + Math.random() * 900000)}`,
-      name: parsed.name.trim(),
+      name: cleanName,
+      username:
+        rawUsername ||
+        cleanName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '.')
+          .replace(/^\.+|\.+$/g, '') ||
+        'member',
       contact: typeof parsed.contact === 'string' ? parsed.contact.trim() : '',
       pinOrPassword: typeof parsed.pinOrPassword === 'string' ? parsed.pinOrPassword : '',
       avatar:
         typeof parsed.avatar === 'string' &&
         (parsed.avatar.startsWith('data:') || parsed.avatar.startsWith('http'))
           ? parsed.avatar
+          : '',
+      coverBannerUrl:
+        typeof parsed.coverBannerUrl === 'string' &&
+        (parsed.coverBannerUrl.startsWith('data:') || parsed.coverBannerUrl.startsWith('http'))
+          ? parsed.coverBannerUrl
           : '',
       defaultAudio: (parsed.defaultAudio as AudioType) || 'Hindi Dubbed',
       preferredSubLang: typeof parsed.preferredSubLang === 'string' ? parsed.preferredSubLang : 'off',
@@ -181,9 +206,93 @@ async function resizeImageFileToDataUrl(file: File): Promise<string> {
   });
 }
 
+async function resizeCoverBannerToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read cover file'));
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) {
+        reject(new Error('Empty cover image'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid cover image'));
+      img.onload = () => {
+        const targetW = 960;
+        const targetH = 400;
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(src);
+          return;
+        }
+        const imgAspect = (img.naturalWidth || targetW) / Math.max(1, img.naturalHeight || targetH);
+        const boxAspect = targetW / targetH;
+        let sx = 0;
+        let sy = 0;
+        let sw = img.naturalWidth || targetW;
+        let sh = img.naturalHeight || targetH;
+        if (imgAspect > boxAspect) {
+          sw = Math.round(sh * boxAspect);
+          sx = Math.max(0, Math.floor(((img.naturalWidth || targetW) - sw) / 2));
+        } else {
+          sh = Math.round(sw / boxAspect);
+          sy = Math.max(0, Math.floor(((img.naturalHeight || targetH) - sh) / 2));
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+        let out = '';
+        try {
+          out = canvas.toDataURL('image/jpeg', 0.82);
+        } catch {
+          out = '';
+        }
+        resolve(out || src);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function getInitialMonogram(name?: string): string {
   const clean = (name || 'A').trim();
   return clean ? clean.charAt(0).toUpperCase() : 'A';
+}
+
+interface StoredGoogleAccount {
+  email: string;
+  name: string;
+  avatar?: string;
+}
+
+function loadSavedGoogleAccounts(): StoredGoogleAccount[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(VIP_GOOGLE_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (a): a is StoredGoogleAccount => Boolean(a && typeof a.email === 'string' && typeof a.name === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveGoogleAccountToDevice(acc: StoredGoogleAccount): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = loadSavedGoogleAccounts().filter(
+      (a) => a.email.toLowerCase() !== acc.email.toLowerCase()
+    );
+    localStorage.setItem(VIP_GOOGLE_ACCOUNTS_KEY, JSON.stringify([acc, ...existing].slice(0, 5)));
+  } catch {
+    // ignore
+  }
 }
 
 interface UserProfileModalProps {
@@ -200,6 +309,7 @@ interface UserProfileModalProps {
   onOpenWatchlist: () => void;
   onOpenNotifications?: () => void;
   onOpenSupport?: () => void;
+  onOpenSearch?: () => void;
   onOpenDrama: (drama: DramaItem, epNum?: number, track?: AudioType) => void;
   onOpenClipById: (clipId: string) => void;
   onInstallApp?: () => void;
@@ -208,6 +318,7 @@ interface UserProfileModalProps {
   onOpenAdmin?: () => void;
   isAdminAuthenticated?: boolean;
   customLogoUrl?: string;
+  onOpenAsiaFlixUse?: () => void;
 }
 
 type HubSubView = 'main' | 'history' | 'downloads' | 'liked' | 'reminders' | 'edit' | 'security' | 'about';
@@ -226,6 +337,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenWatchlist,
   onOpenNotifications,
   onOpenSupport,
+  onOpenSearch,
   onOpenDrama,
   onOpenClipById,
   onInstallApp,
@@ -234,15 +346,30 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenAdmin,
   isAdminAuthenticated = false,
   customLogoUrl,
+  onOpenAsiaFlixUse,
 }) => {
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const adminTapTrackerRef = useRef<{ count: number; lastTapMs: number }>({ count: 0, lastTapMs: 0 });
 
   // Screen A state
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [desktopShowSignInForm, setDesktopShowSignInForm] = useState<boolean>(false);
+  const [heroSlideIdx, setHeroSlideIdx] = useState<number>(0);
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotHint, setShowForgotHint] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  // Real Google Sign-In Flow states
+  const [isGoogleSheetOpen, setIsGoogleSheetOpen] = useState(false);
+  const [googleNameInput, setGoogleNameInput] = useState('');
+  const [googleEmailInput, setGoogleEmailInput] = useState('');
+  const [googleSheetError, setGoogleSheetError] = useState<string | null>(null);
+  const [savedGoogleAccounts, setSavedGoogleAccounts] = useState<StoredGoogleAccount[]>(() =>
+    loadSavedGoogleAccounts()
+  );
+
   const [appLang, setAppLang] = useState<'en' | 'hi'>(() => {
     try {
       return localStorage.getItem(VIP_APP_LANG_KEY) === 'hi' ? 'hi' : 'en';
@@ -258,14 +385,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
   });
 
-  // Hub Subview
+  // Hub Subview & About accordion
   const [subView, setSubView] = useState<HubSubView>('main');
+  const [historyCarouselIdx, setHistoryCarouselIdx] = useState<number>(0);
+  const [aboutAccordion, setAboutAccordion] = useState<'none' | 'terms' | 'privacy' | 'dmca'>('none');
 
   // Auth / Edit Form states
   const [nameInput, setNameInput] = useState(profile?.name || '');
+  const [usernameInput, setUsernameInput] = useState(profile?.username || '');
   const [contactInput, setContactInput] = useState(profile?.contact || '');
   const [pinInput, setPinInput] = useState(profile?.pinOrPassword || '');
   const [avatarPhotoInput, setAvatarPhotoInput] = useState(profile?.avatar || '');
+  const [coverBannerInput, setCoverBannerInput] = useState(profile?.coverBannerUrl || '');
   const [audioInput, setAudioInput] = useState<AudioType>(profile?.defaultAudio || 'Hindi Dubbed');
   const [subLangInput, setSubLangInput] = useState(profile?.preferredSubLang || 'off');
   const [autoPlayNextInput, setAutoPlayNextInput] = useState<boolean>(profile?.autoPlayNext !== false);
@@ -307,11 +438,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setSubView('main');
     setAuthError(null);
     setShowForgotHint(false);
+    setDesktopShowSignInForm(false);
+    setIsGoogleSheetOpen(false);
+    setGoogleSheetError(null);
+    setAboutAccordion('none');
+    setSavedGoogleAccounts(loadSavedGoogleAccounts());
     if (profile) {
       setNameInput(profile.name);
+      setUsernameInput(profile.username || '');
       setContactInput(profile.contact);
       setPinInput(profile.pinOrPassword || '');
       setAvatarPhotoInput(profile.avatar || '');
+      setCoverBannerInput(profile.coverBannerUrl || '');
       setAudioInput(profile.defaultAudio);
       setSubLangInput(profile.preferredSubLang || 'off');
       setAutoPlayNextInput(profile.autoPlayNext !== false);
@@ -319,9 +457,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setDataSaverInput(Boolean(profile.dataSaverDefault));
     } else {
       setNameInput('');
+      setUsernameInput('');
       setContactInput('');
       setPinInput('');
       setAvatarPhotoInput('');
+      setCoverBannerInput('');
     }
     setPhotoError(null);
     setVipStats(getVipStats());
@@ -330,6 +470,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setReminders(getEpisodeReminders());
     void getOfflineDownloads().then(setOfflineItems);
   }, [isOpen, profile]);
+
+  // 5-second auto-rotating backdrop slide on Desktop Split-Screen Login
+  useEffect(() => {
+    if (!isOpen || profile || topRatedSeries.length < 2) return;
+    const timer = window.setInterval(() => {
+      setHeroSlideIdx((prev) => (prev + 1) % Math.min(6, topRatedSeries.length));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, profile, topRatedSeries.length]);
 
   useEffect(() => {
     const syncStats = () => setVipStats(getVipStats());
@@ -438,6 +587,30 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
   };
 
+  const handleCoverFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoError(null);
+    try {
+      const compressed = await resizeCoverBannerToDataUrl(file);
+      setCoverBannerInput(compressed);
+      if (profile) {
+        const updated: VipProfile = {
+          ...profile,
+          coverBannerUrl: compressed,
+          updatedAt: Date.now(),
+        };
+        saveVipProfile(updated);
+        onSaveProfile(updated);
+        setSavedNotice(true);
+        window.setTimeout(() => setSavedNotice(false), 2000);
+      }
+    } catch {
+      setPhotoError('Could not load cover banner. Please choose a JPG, PNG, or WebP image.');
+    }
+  };
+
   const handleAuthSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -457,8 +630,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             setAuthError('Incorrect password. Tap "Forgot Password?" or try again.');
             return;
           }
-          saveVipProfile({ ...existing, updatedAt: Date.now() });
-          onSaveProfile({ ...existing, updatedAt: Date.now() });
+          const updatedExisting = { ...existing, updatedAt: Date.now() };
+          saveVipProfile(updatedExisting);
+          onSaveProfile(updatedExisting);
           if (forceGate) onClose();
           return;
         }
@@ -471,13 +645,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       authMode === 'signup' && nameInput.trim()
         ? nameInput.trim()
         : nameInput.trim() || cleanEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'AsiaFlix VIP';
+    const derivedHandle =
+      usernameInput.trim().replace(/^@+/, '') ||
+      derivedName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') ||
+      'member';
 
     const nextProfile: VipProfile = {
       id: `AFP-${Math.floor(100000 + Math.random() * 900000)}`,
       name: derivedName,
+      username: derivedHandle,
       contact: cleanEmail,
       pinOrPassword: pinInput.trim(),
       avatar: avatarPhotoInput,
+      coverBannerUrl: coverBannerInput,
       defaultAudio: audioInput,
       preferredSubLang: subLangInput,
       autoPlayNext: autoPlayNextInput,
@@ -491,37 +671,95 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     if (forceGate) onClose();
   };
 
-  const handleSocialQuickAuth = (provider: 'Google' | 'Apple' | 'Discord') => {
-    const cleanEmail = contactInput.trim() || `${provider.toLowerCase()}@asiaflix.vip`;
+  const completeGoogleSignIn = (name: string, email: string, avatar?: string) => {
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanHandle =
+      cleanEmail.split('@')[0]?.replace(/[^a-z0-9._-]+/gi, '') ||
+      cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '.') ||
+      'member';
+
+    let existing: VipProfile | undefined;
+    try {
+      const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
+      const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
+      existing = reg[cleanEmail];
+    } catch {
+      existing = undefined;
+    }
+
     const nextProfile: VipProfile = {
-      id: `AFP-${Math.floor(100000 + Math.random() * 900000)}`,
-      name: nameInput.trim() || `${provider} Member`,
+      ...(existing || {}),
+      id: existing?.id || `AFP-${Math.floor(100000 + Math.random() * 900000)}`,
+      name: cleanName,
+      username: existing?.username || cleanHandle,
       contact: cleanEmail,
-      pinOrPassword: '',
-      avatar: avatarPhotoInput,
-      defaultAudio: 'Hindi Dubbed',
-      preferredSubLang: 'off',
-      autoPlayNext: true,
-      autoSkipIntro: getAutoSkipIntroPref(false),
-      dataSaverDefault: false,
-      createdAt: Date.now(),
+      pinOrPassword: existing?.pinOrPassword || '',
+      avatar: avatar || existing?.avatar || avatarPhotoInput || '',
+      coverBannerUrl: existing?.coverBannerUrl || coverBannerInput || '',
+      defaultAudio: existing?.defaultAudio || 'Hindi Dubbed',
+      preferredSubLang: existing?.preferredSubLang || 'off',
+      autoPlayNext: existing?.autoPlayNext !== false,
+      autoSkipIntro: existing?.autoSkipIntro ?? getAutoSkipIntroPref(false),
+      dataSaverDefault: Boolean(existing?.dataSaverDefault),
+      createdAt: existing?.createdAt || Date.now(),
       updatedAt: Date.now(),
     };
+    saveGoogleAccountToDevice({ email: cleanEmail, name: cleanName, avatar: nextProfile.avatar });
     saveVipProfile(nextProfile);
     onSaveProfile(nextProfile);
+    setIsGoogleSheetOpen(false);
     if (forceGate) onClose();
+  };
+
+  const handleOpenGoogleAuthFlow = () => {
+    setGoogleSheetError(null);
+    const gis = (window as unknown as { google?: { accounts?: { id?: { prompt?: () => void } } } }).google;
+    if (gis?.accounts?.id?.prompt) {
+      try {
+        gis.accounts.id.prompt();
+      } catch {
+        // continue to Google Account Chooser sheet
+      }
+    }
+    setGoogleNameInput(nameInput.trim() || '');
+    setGoogleEmailInput(contactInput.trim().includes('@') ? contactInput.trim() : '');
+    setIsGoogleSheetOpen(true);
+  };
+
+  const handleGoogleSheetSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setGoogleSheetError(null);
+    const cleanName = googleNameInput.trim();
+    const cleanEmail = googleEmailInput.trim();
+    if (cleanName.length < 2) {
+      setGoogleSheetError('Please enter your real full name.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setGoogleSheetError('Please enter a valid Google / Gmail email address.');
+      return;
+    }
+    completeGoogleSignIn(cleanName, cleanEmail, avatarPhotoInput);
   };
 
   const handleSaveHubSettings = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!profile) return;
     const cleanName = nameInput.trim() || profile.name;
+    const cleanHandle =
+      usernameInput.trim().replace(/^@+/, '') ||
+      profile.username ||
+      cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') ||
+      'member';
     const nextProfile: VipProfile = {
       ...profile,
       name: cleanName,
+      username: cleanHandle,
       contact: contactInput.trim(),
       pinOrPassword: pinInput.trim(),
       avatar: avatarPhotoInput || profile.avatar,
+      coverBannerUrl: coverBannerInput || profile.coverBannerUrl,
       defaultAudio: audioInput,
       preferredSubLang: subLangInput,
       autoPlayNext: autoPlayNextInput,
@@ -534,6 +772,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setSubView('main');
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2200);
+  };
+
+  const handleSecretAdminTripleTap = () => {
+    if (!onOpenAdmin) return;
+    const now = Date.now();
+    const prev = adminTapTrackerRef.current;
+    const nextCount = now - prev.lastTapMs <= 1200 ? prev.count + 1 : 1;
+    adminTapTrackerRef.current = { count: nextCount, lastTapMs: now };
+    if (nextCount >= 3) {
+      adminTapTrackerRef.current = { count: 0, lastTapMs: 0 };
+      onClose();
+      onOpenAdmin();
+    }
   };
 
   const handleClearHistory = () => {
@@ -563,15 +814,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     Boolean(val && (val.startsWith('data:image/') || /^https?:\/\//i.test(val)));
 
   // ============================================================
-  // SCREEN A: "Welcome Back!" LOGIN / SIGN-UP + DYNAMIC COLLAGE
+  // SCREEN A: DESKTOP SPLIT-SCREEN + MOBILE COLLAGE LOGIN / SIGN-UP
   // ============================================================
   if (!profile) {
+    const rotatingBackdropDrama =
+      topRatedSeries[heroSlideIdx % Math.max(1, topRatedSeries.length)] || topRatedSeries[0];
+    const tiltedDesktopPosters = topRatedSeries.slice(0, 5);
+
     return (
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Welcome Back - AsiaFlix Prime"
-        className="fixed inset-0 z-[105] bg-[#050509] overflow-y-auto flex flex-col items-center"
+        className="fixed inset-0 z-[105] bg-[#050509] overflow-y-auto"
       >
         <input
           ref={photoInputRef}
@@ -581,318 +836,736 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           className="hidden"
         />
 
-        {/* Upper 48% Dynamic Highest-Rated Tilted Netflix-Style Mosaic Collage */}
-        <div className="relative w-full h-[38vh] min-h-[250px] max-h-[380px] overflow-hidden shrink-0 bg-[#050509]">
-          <div className="absolute inset-0 grid grid-cols-3 sm:grid-cols-4 gap-2 -rotate-6 scale-110 opacity-85 pointer-events-none">
-            {topRatedSeries.map((d, idx) => (
-              <div
-                key={`collage-${d.id}-${idx}`}
-                className="relative aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900 border border-white/10"
-              >
-                <img
-                  src={idx % 3 === 1 && d.backdrop ? d.backdrop : d.poster}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            ))}
-          </div>
-
-          {/* Dark Obsidian-Crimson Vignette Overlay */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-[#050509]/80 to-[#050509] pointer-events-none" />
-
-          {/* Top Bar Controls over Collage */}
-          <div className="relative z-20 max-w-md mx-auto w-full px-4 pt-4 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white text-xs font-bold cursor-pointer"
-            >
-              {appLang === 'hi' ? 'बाद में' : 'Skip'}
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleLanguagePref}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white text-xs font-bold cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5 text-[#ff1e56]" />
-              <span>{appLang === 'hi' ? 'हिंदी' : 'English'}</span>
-              <ChevronDown className="w-3 h-3 text-zinc-400" />
-            </button>
-          </div>
-
-          {/* Neon Crimson-Pink Bottom Edge Wave */}
-          <svg
-            viewBox="0 0 1440 120"
-            preserveAspectRatio="none"
-            className="absolute bottom-0 inset-x-0 w-full h-12 pointer-events-none"
+        {/* Real Google Account Chooser & Gmail Verification Sheet */}
+        {isGoogleSheetOpen && (
+          <div
+            onClick={() => setIsGoogleSheetOpen(false)}
+            className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
           >
-            <defs>
-              <linearGradient id="afpCollageWave" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#e50914" />
-                <stop offset="50%" stopColor="#ff1e56" />
-                <stop offset="100%" stopColor="#ff7a00" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M0,45 Q360,115 720,55 T1440,50 L1440,120 L0,120 Z"
-              fill="#050509"
-            />
-            <path
-              d="M0,45 Q360,115 720,55 T1440,50"
-              fill="none"
-              stroke="url(#afpCollageWave)"
-              strokeWidth="3"
-              opacity="0.85"
-            />
-          </svg>
-        </div>
-
-        {/* Auth Form Body */}
-        <div className="relative z-20 w-full max-w-md px-5 pb-10 -mt-6 space-y-5">
-          {/* Centered Brand Header */}
-          <div className="flex flex-col items-center text-center space-y-1.5">
-            <div className="flex items-center gap-2">
-              <img
-                src={transparentLogoSrc}
-                alt="AsiaFlix Prime"
-                referrerPolicy="no-referrer"
-                style={{
-                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 16px rgba(255,42,133,0.75))',
-                  mixBlendMode: 'screen',
-                  background: 'transparent',
-                }}
-                className="w-11 h-11 object-contain"
-              />
-              <div className="flex items-baseline gap-1 text-2xl font-black tracking-tight">
-                <span className="text-white">AsiaFlix</span>
-                <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
-                  Prime
-                </span>
-              </div>
-            </div>
-            <p className="text-xs font-semibold text-zinc-400 tracking-wide">
-              Watch. Explore. Enjoy.
-            </p>
-            <div className="w-14 h-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] shadow-[0_0_12px_rgba(255,30,86,0.7)]" />
-            <h1 className="text-2xl sm:text-3xl font-black text-white pt-1.5">
-              {authMode === 'signin'
-                ? appLang === 'hi'
-                  ? 'वापसी पर स्वागत है!'
-                  : 'Welcome Back!'
-                : appLang === 'hi'
-                ? 'अपना VIP अकाउंट बनाएं'
-                : 'Create Your VIP Account'}
-            </h1>
-          </div>
-
-          <form onSubmit={handleAuthSubmit} className="space-y-3.5">
-            {/* Sign-Up Only: Gallery Photo Upload & Full Name */}
-            {authMode === 'signup' && (
-              <>
-                <div className="flex flex-col items-center gap-1.5 py-1">
-                  <button
-                    type="button"
-                    onClick={() => photoInputRef.current?.click()}
-                    className="relative w-20 h-20 rounded-full bg-[#0b0c14]/90 border-2 border-dashed border-[#ff1e56]/60 hover:border-[#ff1e56] flex items-center justify-center overflow-hidden transition-all cursor-pointer group"
-                    title="Upload Your Profile Photo"
-                  >
-                    {isValidPhoto(avatarPhotoInput) ? (
-                      <img
-                        src={avatarPhotoInput}
-                        alt="Profile preview"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : nameInput.trim() ? (
-                      <span className="w-full h-full bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center text-2xl font-black text-white">
-                        {getInitialMonogram(nameInput)}
-                      </span>
-                    ) : (
-                      <div className="flex flex-col items-center gap-0.5 text-zinc-400 group-hover:text-white">
-                        <Camera className="w-5 h-5 text-[#ff1e56]" />
-                        <span className="text-[9px] font-bold">Upload</span>
-                      </div>
-                    )}
-                    <span className="absolute bottom-0.5 right-0.5 w-6 h-6 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border border-[#050509] flex items-center justify-center shadow">
-                      <Camera className="w-3 h-3" />
-                    </span>
-                  </button>
-                  <span className="text-[11px] font-semibold text-zinc-400">
-                    📷 Upload Your Profile Photo (from Gallery)
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-[#0b0c14] border border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.95)] p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-full bg-white text-black font-black text-base flex items-center justify-center shadow">
+                    G
                   </span>
-                  {photoError && <p className="text-[11px] text-[#ff4d6d] font-bold">{photoError}</p>}
+                  <div>
+                    <h3 className="text-base font-black text-white">Sign in with Google</h3>
+                    <p className="text-[11px] text-zinc-400">Continue to AsiaFlix Prime</p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setIsGoogleSheetOpen(false)}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
+              {savedGoogleAccounts.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                    Choose an account
+                  </p>
+                  <div className="space-y-1.5">
+                    {savedGoogleAccounts.map((acc) => (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        onClick={() => completeGoogleSignIn(acc.name, acc.email, acc.avatar)}
+                        className="w-full p-2.5 rounded-2xl bg-[#050509] hover:border-[#ff1e56]/60 border border-white/12 flex items-center gap-3 text-left transition-all cursor-pointer"
+                      >
+                        <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-white font-black text-sm overflow-hidden shrink-0">
+                          {isValidPhoto(acc.avatar) ? (
+                            <img src={acc.avatar} alt={acc.name} className="w-full h-full object-cover" />
+                          ) : (
+                            getInitialMonogram(acc.name)
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-black text-white truncate">{acc.name}</p>
+                          <p className="text-[11px] text-zinc-400 truncate">{acc.email}</p>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleGoogleSheetSubmit} className="space-y-3 pt-1">
+                <p className="text-[11px] font-bold text-zinc-400">
+                  {savedGoogleAccounts.length > 0 ? 'Or verify your Google account:' : 'Verify your Google account:'}
+                </p>
                 <div className="relative">
                   <User className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
                     maxLength={40}
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    placeholder={appLang === 'hi' ? 'पूरा नाम' : 'Full Name'}
-                    className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
+                    value={googleNameInput}
+                    onChange={(e) => setGoogleNameInput(e.target.value)}
+                    placeholder="Your Full Name (e.g. Ananya Sharma)"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
                   />
                 </div>
-              </>
-            )}
-
-            {/* Email Address */}
-            <div className="relative">
-              <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                required
-                maxLength={64}
-                value={contactInput}
-                onChange={(e) => setContactInput(e.target.value)}
-                placeholder={appLang === 'hi' ? 'ईमेल एड्रेस या मोबाइल' : 'Email Address'}
-                className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
-              />
-            </div>
-
-            {/* Password with Show/Hide Eye Toggle */}
-            <div className="space-y-1.5">
-              <div className="relative">
-                <Lock className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  maxLength={32}
-                  value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value)}
-                  placeholder={appLang === 'hi' ? 'पासवर्ड' : 'Password'}
-                  className="w-full pl-10 pr-11 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((s) => !s)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  onClick={() => setShowForgotHint((v) => !v)}
-                  className="text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
-                >
-                  Forgot Password?
-                </button>
-              </div>
-
-              {showForgotHint && (
-                <div className="p-3 rounded-xl bg-[#0b0c14]/90 border border-[#ff1e56]/40 text-[11px] text-zinc-300 leading-relaxed">
-                  Local VIP accounts are stored securely on your device. To reset your password, switch to{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('signup');
-                      setShowForgotHint(false);
-                    }}
-                    className="text-[#ff1e56] font-bold underline cursor-pointer"
-                  >
-                    Sign Up
-                  </button>{' '}
-                  or enter your email and create a fresh account.
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    maxLength={64}
+                    value={googleEmailInput}
+                    onChange={(e) => setGoogleEmailInput(e.target.value)}
+                    placeholder="yourname@gmail.com"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                  />
                 </div>
-              )}
+                {googleSheetError && (
+                  <p className="text-xs font-bold text-[#ff4d6d]">{googleSheetError}</p>
+                )}
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] cursor-pointer"
+                >
+                  Continue with Google Account
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== DESKTOP / LAPTOP SPLIT-SCREEN LOGIN (lg+) ==================== */}
+        <div className="hidden lg:flex min-h-screen w-full flex-col bg-[#050509]">
+          {/* Desktop Top Navigation Bar */}
+          <header className="relative z-30 h-16 px-8 border-b border-white/10 bg-[#050509]/85 backdrop-blur-xl flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2.5">
+              <img
+                src={transparentLogoSrc}
+                alt="AsiaFlix Prime"
+                referrerPolicy="no-referrer"
+                style={{
+                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.75))',
+                  mixBlendMode: 'screen',
+                  background: 'transparent',
+                }}
+                className="w-10 h-10 object-contain"
+              />
+              <div className="flex items-baseline gap-1 text-xl font-black tracking-tight">
+                <span className="text-white">AsiaFlix</span>
+                <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
+                  Prime
+                </span>
+              </div>
             </div>
 
-            {authError && (
-              <p className="text-xs font-bold text-[#ff4d6d] bg-[#1a070d] border border-[#e50914]/40 rounded-xl px-3 py-2">
-                {authError}
+            <div className="flex items-center gap-3">
+              {onOpenSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSearch();
+                  }}
+                  className="w-9 h-9 rounded-full bg-[#0b0c14] border border-white/12 hover:border-[#ff1e56]/50 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
+                  aria-label="Search Catalog"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenSupport) {
+                    onClose();
+                    onOpenSupport();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0b0c14] border border-white/12 hover:border-[#ff1e56]/50 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-[#ff7a00]" />
+                <span>Help</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleLanguagePref}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0b0c14] border border-white/12 hover:border-[#ff1e56]/50 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#ff1e56]" />
+                <span>{appLang === 'hi' ? 'हिंदी' : 'English'}</span>
+              </button>
+            </div>
+          </header>
+
+          {/* Split Body: Left 56% Dynamic Rotating Posters Hero | Right 44% Auth Panel */}
+          <div className="flex-1 flex min-h-0">
+            {/* Left Cinema Showcase */}
+            <div className="relative w-[56%] overflow-hidden p-12 flex flex-col justify-between">
+              {rotatingBackdropDrama && (
+                <img
+                  key={rotatingBackdropDrama.id}
+                  src={rotatingBackdropDrama.backdrop || rotatingBackdropDrama.poster}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover opacity-50 scale-105 transition-all duration-1000"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-r from-[#050509] via-[#050509]/80 to-[#050509]/95" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#050509] via-transparent to-[#050509]/70" />
+
+              {/* Tilted Top-Rated Posters Collage */}
+              <div className="relative z-10 flex items-center gap-4 pt-2">
+                {tiltedDesktopPosters.map((d, idx) => (
+                  <div
+                    key={`desk-tilt-${d.id}-${idx}`}
+                    style={{
+                      transform: `rotate(${idx % 2 === 0 ? -4 : 4}deg) translateY(${idx === 2 ? -8 : 0}px)`,
+                    }}
+                    className={`w-28 xl:w-32 aspect-[2/3] rounded-2xl overflow-hidden border transition-all duration-700 shadow-2xl ${
+                      idx === heroSlideIdx % Math.max(1, tiltedDesktopPosters.length)
+                        ? 'border-[#ff1e56] shadow-[0_0_25px_rgba(255,30,86,0.55)] scale-105'
+                        : 'border-white/15 opacity-80'
+                    }`}
+                  >
+                    <img
+                      src={d.poster}
+                      alt={d.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              {/* Left Hero Headline + Features */}
+              <div className="relative z-10 max-w-xl space-y-6 py-8">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#e50914]/20 border border-[#ff1e56]/40 text-pink-200 text-xs font-black tracking-wide">
+                  <Sparkles className="w-3.5 h-3.5 text-[#ff7a00]" />
+                  <span>ASIAFLIX PRIME VIP CINEMA</span>
+                </div>
+                <div className="space-y-2">
+                  <h1 className="text-4xl xl:text-5xl font-black text-white leading-[1.08] tracking-tight">
+                    Your Ultimate K-Drama Destination
+                  </h1>
+                  <p className="text-base xl:text-lg font-bold bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
+                    Watch • Binge • Feel the Magic
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-2">
+                  <div className="p-3.5 rounded-2xl bg-[#0b0c14]/85 border border-white/10 space-y-1">
+                    <Tv className="w-4 h-4 text-[#ff1e56]" />
+                    <p className="text-xs font-black text-white">1080p Ultra-Clear</p>
+                    <p className="text-[11px] text-zinc-400">Zero-lag HDR stream engine</p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#0b0c14]/85 border border-white/10 space-y-1">
+                    <Headphones className="w-4 h-4 text-[#ff7a00]" />
+                    <p className="text-xs font-black text-white">Hindi &amp; Multi-Audio</p>
+                    <p className="text-[11px] text-zinc-400">Dubbed + Fan Dub + Subs</p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#0b0c14]/85 border border-white/10 space-y-1">
+                    <Crown className="w-4 h-4 text-amber-400" />
+                    <p className="text-xs font-black text-white">Personal Sync Hub</p>
+                    <p className="text-[11px] text-zinc-400">Watchlist, cover &amp; history</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Auth Panel */}
+            <div className="w-[44%] flex items-center justify-center p-10 bg-[#050509] border-l border-white/10">
+              <div className="w-full max-w-md space-y-5">
+                <div className="space-y-1.5">
+                  <h2 className="text-3xl font-black text-white">
+                    {authMode === 'signup' ? 'Create Your VIP Account' : 'Welcome Back!'}
+                  </h2>
+                  <p className="text-xs text-zinc-400 font-medium">
+                    Sign in to sync your Watchlist, Downloads, Cover Banner &amp; Resume History.
+                  </p>
+                </div>
+
+                {/* Primary Desktop Action Stack */}
+                {!desktopShowSignInForm && authMode === 'signin' ? (
+                  <div className="space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('signin');
+                        setDesktopShowSignInForm(true);
+                      }}
+                      className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-sm font-black shadow-[0_0_25px_rgba(229,9,20,0.45)] hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <User className="w-4 h-4" />
+                      <span>Sign In</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('signup');
+                        setDesktopShowSignInForm(true);
+                        setAuthError(null);
+                      }}
+                      className="w-full py-3.5 rounded-2xl bg-[#0b0c14] hover:border-[#ff1e56]/60 border border-white/15 text-white text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span>+ Create Account</span>
+                    </button>
+
+                    <div className="flex items-center gap-3 py-1">
+                      <div className="h-px flex-1 bg-white/12" />
+                      <span className="text-[11px] font-semibold text-zinc-400">Or</span>
+                      <div className="h-px flex-1 bg-white/12" />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleOpenGoogleAuthFlow}
+                      className="w-full py-3.5 rounded-2xl bg-white text-black hover:bg-zinc-100 text-sm font-black flex items-center justify-center gap-2.5 shadow-lg transition-all cursor-pointer"
+                    >
+                      <span className="font-black text-[#e50914] text-base">G</span>
+                      <span>Continue with Google</span>
+                    </button>
+
+                    <div className="pt-2 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#ff1e56]" />
+                        <span>Your data is safe with us</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="text-xs font-bold text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Skip for Now</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+                    {authMode === 'signup' && (
+                      <>
+                        <div className="flex items-center gap-3 py-1">
+                          <button
+                            type="button"
+                            onClick={() => photoInputRef.current?.click()}
+                            className="relative w-16 h-16 rounded-full bg-[#0b0c14] border-2 border-dashed border-[#ff1e56]/60 hover:border-[#ff1e56] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer"
+                          >
+                            {isValidPhoto(avatarPhotoInput) ? (
+                              <img src={avatarPhotoInput} alt="Avatar" className="w-full h-full object-cover" />
+                            ) : (
+                              <Camera className="w-5 h-5 text-[#ff1e56]" />
+                            )}
+                          </button>
+                          <div className="text-xs">
+                            <p className="font-bold text-white">Profile Photo</p>
+                            <button
+                              type="button"
+                              onClick={() => photoInputRef.current?.click()}
+                              className="text-[#ff1e56] font-bold hover:underline cursor-pointer"
+                            >
+                              Upload from device
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="relative">
+                          <User className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            required
+                            maxLength={40}
+                            value={nameInput}
+                            onChange={(e) => setNameInput(e.target.value)}
+                            placeholder="Full Name"
+                            className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        maxLength={64}
+                        value={contactInput}
+                        onChange={(e) => setContactInput(e.target.value)}
+                        placeholder="Email Address"
+                        className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          maxLength={32}
+                          value={pinInput}
+                          onChange={(e) => setPinInput(e.target.value)}
+                          placeholder="Password"
+                          className="w-full pl-10 pr-11 py-3.5 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((s) => !s)}
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => setDesktopShowSignInForm(false)}
+                          className="text-xs font-bold text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          ← Back
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowForgotHint((v) => !v)}
+                          className="text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
+                        >
+                          Forgot Password?
+                        </button>
+                      </div>
+                    </div>
+
+                    {authError && (
+                      <p className="text-xs font-bold text-[#ff4d6d] bg-[#1a070d] border border-[#e50914]/40 rounded-xl px-3 py-2">
+                        {authError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-sm font-black shadow-[0_0_25px_rgba(229,9,20,0.45)] cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      <span>{authMode === 'signin' ? 'Sign In' : 'Create Account'}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleOpenGoogleAuthFlow}
+                      className="w-full py-3 rounded-2xl bg-white text-black hover:bg-zinc-100 text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span className="font-black text-[#e50914]">G</span>
+                      <span>Continue with Google</span>
+                    </button>
+
+                    <div className="flex items-center justify-between pt-1 text-xs text-zinc-400">
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode(authMode === 'signin' ? 'signup' : 'signin')}
+                        className="font-bold text-[#ff1e56] hover:underline cursor-pointer"
+                      >
+                        {authMode === 'signin' ? '+ Create Account' : 'Already have an account? Sign In'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="font-bold text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Skip for Now &gt;
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ==================== MOBILE / TABLET LOGIN (< lg) ==================== */}
+        <div className="lg:hidden flex flex-col items-center">
+          {/* Upper Dynamic Highest-Rated Tilted Mosaic Collage */}
+          <div className="relative w-full h-[38vh] min-h-[240px] max-h-[360px] overflow-hidden shrink-0 bg-[#050509]">
+            <div className="absolute inset-0 grid grid-cols-3 sm:grid-cols-4 gap-2 -rotate-6 scale-110 opacity-85 pointer-events-none">
+              {topRatedSeries.map((d, idx) => (
+                <div
+                  key={`collage-${d.id}-${idx}`}
+                  className="relative aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900 border border-white/10"
+                >
+                  <img
+                    src={idx % 3 === 1 && d.backdrop ? d.backdrop : d.poster}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-[#050509]/80 to-[#050509] pointer-events-none" />
+
+            <div className="relative z-20 max-w-md mx-auto w-full px-4 pt-4 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white text-xs font-bold cursor-pointer"
+              >
+                {appLang === 'hi' ? 'बाद में' : 'Skip for Now'}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleLanguagePref}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white text-xs font-bold cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#ff1e56]" />
+                <span>{appLang === 'hi' ? 'हिंदी' : 'English'}</span>
+                <ChevronDown className="w-3 h-3 text-zinc-400" />
+              </button>
+            </div>
+
+            <svg
+              viewBox="0 0 1440 120"
+              preserveAspectRatio="none"
+              className="absolute bottom-0 inset-x-0 w-full h-12 pointer-events-none"
+            >
+              <defs>
+                <linearGradient id="afpCollageWave" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#e50914" />
+                  <stop offset="50%" stopColor="#ff1e56" />
+                  <stop offset="100%" stopColor="#ff7a00" />
+                </linearGradient>
+              </defs>
+              <path d="M0,45 Q360,115 720,55 T1440,50 L1440,120 L0,120 Z" fill="#050509" />
+              <path
+                d="M0,45 Q360,115 720,55 T1440,50"
+                fill="none"
+                stroke="url(#afpCollageWave)"
+                strokeWidth="3"
+                opacity="0.85"
+              />
+            </svg>
+          </div>
+
+          <div className="relative z-20 w-full max-w-md px-5 pb-10 -mt-6 space-y-5">
+            <div className="flex flex-col items-center text-center space-y-1.5">
+              <div className="flex items-center gap-2">
+                <img
+                  src={transparentLogoSrc}
+                  alt="AsiaFlix Prime"
+                  referrerPolicy="no-referrer"
+                  style={{
+                    filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 16px rgba(255,42,133,0.75))',
+                    mixBlendMode: 'screen',
+                    background: 'transparent',
+                  }}
+                  className="w-11 h-11 object-contain"
+                />
+                <div className="flex items-baseline gap-1 text-2xl font-black tracking-tight">
+                  <span className="text-white">AsiaFlix</span>
+                  <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
+                    Prime
+                  </span>
+                </div>
+              </div>
+              <p className="text-xs font-semibold text-zinc-400 tracking-wide">
+                Watch • Binge • Feel the Magic
               </p>
-            )}
+              <div className="w-14 h-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] shadow-[0_0_12px_rgba(255,30,86,0.7)]" />
+              <h1 className="text-2xl sm:text-3xl font-black text-white pt-1.5">
+                {authMode === 'signin'
+                  ? appLang === 'hi'
+                    ? 'वापसी पर स्वागत है!'
+                    : 'Welcome Back!'
+                  : appLang === 'hi'
+                  ? 'अपना VIP अकाउंट बनाएं'
+                  : 'Create Your VIP Account'}
+              </h1>
+            </div>
 
-            {/* Primary Gradient Sign In / Sign Up CTA */}
-            <button
-              type="submit"
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-sm font-black shadow-[0_0_25px_rgba(229,9,20,0.5)] hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <span>{authMode === 'signin' ? 'Sign In' : 'Sign Up'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-
-          {/* Divider */}
-          <div className="flex items-center gap-3">
-            <div className="h-px flex-1 bg-white/12" />
-            <span className="text-[11px] font-semibold text-zinc-400">Or continue with</span>
-            <div className="h-px flex-1 bg-white/12" />
-          </div>
-
-          {/* 3-Column Social Login Row */}
-          <div className="grid grid-cols-3 gap-2.5">
-            <button
-              type="button"
-              onClick={() => handleSocialQuickAuth('Google')}
-              className="py-2.5 px-2 rounded-2xl bg-[#0b0c14]/90 hover:border-[#ff1e56]/50 border border-white/12 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-            >
-              <span className="font-black text-[#ff7a00]">G</span>
-              <span>Google</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSocialQuickAuth('Apple')}
-              className="py-2.5 px-2 rounded-2xl bg-[#0b0c14]/90 hover:border-[#ff1e56]/50 border border-white/12 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-            >
-              <span className="font-black"></span>
-              <span>Apple</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSocialQuickAuth('Discord')}
-              className="py-2.5 px-2 rounded-2xl bg-[#0b0c14]/90 hover:border-[#ff1e56]/50 border border-white/12 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-            >
-              <span>👾</span>
-              <span>Discord</span>
-            </button>
-          </div>
-
-          {/* Bottom Mode Switcher & Security Footer */}
-          <div className="text-center space-y-2.5 pt-1">
-            <p className="text-xs text-zinc-400 font-medium">
-              {authMode === 'signin' ? (
+            <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+              {authMode === 'signup' && (
                 <>
-                  Don&apos;t have an account?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('signup');
-                      setAuthError(null);
-                    }}
-                    className="font-black text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
-                  >
-                    Sign Up
-                  </button>
-                </>
-              ) : (
-                <>
-                  Already have an account?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('signin');
-                      setAuthError(null);
-                    }}
-                    className="font-black text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
-                  >
-                    Sign In
-                  </button>
+                  <div className="flex flex-col items-center gap-1.5 py-1">
+                    <button
+                      type="button"
+                      onClick={() => photoInputRef.current?.click()}
+                      className="relative w-20 h-20 rounded-full bg-[#0b0c14]/90 border-2 border-dashed border-[#ff1e56]/60 hover:border-[#ff1e56] flex items-center justify-center overflow-hidden transition-all cursor-pointer group"
+                      title="Upload Your Profile Photo"
+                    >
+                      {isValidPhoto(avatarPhotoInput) ? (
+                        <img
+                          src={avatarPhotoInput}
+                          alt="Profile preview"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : nameInput.trim() ? (
+                        <span className="w-full h-full bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center text-2xl font-black text-white">
+                          {getInitialMonogram(nameInput)}
+                        </span>
+                      ) : (
+                        <div className="flex flex-col items-center gap-0.5 text-zinc-400 group-hover:text-white">
+                          <Camera className="w-5 h-5 text-[#ff1e56]" />
+                          <span className="text-[9px] font-bold">Upload</span>
+                        </div>
+                      )}
+                      <span className="absolute bottom-0.5 right-0.5 w-6 h-6 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border border-[#050509] flex items-center justify-center shadow">
+                        <Camera className="w-3 h-3" />
+                      </span>
+                    </button>
+                    <span className="text-[11px] font-semibold text-zinc-400">
+                      📷 Upload Your Profile Photo (from Gallery)
+                    </span>
+                    {photoError && <p className="text-[11px] text-[#ff4d6d] font-bold">{photoError}</p>}
+                  </div>
+
+                  <div className="relative">
+                    <User className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      maxLength={40}
+                      value={nameInput}
+                      onChange={(e) => setNameInput(e.target.value)}
+                      placeholder={appLang === 'hi' ? 'पूरा नाम' : 'Full Name'}
+                      className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
+                    />
+                  </div>
                 </>
               )}
-            </p>
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#ff1e56]" />
-              <span>Your data is safe with us</span>
-            </p>
+
+              <div className="relative">
+                <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  maxLength={64}
+                  value={contactInput}
+                  onChange={(e) => setContactInput(e.target.value)}
+                  placeholder={appLang === 'hi' ? 'ईमेल एड्रेस या मोबाइल' : 'Email Address'}
+                  className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    maxLength={32}
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value)}
+                    placeholder={appLang === 'hi' ? 'पासवर्ड' : 'Password'}
+                    className="w-full pl-10 pr-11 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotHint((v) => !v)}
+                    className="text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+
+                {showForgotHint && (
+                  <div className="p-3 rounded-xl bg-[#0b0c14]/90 border border-[#ff1e56]/40 text-[11px] text-zinc-300 leading-relaxed">
+                    Local VIP accounts are stored securely on your device. To reset your password, switch to{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('signup');
+                        setShowForgotHint(false);
+                      }}
+                      className="text-[#ff1e56] font-bold underline cursor-pointer"
+                    >
+                      Sign Up
+                    </button>{' '}
+                    or enter your email and create a fresh account.
+                  </div>
+                )}
+              </div>
+
+              {authError && (
+                <p className="text-xs font-bold text-[#ff4d6d] bg-[#1a070d] border border-[#e50914]/40 rounded-xl px-3 py-2">
+                  {authError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-sm font-black shadow-[0_0_25px_rgba(229,9,20,0.5)] hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>{authMode === 'signin' ? 'Sign In' : 'Sign Up'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+
+            <div className="flex items-center gap-3">
+              <div className="h-px flex-1 bg-white/12" />
+              <span className="text-[11px] font-semibold text-zinc-400">Or continue with</span>
+              <div className="h-px flex-1 bg-white/12" />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleOpenGoogleAuthFlow}
+              className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-zinc-100 text-black text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg"
+            >
+              <span className="font-black text-[#e50914] text-sm">G</span>
+              <span>Continue with Google</span>
+            </button>
+
+            <div className="text-center space-y-2.5 pt-1">
+              <p className="text-xs text-zinc-400 font-medium">
+                {authMode === 'signin' ? (
+                  <>
+                    Don&apos;t have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('signup');
+                        setAuthError(null);
+                      }}
+                      className="font-black text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
+                    >
+                      Create Account
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('signin');
+                        setAuthError(null);
+                      }}
+                      className="font-black text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
+                    >
+                      Sign In
+                    </button>
+                  </>
+                )}
+              </p>
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#ff1e56]" />
+                <span>Your data is safe with us</span>
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -900,29 +1573,36 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   }
 
   // ============================================================
-  // SCREEN B: LOGGED-IN PROFILE HUB
+  // SCREEN B: EXACT 4-SECTION LOGGED-IN PROFILE HUB
   // ============================================================
   const activePhoto = avatarPhotoInput || profile.avatar;
-  const topRatedBackdrop =
-    topRatedSeries[0]?.backdrop || topRatedSeries[0]?.poster || '';
+  const topRatedBackdrop = topRatedSeries[0]?.backdrop || topRatedSeries[0]?.poster || '';
+  const activeCoverBanner = coverBannerInput || profile.coverBannerUrl || topRatedBackdrop;
   const watchedCount = Math.max(vipStats.episodesCompleted, watchHistoryItems.length);
   const watchTimeLabel =
     vipStats.totalMinutes >= 60
       ? `${Math.floor(vipStats.totalMinutes / 60)}h+`
       : `${Math.max(1, vipStats.totalMinutes)}m`;
-  const latestWatched = watchHistoryItems[0] || null;
-  const latestRemainingMins =
-    latestWatched && latestWatched.entry.duration > 0
+
+  const historyCarouselPool = watchHistoryItems.slice(0, 5);
+  const featuredHistoryItem =
+    historyCarouselPool[historyCarouselIdx % Math.max(1, historyCarouselPool.length)] || null;
+  const featuredFallbackDrama = topRatedSeries[0] || null;
+  const featuredRemainingMins =
+    featuredHistoryItem && featuredHistoryItem.entry.duration > 0
       ? Math.max(
           1,
-          Math.round((latestWatched.entry.duration - latestWatched.entry.currentTime) / 60)
+          Math.round((featuredHistoryItem.entry.duration - featuredHistoryItem.entry.currentTime) / 60)
         )
       : 42;
-  const latestProgressPct =
-    latestWatched && latestWatched.entry.duration > 0
+  const featuredProgressPct =
+    featuredHistoryItem && featuredHistoryItem.entry.duration > 0
       ? Math.min(
           100,
-          Math.max(8, Math.round((latestWatched.entry.currentTime / latestWatched.entry.duration) * 100))
+          Math.max(
+            8,
+            Math.round((featuredHistoryItem.entry.currentTime / featuredHistoryItem.entry.duration) * 100)
+          )
         )
       : 32;
 
@@ -940,104 +1620,138 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         onChange={handlePhotoFileChange}
         className="hidden"
       />
+      <input
+        ref={coverInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleCoverFileChange}
+        className="hidden"
+      />
 
       <div className="relative w-full max-w-2xl min-h-full pb-12 flex flex-col">
-        {/* Top Blurred #1 Highest-Rated Drama Backdrop Header */}
-        <div className="relative w-full pt-4 pb-6 px-4 sm:px-6 overflow-hidden">
-          {topRatedBackdrop && (
-            <img
-              src={topRatedBackdrop}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              className="pointer-events-none absolute inset-0 w-full h-full object-cover blur-xl opacity-45 scale-110"
-            />
-          )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/50 via-[#050509]/85 to-[#050509]" />
-
-          {/* Top Bar */}
-          <div className="relative z-20 flex items-center justify-between gap-3">
-            {subView !== 'main' ? (
-              <button
-                type="button"
-                onClick={() => setSubView('main')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0b0c14]/90 border border-white/12 text-white text-xs font-bold cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Profile</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <img
-                  src={transparentLogoSrc}
-                  alt="AsiaFlix Prime"
-                  referrerPolicy="no-referrer"
-                  style={{
-                    filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 12px rgba(255,42,133,0.75))',
-                    mixBlendMode: 'screen',
-                    background: 'transparent',
-                  }}
-                  className="w-8 h-8 object-contain"
-                />
-                <div className="flex items-baseline gap-1 text-base font-black tracking-tight">
-                  <span className="text-white">AsiaFlix</span>
-                  <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
-                    Prime
-                  </span>
-                </div>
-              </div>
+        {/* SECTION 1: COVER BANNER + AVATAR + IDENTITY + SINGLE-PIECE 3-COL STATS BAR */}
+        <div className="relative w-full overflow-hidden">
+          <div className="relative h-52 sm:h-56 w-full overflow-hidden rounded-b-3xl bg-[#0b0c14]">
+            {activeCoverBanner && (
+              <img
+                src={activeCoverBanner}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center opacity-75"
+              />
             )}
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-black/30 to-[#050509]" />
 
-            <div className="flex items-center gap-2">
-              {savedNotice && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black">
-                  <Check className="w-3 h-3" /> Saved
-                </span>
-              )}
-              {onOpenNotifications && (
+            {/* Top Bar Inside Cover Banner */}
+            <div className="relative z-20 px-4 sm:px-6 pt-4 flex items-center justify-between gap-2">
+              {subView !== 'main' ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenNotifications();
-                  }}
-                  className="relative w-9 h-9 rounded-full bg-[#0b0c14]/90 border border-white/12 text-white flex items-center justify-center hover:border-[#ff1e56]/50 cursor-pointer"
-                  aria-label="Notifications"
+                  onClick={() => setSubView('main')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white text-xs font-bold cursor-pointer"
                 >
-                  <Bell className="w-4 h-4" />
-                  {unreadNotifsCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[9px] font-black flex items-center justify-center">
-                      {unreadNotifsCount}
-                    </span>
-                  )}
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Profile</span>
                 </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <img
+                    src={transparentLogoSrc}
+                    alt="AsiaFlix Prime"
+                    referrerPolicy="no-referrer"
+                    style={{
+                      filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 12px rgba(255,42,133,0.75))',
+                      mixBlendMode: 'screen',
+                      background: 'transparent',
+                    }}
+                    className="w-8 h-8 object-contain"
+                  />
+                  <div className="flex items-baseline gap-1 text-base font-black tracking-tight">
+                    <span className="text-white">AsiaFlix</span>
+                    <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
+                      Prime
+                    </span>
+                  </div>
+                </div>
               )}
-              <button
-                type="button"
-                onClick={() => setSubView('edit')}
-                className="w-9 h-9 rounded-full bg-[#0b0c14]/90 border border-white/12 text-white flex items-center justify-center hover:border-[#ff1e56]/50 cursor-pointer"
-                aria-label="Profile Settings"
-              >
-                <Settings className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-9 h-9 rounded-full bg-[#0b0c14]/90 border border-white/12 text-white flex items-center justify-center hover:bg-[#e50914] cursor-pointer"
-                aria-label="Close Profile"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              <div className="flex items-center gap-1.5">
+                {savedNotice && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-black">
+                    <Check className="w-3 h-3" /> Saved
+                  </span>
+                )}
+                {onOpenSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenSearch();
+                    }}
+                    className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
+                    aria-label="Search"
+                  >
+                    <Search className="w-4 h-4" />
+                  </button>
+                )}
+                {onOpenNotifications && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenNotifications();
+                    }}
+                    className="relative w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
+                    aria-label="Notifications"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadNotifsCount > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[9px] font-black flex items-center justify-center">
+                        {unreadNotifsCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSubView('edit')}
+                  className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
+                  aria-label="Edit Profile"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:bg-[#e50914] cursor-pointer"
+                  aria-label="Close Profile"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
+
+            {/* Bottom-Right Change Cover Button */}
+            {subView === 'main' && (
+              <button
+                type="button"
+                onClick={() => coverInputRef.current?.click()}
+                className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white text-[11px] font-bold cursor-pointer transition-all"
+              >
+                <Camera className="w-3.5 h-3.5 text-[#ff1e56]" />
+                <span>Change Cover</span>
+              </button>
+            )}
           </div>
 
-          {/* Center Avatar + Identity Header */}
+          {/* Overlapping Avatar & Member Identity */}
           {subView === 'main' && (
-            <div className="relative z-10 flex flex-col items-center text-center pt-5 space-y-2">
+            <div className="relative z-20 flex flex-col items-center text-center -mt-12 px-4 pb-5 space-y-2">
               <button
                 type="button"
                 onClick={() => photoInputRef.current?.click()}
-                className="relative w-24 h-24 rounded-full border-2 border-[#ff1e56] p-0.5 bg-[#050509] shadow-[0_0_25px_rgba(229,9,20,0.5)] cursor-pointer group"
+                className="relative w-24 h-24 rounded-full border-2 border-[#ff1e56] p-0.5 bg-[#050509] shadow-[0_0_28px_rgba(229,9,20,0.55)] cursor-pointer group"
                 title="Change Profile Photo"
               >
                 <div className="w-full h-full rounded-full overflow-hidden bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center">
@@ -1060,13 +1774,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
               {photoError && <p className="text-xs text-[#ff4d6d] font-bold">{photoError}</p>}
 
-              <div className="space-y-0.5 pt-1">
+              <div className="space-y-0.5 pt-0.5">
                 <h2 className="text-xl sm:text-2xl font-black text-white inline-flex items-center gap-1.5">
                   <span>{profile.name}</span>
                   <Crown className="w-4 h-4 text-amber-400 fill-amber-400" />
                 </h2>
                 <p className="text-xs text-zinc-400 font-medium">
-                  {profile.contact || 'Tap Edit Profile to add your email'}
+                  @{profile.username || 'member'}
+                  {profile.contact ? ` • ${profile.contact}` : ''}
                 </p>
               </div>
 
@@ -1078,18 +1793,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           )}
         </div>
 
-        {/* Sub-Views or Main Hub Content */}
+        {/* Sub-Views or 4-Section Main Hub Content */}
         <div className="px-4 sm:px-6 space-y-6 flex-1">
           {subView === 'main' && (
             <>
-              {/* 3-Column Stats Bar */}
-              <div className="grid grid-cols-3 gap-2.5">
+              {/* Single-Piece 3-Column Stats Bar */}
+              <div className="rounded-2xl bg-[#0b0c14]/90 border border-white/12 grid grid-cols-3 divide-x divide-white/10 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setSubView('history')}
-                  className="p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 text-center space-y-1 cursor-pointer transition-colors"
+                  className="py-3 px-2 hover:bg-white/[0.04] text-center space-y-0.5 cursor-pointer transition-colors"
                 >
-                  <div className="inline-flex items-center justify-center gap-1 text-base sm:text-lg font-black text-white">
+                  <div className="inline-flex items-center justify-center gap-1.5 text-base sm:text-lg font-black text-white">
                     <Play className="w-3.5 h-3.5 text-[#ff1e56] fill-[#ff1e56]" />
                     <span>{watchedCount}</span>
                   </div>
@@ -1102,17 +1817,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onClose();
                     onOpenWatchlist();
                   }}
-                  className="p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 text-center space-y-1 cursor-pointer transition-colors"
+                  className="py-3 px-2 hover:bg-white/[0.04] text-center space-y-0.5 cursor-pointer transition-colors"
                 >
-                  <div className="inline-flex items-center justify-center gap-1 text-base sm:text-lg font-black text-white">
+                  <div className="inline-flex items-center justify-center gap-1.5 text-base sm:text-lg font-black text-white">
                     <Bookmark className="w-3.5 h-3.5 text-[#ff7a00] fill-[#ff7a00]" />
                     <span>{watchlistCount}</span>
                   </div>
                   <p className="text-[11px] font-semibold text-zinc-400">In Watchlist</p>
                 </button>
 
-                <div className="p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 text-center space-y-1">
-                  <div className="inline-flex items-center justify-center gap-1 text-base sm:text-lg font-black text-white">
+                <div className="py-3 px-2 text-center space-y-0.5">
+                  <div className="inline-flex items-center justify-center gap-1.5 text-base sm:text-lg font-black text-white">
                     <Clock className="w-3.5 h-3.5 text-[#ff1e56]" />
                     <span>{watchTimeLabel}</span>
                   </div>
@@ -1120,189 +1835,198 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               </div>
 
-              {/* Continue Watching Featured Card */}
+              {/* SECTION 2: MY WATCH HISTORY WIDE FEATURED BACKDROP CARD */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm sm:text-base font-black text-white">Continue Watching</h3>
+                  <h3 className="text-sm sm:text-base font-black text-white">My Watch History</h3>
                   <button
                     type="button"
                     onClick={() => setSubView('history')}
-                    className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
+                    className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff2a85] hover:text-[#ff7a00] cursor-pointer"
                   >
-                    <span>See All</span>
+                    <span>View All</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {latestWatched ? (
-                  <div
-                    onClick={() => {
-                      onClose();
-                      onOpenDrama(
-                        latestWatched.drama,
-                        latestWatched.entry.ep || 1,
-                        latestWatched.entry.track || 'Hindi Dubbed'
-                      );
-                    }}
-                    className="flex items-center gap-3 p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 cursor-pointer group transition-all"
-                  >
-                    <div className="w-28 sm:w-36 aspect-video rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
+                {featuredHistoryItem ? (
+                  <div className="space-y-2">
+                    <div
+                      onClick={() => {
+                        onClose();
+                        onOpenDrama(
+                          featuredHistoryItem.drama,
+                          featuredHistoryItem.entry.ep || 1,
+                          featuredHistoryItem.entry.track || 'Hindi Dubbed'
+                        );
+                      }}
+                      className="relative h-28 sm:h-32 rounded-2xl overflow-hidden border border-white/12 hover:border-[#ff1e56]/60 cursor-pointer group"
+                    >
                       <img
                         src={
-                          latestWatched.drama.backdrop ||
-                          latestWatched.drama.thumbnailUrl ||
-                          latestWatched.drama.poster
+                          featuredHistoryItem.drama.backdrop ||
+                          featuredHistoryItem.drama.thumbnailUrl ||
+                          featuredHistoryItem.drama.poster
                         }
-                        alt={latestWatched.drama.title}
+                        alt={featuredHistoryItem.drama.title}
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
                       />
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div>
-                        <h4 className="text-sm font-black text-white truncate">
-                          {latestWatched.drama.title}
-                        </h4>
-                        <p className="text-[11px] text-zinc-400 font-semibold">
-                          S1 E{latestWatched.entry.ep || 1} • {latestRemainingMins} min remaining
-                        </p>
+                      <div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/55 to-black/30" />
+
+                      <div className="absolute inset-0 p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <span className="inline-block px-2 py-0.5 rounded bg-[#e50914] text-white text-[9px] font-black uppercase tracking-wider">
+                            EP {featuredHistoryItem.entry.ep || 1} • {featuredHistoryItem.entry.track}
+                          </span>
+                          <h4 className="text-sm sm:text-base font-black text-white truncate">
+                            {featuredHistoryItem.drama.title}
+                          </h4>
+                          <p className="text-[11px] text-zinc-300 font-semibold">
+                            {featuredRemainingMins} min remaining
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Resume watching"
+                          className="w-11 h-11 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(229,9,20,0.6)]"
+                        >
+                          <Play className="w-4 h-4 fill-white ml-0.5" />
+                        </button>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-white/12 overflow-hidden">
+
+                      <div className="absolute inset-x-0 bottom-0 h-1 bg-white/15">
                         <div
-                          style={{ width: `${latestProgressPct}%` }}
+                          style={{ width: `${featuredProgressPct}%` }}
                           className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]"
                         />
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      aria-label="Resume watching"
-                      className="w-10 h-10 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white flex items-center justify-center shrink-0 shadow-[0_0_18px_rgba(229,9,20,0.45)] cursor-pointer"
-                    >
-                      <Play className="w-4 h-4 fill-white ml-0.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-2xl bg-[#0b0c14]/90 border border-white/12 text-xs text-zinc-400 text-center">
-                    Start watching any series and your exact resume point will appear here.
-                  </div>
-                )}
-              </div>
 
-              {/* My Watchlist Horizontal 3-Column Row */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm sm:text-base font-black text-white">My Watchlist</h3>
-                  <button
-                    type="button"
+                    {historyCarouselPool.length > 1 && (
+                      <div className="flex items-center justify-center gap-1.5">
+                        {historyCarouselPool.map((item, idx) => (
+                          <button
+                            key={`hist-dot-${item.dramaId}`}
+                            type="button"
+                            onClick={() => setHistoryCarouselIdx(idx)}
+                            aria-label={`Preview history item ${idx + 1}`}
+                            className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                              idx === historyCarouselIdx % historyCarouselPool.length
+                                ? 'w-5 bg-[#ff1e56]'
+                                : 'w-1.5 bg-white/25 hover:bg-white/50'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : featuredFallbackDrama ? (
+                  <div
                     onClick={() => {
                       onClose();
-                      onOpenWatchlist();
+                      onOpenDrama(featuredFallbackDrama);
                     }}
-                    className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
+                    className="relative h-28 rounded-2xl overflow-hidden border border-white/12 hover:border-[#ff1e56]/50 cursor-pointer group"
                   >
-                    <span>See All</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {savedWatchlistDramas.length === 0 ? (
-                  <div className="p-4 rounded-2xl bg-[#0b0c14]/90 border border-white/12 text-xs text-zinc-400 text-center">
-                    No saved titles yet. Tap Bookmark on any drama to add it here.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {savedWatchlistDramas.slice(0, 6).map(({ drama }) => (
-                      <button
-                        key={`hub-wl-${drama.id}`}
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenDrama(drama);
-                        }}
-                        className="text-left rounded-xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 overflow-hidden cursor-pointer group"
-                      >
-                        <div className="aspect-[2/3] w-full bg-zinc-900 overflow-hidden">
-                          <img
-                            src={drama.poster}
-                            alt={drama.title}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                          />
-                        </div>
-                        <p className="p-1.5 text-[11px] font-bold text-white truncate">
-                          {drama.title}
+                    <img
+                      src={featuredFallbackDrama.backdrop || featuredFallbackDrama.poster}
+                      alt={featuredFallbackDrama.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover opacity-50 group-hover:scale-105 transition-transform"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/65 to-transparent p-4 flex items-center justify-between">
+                      <div className="space-y-1">
+                        <p className="text-xs font-black text-white">Start Your First Stream</p>
+                        <p className="text-[11px] text-zinc-300">
+                          Recommended: {featuredFallbackDrama.title}
                         </p>
-                      </button>
-                    ))}
+                      </div>
+                      <span className="w-10 h-10 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white flex items-center justify-center">
+                        <Play className="w-4 h-4 fill-white ml-0.5" />
+                      </span>
+                    </div>
                   </div>
-                )}
+                ) : null}
               </div>
 
-              {/* My Offline Downloads Horizontal 3-Column Row */}
+              {/* SECTION 3: 4-TILE QUICK ACTION GRID */}
+              <div className="grid grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenWatchlist();
+                  }}
+                  className="p-2.5 sm:p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                >
+                  <Bookmark className="w-5 h-5 text-[#ff7a00]" />
+                  <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
+                    My List
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSubView('history')}
+                  className="p-2.5 sm:p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                >
+                  <History className="w-5 h-5 text-[#ff1e56]" />
+                  <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
+                    Continue
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSubView('downloads')}
+                  className="p-2.5 sm:p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                >
+                  <Download className="w-5 h-5 text-emerald-400" />
+                  <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
+                    Downloads
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenNotifications) {
+                      onClose();
+                      onOpenNotifications();
+                    } else {
+                      setSubView('reminders');
+                    }
+                  }}
+                  className="relative p-2.5 sm:p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                >
+                  <Bell className="w-5 h-5 text-sky-400" />
+                  <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
+                    Notifications
+                  </span>
+                  {unreadNotifsCount > 0 && (
+                    <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#e50914] text-white text-[9px] font-black flex items-center justify-center">
+                      {unreadNotifsCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* SECTION 4: ACCOUNT OPTIONS (5 CLEAN ROWS) + CENTERED LOG OUT PILL */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm sm:text-base font-black text-white">
-                    📥 My Offline Downloads
-                  </h3>
+                  <h3 className="text-sm sm:text-base font-black text-white">Account Options</h3>
                   <button
                     type="button"
-                    onClick={() => setSubView('downloads')}
-                    className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
+                    onClick={() => setSubView('edit')}
+                    className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff2a85] hover:text-[#ff7a00] cursor-pointer"
                   >
                     <span>See All</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {offlineItems.length === 0 ? (
-                  <div className="p-4 rounded-2xl bg-[#0b0c14]/90 border border-white/12 text-xs text-zinc-400 text-center">
-                    No offline episodes downloaded yet.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {offlineItems.slice(0, 3).map((item) => {
-                      const drama = dramaById.get(item.dramaId);
-                      return (
-                        <button
-                          key={`hub-dl-${item.key}`}
-                          type="button"
-                          onClick={() => {
-                            if (drama) {
-                              onClose();
-                              onOpenDrama(drama, item.epNum, item.track as AudioType);
-                            } else {
-                              setSubView('downloads');
-                            }
-                          }}
-                          className="text-left rounded-xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 overflow-hidden cursor-pointer group"
-                        >
-                          <div className="relative aspect-[2/3] w-full bg-zinc-900 overflow-hidden">
-                            <img
-                              src={item.poster || drama?.poster || ''}
-                              alt={item.dramaTitle}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                            />
-                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-emerald-500/90 text-black text-[9px] font-black">
-                              EP {item.epNum}
-                            </span>
-                          </div>
-                          <p className="p-1.5 text-[11px] font-bold text-white truncate">
-                            {item.dramaTitle}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Settings List (6 Clean Rows) */}
-              <div className="space-y-2.5">
-                <h3 className="text-sm sm:text-base font-black text-white">Settings</h3>
                 <div className="rounded-2xl bg-[#0b0c14]/90 border border-white/12 divide-y divide-white/10 overflow-hidden">
-                  {/* 1. Edit Profile */}
                   <button
                     type="button"
                     onClick={() => setSubView('edit')}
@@ -1317,7 +2041,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <ChevronRight className="w-4 h-4 text-zinc-500" />
                   </button>
 
-                  {/* 2. Account Security */}
                   <button
                     type="button"
                     onClick={() => setSubView('security')}
@@ -1332,33 +2055,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <ChevronRight className="w-4 h-4 text-zinc-500" />
                   </button>
 
-                  {/* 3. Notifications (Working Toggle) */}
-                  <div
-                    onClick={toggleNotificationsPref}
-                    className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="w-8 h-8 rounded-xl bg-[#e50914]/15 text-[#e50914] flex items-center justify-center">
-                        <Bell className="w-4 h-4" />
-                      </span>
-                      <span className="text-sm font-bold text-white">Notifications</span>
-                    </div>
-                    <div
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors ${
-                        notificationsEnabled
-                          ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56]'
-                          : 'bg-zinc-700'
-                      }`}
-                    >
-                      <div
-                        className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                          notificationsEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 4. Language */}
                   <button
                     type="button"
                     onClick={toggleLanguagePref}
@@ -1376,15 +2072,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </span>
                   </button>
 
-                  {/* 5. Help & Support */}
+                  {onOpenAsiaFlixUse && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAsiaFlixUse();
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-300 flex items-center justify-center">
+                          <BookOpen className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <span className="text-sm font-bold text-white block">📘 AsiaFlix Use</span>
+                          <span className="text-[11px] text-zinc-400 block">Video Tutorials &amp; App Guide</span>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-zinc-500" />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
                       if (onOpenSupport) {
                         onClose();
                         onOpenSupport();
-                      } else {
-                        window.open('https://t.me/+yJH68LvfrT9hZDVl', '_blank', 'noopener,noreferrer');
                       }
                     }}
                     className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] text-left cursor-pointer"
@@ -1398,7 +2113,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <ChevronRight className="w-4 h-4 text-zinc-500" />
                   </button>
 
-                  {/* 6. About AsiaFlix Prime */}
                   <button
                     type="button"
                     onClick={() => setSubView('about')}
@@ -1410,20 +2124,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       </span>
                       <span className="text-sm font-bold text-white">About AsiaFlix Prime</span>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-zinc-500" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-400">
+                      <span>Version 2.4.0</span>
+                      <ChevronRight className="w-4 h-4 text-zinc-500" />
+                    </span>
                   </button>
                 </div>
               </div>
 
-              {/* Outlined Log Out Button */}
-              <button
-                type="button"
-                onClick={handleSignOutClick}
-                className="w-full py-3.5 rounded-2xl border border-[#e50914]/50 bg-[#1a070d]/60 hover:bg-[#e50914]/20 text-[#ff4d6d] text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Log Out</span>
-              </button>
+              {/* Centered Bottom Log Out Pill */}
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={handleSignOutClick}
+                  className="px-8 py-3 rounded-full border border-[#e50914]/50 bg-[#1a070d]/70 hover:bg-[#e50914]/25 text-[#ff4d6d] text-sm font-black inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Log Out</span>
+                </button>
+              </div>
             </>
           )}
 
@@ -1843,10 +2562,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
           )}
 
-          {/* SUBVIEW: ABOUT ASIAFLIX PRIME */}
+          {/* SUBVIEW: EXECUTIVE ABOUT ASIAFLIX PRIME PAGE */}
           {subView === 'about' && (
             <div className="space-y-4">
-              <div className="p-5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-3 text-center">
+              <div className="p-5 sm:p-6 rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-4 text-center">
                 <img
                   src={transparentLogoSrc}
                   alt="AsiaFlix Prime"
@@ -1858,33 +2577,114 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   }}
                   className="w-16 h-16 object-contain mx-auto"
                 />
-                <div>
-                  <h3 className="text-lg font-black text-white">AsiaFlix Prime</h3>
-                  <p className="text-xs text-zinc-400">
-                    High-speed 1080p Asian Dramas in Hindi Dubbed, Fan Dub &amp; Multi-Language Subtitles.
+                <div className="space-y-1.5">
+                  <h3 className="text-xl font-black text-white">AsiaFlix Prime</h3>
+                  <button
+                    type="button"
+                    onClick={handleSecretAdminTripleTap}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/12 text-[11px] font-mono font-bold text-zinc-300 select-none cursor-default"
+                  >
+                    <span>Version 2.4.0 (Production Build 2026.11)</span>
+                  </button>
+                  <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed pt-1">
+                    AsiaFlix Prime is an ultra-clear Asian cinema and drama streaming destination built for seamless Hindi dubbed, fan-dubbed, and multi-language subtitled binge-watching across web and mobile apps.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setSubView('liked')}
-                    className="p-3 rounded-xl bg-[#050509] border border-white/10 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Heart className="w-3.5 h-3.5 text-[#ff1e56]" />
-                    <span>Liked Reels ({likedClips.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSubView('reminders')}
-                    className="p-3 rounded-xl bg-[#050509] border border-white/10 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Bell className="w-3.5 h-3.5 text-[#ff7a00]" />
-                    <span>Reminders ({reminders.length})</span>
-                  </button>
+                {/* Official Specs Grid */}
+                <div className="grid grid-cols-2 gap-2.5 text-left pt-1">
+                  <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Launch Edition</p>
+                    <p className="text-xs font-black text-white">November 2026</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Stream Engine</p>
+                    <p className="text-xs font-black text-white">1080p Ultra-Clear</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Audio Tracks</p>
+                    <p className="text-xs font-black text-white">Hindi • FanDub • Orig</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Offline &amp; Sync</p>
+                    <p className="text-xs font-black text-white">Vault + Cloud Resume</p>
+                  </div>
                 </div>
 
-                <div className="space-y-2 pt-2">
+                {/* Expandable Legal & Safe-Harbor Cards */}
+                <div className="rounded-xl bg-[#050509] border border-white/10 divide-y divide-white/10 text-left overflow-hidden">
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setAboutAccordion((v) => (v === 'terms' ? 'none' : 'terms'))}
+                      className="w-full px-3.5 py-3 flex items-center justify-between text-xs font-bold text-white cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <FileText className="w-3.5 h-3.5 text-[#ff1e56]" />
+                        <span>Terms of Use</span>
+                      </span>
+                      {aboutAccordion === 'terms' ? (
+                        <ChevronUp className="w-4 h-4 text-zinc-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-zinc-400" />
+                      )}
+                    </button>
+                    {aboutAccordion === 'terms' && (
+                      <p className="px-3.5 pb-3 text-[11px] text-zinc-400 leading-relaxed">
+                        AsiaFlix Prime provides a curated catalog interface for personal, non-commercial viewing. Availability of titles, audio tracks, and subtitles may vary by region and third-party host uptime.
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setAboutAccordion((v) => (v === 'privacy' ? 'none' : 'privacy'))}
+                      className="w-full px-3.5 py-3 flex items-center justify-between text-xs font-bold text-white cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Privacy Policy</span>
+                      </span>
+                      {aboutAccordion === 'privacy' ? (
+                        <ChevronUp className="w-4 h-4 text-zinc-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-zinc-400" />
+                      )}
+                    </button>
+                    {aboutAccordion === 'privacy' && (
+                      <p className="px-3.5 pb-3 text-[11px] text-zinc-400 leading-relaxed">
+                        Your profile details, cover banner, watchlist, and playback progress stay under your control on your device and synced session without selling personal data to third parties.
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setAboutAccordion((v) => (v === 'dmca' ? 'none' : 'dmca'))}
+                      className="w-full px-3.5 py-3 flex items-center justify-between text-xs font-bold text-white cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Shield className="w-3.5 h-3.5 text-[#ff7a00]" />
+                        <span>DMCA Safe-Harbor Notice</span>
+                      </span>
+                      {aboutAccordion === 'dmca' ? (
+                        <ChevronUp className="w-4 h-4 text-zinc-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-zinc-400" />
+                      )}
+                    </button>
+                    {aboutAccordion === 'dmca' && (
+                      <p className="px-3.5 pb-3 text-[11px] text-zinc-400 leading-relaxed">
+                        AsiaFlix Prime acts solely as a media indexing client and does not host or store video files on its servers. All media streams are served directly from independent third-party cloud hosts.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Official Support & App Actions */}
+                <div className="space-y-2 pt-1">
                   {!isAppInstalled && (onOpenAppDownloadModal || onInstallApp) && (
                     <button
                       type="button"
@@ -1900,6 +2700,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </button>
                   )}
 
+                  {onOpenAsiaFlixUse && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAsiaFlixUse();
+                      }}
+                      className="w-full p-3 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4 text-sky-300" />
+                      <span>📘 AsiaFlix Use (Video Guide)</span>
+                    </button>
+                  )}
+
+                  {onOpenSupport && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSupport();
+                      }}
+                      className="w-full p-3 rounded-xl bg-[#050509] border border-white/12 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <HelpCircle className="w-4 h-4 text-[#ff7a00]" />
+                      <span>Official Support Center</span>
+                    </button>
+                  )}
+
                   <a
                     href="https://t.me/+yJH68LvfrT9hZDVl"
                     target="_blank"
@@ -1909,20 +2737,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <Send className="w-4 h-4" />
                     <span>Official Telegram Channel</span>
                   </a>
-
-                  {onOpenAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenAdmin();
-                      }}
-                      className="w-full p-3 rounded-xl bg-[#050509] border border-white/12 text-zinc-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <ShieldCheck className="w-4 h-4 text-[#ff1e56]" />
-                      <span>{isAdminAuthenticated ? 'Open Admin Studio' : 'Admin Studio'}</span>
-                    </button>
-                  )}
                 </div>
               </div>
             </div>

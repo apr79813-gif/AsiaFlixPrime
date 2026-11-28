@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   Share2,
+  ShieldAlert,
   Sparkles,
   Volume2,
   VolumeX,
@@ -319,6 +320,7 @@ interface ClipSlideProps {
   onToggleWatchlist: (drama?: DramaItem) => void;
   onWatchFullEpisode: (clip: ClipItem) => void;
   transparentLogoSrc: string;
+  isCaptureBlocked?: boolean;
 }
 
 const ClipSlide: React.FC<ClipSlideProps> = ({
@@ -337,6 +339,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
   onToggleWatchlist,
   onWatchFullEpisode,
   transparentLogoSrc,
+  isCaptureBlocked = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLVideoElement | null>(null);
@@ -364,14 +367,40 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
   const [heartBursts, setHeartBursts] = useState<Array<{ id: number; x: number; y: number }>>([]);
   const [fireBursts, setFireBursts] = useState<number[]>([]);
   const [fireDelta, setFireDelta] = useState(0);
+  const [liveLikeDelta, setLiveLikeDelta] = useState(0);
+  const [liveFireDelta, setLiveFireDelta] = useState(0);
+
+  // Live organic auto-increasing likes & fire counter while clip is active
+  useEffect(() => {
+    if (!isActive) return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    const scheduleTick = () => {
+      const delayMs = 3500 + Math.floor(Math.random() * 2500); // 3.5s - 6.0s
+      timerId = window.setTimeout(() => {
+        if (cancelled) return;
+        const likeBump = Math.random() < 0.78 ? 1 + Math.floor(Math.random() * 3) : 0;
+        const fireBump = Math.random() < 0.65 ? 1 + Math.floor(Math.random() * 2) : 0;
+        if (likeBump > 0) setLiveLikeDelta((d) => d + likeBump);
+        if (fireBump > 0) setLiveFireDelta((d) => d + fireBump);
+        scheduleTick();
+      }, delayMs);
+    };
+    scheduleTick();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [isActive, clip.id]);
+
   const dramaRating = drama?.rating ?? 8.7;
   const formattedLikes = useMemo(
-    () => formatSocialCount(`${clip.id}-like`, 'like', dramaRating, isLiked ? 1 : 0),
-    [clip.id, dramaRating, isLiked]
+    () => formatSocialCount(`${clip.id}-like`, 'like', dramaRating, liveLikeDelta + (isLiked ? 1 : 0)),
+    [clip.id, dramaRating, liveLikeDelta, isLiked]
   );
   const formattedFires = useMemo(
-    () => formatSocialCount(`${clip.id}-fire`, 'fire', dramaRating, fireDelta),
-    [clip.id, dramaRating, fireDelta]
+    () => formatSocialCount(`${clip.id}-fire`, 'fire', dramaRating, liveFireDelta + fireDelta),
+    [clip.id, dramaRating, liveFireDelta, fireDelta]
   );
   const [showSynopsis, setShowSynopsis] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
@@ -416,12 +445,17 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       }
 
       if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
+        const pickHighestBitrate = (streams: Array<{ height: number; proxiedUrl: string }>) => {
+          const sorted = [...streams].sort((a, b) => (b.height || 0) - (a.height || 0));
+          return (
+            sorted.find((s) => s.height >= 1080) ||
+            sorted.find((s) => s.height >= 720) ||
+            sorted[0]
+          );
+        };
         const cached = getCachedOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
         if (cached && cached.ok && (cached.streams.length > 0 || cached.proxiedHlsUrl)) {
-          const picked =
-            cached.streams.find((s) => s.height === 720) ||
-            cached.streams.find((s) => s.height <= 720) ||
-            cached.streams[0];
+          const picked = pickHighestBitrate(cached.streams);
           const src = picked?.proxiedUrl || cached.proxiedHlsUrl || '';
           if (src && !cancelled) {
             setResolvedType('video');
@@ -433,10 +467,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
         const extracted = await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
         if (!cancelled) {
           if (extracted.ok && (extracted.streams.length > 0 || extracted.proxiedHlsUrl)) {
-            const picked =
-              extracted.streams.find((s) => s.height === 720) ||
-              extracted.streams.find((s) => s.height <= 720) ||
-              extracted.streams[0];
+            const picked = pickHighestBitrate(extracted.streams);
             const src = picked?.proxiedUrl || extracted.proxiedHlsUrl || '';
             setResolvedType('video');
             setResolvedSrc(src);
@@ -599,7 +630,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       aud.volume = useExternalAudio && !isMuted && !autoplayMutedFallback ? 1.0 : 0;
     }
 
-    if (!isActive || isPaused) {
+    if (!isActive || isPaused || isCaptureBlocked) {
       vid.pause();
       aud?.pause();
       return;
@@ -626,6 +657,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
   }, [
     isActive,
     isPaused,
+    isCaptureBlocked,
     isMuted,
     autoplayMutedFallback,
     extAudioSrc,
@@ -809,8 +841,8 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       />
       <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-black/20 to-black/90 pointer-events-none" />
 
-      {/* Centered Portrait Video Stage */}
-      <div className="relative w-full sm:w-auto sm:aspect-[9/16] h-full max-w-[500px] bg-black sm:rounded-3xl overflow-hidden sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center">
+      {/* Centered Full-Frame Portrait Video Stage */}
+      <div className="relative w-full h-full sm:max-w-[430px] sm:h-[92vh] sm:rounded-3xl mx-auto bg-black overflow-hidden sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center">
         {isNearActive && resolvedType === 'video' ? (
           <>
             <video
@@ -845,6 +877,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
                 }
                 setIsBuffering(false);
               }}
+              style={{ filter: 'contrast(1.06) saturate(1.08) brightness(1.02)' }}
               className="w-full h-full object-cover"
             />
             {!hasVideoFrame && (
@@ -1193,6 +1226,8 @@ interface ClipsFeedModalProps {
   initialClipId?: string | null;
   customLogoUrl?: string;
   isAdminAuthenticated?: boolean;
+  bypassDrmProtection?: boolean;
+  showAdminBadge?: boolean;
 }
 
 export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
@@ -1206,9 +1241,16 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   initialClipId,
   customLogoUrl,
   isAdminAuthenticated = false,
+  bypassDrmProtection,
+  showAdminBadge,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const modalRootRef = useRef<HTMLDivElement | null>(null);
+  const captureResetTimerRef = useRef<number | null>(null);
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
+
+  const effectiveBypassDrm = bypassDrmProtection ?? isAdminAuthenticated;
+  const effectiveShowAdminBadge = showAdminBadge ?? isAdminAuthenticated;
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
@@ -1216,6 +1258,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
     return new Set(getLikedClipsList().map((c) => c.id));
   });
   const [showFirstClipLogoReveal, setShowFirstClipLogoReveal] = useState(true);
+  const [isCaptureShieldActive, setIsCaptureShieldActive] = useState(false);
 
   const dramaById = useMemo(() => {
     const map = new Map<string, DramaItem>();
@@ -1236,7 +1279,10 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   }, [dramas, preferredAudio, initialClipId]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setIsCaptureShieldActive(false);
+      return;
+    }
     setActiveIndex(0);
     setShowFirstClipLogoReveal(true);
     setLikedIds(new Set(getLikedClipsList().map((c) => c.id)));
@@ -1248,6 +1294,117 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
     }, 2900);
     return () => window.clearTimeout(timer);
   }, [isOpen, initialClipId]);
+
+  // Strict DRM Screenshot & Screen-Recording Block for Normal Users (completely disabled for Authenticated Admin)
+  useEffect(() => {
+    if (!isOpen || effectiveBypassDrm) {
+      setIsCaptureShieldActive(false);
+      return;
+    }
+
+    const triggerCaptureShield = (autoReleaseMs?: number) => {
+      setIsCaptureShieldActive(true);
+      modalRootRef.current?.querySelectorAll('video').forEach((v) => {
+        try {
+          v.pause();
+        } catch {
+          // ignore
+        }
+      });
+      if (captureResetTimerRef.current) {
+        window.clearTimeout(captureResetTimerRef.current);
+        captureResetTimerRef.current = null;
+      }
+      if (autoReleaseMs) {
+        captureResetTimerRef.current = window.setTimeout(() => {
+          if (document.visibilityState === 'visible' && document.hasFocus()) {
+            setIsCaptureShieldActive(false);
+          }
+        }, autoReleaseMs);
+      }
+    };
+
+    const handleCaptureShortcut = (e: KeyboardEvent) => {
+      const key = (e.key || '').toLowerCase();
+      const isPrintScreen = e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44;
+      const isWinSnip = (e.metaKey || e.ctrlKey) && e.shiftKey && key === 's';
+      const isMacScreenshot = e.metaKey && e.shiftKey && (key === '3' || key === '4' || key === '5');
+      const isSavePage = (e.metaKey || e.ctrlKey) && key === 's';
+      const isDevTools =
+        e.key === 'F12' || ((e.metaKey || e.ctrlKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c'));
+
+      if (isPrintScreen || isWinSnip || isMacScreenshot || isSavePage || isDevTools) {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerCaptureShield(3500);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        triggerCaptureShield();
+      } else {
+        setIsCaptureShieldActive(false);
+      }
+    };
+
+    const handleBlur = () => {
+      triggerCaptureShield();
+    };
+
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        setIsCaptureShieldActive(false);
+      }
+    };
+
+    // Detect navigator.mediaDevices.getDisplayMedia screen-recording attempts
+    let origGetDisplayMedia: typeof navigator.mediaDevices.getDisplayMedia | undefined;
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (mediaDevices && typeof mediaDevices.getDisplayMedia === 'function') {
+      origGetDisplayMedia = mediaDevices.getDisplayMedia.bind(mediaDevices);
+      try {
+        Object.defineProperty(mediaDevices, 'getDisplayMedia', {
+          configurable: true,
+          writable: true,
+          value: async (...args: Parameters<MediaDevices['getDisplayMedia']>) => {
+            triggerCaptureShield();
+            throw new DOMException('Screen recording is restricted on AsiaFlix Prime Clips.', 'NotAllowedError');
+          },
+        });
+      } catch {
+        // Fallback if browser locks mediaDevices.getDisplayMedia property
+      }
+    }
+
+    window.addEventListener('keydown', handleCaptureShortcut, true);
+    window.addEventListener('keyup', handleCaptureShortcut, true);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      if (captureResetTimerRef.current) {
+        window.clearTimeout(captureResetTimerRef.current);
+      }
+      window.removeEventListener('keydown', handleCaptureShortcut, true);
+      window.removeEventListener('keyup', handleCaptureShortcut, true);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+      if (mediaDevices && origGetDisplayMedia) {
+        try {
+          Object.defineProperty(mediaDevices, 'getDisplayMedia', {
+            configurable: true,
+            writable: true,
+            value: origGetDisplayMedia,
+          });
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [isOpen, effectiveBypassDrm]);
 
   const scrollToClipIndex = useCallback(
     (idx: number) => {
@@ -1297,10 +1454,23 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
 
   return (
     <div
+      ref={modalRootRef}
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Prime Clips Feed"
-      className="fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden"
+      onContextMenu={(e) => {
+        if (!effectiveBypassDrm) e.preventDefault();
+      }}
+      style={
+        effectiveBypassDrm
+          ? undefined
+          : {
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+              WebkitTouchCallout: 'none',
+            }
+      }
+      className="fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden sm:items-center sm:justify-center sm:py-4"
     >
       <style>{`
         @keyframes afpClipLogoGlide {
@@ -1347,7 +1517,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/55 backdrop-blur-xl border border-[#ff1e56]/40 text-white">
             <Clapperboard className="w-3.5 h-3.5 text-[#ff1e56]" />
             <span className="text-xs sm:text-sm font-black tracking-tight">🎬 Reels</span>
-            {isAdminAuthenticated && (
+            {effectiveShowAdminBadge && (
               <span className="text-[10px] font-bold text-amber-300 ml-1">
                 [Admin: {visibleClips.length} Clips]
               </span>
@@ -1364,6 +1534,21 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           <X className="w-5 h-5" />
         </button>
       </div>
+
+      {/* Black Privacy Shield on Capture/Blur Attempts for Normal Users */}
+      {!effectiveBypassDrm && isCaptureShieldActive && (
+        <div className="fixed inset-0 z-[120] bg-black flex flex-col items-center justify-center p-6 text-center space-y-3 select-none">
+          <div className="w-16 h-16 rounded-2xl bg-[#e50914]/20 border border-[#e50914]/50 flex items-center justify-center text-[#ff1e56] shadow-[0_0_30px_rgba(229,9,20,0.45)]">
+            <ShieldAlert className="w-8 h-8" />
+          </div>
+          <p className="text-base sm:text-lg font-black text-white max-w-sm">
+            🛡️ Screen Capture &amp; Recording is Restricted on AsiaFlix Prime Clips
+          </p>
+          <p className="text-xs text-zinc-400 max-w-xs">
+            Return focus to this window to continue watching securely.
+          </p>
+        </div>
+      )}
 
       {/* Vertical Snap-Scroll Feed */}
       {visibleClips.length === 0 ? (
@@ -1421,6 +1606,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
                   }
                 }}
                 transparentLogoSrc={transparentLogoSrc}
+                isCaptureBlocked={!effectiveBypassDrm && isCaptureShieldActive}
               />
             );
           })}

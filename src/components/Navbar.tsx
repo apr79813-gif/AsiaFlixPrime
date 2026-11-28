@@ -54,10 +54,9 @@ interface NavbarProps {
   isAppInstalled?: boolean;
   isInstalledApp?: boolean;
   onOpenAppMenu?: () => void;
+  onOpenAsiaFlixUse?: () => void;
   activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule') => void;
-  onOpenAsiaFlixUse?: () => void;
-  onLogoTripleTap?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -90,10 +89,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   isAppInstalled = false,
   isInstalledApp = false,
   onOpenAppMenu,
+  onOpenAsiaFlixUse,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
-  onOpenAsiaFlixUse,
-  onLogoTripleTap,
 }) => {
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -137,17 +135,17 @@ export const Navbar: React.FC<NavbarProps> = ({
     if (logoClicksRef.current >= 3) {
       e.preventDefault();
       logoClicksRef.current = 0;
-      if (onLogoTripleTap) {
-        onLogoTripleTap();
-      } else {
-        onOpenAdmin();
-      }
+      onOpenAdmin();
       return;
     }
 
     logoTimerRef.current = setTimeout(() => {
       logoClicksRef.current = 0;
     }, 900);
+
+    if (onGoHome && !isInstalledApp) {
+      onGoHome();
+    }
   };
 
   if (isInstalledApp) {
@@ -288,7 +286,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }
 
   return (
-    <header className="sticky top-0 z-50 bg-[#08080c]/95 backdrop-blur-md border-b border-white/[0.08] transition-all">
+    <header className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/92 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
       <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2 w-full">
         {/* Brand */}
         <div className="flex items-center gap-2 shrink-0 min-w-0">
@@ -420,15 +418,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* PROMINENT ASIAFLIX USE GUIDE BUTTON (WEBSITE MODE) */}
+          {/* OFFICIAL HOW-TO-USE GUIDE BUTTON */}
           {onOpenAsiaFlixUse && (
             <button
+              type="button"
               onClick={onOpenAsiaFlixUse}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-sky-500/15 hover:bg-sky-600/30 border border-sky-400/40 text-xs md:text-[13px] font-extrabold text-sky-200 hover:text-white transition-all shadow-[0_0_12px_rgba(56,189,248,0.2)] cursor-pointer whitespace-nowrap shrink-0"
-              title="AsiaFlix Use — Step-by-Step Video Tutorials & Guide"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/35 text-xs md:text-[13px] font-extrabold text-sky-200 hover:text-white transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+              title="How to Use AsiaFlix Prime App & Website"
             >
               <BookOpen className="w-3.5 h-3.5 text-sky-300" />
-              <span>📘 AsiaFlix Use</span>
+              <span>AsiaFlix Use</span>
             </button>
           )}
 
@@ -591,6 +590,44 @@ export const Navbar: React.FC<NavbarProps> = ({
           </a>
         </div>
       </div>
+
+      {/* Sticky Quick Category Bar on Desktop & Mobile Website */}
+      {onSelectAppQuickChip && (
+        <div className="max-w-[1600px] mx-auto px-3 md:px-4 pb-2 pt-0.5 flex items-center gap-2 overflow-x-auto no-scrollbar border-t border-white/[0.05]">
+          {(
+            [
+              { id: 'all', label: '🏠 Home' },
+              { id: 'K-Drama', label: '🎬 K-Dramas' },
+              { id: 'C-Drama', label: '📺 C-Dramas' },
+              { id: 'Asian Movies', label: '🎥 Movies' },
+              { id: 'Hindi Dubbed', label: '🎧 Hindi Dubbed' },
+            ] as const
+          ).map((chip) => {
+            const isActive = activeAppQuickChip === chip.id;
+            return (
+              <button
+                key={`web-chip-${chip.id}`}
+                type="button"
+                onClick={() => onSelectAppQuickChip(chip.id)}
+                className={`px-3 py-1 rounded-full text-[11px] sm:text-xs whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-[#e50914] text-white font-bold border-[#e50914] shadow-[0_0_14px_rgba(229,9,20,0.45)]'
+                    : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 font-semibold border-white/10'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={onOpenWatchlist}
+            className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 border-white/10 transition-all cursor-pointer"
+          >
+            ⭐ My List
+          </button>
+        </div>
+      )}
     </header>
   );
 };

@@ -98,6 +98,7 @@ export interface DramaItem {
   backdrop: string;
   heroBanner?: string;
   heroBanner2?: string;
+  director?: string;
   thumbnailUrl?: string;
   episodeThumbnails?: Record<number, string>;
   subtitles?: Record<string, SubtitleTrackItem>;
@@ -137,9 +138,6 @@ export interface DramaItem {
   details?: string;            // Episode count or Movie runtime (e.g. "16 Episodes", "1:44:00")
   schedule?: string;           // Weekly drop schedule (e.g. "Sat & Sun 7:00 PM IST", "Sat-Sat", blank when completed)
   leadCast?: string[];         // Lead actors parsed from sheet
-  director?: string;           // Series/Film director from sheet
-  creator?: string;            // Series creator/writer from sheet
-  production?: string;         // Network / Production studio
   hashtags?: string[];         // Hashtags parsed from sheet (e.g. ["#Kdrama", "#Romance"])
   isMovie?: boolean;           // true if film/movie without multiple episodic drops
   comingSoonAudios?: AudioType[]; // Audios promised or in dubbing phase but link not yet dropped
@@ -154,6 +152,14 @@ export interface DramaItem {
     totalEp: number;
     isComingSoon: boolean;
   }>;
+}
+
+export type Drama = DramaItem;
+
+export interface AsiaFlixUseVideoItem {
+  id: string;
+  title: string;
+  url: string;
 }
 
 export interface WeekendSettings {
@@ -200,14 +206,11 @@ export interface SupportTicket {
   date: string;
 }
 
-export type Drama = DramaItem;
-
 export interface HeroBannerSlide {
   id: string;
   title: string;
   backdropUrl: string;
-  mobileBackdropUrl?: string;
-  heroBanner2?: string;
+  backdropUrl2?: string;
   posterUrl?: string;
   audio?: string;
   category?: string;
@@ -219,12 +222,6 @@ export interface HeroBannerSlide {
   badge?: string;
   dramaId?: string;
   isActive?: boolean;
-}
-
-export interface AsiaFlixUseGuideItem {
-  id: string;
-  title: string;
-  videoUrl: string;
 }
 
 export interface TelegramBotSettings {

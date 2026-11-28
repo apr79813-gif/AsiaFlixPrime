@@ -1,7 +1,50 @@
 import { supabase, ADMIN_EMAIL, ADMIN_EMAILS } from '../lib/supabase';
-import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, EpisodeItem, WatchlistEntry, SubtitleTrackItem, AsiaFlixUseGuideItem } from '../types/drama';
+import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, EpisodeItem, WatchlistEntry, SubtitleTrackItem, AsiaFlixUseVideoItem } from '../types/drama';
 import { formatPermanentTimestamp } from './scheduleHelper';
 import { parseSheetSubtitleCell, parseSheetAudioCell, normalizeUniversalAssetUrl } from './vipPlayerHelper';
+
+export function parseAsiaFlixUseCell(rawCell: string): AsiaFlixUseVideoItem[] {
+  const text = (rawCell || '').trim();
+  if (!text) return [];
+  const items: AsiaFlixUseVideoItem[] = [];
+  const seenUrls = new Set<string>();
+  const lines = text
+    .split(/\r?\n|;(?=\s*[^=\n]*https?:\/\/)/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  lines.forEach((line, idx) => {
+    const urlMatch = line.match(/https?:\/\/[^\s"'<>]+/i);
+    if (!urlMatch) return;
+    const rawUrl = urlMatch[0].replace(/[,;]+$/, '');
+    const normalizedUrl = normalizeUniversalAssetUrl(rawUrl) || rawUrl;
+    if (!normalizedUrl || seenUrls.has(normalizedUrl)) return;
+    seenUrls.add(normalizedUrl);
+
+    const beforeUrl = line.slice(0, line.indexOf(urlMatch[0])).trim();
+    const cleanedTitle = beforeUrl
+      .replace(/^[\-\*\d.\)]+\s*/, '')
+      .replace(/\s*[:=\-|>]+\s*$/, '')
+      .trim();
+
+    items.push({
+      id: `afp-use-${idx + 1}`,
+      title: cleanedTitle || `Official Video Guide #${items.length + 1}`,
+      url: normalizedUrl,
+    });
+  });
+
+  return items;
+}
+
+export function parseHeroBanner2Cell(rawCell: string): string | undefined {
+  const trimmed = (rawCell || '').trim();
+  if (!trimmed) return undefined;
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  if (!urlMatch) return undefined;
+  const rawUrl = urlMatch[0].replace(/[,;]+$/, '');
+  return normalizeUniversalAssetUrl(rawUrl) || rawUrl;
+}
 
 export interface SupabaseTitleRow {
   id: string;
@@ -176,7 +219,10 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
         status,
         rating: 9.3,
         poster: t.poster_url || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700',
-        backdrop: t.backdrop_url || t.poster_url || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1400',
+        backdrop: (t as any).hero_banner || t.backdrop_url || t.poster_url || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1400',
+        heroBanner: (t as any).hero_banner || t.backdrop_url || undefined,
+        heroBanner2: (t as any).hero_banner_2 || undefined,
+        director: (t as any).director || undefined,
         synopsis: t.description || 'Watch on AsiaFlix Prime Private Channel in clean 1080p FHD.',
         cast: ['AsiaFlix Exclusive'],
         tags: [category, availableAudios[0] || 'Hindi Dubbed'],
@@ -1117,57 +1163,4 @@ export async function seedCatalogToSupabase(
 
   return { seeded, errors, lastError };
 }
-
-export const ASIAFLIX_USE_STORAGE_KEY = 'asiaflix_use_guides_v1';
-
-export function parseAsiaflixUseCell(rawCell: string): AsiaFlixUseGuideItem[] {
-  const trimmed = (rawCell || '').trim();
-  if (!trimmed) return [];
-
-  const lines = trimmed
-    .split(/\r?\n|(?:\s*\|\|\s*)/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  const items: AsiaFlixUseGuideItem[] = [];
-  const seenUrls = new Set<string>();
-
-  lines.forEach((line, idx) => {
-    const eqMatch = line.match(/^(.*?)\s*=\s*(https?:\/\/[^\s"'<>|]+)\s*$/i);
-    const sepMatch =
-      !eqMatch && line.match(/^(.*?)\s*(?:->|:|\|)\s*(https?:\/\/[^\s"'<>|]+)\s*$/i);
-    const bareUrlMatch = !eqMatch && !sepMatch ? line.match(/(https?:\/\/[^\s"'<>|]+)/i) : null;
-
-    let title = '';
-    let rawUrl = '';
-
-    if (eqMatch) {
-      title = eqMatch[1].replace(/^[\d.)\-\s*•]+/, '').trim();
-      rawUrl = eqMatch[2].trim();
-    } else if (sepMatch) {
-      title = sepMatch[1].replace(/^[\d.)\-\s*•]+/, '').trim();
-      rawUrl = sepMatch[2].trim();
-    } else if (bareUrlMatch) {
-      rawUrl = bareUrlMatch[1].trim();
-      title = line
-        .replace(bareUrlMatch[0], '')
-        .replace(/^[\d.)\-\s*•=:|]+|[\s=:|]+$/g, '')
-        .trim();
-    }
-
-    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
-    const normalizedUrl = normalizeUniversalAssetUrl(rawUrl);
-    if (seenUrls.has(normalizedUrl)) return;
-    seenUrls.add(normalizedUrl);
-
-    items.push({
-      id: `guide-${idx + 1}-${normalizedUrl.slice(-10).replace(/[^a-zA-Z0-9]/g, '')}`,
-      title: title || `AsiaFlix Video Tutorial #${items.length + 1}`,
-      videoUrl: normalizedUrl,
-    });
-  });
-
-  return items;
-}
-
 

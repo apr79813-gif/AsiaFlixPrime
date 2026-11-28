@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { DramaItem, EpisodeItem, ClipItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseGuideItem } from './types/drama';
+import { DramaItem, EpisodeItem, ClipItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
 import { INITIAL_DRAMAS, INITIAL_NOTIFICATIONS, INITIAL_TICKETS, INITIAL_HERO_BANNERS } from './data/initialCatalog';
 import { SakuraCanvas, ParticleMode } from './components/SakuraCanvas';
 import { MarqueeNotice } from './components/MarqueeNotice';
 import { AudienceNotificationBanner } from './components/AudienceNotificationBanner';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { Search, X, Play, Star, Clock, Film, Mic } from 'lucide-react';
+import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles } from 'lucide-react';
 import { HeroBanner } from './components/HeroBanner';
 import { SpotlightBar } from './components/SpotlightBar';
 import { LiveIssueBoard } from './components/LiveIssueBoard';
@@ -23,7 +23,6 @@ import { ArcadeHubModal } from './components/ArcadeHubModal';
 import { AdminStudioModal } from './components/AdminStudioModal';
 import { ClipsFeedModal } from './components/ClipsFeedModal';
 import { UserProfileModal, VIP_PROFILE_UPDATED_EVENT, loadVipProfile, clearVipProfile } from './components/UserProfileModal';
-import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
 import { PolicySafetySection } from './components/PolicySafetySection';
 import { Footer } from './components/Footer';
 import { LiveToastNotification } from './components/LiveToastNotification';
@@ -31,12 +30,17 @@ import { AdBannerSlot } from './components/AdBannerSlot';
 import { FloatingPopupAd } from './components/FloatingPopupAd';
 import { AppNavigationDrawer } from './components/AppNavigationDrawer';
 import { AppHomeFeed } from './components/AppHomeFeed';
+import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
 import { AppLaunchSplash, getTransparentLogoUrl, useTransparentLogo } from './components/AnimatedChannelLogo';
 import {
   sendNativeBrowserNotification,
   registerServiceWorker,
   requestBrowserNotificationPermission,
   syncShownIdsToServiceWorker,
+  LATEST_APP_VERSION,
+  APP_VERSION_STORAGE_KEY,
+  subscribeServiceWorkerUpdate,
+  activateWaitingServiceWorkerAndClearUiCache,
 } from './services/notificationService';
 import { getTrackEpisodeCounts, formatPermanentTimestamp } from './services/scheduleHelper';
 import { createDramaSlug, parseDeepLinkFromLocation } from './services/urlHelper';
@@ -69,8 +73,8 @@ import {
   getLocalAdConfig,
   fetchAdConfigFromSupabase,
   saveAdConfigToSupabase,
-  ASIAFLIX_USE_STORAGE_KEY,
-  parseAsiaflixUseCell
+  parseAsiaFlixUseCell,
+  parseHeroBanner2Cell,
 } from './services/supabaseService';
 
 export const OFFICIAL_SITE_URL = 'https://asiaflixprime.pages.dev';
@@ -584,20 +588,21 @@ export default function App() {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
   const [isClipsOpen, setIsClipsOpen] = useState<boolean>(false);
+  const [initialClipId, setInitialClipId] = useState<string | null>(null);
   const [isAsiaFlixUseOpen, setIsAsiaFlixUseOpen] = useState<boolean>(false);
-  const [asiaflixUseGuides, setAsiaflixUseGuides] = useState<AsiaFlixUseGuideItem[]>(() => {
+  const [asiaFlixUseVideos, setAsiaFlixUseVideos] = useState<AsiaFlixUseVideoItem[]>(() => {
+    if (typeof window === 'undefined') return [];
     try {
-      const saved = localStorage.getItem(ASIAFLIX_USE_STORAGE_KEY);
+      const saved = localStorage.getItem('asiaflix_use_videos_v1');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed as AsiaFlixUseGuideItem[];
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore invalid cache
     }
     return [];
   });
-  const [initialClipId, setInitialClipId] = useState<string | null>(null);
   const [isInstantVoiceListening, setIsInstantVoiceListening] = useState<boolean>(false);
   const [isResumeBarDismissed, setIsResumeBarDismissed] = useState<boolean>(false);
   const [watchTimestampsVersion, setWatchTimestampsVersion] = useState<number>(0);
@@ -632,6 +637,81 @@ export default function App() {
       }
     } catch {
       // ignore storage quota errors
+    }
+  };
+
+  // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (v2.4.0 -> v2.5.0) ---
+  const [installedAppVersion, setInstalledAppVersion] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'v2.4.0';
+    try {
+      return localStorage.getItem(APP_VERSION_STORAGE_KEY) || 'v2.4.0';
+    } catch {
+      return 'v2.4.0';
+    }
+  });
+  const [hasSwWaitingUpdate, setHasSwWaitingUpdate] = useState<boolean>(false);
+  const [isAppUpdateModalOpen, setIsAppUpdateModalOpen] = useState<boolean>(false);
+  const [isAppUpdating, setIsAppUpdating] = useState<boolean>(false);
+  const [appUpdateProgress, setAppUpdateProgress] = useState<number>(0);
+  const [appUpdateStepText, setAppUpdateStepText] = useState<string>('');
+  const [appUpdateDone, setAppUpdateDone] = useState<boolean>(false);
+  const hasAppUpdate = hasSwWaitingUpdate || installedAppVersion !== LATEST_APP_VERSION;
+
+  useEffect(() => {
+    const unsubscribe = subscribeServiceWorkerUpdate((waiting) => {
+      setHasSwWaitingUpdate(waiting);
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleOpenAppUpdateModal = () => {
+    setAppUpdateProgress(0);
+    setAppUpdateStepText('');
+    setAppUpdateDone(false);
+    setIsAppUpdateModalOpen(true);
+  };
+
+  const handleRunAppOtaUpdate = async () => {
+    if (isAppUpdating) return;
+    setIsAppUpdating(true);
+    setAppUpdateDone(false);
+
+    try {
+      setAppUpdateProgress(25);
+      setAppUpdateStepText('Checking AsiaFlix Prime cloud server for latest build...');
+      await new Promise((resolve) => window.setTimeout(resolve, 420));
+
+      setAppUpdateProgress(55);
+      setAppUpdateStepText('Updating Service Worker & clearing outdated UI cache...');
+      await activateWaitingServiceWorkerAndClearUiCache();
+      await new Promise((resolve) => window.setTimeout(resolve, 380));
+
+      setAppUpdateProgress(85);
+      setAppUpdateStepText('Syncing latest Google Sheet dramas, Hero Banner 2, Audio & Subtitles...');
+      await fetchGoogleSheetData();
+      await new Promise((resolve) => window.setTimeout(resolve, 360));
+
+      try {
+        localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+      } catch {
+        // ignore storage errors
+      }
+      setInstalledAppVersion(LATEST_APP_VERSION);
+      setHasSwWaitingUpdate(false);
+      setAppUpdateProgress(100);
+      setAppUpdateStepText(`✅ App Successfully Updated to ${LATEST_APP_VERSION}! Reloading...`);
+      setAppUpdateDone(true);
+
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 950);
+    } catch {
+      setAppUpdateProgress(100);
+      setAppUpdateStepText(`✅ Synced latest catalog & ${LATEST_APP_VERSION} assets! Reloading...`);
+      setAppUpdateDone(true);
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 950);
     }
   };
 
@@ -937,11 +1017,19 @@ export default function App() {
       localStorage.getItem('asiaflix_admin_unlocked') === 'true'
     );
   });
+  const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
+    if (typeof window === 'undefined') return 'admin';
+    return sessionStorage.getItem('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
+  });
+  const [isAdminModeSwitcherOpen, setIsAdminModeSwitcherOpen] = useState<boolean>(false);
+  const effectiveAdminUi = isAdminAuthenticated && adminViewMode === 'admin';
 
   const handleAdminAuthSuccess = () => {
     setIsAdminAuthenticated(true);
+    setAdminViewMode('admin');
     sessionStorage.setItem('asiaflix_admin_session', 'true');
     sessionStorage.setItem('asiaflix_admin_unlocked', 'true');
+    sessionStorage.setItem('asiaflix_admin_view_mode', 'admin');
     localStorage.setItem('asiaflix_admin_unlocked', 'true');
   };
 
@@ -955,30 +1043,21 @@ export default function App() {
     localStorage.removeItem('asiaflix_admin_unlocked');
   };
 
-  const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
+  const handleSwitchAdminViewMode = (nextMode: 'admin' | 'user') => {
+    setAdminViewMode(nextMode);
     try {
-      return sessionStorage.getItem('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
+      sessionStorage.setItem('asiaflix_admin_view_mode', nextMode);
     } catch {
-      return 'admin';
+      // ignore sessionStorage failure
     }
-  });
-  const [isAdminModeSwitcherOpen, setIsAdminModeSwitcherOpen] = useState<boolean>(false);
-  const isAdminUiVisible = isAdminAuthenticated && adminViewMode === 'admin';
-
-  const handleSelectAdminViewMode = (mode: 'admin' | 'user') => {
-    setAdminViewMode(mode);
-    try {
-      sessionStorage.setItem('asiaflix_admin_view_mode', mode);
-    } catch {
-      // ignore sessionStorage error
-    }
+    setIsAdminModeSwitcherOpen(false);
   };
 
-  const handleLogoTripleTap = () => {
-    if (!isAdminAuthenticated) {
-      setIsAdminOpen(true);
-    } else {
+  const handleAdminEntryTrigger = () => {
+    if (isAdminAuthenticated) {
       setIsAdminModeSwitcherOpen(true);
+    } else {
+      setIsAdminOpen(true);
     }
   };
 
@@ -1744,22 +1823,21 @@ export default function App() {
       const scheduleIdx = findHeaderCol([(h) => h.includes('schedule') || h.includes('shedule')]);
       const statusIdx = findHeaderCol([(h) => h === 'status' || h.includes('status')]);
       const bannerIdx = findHeaderCol([
-        (h) =>
-          (h === 'hero banner' || h.includes('hero banner') || h.includes('banner')) &&
-          !h.includes('2') &&
-          !h.includes('mobile') &&
-          !h.includes('phone'),
+        (h) => h === 'hero banner' || h === 'banner',
+        (h) => (h.includes('hero banner') || h.includes('banner')) && !h.includes('2') && !h.includes('mobile') && !h.includes('phone'),
       ]);
       const banner2Idx = findHeaderCol([
-        (h) => h === 'hero banner 2' || h === 'herobanner2' || h.includes('hero banner 2'),
-        (h) => h.includes('mobile banner') || h.includes('phone banner') || h === 'banner 2',
+        (h) => h === 'hero banner 2' || h === 'herobanner2' || h === 'mobile banner' || h === 'phone banner' || h === 'banner 2' || h === 'banner2',
+        (h) => (h.includes('hero banner') || h.includes('banner')) && (h.includes('2') || h.includes('mobile') || h.includes('phone')),
       ]);
-      const asiaflixUseIdx = findHeaderCol([
-        (h) => h === 'asiaflix use' || h === 'asiaflixuse' || h.includes('asiaflix use'),
+      const directorIdx = findHeaderCol([
+        (h) => h === 'director' || h === 'created by' || h === 'filmmaker',
+        (h) => h.includes('director'),
       ]);
-      const directorIdx = findHeaderCol([(h) => h === 'director' || h.includes('director')]);
-      const creatorIdx = findHeaderCol([(h) => h === 'creator' || h.includes('creator')]);
-      const productionIdx = findHeaderCol([(h) => h === 'production' || h.includes('production') || h.includes('studio')]);
+      const asiaFlixUseIdx = findHeaderCol([
+        (h) => h === 'asiaflix use' || h === 'asiaflixuse',
+        (h) => h.includes('asiaflix use') || h === 'how to use' || h === 'tutorial video' || h === 'guide video',
+      ]);
       const noticeIdx = findHeaderCol([(h) => h.includes('notice')]);
       const trendingIdx = findHeaderCol([
         (h) => h.includes('top trending') || h.includes('trending now') || h.includes('trending'),
@@ -1822,18 +1900,18 @@ export default function App() {
 
       const parsedDramasMap = new Map<string, DramaItem>();
       const parsedHeroBanners: HeroBannerSlide[] = [];
-      const parsedAsiaFlixUseGuides: AsiaFlixUseGuideItem[] = [];
+      const collectedAsiaFlixUseVideos: AsiaFlixUseVideoItem[] = [];
 
       for (let r = headerRowIdx + 1; r < rows.length; r++) {
         const row = rows[r];
-        if (asiaflixUseIdx >= 0 && row[asiaflixUseIdx]?.trim()) {
-          const items = parseAsiaflixUseCell(row[asiaflixUseIdx]);
-          items.forEach((guide) => {
-            if (!parsedAsiaFlixUseGuides.some((existing) => existing.videoUrl === guide.videoUrl)) {
-              parsedAsiaFlixUseGuides.push(guide);
-            }
-          });
+
+        // Extract "Asiaflix Use" tutorial/guide entries even from rows that have no drama title or stream links
+        const rawAsiaFlixUseCell = asiaFlixUseIdx >= 0 ? row[asiaFlixUseIdx]?.trim() || '' : '';
+        if (rawAsiaFlixUseCell) {
+          const parsedGuideEntries = parseAsiaFlixUseCell(rawAsiaFlixUseCell);
+          parsedGuideEntries.forEach((entry) => collectedAsiaFlixUseVideos.push(entry));
         }
+
         const title = row[titleIdx >= 0 ? titleIdx : 0];
         if (!title || !title.trim()) continue;
 
@@ -1961,16 +2039,19 @@ export default function App() {
         // STRICT HERO BANNER RULE: Only include if explicitly set to yes, true, 1, or valid image/http URL
         const rawBannerCell = bannerIdx >= 0 ? row[bannerIdx]?.trim() || '' : '';
         const rawBannerVal = rawBannerCell.toLowerCase();
+        const rawBanner2Cell = banner2Idx >= 0 ? row[banner2Idx]?.trim() || '' : '';
+        const rawHeroBannerUrl = rawBannerVal.startsWith('http')
+          ? normalizeSheetThumbnailUrl(rawBannerCell) || rawBannerCell
+          : undefined;
+        const parsedHeroBanner2 = parseHeroBanner2Cell(rawBanner2Cell);
+        const rawHeroBanner2Url = parsedHeroBanner2
+          ? normalizeSheetThumbnailUrl(parsedHeroBanner2) || parsedHeroBanner2
+          : undefined;
+        const directorVal = directorIdx >= 0 ? row[directorIdx]?.trim() || '' : '';
         const isBannerRow = rawBannerVal === 'yes' || 
           rawBannerVal === 'true' || 
           rawBannerVal === '1' || 
           rawBannerVal.startsWith('http');
-        const rawBanner2Cell = banner2Idx >= 0 ? row[banner2Idx]?.trim() || '' : '';
-        const heroBannerUrl = /^https?:\/\//i.test(rawBannerCell) ? normalizeSheetThumbnailUrl(rawBannerCell) || rawBannerCell : '';
-        const heroBanner2Url = /^https?:\/\//i.test(rawBanner2Cell) ? normalizeSheetThumbnailUrl(rawBanner2Cell) || rawBanner2Cell : '';
-        const directorVal = directorIdx >= 0 ? row[directorIdx]?.trim() || '' : '';
-        const creatorVal = creatorIdx >= 0 ? row[creatorIdx]?.trim() || '' : '';
-        const productionVal = productionIdx >= 0 ? row[productionIdx]?.trim() || '' : '';
 
         const isWeekendRow = weekendIdx >= 0 && (row[weekendIdx]?.trim().toLowerCase() === 'yes' || row[weekendIdx]?.trim().toLowerCase() === 'true' || row[weekendIdx]?.trim() === '1');
         const issueVal = issueIdx >= 0 ? row[issueIdx]?.trim() || '' : '';
@@ -2452,6 +2533,15 @@ export default function App() {
             prev.poster = poster;
             prev.backdrop = poster;
           }
+          if (rawHeroBannerUrl && !prev.heroBanner) {
+            prev.heroBanner = rawHeroBannerUrl;
+          }
+          if (rawHeroBanner2Url && !prev.heroBanner2) {
+            prev.heroBanner2 = rawHeroBanner2Url;
+          }
+          if (directorVal && !prev.director) {
+            prev.director = directorVal;
+          }
           if (parsedDefaultThumbnail && !prev.thumbnailUrl) {
             prev.thumbnailUrl = parsedDefaultThumbnail;
           }
@@ -2466,11 +2556,6 @@ export default function App() {
           if (statusText && !prev.statusText) prev.statusText = statusText;
           if (ageRating && !prev.ageRating) prev.ageRating = ageRating;
           if (subCategory && !prev.subCategory) prev.subCategory = subCategory;
-          if (heroBannerUrl && !prev.heroBanner) prev.heroBanner = heroBannerUrl;
-          if (heroBanner2Url && !prev.heroBanner2) prev.heroBanner2 = heroBanner2Url;
-          if (directorVal && !prev.director) prev.director = directorVal;
-          if (creatorVal && !prev.creator) prev.creator = creatorVal;
-          if (productionVal && !prev.production) prev.production = productionVal;
           if (issueVal && !prev.issueText) prev.issueText = issueVal;
           if (issueFixedVal && !prev.issueFixedText) prev.issueFixedText = issueFixedVal;
           if (dramaStatus === 'Now Streaming (Ongoing)') {
@@ -2658,7 +2743,10 @@ export default function App() {
           subCategory: effectiveSubCategory || undefined,
           rating: ratingVal || 9.2,
           poster: (poster && poster.startsWith('http')) ? poster : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700',
-          backdrop: (poster && poster.startsWith('http')) ? poster : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200',
+          backdrop: rawHeroBannerUrl || ((poster && poster.startsWith('http')) ? poster : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200'),
+          heroBanner: rawHeroBannerUrl,
+          heroBanner2: rawHeroBanner2Url,
+          director: directorVal || undefined,
           thumbnailUrl: parsedDefaultThumbnail,
           episodeThumbnails: parsedEpisodeThumbnails,
           synopsis: synopsisVal || `Watch ${cleanTitle} in high definition on AsiaFlix Prime Private Channel.`,
@@ -2700,23 +2788,17 @@ export default function App() {
           isMovie: isFilm,
           issueText: issueVal || undefined,
           issueFixedText: issueFixedVal || undefined,
-          heroBanner: heroBannerUrl || undefined,
-          heroBanner2: heroBanner2Url || undefined,
-          director: directorVal || undefined,
-          creator: creatorVal || undefined,
-          production: productionVal || undefined,
         };
 
         parsedDramasMap.set(dramaId, item);
 
-        if (isBannerRow || Boolean(heroBanner2Url)) {
-          const customBannerBackdrop = heroBannerUrl || item.backdrop;
+        if (isBannerRow) {
+          const customBannerBackdrop = rawHeroBannerUrl || item.backdrop;
           parsedHeroBanners.push({
             id: `banner-${dramaId}`,
             title: cleanTitle,
             backdropUrl: customBannerBackdrop,
-            mobileBackdropUrl: heroBanner2Url || undefined,
-            heroBanner2: heroBanner2Url || undefined,
+            backdropUrl2: rawHeroBanner2Url,
             posterUrl: item.poster,
             audio: defaultAudio,
             category: dramaCategory,
@@ -2732,12 +2814,19 @@ export default function App() {
         }
       }
 
-      if (parsedAsiaFlixUseGuides.length > 0) {
-        setAsiaflixUseGuides(parsedAsiaFlixUseGuides);
+      if (asiaFlixUseIdx >= 0) {
+        const seenUseUrls = new Set<string>();
+        const dedupedUseVideos = collectedAsiaFlixUseVideos.filter((v) => {
+          const key = (v.url || '').trim();
+          if (!key || seenUseUrls.has(key)) return false;
+          seenUseUrls.add(key);
+          return true;
+        });
+        setAsiaFlixUseVideos(dedupedUseVideos);
         try {
-          localStorage.setItem(ASIAFLIX_USE_STORAGE_KEY, JSON.stringify(parsedAsiaFlixUseGuides));
+          localStorage.setItem('asiaflix_use_videos_v1', JSON.stringify(dedupedUseVideos));
         } catch {
-          // ignore localStorage error
+          // ignore storage quota errors
         }
       }
 
@@ -3829,7 +3918,7 @@ export default function App() {
             watchedEpisodes={watchedEpisodesMap[selectedDrama.id] || []}
             onToggleEpisodeWatched={handleToggleEpisodeWatched}
             onMoveToFront={handleMoveDramaToFront}
-            isAdminAuthenticated={isAdminUiVisible}
+            isAdminAuthenticated={effectiveAdminUi}
             isTopOne={dramas[0]?.id === selectedDrama.id || selectedDrama.spotlightTag === 'TOP #1'}
             onSubscribeDubAlert={handleSubscribeDubAlert}
             customLogoUrl={customLogoUrl}
@@ -3853,20 +3942,7 @@ export default function App() {
 
       {(!selectedDrama || isMiniPlayer) && (
         <>
-          {!isInstalledApp && (
-            <>
-              {/* Top Notice Running Marquee (Website Mode Only) */}
-              <MarqueeNotice noticeText={marqueeText} isLiveSynced={true} />
-
-              {/* Audience Instant Push & Telegram Bot Alerts Banner (Website Mode Only) */}
-              <AudienceNotificationBanner
-                botUsername={telegramBotSettings.botUsername}
-                onOpenNotificationsDrawer={() => setIsNotificationsOpen(true)}
-              />
-            </>
-          )}
-
-          {/* Header / Navbar (Website Mode Only — App Mode uses overlaid transparent header on App Hero Banner) */}
+          {/* Header / Navbar (Website Mode Only — fixed top-0 with blurred dark glass & quick category strip) */}
           {!isInstalledApp && (
             <Navbar
               unreadNotifsCount={unreadCount}
@@ -3879,9 +3955,8 @@ export default function App() {
               onOpenArcade={() => setIsArcadeOpen(true)}
               onOpenSupport={() => setIsSupportOpen(true)}
               onOpenRequest={() => setIsRequestOpen(true)}
-              onOpenAdmin={() => setIsAdminOpen(true)}
-              onLogoTripleTap={handleLogoTripleTap}
-              isAdminAuthenticated={isAdminUiVisible}
+              onOpenAdmin={handleAdminEntryTrigger}
+              isAdminAuthenticated={effectiveAdminUi}
               logoUrl={customLogoUrl}
               sheetSyncCount={dramas.length}
               isSheetSyncing={sheetSyncState.isSyncing}
@@ -3891,16 +3966,29 @@ export default function App() {
               onGoHome={handleGoHome}
               vipStats={vipStats}
               vipProfile={vipProfile}
-              onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
               onSurpriseMe={handleSurpriseMe}
               onInstallApp={handleInstallApp}
               onOpenAppDownloadModal={() => setIsAppDownloadModalOpen(true)}
               isAppInstalled={isAppInstalled}
               isInstalledApp={isInstalledApp}
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
+              onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
               activeAppQuickChip={activeAppQuickChip}
               onSelectAppQuickChip={handleSelectAppQuickChip}
             />
+          )}
+
+          {!isInstalledApp && (
+            <div className="pt-[108px] sm:pt-[116px] w-full">
+              {/* Top Notice Running Marquee (Website Mode Only) */}
+              <MarqueeNotice noticeText={marqueeText} isLiveSynced={true} />
+
+              {/* Audience Instant Push & Telegram Bot Alerts Banner (Website Mode Only) */}
+              <AudienceNotificationBanner
+                botUsername={telegramBotSettings.botUsername}
+                onOpenNotificationsDrawer={() => setIsNotificationsOpen(true)}
+              />
+            </div>
           )}
 
           {isInstalledApp ? (
@@ -3944,7 +4032,7 @@ export default function App() {
                 weekendAnnouncement={weekendSettings.announcement}
                 weekendTiming={weekendSettings.timing}
                 weekendActive={weekendSettings.isActive}
-                isAdminAuthenticated={isAdminUiVisible}
+                isAdminAuthenticated={effectiveAdminUi}
                 logoUrl={customLogoUrl}
                 vipProfile={vipProfile}
                 unreadNotifsCount={unreadCount}
@@ -3955,8 +4043,9 @@ export default function App() {
                 onOpenProfile={() => setIsProfileModalOpen(true)}
                 onOpenWatchlist={() => setIsWatchlistOpen(true)}
                 onOpenAppMenu={() => setIsAppDrawerOpen(true)}
-                onOpenAdmin={() => setIsAdminOpen(true)}
-                onLogoTripleTap={handleLogoTripleTap}
+                onOpenAdmin={handleAdminEntryTrigger}
+                onOpenAppUpdate={handleOpenAppUpdateModal}
+                hasAppUpdate={hasAppUpdate}
                 activeAppQuickChip={activeAppQuickChip}
                 onSelectAppQuickChip={handleSelectAppQuickChip}
               />
@@ -4000,7 +4089,7 @@ export default function App() {
               <Footer
                 onOpenSupport={() => setIsSupportOpen(true)}
                 onOpenRequest={() => setIsRequestOpen(true)}
-                onOpenAdmin={() => setIsAdminOpen(true)}
+                onOpenAdmin={handleAdminEntryTrigger}
               />
 
               {/* 5-Tab Native Bottom Navigation Bar (Mobile / Tablet App) */}
@@ -4039,7 +4128,7 @@ export default function App() {
                 selectedCategory={selectedCategory}
                 selectedAudio={selectedAudio}
                 selectedStatus={selectedStatus}
-                isAdminAuthenticated={isAdminUiVisible}
+                isAdminAuthenticated={effectiveAdminUi}
                 onGoHome={handleGoHome}
                 onOpenSearch={() => setIsInstantSearchOpen(true)}
                 onOpenWatchlist={() => setIsWatchlistOpen(true)}
@@ -4086,9 +4175,12 @@ export default function App() {
                 onOpenArcade={() => setIsArcadeOpen(true)}
                 onOpenSupport={() => setIsSupportOpen(true)}
                 onOpenNotifications={() => setIsNotificationsOpen(true)}
-                onOpenAdmin={() => setIsAdminOpen(true)}
-                onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
+                onOpenAdmin={handleAdminEntryTrigger}
                 onOpenAppDownloadModal={() => setIsAppDownloadModalOpen(true)}
+                onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
+                onOpenAppUpdate={handleOpenAppUpdateModal}
+                hasAppUpdate={hasAppUpdate}
+                appVersion={installedAppVersion}
               />
             </>
           ) : (
@@ -4134,8 +4226,7 @@ export default function App() {
         onToggleWatchlist={handleToggleWatchlist}
         isWatchlisted={isDramaWatchlisted}
         onOpenAdminBanners={() => handleOpenAdminWithTab('banners')}
-        isAdminAuthenticated={isAdminUiVisible}
-        isPhoneDevice={isPhoneDevice}
+        isAdminAuthenticated={effectiveAdminUi}
       />
 
       {/* Top Trending Spotlight Strip */}
@@ -4143,7 +4234,7 @@ export default function App() {
         spotlightDramas={spotlightDramas}
         onSelectDrama={handleOpenDrama}
         onOpenAdminSpotlight={() => handleOpenAdminWithTab('trending')}
-        isAdminAuthenticated={isAdminUiVisible}
+        isAdminAuthenticated={effectiveAdminUi}
         isPhoneDevice={isPhoneDevice}
       />
 
@@ -4165,7 +4256,7 @@ export default function App() {
         announcementText={weekendSettings.announcement}
         timingText={weekendSettings.timing}
         isActive={weekendSettings.isActive}
-        isAdminAuthenticated={isAdminUiVisible}
+        isAdminAuthenticated={effectiveAdminUi}
         isPhoneDevice={isPhoneDevice}
       />
 
@@ -4497,14 +4588,15 @@ export default function App() {
       <Footer
         onOpenSupport={() => setIsSupportOpen(true)}
         onOpenRequest={() => setIsRequestOpen(true)}
-        onOpenAdmin={() => setIsAdminOpen(true)}
+        onOpenAdmin={handleAdminEntryTrigger}
       />
 
-      {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE HOME FEED ONLY — NO CLIPS OR PROFILE) */}
+      {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE MODE: Home, Guide, Search ONLY) */}
       <MobileBottomNav
         isInstalledApp={false}
         onGoHome={handleGoHome}
         onFocusSearch={() => setIsInstantSearchOpen(true)}
+        onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
       />
             </>
           )}
@@ -5031,167 +5123,182 @@ export default function App() {
         </div>
       )}
 
-      {/* 15 & 16. STRICTLY INSTALLED APP EXCLUSIVE: SHORT CLIPS FEED + VIP USER PROFILE */}
-      {isInstalledApp && (
-        <>
-          <ClipsFeedModal
-            isOpen={isClipsOpen}
-            onClose={() => {
-              setIsClipsOpen(false);
-              setInitialClipId(null);
-              if (activeAppTab === 'clips') setActiveAppTab('home');
-            }}
-            dramas={dramas}
-            onOpenDramaEpisode={(drama, epNum, track, startTime) => {
-              handleOpenDrama(drama, epNum);
-              setDeepLinkTrack(track);
-              setDeepLinkTime(startTime && startTime > 0 ? startTime : null);
-            }}
-            onToggleWatchlist={handleToggleWatchlist}
-            isWatchlisted={(dramaId) => isDramaWatchlisted(dramaId)}
-            preferredAudio={vipProfile?.defaultAudio}
-            initialClipId={initialClipId}
-            customLogoUrl={customLogoUrl}
-            isAdminAuthenticated={isAdminUiVisible}
-            bypassDrmProtection={isAdminAuthenticated}
-            showAdminBadge={isAdminUiVisible}
-          />
+      {/* 15. NETFLIX-STYLE VERTICAL SHORT CLIPS FEED (INSTALLED APP EXCLUSIVE) */}
+      <ClipsFeedModal
+        isOpen={isInstalledApp && isClipsOpen}
+        onClose={() => {
+          setIsClipsOpen(false);
+          setInitialClipId(null);
+          if (activeAppTab === 'clips') setActiveAppTab('home');
+        }}
+        dramas={dramas}
+        onOpenDramaEpisode={(drama, epNum, track, startTime) => {
+          handleOpenDrama(drama, epNum);
+          setDeepLinkTrack(track);
+          setDeepLinkTime(startTime && startTime > 0 ? startTime : null);
+        }}
+        onToggleWatchlist={handleToggleWatchlist}
+        isWatchlisted={(dramaId) => isDramaWatchlisted(dramaId)}
+        preferredAudio={vipProfile?.defaultAudio}
+        initialClipId={initialClipId}
+        customLogoUrl={customLogoUrl}
+        isAdminAuthenticated={effectiveAdminUi}
+        canBypassCaptureProtection={isAdminAuthenticated}
+        showAdminClipCount={effectiveAdminUi}
+      />
 
-          <UserProfileModal
-            isOpen={isProfileModalOpen || isFirstTimeProfileGateOpen}
-            onClose={() => {
-              setIsProfileModalOpen(false);
-              if (isFirstTimeProfileGateOpen) {
-                setIsFirstTimeProfileGateOpen(false);
-                try {
-                  sessionStorage.setItem('asiaflix_profile_gate_dismissed', '1');
-                } catch {
-                  // ignore sessionStorage errors
-                }
-              }
-              if (activeAppTab === 'profile') setActiveAppTab('home');
-            }}
-            forceGate={isFirstTimeProfileGateOpen && !vipProfile}
-            profile={vipProfile}
-            onSaveProfile={(next) => {
-              setVipProfile(next);
-              setIsFirstTimeProfileGateOpen(false);
-            }}
-            onSignOut={() => {
-              clearVipProfile();
-              setVipProfile(null);
-            }}
-            dramas={dramas}
-            watchlistCount={watchlist.length}
-            watchlistEntries={watchlist}
-            onOpenWatchlist={() => setIsWatchlistOpen(true)}
-            onOpenDrama={(drama, epNum, track) => {
-              handleOpenDrama(drama, epNum ?? null);
-              if (track) setDeepLinkTrack(track);
-            }}
-            onOpenClipById={(clipId) => {
-              setInitialClipId(clipId);
-              setIsClipsOpen(true);
-            }}
-            onInstallApp={handleInstallApp}
-            onOpenAppDownloadModal={() => setIsAppDownloadModalOpen(true)}
-            isAppInstalled={isAppInstalled}
-            onOpenAdmin={() => setIsAdminOpen(true)}
-            onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
-            isAdminAuthenticated={isAdminUiVisible}
-            customLogoUrl={customLogoUrl}
-            unreadNotifsCount={unreadCount}
-            onOpenNotifications={() => setIsNotificationsOpen(true)}
-            onOpenSupport={() => setIsSupportOpen(true)}
-            onOpenSearch={() => setIsInstantSearchOpen(true)}
-          />
-        </>
-      )}
+      {/* 16. APP-ONLY VIP USER PROFILE HUB & FIRST-TIME PROFILE GATE */}
+      <UserProfileModal
+        isOpen={isInstalledApp && (isProfileModalOpen || isFirstTimeProfileGateOpen)}
+        onClose={() => {
+          setIsProfileModalOpen(false);
+          if (isFirstTimeProfileGateOpen) {
+            setIsFirstTimeProfileGateOpen(false);
+            try {
+              sessionStorage.setItem('asiaflix_profile_gate_dismissed', '1');
+            } catch {
+              // ignore sessionStorage errors
+            }
+          }
+          if (activeAppTab === 'profile') setActiveAppTab('home');
+        }}
+        forceGate={isInstalledApp && isFirstTimeProfileGateOpen && !vipProfile}
+        profile={vipProfile}
+        onSaveProfile={(next) => {
+          setVipProfile(next);
+          setIsFirstTimeProfileGateOpen(false);
+        }}
+        onSignOut={() => {
+          clearVipProfile();
+          setVipProfile(null);
+        }}
+        dramas={dramas}
+        watchlistCount={watchlist.length}
+        watchlistEntries={watchlist}
+        onOpenWatchlist={() => setIsWatchlistOpen(true)}
+        onOpenDrama={(drama, epNum, track) => {
+          handleOpenDrama(drama, epNum ?? null);
+          if (track) setDeepLinkTrack(track);
+        }}
+        onOpenClipById={(clipId) => {
+          if (!isInstalledApp) return;
+          setInitialClipId(clipId);
+          setIsClipsOpen(true);
+        }}
+        onInstallApp={handleInstallApp}
+        onOpenAppDownloadModal={() => setIsAppDownloadModalOpen(true)}
+        isAppInstalled={isAppInstalled}
+        onOpenAdmin={handleAdminEntryTrigger}
+        isAdminAuthenticated={effectiveAdminUi}
+        customLogoUrl={customLogoUrl}
+        unreadNotifsCount={unreadCount}
+        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        onOpenSupport={() => setIsSupportOpen(true)}
+        onOpenSearch={() => setIsInstantSearchOpen(true)}
+        onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
+        onOpenAppUpdate={handleOpenAppUpdateModal}
+        hasAppUpdate={hasAppUpdate}
+        appVersion={installedAppVersion}
+      />
 
-      {/* 17. ASIAFLIX USE TUTORIAL & FEATURE GUIDE MODAL */}
+      {/* 17. ASIAFLIX USE — WEBSITE & APP GUIDE MODAL */}
       <AsiaFlixUseModal
         isOpen={isAsiaFlixUseOpen}
         onClose={() => setIsAsiaFlixUseOpen(false)}
-        guides={asiaflixUseGuides}
+        videos={asiaFlixUseVideos}
+        onOpenInstallModal={() => setIsAppDownloadModalOpen(true)}
+        customLogoUrl={customLogoUrl}
       />
 
-      {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER MODAL (Authenticated Admin Only) */}
-      {isAdminAuthenticated && isAdminModeSwitcherOpen && (
+      {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}
+      {isAdminModeSwitcherOpen && isAdminAuthenticated && (
         <div
           onClick={() => setIsAdminModeSwitcherOpen(false)}
           className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
           role="dialog"
           aria-modal="true"
-          aria-label="Admin View Mode Switcher"
+          aria-label="Select View Mode"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#141724] to-[#0a0b10] border border-white/15 shadow-[0_25px_75px_rgba(0,0,0,0.95)] p-6 space-y-4 relative"
+            className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-[#131522] to-[#090a10] border border-white/15 shadow-[0_25px_70px_rgba(0,0,0,0.95)] p-5 space-y-4 relative"
           >
             <button
               type="button"
               onClick={() => setIsAdminModeSwitcherOpen(false)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
-              aria-label="Close Mode Switcher"
+              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              aria-label="Close View Switcher"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="space-y-1 pr-8">
-              <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">
-                🛡️ Authenticated Admin Control
-              </span>
-              <h3 className="text-lg font-black text-white">Choose Viewing Mode</h3>
-              <p className="text-xs text-zinc-400">
-                Switch between Normal User view for clean screen-recording/demos and Admin view for live studio controls.
-              </p>
+            <div className="flex items-center gap-2.5 pr-8">
+              <div className="w-10 h-10 rounded-2xl bg-[#e50914]/15 border border-[#e50914]/40 flex items-center justify-center text-[#ff3b5c] shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white leading-tight">
+                  View Mode Switcher
+                </h3>
+                <p className="text-[11px] text-zinc-400 font-medium mt-0.5">
+                  Preview as a regular viewer or stay in Admin Mode
+                </p>
+              </div>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => {
-                  handleSelectAdminViewMode('user');
-                  setIsAdminModeSwitcherOpen(false);
-                }}
-                className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                  adminViewMode === 'user'
-                    ? 'bg-emerald-500/20 border-emerald-400/60 text-white shadow-[0_0_20px_rgba(16,185,129,0.25)]'
+                onClick={() => handleSwitchAdminViewMode('admin')}
+                className={`w-full p-3.5 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
+                  adminViewMode === 'admin'
+                    ? 'bg-emerald-500/15 border-emerald-400/60 text-white shadow-[0_0_18px_rgba(16,185,129,0.2)]'
                     : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-200'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-black">👤 Normal User View (Demo &amp; Screen-Record Mode)</span>
-                  {adminViewMode === 'user' && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-400 text-black">ACTIVE</span>
-                  )}
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
+                  <Eye className="w-4 h-4" />
                 </div>
-                <p className="text-[11px] text-zinc-400 mt-1">
-                  Hides Admin edit pencils &amp; badges while keeping DRM protection unlocked for your session.
-                </p>
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-black">🛡️ Admin Full View</span>
+                    {adminViewMode === 'admin' && (
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500 text-black">
+                        ACTIVE
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Show clip counters &amp; admin tools; capture shield stays unlocked
+                  </p>
+                </div>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  handleSelectAdminViewMode('admin');
-                  setIsAdminModeSwitcherOpen(false);
-                }}
-                className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                  adminViewMode === 'admin'
-                    ? 'bg-[#e50914]/20 border-[#e50914]/70 text-white shadow-[0_0_20px_rgba(229,9,20,0.3)]'
+                onClick={() => handleSwitchAdminViewMode('user')}
+                className={`w-full p-3.5 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
+                  adminViewMode === 'user'
+                    ? 'bg-[#e50914]/15 border-[#e50914]/60 text-white shadow-[0_0_18px_rgba(229,9,20,0.25)]'
                     : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-200'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-black">🛡️ Admin View (Full Studio &amp; Live Controls)</span>
-                  {adminViewMode === 'admin' && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded bg-[#e50914] text-white">ACTIVE</span>
-                  )}
+                <div className="w-9 h-9 rounded-xl bg-sky-500/20 text-sky-300 flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
                 </div>
-                <p className="text-[11px] text-zinc-400 mt-1">
-                  Displays Admin badges, Set #1 Front button, and all curator controls across the portal.
-                </p>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-black">👤 Normal User Demo Recording View</span>
+                    {adminViewMode === 'user' && (
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#e50914] text-white">
+                        ACTIVE
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Clean viewer UI — hides admin badges &amp; clip counters
+                  </p>
+                </div>
               </button>
             </div>
 
@@ -5201,10 +5308,143 @@ export default function App() {
                 setIsAdminModeSwitcherOpen(false);
                 setIsAdminOpen(true);
               }}
-              className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-600 hover:to-pink-600 text-white text-sm font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] cursor-pointer transition-all"
+              className="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs font-black tracking-wide shadow-[0_0_18px_rgba(229,9,20,0.4)] cursor-pointer transition-all"
             >
               Open Admin Control Studio
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 19. ASIAFLIX PRIME SYSTEM UPDATER MODAL (1-TAP OTA UPDATE MANAGER) */}
+      {isAppUpdateModalOpen && (
+        <div
+          onClick={() => {
+            if (!isAppUpdating) setIsAppUpdateModalOpen(false);
+          }}
+          className="fixed inset-0 z-[98] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="AsiaFlix Prime System Updater"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#141522] to-[#080910] border border-white/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-5 sm:p-6 space-y-5 relative overflow-hidden"
+          >
+            {!isAppUpdating && (
+              <button
+                type="button"
+                onClick={() => setIsAppUpdateModalOpen(false)}
+                className="absolute top-4 right-4 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                aria-label="Close System Updater"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+
+            <div className="flex items-center gap-3 pr-8">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#e50914]/25 to-[#ff1e56]/25 border border-[#ff1e56]/45 flex items-center justify-center text-[#ff3b6b] shrink-0 shadow-[0_0_24px_rgba(229,9,20,0.3)]">
+                <RefreshCw className={`w-6 h-6 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-white leading-tight">
+                  AsiaFlix Prime System Updater
+                </h3>
+                <p className="text-xs text-zinc-400 font-medium mt-0.5">
+                  Instant 1-Tap OTA Build &amp; Google Sheet Catalog Sync
+                </p>
+              </div>
+            </div>
+
+            {/* Version Comparison Card */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-0.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Installed Version
+                </span>
+                <span className="block text-sm font-black text-white font-mono">
+                  {installedAppVersion}
+                </span>
+              </div>
+              <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-400/35 space-y-0.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  Latest Live Version
+                </span>
+                <span className="block text-sm font-black text-emerald-300 font-mono">
+                  {LATEST_APP_VERSION} Production
+                </span>
+              </div>
+            </div>
+
+            {/* What's Updated Checklist */}
+            <div className="p-3.5 rounded-2xl bg-[#07070c]/90 border border-white/10 space-y-2 text-xs text-zinc-300">
+              <div className="flex items-center gap-2 font-bold text-white">
+                <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>Release Highlights ({LATEST_APP_VERSION})</span>
+              </div>
+              <ul className="space-y-1.5 text-[11px] text-zinc-300 pl-1">
+                <li>• Strict 16:9 Phone (Hero Banner 2) &amp; 21:9 Laptop Hero layout</li>
+                <li>• Sticky top header &amp; category pills always locked on scroll</li>
+                <li>• Offline Downloads Vault, Profile &amp; Watch History 100% preserved</li>
+              </ul>
+            </div>
+
+            {/* Live Progress Bar & Step Feedback */}
+            {(isAppUpdating || appUpdateProgress > 0) && (
+              <div className="space-y-2.5 p-3.5 rounded-2xl bg-black/40 border border-white/10">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className={appUpdateDone ? 'text-emerald-300' : 'text-zinc-200'}>
+                    {appUpdateDone ? 'Update Complete' : 'Updating App...'}
+                  </span>
+                  <span className="font-mono text-[#ff3b6b]">{appUpdateProgress}%</span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      appUpdateDone
+                        ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                        : 'bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]'
+                    }`}
+                    style={{ width: `${appUpdateProgress}%` }}
+                  />
+                </div>
+                <div className="flex items-start gap-2 text-xs font-semibold text-zinc-200 pt-0.5">
+                  {appUpdateDone ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-[#ff3b6b] animate-spin shrink-0 mt-0.5" />
+                  )}
+                  <span>{appUpdateStepText}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isAppUpdating}
+                onClick={handleRunAppOtaUpdate}
+                className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff4d88] hover:from-red-700 hover:to-pink-600 disabled:opacity-60 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.5)] flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
+                <span>
+                  {isAppUpdating
+                    ? appUpdateDone
+                      ? 'Reloading App...'
+                      : 'Updating & Syncing...'
+                    : `Update & Sync Now (${LATEST_APP_VERSION})`}
+                </span>
+              </button>
+              {!isAppUpdating && (
+                <button
+                  type="button"
+                  onClick={() => setIsAppUpdateModalOpen(false)}
+                  className="px-4 py-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Later
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

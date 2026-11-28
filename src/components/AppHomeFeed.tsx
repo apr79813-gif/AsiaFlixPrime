@@ -11,6 +11,7 @@ import {
   Bell,
   Menu,
   Flame,
+  RefreshCw,
 } from 'lucide-react';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
@@ -291,8 +292,8 @@ interface AppHomeFeedProps {
   onOpenWatchlist?: () => void;
   onOpenAppMenu?: () => void;
   onOpenAdmin?: () => void;
-  onLogoTripleTap?: () => void;
-  onOpenAsiaFlixUse?: () => void;
+  onOpenAppUpdate?: () => void;
+  hasAppUpdate?: boolean;
   activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (
     chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
@@ -345,26 +346,39 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   onOpenWatchlist,
   onOpenAppMenu,
   onOpenAdmin,
-  onLogoTripleTap,
+  onOpenAppUpdate,
+  hasAppUpdate = false,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
 }) => {
   const [heroIdx, setHeroIdx] = useState(0);
+  const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
   const touchStartXRef = useRef<number | null>(null);
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<number | null>(null);
   const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsPhoneViewport(e.matches);
+    setIsPhoneViewport(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
   const handleLogoTap = () => {
     logoClicksRef.current += 1;
     if (logoTimerRef.current) window.clearTimeout(logoTimerRef.current);
-    if (logoClicksRef.current >= 3) {
+    if (logoClicksRef.current >= 3 && onOpenAdmin) {
       logoClicksRef.current = 0;
-      if (onLogoTripleTap) {
-        onLogoTripleTap();
-      } else if (onOpenAdmin) {
-        onOpenAdmin();
-      }
+      onOpenAdmin();
       return;
     }
     logoTimerRef.current = window.setTimeout(() => {
@@ -379,9 +393,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     return (featuredDramas || []).slice(0, 5).map((d, idx) => ({
       id: d.id,
       title: d.title,
-      backdropUrl: d.backdrop || d.poster,
-      heroBanner2: d.heroBanner2,
-      mobileBackdropUrl: d.heroBanner2 || d.backdrop || d.poster,
+      backdropUrl: d.heroBanner || d.backdrop || d.poster,
+      backdropUrl2: d.heroBanner2,
       posterUrl: d.poster,
       audio: d.defaultAudio,
       category: d.category,
@@ -466,15 +479,36 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
   // Reusable Transparent Header Right Controls
   const renderHeaderActions = () => (
-    <div className="flex items-center gap-2 shrink-0">
+    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
       {onOpenSearch && (
         <button
           type="button"
           onClick={onOpenSearch}
-          className="w-9 h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
           aria-label="Search Dramas"
         >
           <Search className="w-4 h-4" />
+        </button>
+      )}
+      {onOpenAppUpdate && (
+        <button
+          type="button"
+          onClick={onOpenAppUpdate}
+          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+          aria-label="Check App Updates"
+          title="Update App (v2.5.0)"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${hasAppUpdate ? 'text-emerald-400' : 'text-zinc-200'}`} />
+          <span
+            className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-[#07070c] ${
+              hasAppUpdate
+                ? 'bg-emerald-400 animate-ping'
+                : 'bg-[#ff1e56] animate-pulse'
+            }`}
+          />
+          {hasAppUpdate && (
+            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-[#07070c]" />
+          )}
         </button>
       )}
       {onOpenNotifications && (
@@ -516,8 +550,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           type="button"
           onClick={onOpenAppMenu}
           className="w-9 h-9 rounded-full bg-black/45 hover:bg-[#e50914] backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          aria-label="Open Categories & Menu Drawer"
-          title="Categories & Options"
+          aria-label="Open Categories & Tools Menu"
+          title="Categories & Guide Menu"
         >
           <Menu className="w-4 h-4" />
         </button>
@@ -537,7 +571,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   ];
 
   const renderTopCategoryBar = () => (
-    <div className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full pt-2 pb-1 flex items-center gap-2 overflow-x-auto no-scrollbar">
+    <div className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full pt-1.5 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
       {topCategoryPills.map((pill) => {
         const isActive =
           pill.id === 'all' ? !isFiltered && activeAppQuickChip === 'all' : activeAppQuickChip === pill.id;
@@ -585,37 +619,38 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   }, [heroDrama]);
 
   return (
-    <div className="flex-1 w-full pb-28 lg:pb-14 space-y-5 bg-[#050509]">
-      {/* Sticky Top App Header (AsiaFlix Prime | Search | Bell | Avatar) */}
-      <header className="sticky top-0 z-40 w-full px-4 py-2.5 bg-[#050509]/95 backdrop-blur-xl border-b border-white/[0.08] flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={handleLogoTap}
-          className="flex items-center gap-2 min-w-0 cursor-pointer"
-        >
-          <img
-            src={transparentLogoSrc}
-            alt="AsiaFlix Prime"
-            referrerPolicy="no-referrer"
-            style={{
-              filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 12px rgba(255,42,133,0.75))',
-              mixBlendMode: 'screen',
-              background: 'transparent',
-            }}
-            className="w-8 h-8 object-contain shrink-0"
-          />
-          <div className="flex items-baseline gap-1">
-            <span className="text-base sm:text-lg font-black text-white tracking-tight">AsiaFlix</span>
-            <span className="text-base sm:text-lg font-black bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
-              Prime
-            </span>
-          </div>
-        </button>
-        {renderHeaderActions()}
-      </header>
+    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-[#050509]">
+      {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
+      <div className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/92 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
+        <header className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={handleLogoTap}
+            className="flex items-center gap-2 min-w-0 cursor-pointer"
+          >
+            <img
+              src={transparentLogoSrc}
+              alt="AsiaFlix Prime"
+              referrerPolicy="no-referrer"
+              style={{
+                filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 12px rgba(255,42,133,0.75))',
+                mixBlendMode: 'screen',
+                background: 'transparent',
+              }}
+              className="w-8 h-8 object-contain shrink-0"
+            />
+            <div className="flex items-baseline gap-1">
+              <span className="text-base sm:text-lg font-black text-white tracking-tight">AsiaFlix</span>
+              <span className="text-base sm:text-lg font-black bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
+                Prime
+              </span>
+            </div>
+          </button>
+          {renderHeaderActions()}
+        </header>
 
-      {/* Top Horizontal Scrollable Category Pill Bar Directly Below Header */}
-      {renderTopCategoryBar()}
+        {renderTopCategoryBar()}
+      </div>
 
       {/* If Category/Audio/Search Filter Active: Responsive Poster Grid */}
       {isFiltered ? (
@@ -701,29 +736,33 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     }
                   }
                 }}
-                className="mx-3 mt-2 aspect-[16/9] min-h-[225px] sm:min-h-[320px] max-h-[480px] relative rounded-2xl overflow-hidden border border-white/10 shadow-2xl bg-[#050509] select-none"
+                className="mx-3 aspect-[16/9] min-h-[220px] md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/10 shadow-2xl bg-[#050509] select-none"
               >
-                {/* Uncropped 16:9 Phone Hero Banner (Hero Banner 2 priority with face-safe framing) */}
+                {/* Strict Phone (16:9 Hero Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
                 <img
-                  key={
-                    activeSlide.id +
-                    (activeSlide.heroBanner2 ||
-                      activeSlide.mobileBackdropUrl ||
-                      heroDrama.heroBanner2 ||
-                      activeSlide.backdropUrl)
-                  }
+                  key={activeSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + (activeSlide.backdropUrl2 || activeSlide.backdropUrl)}
                   src={
-                    activeSlide.heroBanner2 ||
-                    activeSlide.mobileBackdropUrl ||
-                    heroDrama.heroBanner2 ||
-                    activeSlide.backdropUrl ||
-                    heroDrama.backdrop ||
-                    heroDrama.thumbnailUrl ||
-                    heroDrama.poster
+                    isPhoneViewport
+                      ? activeSlide.backdropUrl2?.trim() ||
+                        heroDrama.heroBanner2?.trim() ||
+                        activeSlide.backdropUrl?.trim() ||
+                        heroDrama.heroBanner?.trim() ||
+                        heroDrama.backdrop?.trim() ||
+                        heroDrama.thumbnailUrl?.trim() ||
+                        heroDrama.poster
+                      : activeSlide.backdropUrl?.trim() ||
+                        heroDrama.heroBanner?.trim() ||
+                        activeSlide.backdropUrl2?.trim() ||
+                        heroDrama.heroBanner2?.trim() ||
+                        heroDrama.backdrop?.trim() ||
+                        heroDrama.thumbnailUrl?.trim() ||
+                        heroDrama.poster
                   }
                   alt={activeSlide.title}
                   referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover object-[center_15%] transition-all duration-700"
+                  className={`absolute inset-0 w-full h-full object-cover ${
+                    isPhoneViewport ? 'object-[center_15%]' : 'object-center'
+                  } transition-all duration-700`}
                 />
 
                 {/* Smooth Dark Gradient ONLY on Left 50% and Bottom 35% (Right Faces Stay Bright) */}
@@ -732,7 +771,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
                 {/* Left-Side Overlay Content */}
                 <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[75%] sm:max-w-[58%]">
-                  <span className="text-[9px] font-black tracking-[0.2em] text-red-500 uppercase">
+                  <span className="text-[10px] sm:text-xs font-black tracking-[0.2em] text-red-500 uppercase">
                     {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22
                       ? `🔥 ${activeSlide.badge.replace(/^🔥\s*/i, '')}`
                       : heroDrama.isMovie
@@ -740,17 +779,17 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       : '🅰️ SERIES'}
                   </span>
 
-                  <h1 className="text-xl sm:text-3xl font-serif italic font-black text-white leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] line-clamp-1 mt-0.5">
+                  <h1 className="text-xl sm:text-4xl font-extrabold text-white leading-tight drop-shadow-lg line-clamp-1 mt-0.5">
                     {heroDrama.title}
                   </h1>
 
                   {heroMetaParts && (
-                    <p className="text-[10px] sm:text-xs text-gray-300 font-semibold mt-1 truncate">
+                    <p className="text-[10px] sm:text-xs text-gray-200 font-semibold mt-1 truncate">
                       {heroMetaParts}
                     </p>
                   )}
 
-                  <p className="text-xs sm:text-sm text-gray-200 line-clamp-2 mt-1 leading-snug drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
+                  <p className="text-xs sm:text-sm text-gray-200 line-clamp-2 max-w-[85%] sm:max-w-xl mt-1 leading-snug drop-shadow">
                     {heroDrama.synopsis || activeSlide.synopsis}
                   </p>
 
@@ -759,7 +798,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectDrama(heroDrama, 1)}
-                      className="bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs font-extrabold px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.5)] active:scale-95 transition-all cursor-pointer"
+                      className="bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.5)] active:scale-95 transition-all cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5 fill-white" />
                       <span>Play</span>
@@ -768,7 +807,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectDrama(heroDrama)}
-                      className="bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/25 text-white text-xs font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                      className="bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
                     >
                       <Info className="w-3.5 h-3.5" />
                       <span>More Info</span>

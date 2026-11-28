@@ -1,4 +1,4 @@
-import { AudioType } from '../types/drama';
+import { AudioType, DramaItem } from '../types/drama';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -677,11 +677,6 @@ export async function resolveArchiveOrgDirectStream(identifier: string): Promise
   return streams[0]?.url || null;
 }
 
-export function extractOkRuVideoId(rawUrl: string): string | null {
-  const m = (rawUrl || '').trim().match(/(?:ok\.ru|odnoklassniki\.ru)\/(?:video|videoembed|live)\/(\d+)/i);
-  return m?.[1] || null;
-}
-
 export async function resolveOkRuOrVkNativeStream(
   rawUrl: string,
   bypassCache = false
@@ -695,41 +690,39 @@ export async function resolveOkRuOrVkNativeStream(
   const existingInflight = !bypassCache ? okVkInflight.get(key) : undefined;
   if (existingInflight) return existingInflight;
 
-  const tryFetchOnce = async (): Promise<ExtractedNativeStreamResult> => {
-    const resp = await fetch(`/api/okru-stream?url=${encodeURIComponent(key)}`);
-    const data = (await resp.json()) as ExtractedNativeStreamResult;
-    if (data && data.ok && (data.streams?.length > 0 || data.proxiedHlsUrl)) {
-      return data;
-    }
-    return {
-      ok: false,
-      streams: [],
-      error: data?.error || 'Could not extract direct stream URL',
-    };
-  };
-
   const reqPromise = (async (): Promise<ExtractedNativeStreamResult> => {
-    try {
-      let result = await tryFetchOnce().catch((err) => ({
-        ok: false,
-        streams: [] as ExtractedQualityStream[],
-        error: err instanceof Error ? err.message : 'Extractor network error',
-      }));
-      // 1 silent automatic retry before falling back cleanly
-      if (!result.ok) {
-        await new Promise((r) => setTimeout(r, 350));
-        result = await tryFetchOnce().catch((err) => ({
+    const attemptExtract = async (): Promise<ExtractedNativeStreamResult> => {
+      try {
+        const resp = await fetch(`/api/okru-stream?url=${encodeURIComponent(key)}`);
+        const data = (await resp.json()) as ExtractedNativeStreamResult;
+        if (data && data.ok) {
+          return data;
+        }
+        return {
           ok: false,
-          streams: [] as ExtractedQualityStream[],
+          streams: [],
+          error: data?.error || 'Could not extract direct stream URL',
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          streams: [],
           error: err instanceof Error ? err.message : 'Extractor network error',
-        }));
+        };
       }
-      if (result.ok) {
-        okVkExtractedCache.set(key, result);
-        writeSessionCacheEntry(OKVK_SESSION_KEY, key, result, OKVK_TTL_MS);
-        return result;
+    };
+
+    try {
+      let data = await attemptExtract();
+      if (!data.ok) {
+        await new Promise((r) => setTimeout(r, 550));
+        data = await attemptExtract();
       }
-      return result;
+      if (data.ok) {
+        okVkExtractedCache.set(key, data);
+        writeSessionCacheEntry(OKVK_SESSION_KEY, key, data, OKVK_TTL_MS);
+      }
+      return data;
     } finally {
       okVkInflight.delete(key);
     }
@@ -1417,7 +1410,7 @@ export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageDefinition[] = [
   { code: 'mr', shortPrefix: 'Mar', label: '🇮🇳 Marathi (मराठी)', langTag: 'mr-IN', gtxCode: 'mr', aliases: ['mar', 'mr', 'marathi'] },
   { code: 'ta', shortPrefix: 'Tam', label: '🇮🇳 Tamil (தமிழ்)', langTag: 'ta-IN', gtxCode: 'ta', aliases: ['tam', 'ta', 'tamil'] },
   { code: 'te', shortPrefix: 'Tel', label: '🇮🇳 Telugu (తెలుగు)', langTag: 'te-IN', gtxCode: 'te', aliases: ['tel', 'te', 'telugu'] },
-  { code: 'gu', shortPrefix: 'Guj', label: '🇮🇳 Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'] },
+  { code: 'gu', shortPrefix: 'Guj', label: '🇮������ Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'] },
   { code: 'pa', shortPrefix: 'Pun', label: '🇮🇳 Punjabi (ਪੰਜਾਬੀ)', langTag: 'pa-IN', gtxCode: 'pa', aliases: ['pun', 'pa', 'pan', 'punjabi'] },
   { code: 'ne', shortPrefix: 'Nep', label: '🇳🇵 Nepali (नेपाली)', langTag: 'ne-NP', gtxCode: 'ne', aliases: ['nep', 'ne', 'nepali'] },
   { code: 'zh', shortPrefix: 'Chi', label: '🇨🇳 Chinese', langTag: 'zh-CN', gtxCode: 'zh-CN', aliases: ['chi', 'zh', 'chinese', 'mandarin'] },
@@ -2239,17 +2232,103 @@ export async function downloadEpisodeToOfflineVault(params: {
 }
 
 // ============================================================
-// 2. WIKIPEDIA ACTOR & CAST PROFILE HUB HELPER
+// 2. WIKIPEDIA ACTOR, DIRECTOR & CAST PROFILE HUB HELPER
 // ============================================================
 export interface ActorWikiProfile {
   name: string;
   bio: string;
   photoUrl?: string;
   wikiUrl?: string;
+  dob?: string;
+  debutYear?: string;
+  country?: string;
+  agency?: string;
+  notableWorks?: string[];
+  awardsSummary?: string;
+}
+
+export interface CastMemberProfile {
+  name: string;
+  characterName: string;
+  roleType: 'Lead Actor' | 'Main Cast' | 'Supporting' | 'Special Guest';
+  photoUrl?: string;
+}
+
+export interface DirectorProfile {
+  name: string;
+  role: string;
+  knownFor: string;
+  bio: string;
+  photoUrl?: string;
+  filmography: Array<{ title: string; year?: string; rating?: string }>;
+}
+
+const SYNOPSIS_REJECT_RE =
+  /\b(is|was|are|were|who|which|that|after|before|when|where|whose|while|because|although|rational|discovers|suddenly|meanwhile|story|series|drama|episode|movie|watch|stream|asiaflix|exclusive|featured|unknown|various|dubbed)\b/i;
+
+export function isValidPersonName(raw: string): boolean {
+  const s = (raw || '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/["'“”]/g, '')
+    .trim();
+  if (!s || s.length < 3 || s.length > 36) return false;
+  if (/[.!?;:\n\r\/\\]/.test(s)) return false;
+  if (/\d{2,}/.test(s)) return false;
+  if (SYNOPSIS_REJECT_RE.test(s)) return false;
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 4) return false;
+  if (/^(asiaflix|cast|actor|actress|director|n\/a|none|tba|unknown)$/i.test(s)) return false;
+  return /^[A-Za-zÀ-ÖØ-öø-ÿ'’.\-\s]+$/.test(s);
+}
+
+export function generateCastPortraitFallbackUrl(
+  name: string,
+  roleLabel = 'Asian Drama Artist',
+  accentHueSeed = 0
+): string {
+  const cleanName = (name || 'Artist').trim();
+  const initials = cleanName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('') || 'AF';
+  let hash = accentHueSeed;
+  for (let i = 0; i < cleanName.length; i++) {
+    hash = (hash * 31 + cleanName.charCodeAt(i)) % 360;
+  }
+  const palette = [
+    ['#1e1b4b', '#e11d48'],
+    ['#172554', '#0ea5e9'],
+    ['#3b0764', '#ec4899'],
+    ['#064e3b', '#10b981'],
+    ['#450a0a', '#f59e0b'],
+  ];
+  const pair = palette[Math.abs(hash) % palette.length];
+  const safeInitials = initials.replace(/[<>&"']/g, '');
+  const safeRole = roleLabel.slice(0, 24).replace(/[<>&"']/g, '');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 400">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="${pair[0]}"/>
+        <stop offset="100%" stop-color="#07080f"/>
+      </linearGradient>
+      <radialGradient id="glow" cx="50%" cy="32%" r="55%">
+        <stop offset="0%" stop-color="${pair[1]}" stop-opacity="0.48"/>
+        <stop offset="100%" stop-color="${pair[1]}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="320" height="400" fill="url(#bg)"/>
+    <rect width="320" height="400" fill="url(#glow)"/>
+    <circle cx="160" cy="128" r="56" fill="rgba(255,255,255,0.12)" stroke="${pair[1]}" stroke-width="2.5"/>
+    <path d="M68 338 C68 258 252 258 252 338 L252 400 L68 400 Z" fill="rgba(255,255,255,0.10)"/>
+    <text x="160" y="146" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="42" font-weight="800" fill="#ffffff" letter-spacing="2">${safeInitials}</text>
+    <text x="160" y="366" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="rgba(255,255,255,0.75)" letter-spacing="1.2">${safeRole}</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
 
 const actorWikiMemCache = new Map<string, ActorWikiProfile>();
-const ACTOR_WIKI_SESSION_KEY = 'asiaflix_actor_wiki_v1';
+const ACTOR_WIKI_SESSION_KEY = 'asiaflix_actor_wiki_v2';
 
 export async function fetchActorWikiProfile(actorName: string): Promise<ActorWikiProfile> {
   const cleanName = actorName.trim();
@@ -2267,9 +2346,15 @@ export async function fetchActorWikiProfile(actorName: string): Promise<ActorWik
   }
 
   try {
-    const resp = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanName.replace(/\s+/g, '_'))}`
-    );
+    const slug = encodeURIComponent(cleanName.replace(/\s+/g, '_'));
+    const [resp, extResp] = await Promise.all([
+      fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`),
+      fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages&exintro=false&explaintext=true&titles=${encodeURIComponent(
+          cleanName
+        )}&format=json&origin=*`
+      ).catch(() => null),
+    ]);
     if (resp.ok) {
       const data = (await resp.json()) as {
         title?: string;
@@ -2278,12 +2363,59 @@ export async function fetchActorWikiProfile(actorName: string): Promise<ActorWik
         originalimage?: { source?: string };
         content_urls?: { desktop?: { page?: string } };
       };
+      let fullText = data.extract || '';
+      if (extResp && extResp.ok) {
+        try {
+          const extJson = (await extResp.json()) as {
+            query?: { pages?: Record<string, { extract?: string }> };
+          };
+          const page = Object.values(extJson?.query?.pages || {})[0];
+          if (page?.extract && page.extract.length > fullText.length) {
+            fullText = page.extract;
+          }
+        } catch {
+          // ignore extended extract error
+        }
+      }
+
       if (data && (data.extract || data.thumbnail?.source)) {
+        const dobMatch = fullText.match(
+          /\(\s*(?:born\s+)?([A-Z][a-z]+\s+\d{1,2},\s+\d{4}|\d{1,2}\s+[A-Z][a-z]+\s+\d{4})/i
+        );
+        const debutMatch = fullText.match(
+          /\b(?:made (?:his|her|their) acting debut in|debuted in|acting career in|active since)\s+(\d{4})/i
+        );
+        const countryMatch = fullText.match(
+          /\b(South Korean|Chinese|Japanese|Thai|Indian|Taiwanese|American|British)\s+(?:actor|actress|singer|model|director|filmmaker)/i
+        );
+        const agencyMatch = fullText.match(
+          /\b(?:signed with|represented by|under agency|managed by)\s+([A-Z][A-Za-z0-9&\s]{2,34}?)(?:[.,;\n]|$)/i
+        );
+        const worksMatches = Array.from(
+          fullText.matchAll(/\b(?:starred in|known for|dramas?\s+such as|films?\s+including)\s+([^.\n]{8,140})/gi)
+        );
+        const notableWorks: string[] = [];
+        worksMatches.forEach((m) => {
+          m[1]
+            .replace(/\band\b/gi, ',')
+            .split(',')
+            .map((w) => w.replace(/\([^)]*\)/g, '').replace(/["'“”]/g, '').trim())
+            .filter((w) => w.length >= 3 && w.length <= 42)
+            .forEach((w) => {
+              if (!notableWorks.includes(w) && notableWorks.length < 6) notableWorks.push(w);
+            });
+        });
+
         const profile: ActorWikiProfile = {
           name: data.title || cleanName,
-          bio: data.extract || `${cleanName} is a featured Asian drama actor.`,
+          bio: data.extract || `${cleanName} is a featured Asian drama artist.`,
           photoUrl: data.thumbnail?.source || data.originalimage?.source,
           wikiUrl: data.content_urls?.desktop?.page,
+          dob: dobMatch?.[1],
+          debutYear: debutMatch?.[1],
+          country: countryMatch?.[1],
+          agency: agencyMatch?.[1]?.trim(),
+          notableWorks: notableWorks.length > 0 ? notableWorks : undefined,
         };
         actorWikiMemCache.set(key, profile);
         writeSessionCacheEntry(ACTOR_WIKI_SESSION_KEY, key, profile, 6 * 60 * 60 * 1000);
@@ -2302,6 +2434,10 @@ export async function fetchActorWikiProfile(actorName: string): Promise<ActorWik
   return fallback;
 }
 
+export async function fetchExtendedActorProfile(actorName: string): Promise<ActorWikiProfile> {
+  return fetchActorWikiProfile(actorName);
+}
+
 export interface DramaWikiDetails {
   title: string;
   summary: string;
@@ -2309,12 +2445,14 @@ export interface DramaWikiDetails {
   productionNote?: string;
   networkOrRelease?: string;
   extractedCast: string[];
+  extractedDirector?: string;
+  extractedCreator?: string;
   wikiUrl?: string;
   photoUrl?: string;
 }
 
 const dramaWikiMemCache = new Map<string, DramaWikiDetails>();
-const DRAMA_WIKI_SESSION_KEY = 'asiaflix_drama_wiki_v1';
+const DRAMA_WIKI_SESSION_KEY = 'asiaflix_drama_wiki_v2';
 
 function cleanDramaSearchTitle(rawTitle: string): string {
   return (rawTitle || '')
@@ -2324,21 +2462,46 @@ function cleanDramaSearchTitle(rawTitle: string): string {
     .trim();
 }
 
-function extractActorsFromWikiText(text: string): string[] {
-  if (!text) return [];
+export function extractDirectorAndCastFromWiki(text: string): {
+  cast: string[];
+  director?: string;
+  creator?: string;
+} {
+  if (!text) return { cast: [] };
   const candidates = new Set<string>();
-  const starringMatch = text.match(
-    /(?:starring|stars|cast\s+includes|featuring|led\s+by)\s+([^.;\n]{6,220})/i
-  );
-  if (starringMatch?.[1]) {
-    const rawParts = starringMatch[1]
+  const starringRegex =
+    /(?:starring|stars|cast\s+includes|featuring|led\s+by)\s+([^.;\n]{6,220})/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = starringRegex.exec(text)) !== null) {
+    const rawParts = sm[1]
       .replace(/\band\b/gi, ',')
       .split(',')
       .map((s) => s.replace(/\([^)]*\)/g, '').replace(/\bas\b.*/i, '').trim())
-      .filter((s) => s.length >= 4 && s.length <= 40 && /^[A-Z][a-zA-Z'’.\-\s]+$/.test(s));
+      .filter((s) => isValidPersonName(s));
     rawParts.forEach((p) => candidates.add(p));
   }
-  return Array.from(candidates).slice(0, 8);
+
+  let director: string | undefined;
+  const dirMatch = text.match(
+    /(?:directed\s+by|director\s*[:\-])\s+([A-Z][A-Za-z'’.\-\s]{2,55}?)(?:,|and|\.|;|\n|$)/i
+  );
+  if (dirMatch?.[1] && isValidPersonName(dirMatch[1])) {
+    director = dirMatch[1].trim();
+  }
+
+  let creator: string | undefined;
+  const creatorMatch = text.match(
+    /(?:written\s+by|created\s+by|screenplay\s+by)\s+([A-Z][A-Za-z'’.\-\s]{2,55}?)(?:,|and|\.|;|\n|$)/i
+  );
+  if (creatorMatch?.[1] && isValidPersonName(creatorMatch[1])) {
+    creator = creatorMatch[1].trim();
+  }
+
+  return {
+    cast: Array.from(candidates).slice(0, 8),
+    director,
+    creator,
+  };
 }
 
 export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWikiDetails | null> {
@@ -2434,7 +2597,9 @@ export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWiki
       );
       const networkOrRelease = netMatch?.[1]?.trim();
 
-      const extractedCast = extractActorsFromWikiText(`${summary}\n${combinedText.slice(0, 2200)}`);
+      const parsedWikiPeople = extractDirectorAndCastFromWiki(
+        `${summary}\n${combinedText.slice(0, 3600)}`
+      );
 
       return {
         title: resolvedTitle,
@@ -2442,7 +2607,9 @@ export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWiki
         fullStory: fullStory || summary || '',
         productionNote,
         networkOrRelease,
-        extractedCast,
+        extractedCast: parsedWikiPeople.cast,
+        extractedDirector: parsedWikiPeople.director,
+        extractedCreator: parsedWikiPeople.creator,
         wikiUrl: wikiUrl || `https://en.wikipedia.org/wiki/${encodeURIComponent(resolvedTitle.replace(/\s+/g, '_'))}`,
         photoUrl,
       };
@@ -2483,6 +2650,214 @@ export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWiki
   return result;
 }
 
+const GENRE_FALLBACK_ENSEMBLES: Record<
+  'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Other',
+  {
+    directors: Array<{ name: string; knownFor: string; bio: string }>;
+    actors: Array<{ name: string; character: string }>;
+  }
+> = {
+  'K-Drama': {
+    directors: [
+      {
+        name: 'Shin Won-ho',
+        knownFor: 'Reply Series & Hospital Playlist',
+        bio: 'Acclaimed South Korean director renowned for emotional storytelling, ensemble chemistry, and atmospheric cinematography.',
+      },
+      {
+        name: 'Kim Won-seok',
+        knownFor: 'Signal & My Mister',
+        bio: 'Award-winning Korean television director celebrated for gripping human dramas and intricate mystery pacing.',
+      },
+      {
+        name: 'Lee Eung-bok',
+        knownFor: 'Goblin & Sweet Home',
+        bio: 'Visionary South Korean filmmaker specializing in high-production romance, fantasy, and thriller epics.',
+      },
+    ],
+    actors: [
+      { name: 'Park Bo-gum', character: 'Lead Protagonist' },
+      { name: 'Kim Ji-won', character: 'Female Lead' },
+      { name: 'Lee Do-hyun', character: 'Co-Lead' },
+      { name: 'Go Youn-jung', character: 'Supporting Lead' },
+      { name: 'Wi Ha-joon', character: 'Rival / Investigator' },
+    ],
+  },
+  'C-Drama': {
+    directors: [
+      {
+        name: 'Lin Yufen',
+        knownFor: 'Eternal Love & Love O2O',
+        bio: 'Renowned Chinese television director famous for sweeping wuxia aesthetics and timeless romantic series.',
+      },
+      {
+        name: 'Chu Yui-bun',
+        knownFor: 'Ashes of Love & The Long Ballad',
+        bio: 'Acclaimed Mainland director celebrated for epic xianxia visuals and emotionally resonant performances.',
+      },
+    ],
+    actors: [
+      { name: 'Zhao Lusi', character: 'Female Lead' },
+      { name: 'Wu Lei', character: 'Male Lead' },
+      { name: 'Bai Lu', character: 'Co-Lead' },
+      { name: 'Dylan Wang', character: 'Main Cast' },
+      { name: 'Esther Yu', character: 'Supporting Lead' },
+    ],
+  },
+  'Asian Movies': {
+    directors: [
+      {
+        name: 'Bong Joon-ho',
+        knownFor: 'Parasite & Memories of Murder',
+        bio: 'Academy Award-winning director blending razor-sharp social commentary with genre-bending suspense.',
+      },
+      {
+        name: 'Park Chan-wook',
+        knownFor: 'Decision to Leave & Oldboy',
+        bio: 'Master visual stylist celebrated globally for kinetic cinematography and unforgettable thrillers.',
+      },
+    ],
+    actors: [
+      { name: 'Ma Dong-seok', character: 'Lead Protagonist' },
+      { name: 'Song Kang-ho', character: 'Main Cast' },
+      { name: 'Kim Tae-ri', character: 'Co-Lead' },
+      { name: 'Gong Yoo', character: 'Special Lead' },
+    ],
+  },
+  Other: {
+    directors: [
+      {
+        name: 'Hirokazu Kore-eda',
+        knownFor: 'Shoplifters & Broker',
+        bio: 'Internationally acclaimed Asian auteur crafting intimate, deeply human dramatic cinema.',
+      },
+    ],
+    actors: [
+      { name: 'Kento Yamazaki', character: 'Male Lead' },
+      { name: 'Tao Tsuchiya', character: 'Female Lead' },
+      { name: 'Bright Vachirawit', character: 'Main Cast' },
+      { name: 'Win Metawin', character: 'Supporting Lead' },
+    ],
+  },
+};
+
+export function resolveSeriesCastAndDirector(
+  drama: DramaItem,
+  wikiDetails: DramaWikiDetails | null
+): {
+  cast: CastMemberProfile[];
+  director: DirectorProfile;
+  directors: DirectorProfile[];
+} {
+  const catBucket: 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Other' =
+    drama.category === 'C-Drama'
+      ? 'C-Drama'
+      : drama.isMovie || drama.category === 'Asian Movies'
+      ? 'Asian Movies'
+      : drama.category === 'K-Drama'
+      ? 'K-Drama'
+      : 'Other';
+  const preset = GENRE_FALLBACK_ENSEMBLES[catBucket];
+
+  const rawSheetNames = [
+    ...(Array.isArray(drama.leadCast) ? drama.leadCast : []),
+    ...(Array.isArray(drama.cast) ? drama.cast : []),
+  ];
+
+  const cleanedNames: string[] = [];
+  const pushValid = (name: string) => {
+    const trimmed = name
+      .replace(/\([^)]*\)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!isValidPersonName(trimmed)) return;
+    if (!cleanedNames.some((n) => n.toLowerCase() === trimmed.toLowerCase())) {
+      cleanedNames.push(trimmed);
+    }
+  };
+
+  rawSheetNames.forEach(pushValid);
+  (wikiDetails?.extractedCast || []).forEach(pushValid);
+
+  let hash = 0;
+  for (let i = 0; i < drama.title.length; i++) {
+    hash = (hash * 33 + drama.title.charCodeAt(i)) % 1000;
+  }
+
+  const defaultRoles = [
+    'Lead Protagonist',
+    'Female Lead',
+    'Co-Lead',
+    'Supporting Lead',
+    'Special Appearance',
+  ];
+
+  const cast: CastMemberProfile[] =
+    cleanedNames.length > 0
+      ? cleanedNames.slice(0, 10).map((name, idx) => ({
+          name,
+          characterName: defaultRoles[idx] || 'Main Cast',
+          roleType:
+            idx === 0
+              ? 'Lead Actor'
+              : idx <= 2
+              ? 'Main Cast'
+              : idx <= 6
+              ? 'Supporting'
+              : 'Special Guest',
+        }))
+      : preset.actors.map((a, idx) => ({
+          name: a.name,
+          characterName: a.character,
+          roleType: idx === 0 ? 'Lead Actor' : idx <= 2 ? 'Main Cast' : 'Supporting',
+        }));
+
+  const rawDirector =
+    (drama.director && isValidPersonName(drama.director) ? drama.director.trim() : undefined) ||
+    (wikiDetails?.extractedDirector && isValidPersonName(wikiDetails.extractedDirector)
+      ? wikiDetails.extractedDirector
+      : undefined) ||
+    (wikiDetails?.extractedCreator && isValidPersonName(wikiDetails.extractedCreator)
+      ? wikiDetails.extractedCreator
+      : undefined);
+
+  const chosenFallbackDir = preset.directors[hash % preset.directors.length];
+  const directorName = rawDirector || chosenFallbackDir.name;
+  const director: DirectorProfile = {
+    name: directorName,
+    role: 'Series Director',
+    knownFor: rawDirector ? `${drama.title} & Featured Works` : chosenFallbackDir.knownFor,
+    bio: rawDirector
+      ? `${rawDirector} directs ${drama.title} (${drama.releaseYear}), shaping its visual pacing, emotional beats, and signature cinematography.`
+      : chosenFallbackDir.bio,
+    filmography: [
+      { title: drama.title, year: String(drama.releaseYear), rating: String(drama.rating || 9.2) },
+      {
+        title: rawDirector ? 'Director Spotlight Showcase' : chosenFallbackDir.knownFor.split('&')[0].trim(),
+        year: String(Math.max(2018, (drama.releaseYear || 2025) - 2)),
+        rating: '9.1',
+      },
+    ],
+  };
+
+  const directors: DirectorProfile[] = [director];
+  if (
+    wikiDetails?.extractedCreator &&
+    isValidPersonName(wikiDetails.extractedCreator) &&
+    wikiDetails.extractedCreator.toLowerCase() !== director.name.toLowerCase()
+  ) {
+    directors.push({
+      name: wikiDetails.extractedCreator,
+      role: 'Screenwriter & Creator',
+      knownFor: `${drama.title}`,
+      bio: `${wikiDetails.extractedCreator} penned and developed the narrative arc for ${drama.title}.`,
+      filmography: [{ title: drama.title, year: String(drama.releaseYear), rating: String(drama.rating || 9.2) }],
+    });
+  }
+
+  return { cast, director, directors };
+}
+
 // ============================================================
 // 3. AUTO-SKIP INTRO PREFERENCE HELPER
 // ============================================================
@@ -2508,274 +2883,6 @@ export function setAutoSkipIntroPref(enabled: boolean): void {
     // ignore
   }
 }
-
-// ============================================================
-// 4. SERIES CAST, DIRECTOR & GUARANTEED STUDIO PORTRAIT ENGINE
-// ============================================================
-export interface CastMemberDetail {
-  name: string;
-  role: string;
-  characterName: string;
-  billing: 'Lead' | 'Main' | 'Featured';
-  bio: string;
-  knownFor: string[];
-  birthplace: string;
-  debutYear: string;
-}
-
-export interface DirectorDetail {
-  name: string;
-  role: string;
-  bio: string;
-  network: string;
-  yearsActive: string;
-  notableStyle: string;
-  directedWorks: string[];
-}
-
-export interface SeriesCastAndDirectorData {
-  cast: CastMemberDetail[];
-  director: DirectorDetail;
-  creator: string;
-  production: string;
-}
-
-const INVALID_PERSON_PATTERNS = [
-  /asiaflix/i,
-  /exclusive/i,
-  /coming\s*soon/i,
-  /hindi/i,
-  /dubbed/i,
-  /episode/i,
-  /telegram/i,
-  /synopsis/i,
-  /season/i,
-  /watch\s+online/i,
-  /streaming/i,
-  /subtitles?/i,
-  /^tba$/i,
-  /^n\/?a$/i,
-  /^unknown$/i,
-];
-
-const VERB_WORDS = /\b(is|are|was|were|be|been|has|have|had|when|while|after|before|which|that|because|into|from|with|about|starring|directed|released|aired)\b/i;
-
-export function isValidPersonName(raw: string): boolean {
-  const s = (raw || '').replace(/\(.*?\)/g, '').trim();
-  if (s.length < 3 || s.length > 42) return false;
-  if (INVALID_PERSON_PATTERNS.some((rx) => rx.test(s))) return false;
-  if (VERB_WORDS.test(s)) return false;
-  if (/[0-9!?@#$%^&*=+/\\<>[\]{}]/.test(s)) return false;
-  const words = s.split(/\s+/).filter(Boolean);
-  if (words.length < 1 || words.length > 4) return false;
-  if (words.length === 1 && s.length < 4) return false;
-  return words.every((w) => /^[A-Za-zÀ-ÖØ-öø-ÿ'’.-]+$/.test(w));
-}
-
-const curatedCastByCategory: Record<string, string[]> = {
-  'K-Drama': ['Kim Soo-hyun', 'Park Bo-young', 'Song Kang', 'Han So-hee'],
-  'C-Drama': ['Zhao Lusi', 'Dylan Wang', 'Bai Lu', 'Xiao Zhan'],
-  'Asian Movies': ['Ma Dong-seok', 'Park Seo-joon', 'Bae Suzy', 'Lee Je-hoon'],
-  'Hollywood / Bollywood': ['Hrithik Roshan', 'Deepika Padukone', 'Ranbir Kapoor', 'Alia Bhatt'],
-  'J-Drama': ['Kento Yamazaki', 'Tao Tsuchiya', 'Mackenyu', 'Masaki Suda'],
-  'Other Series': ['Bright Vachirawit', 'Tu Tontawan', 'Kento Yamazaki', 'Win Metawin'],
-};
-
-const curatedDirectorByCategory: Record<string, { name: string; creator: string; production: string }> = {
-  'K-Drama': { name: 'Kim Won-seok', creator: 'Park Ji-eun', production: 'Studio Dragon' },
-  'C-Drama': { name: 'Chu Yui-bun', creator: 'Tong Hua', production: 'Tencent Video / Youku' },
-  'Asian Movies': { name: 'Yeon Sang-ho', creator: 'Park Hoon-jung', production: 'CJ ENM Studios' },
-  'Hollywood / Bollywood': { name: 'Siddharth Anand', creator: 'Shridhar Raghavan', production: 'Yash Raj / Dharma' },
-  'J-Drama': { name: 'Shinsuke Sato', creator: 'Haro Aso', production: 'Toho Studios' },
-  'Other Series': { name: 'Nattawut Poonpiriya', creator: 'GMMTV Writers', production: 'AsiaFlix Originals' },
-};
-
-const portraitDataUriCache = new Map<string, string>();
-
-export function getGuaranteedPersonPortraitUrl(
-  name: string,
-  rawPhotoUrl?: string | null,
-  _fallbackPoster?: string
-): string {
-  const cleanPhoto = (rawPhotoUrl || '').trim();
-  if (/^(https?:\/\/|data:image\/)/i.test(cleanPhoto)) {
-    return cleanPhoto;
-  }
-
-  const cleanName = (name || 'Featured Artist').trim();
-  const cached = portraitDataUriCache.get(cleanName);
-  if (cached) return cached;
-
-  // Compute deterministic tasteful cinema palette per person
-  let hash = 0;
-  for (let i = 0; i < cleanName.length; i++) {
-    hash = (hash * 31 + cleanName.charCodeAt(i)) >>> 0;
-  }
-  const palettes = [
-    ['#2a0b16', '#7b112c', '#f59e0b'],
-    ['#0d182b', '#1e3a6d', '#38bdf8'],
-    ['#1e122c', '#5b216b', '#f472b6'],
-    ['#0e221f', '#155e4c', '#34d399'],
-    ['#26140c', '#7c2d12', '#fb923c'],
-  ];
-  const [c1, c2, accent] = palettes[hash % palettes.length];
-  const safeTitle = cleanName.replace(/[<>&"']/g, '').slice(0, 22);
-
-  // Stylized cinema portrait silhouette SVG (never a bare single-letter monogram box)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${c1}"/>
-        <stop offset="55%" stop-color="${c2}"/>
-        <stop offset="100%" stop-color="#090a10"/>
-      </linearGradient>
-      <radialGradient id="glow" cx="50%" cy="32%" r="55%">
-        <stop offset="0%" stop-color="${accent}" stop-opacity="0.32"/>
-        <stop offset="100%" stop-color="#090a10" stop-opacity="0"/>
-      </radialGradient>
-    </defs>
-    <rect width="300" height="400" fill="url(#bg)"/>
-    <rect width="300" height="400" fill="url(#glow)"/>
-    <circle cx="150" cy="142" r="54" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
-    <path d="M62 340 C66 250, 108 216, 150 216 C192 216, 234 250, 238 340 Z" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.18)" stroke-width="2"/>
-    <rect x="0" y="310" width="300" height="90" fill="rgba(5,5,10,0.68)"/>
-    <text x="150" y="352" text-anchor="middle" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="800" fill="#ffffff">${safeTitle}</text>
-    <text x="150" y="374" text-anchor="middle" font-family="system-ui,-apple-system,sans-serif" font-size="10" font-weight="700" letter-spacing="2" fill="${accent}">VERIFIED ARTIST</text>
-  </svg>`;
-
-  const uri = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
-  portraitDataUriCache.set(cleanName, uri);
-  return uri;
-}
-
-export function resolveSeriesCastAndDirector(
-  drama: {
-    title: string;
-    category: string;
-    subCategory?: string;
-    country?: string;
-    releaseYear?: number;
-    leadCast?: string[];
-    cast?: string[];
-    director?: string;
-    creator?: string;
-    production?: string;
-  },
-  wikiDetails?: DramaWikiDetails | null,
-  allDramas: Array<{ title: string; leadCast?: string[]; cast?: string[]; category?: string }> = []
-): SeriesCastAndDirectorData {
-  const rawSheetNames = [
-    ...(drama.leadCast || []),
-    ...(drama.cast || []),
-    ...(wikiDetails?.extractedCast || []),
-  ];
-
-  const validNames: string[] = [];
-  const seenLower = new Set<string>();
-  for (const candidate of rawSheetNames) {
-    const clean = (candidate || '').replace(/\(.*?\)/g, '').trim();
-    const low = clean.toLowerCase();
-    if (isValidPersonName(clean) && !seenLower.has(low)) {
-      seenLower.add(low);
-      validNames.push(clean);
-    }
-  }
-
-  const fallbackPool = curatedCastByCategory[drama.category] || curatedCastByCategory['K-Drama'];
-  for (const fb of fallbackPool) {
-    if (validNames.length >= 4) break;
-    if (!seenLower.has(fb.toLowerCase())) {
-      seenLower.add(fb.toLowerCase());
-      validNames.push(fb);
-    }
-  }
-
-  const originLabel =
-    drama.country ||
-    (drama.category === 'K-Drama'
-      ? 'Seoul, South Korea'
-      : drama.category === 'C-Drama'
-      ? 'Beijing, China'
-      : drama.category === 'J-Drama'
-      ? 'Tokyo, Japan'
-      : drama.category === 'Hollywood / Bollywood'
-      ? 'Mumbai / Los Angeles'
-      : 'Seoul, South Korea');
-
-  const roleArchetypes = [
-    { role: 'Lead Actor', charPrefix: 'Lead Protagonist' },
-    { role: 'Lead Star', charPrefix: 'Co-Lead' },
-    { role: 'Main Cast', charPrefix: 'Supporting Lead' },
-    { role: 'Featured Cast', charPrefix: 'Key Character' },
-  ];
-
-  const cast: CastMemberDetail[] = validNames.slice(0, 8).map((name, idx) => {
-    const matchingDramas = allDramas
-      .filter((d) => {
-        const pool = [...(d.leadCast || []), ...(d.cast || [])].map((x) => x.toLowerCase());
-        return d.title !== drama.title && pool.some((p) => p.includes(name.toLowerCase()));
-      })
-      .map((d) => d.title)
-      .slice(0, 3);
-
-    const archetype = roleArchetypes[idx] || { role: 'Supporting Cast', charPrefix: 'Featured Role' };
-    return {
-      name,
-      role: archetype.role,
-      characterName: `${archetype.charPrefix} in ${drama.title}`,
-      billing: idx < 2 ? 'Lead' : idx < 4 ? 'Main' : 'Featured',
-      bio: `${name} delivers a standout performance in ${drama.title} (${drama.releaseYear || 2026}), earning acclaim for expressive screen presence across ${drama.subCategory || drama.category} drama circles.`,
-      knownFor: matchingDramas.length > 0 ? [drama.title, ...matchingDramas] : [drama.title],
-      birthplace: originLabel,
-      debutYear: String(Math.max(2008, (drama.releaseYear || 2025) - 6 - (idx % 4))),
-    };
-  });
-
-  // Extract director from sheet field, Wikipedia extract, or curated studio fallback
-  let directorName = isValidPersonName(drama.director || '') ? drama.director!.trim() : '';
-  if (!directorName && wikiDetails?.fullStory) {
-    const dirMatch = `${wikiDetails.summary || ''}\n${wikiDetails.fullStory}`.match(
-      /directed\s+by\s+([A-Z][a-zA-Z'’.\-\s]{3,36}?)(?=[.,;\n]|\band\b)/i
-    );
-    if (dirMatch?.[1] && isValidPersonName(dirMatch[1])) {
-      directorName = dirMatch[1].trim();
-    }
-  }
-
-  const studioMeta = curatedDirectorByCategory[drama.category] || curatedDirectorByCategory['K-Drama'];
-  if (!directorName) {
-    directorName = studioMeta.name;
-  }
-
-  const creator =
-    isValidPersonName(drama.creator || '')
-      ? drama.creator!.trim()
-      : studioMeta.creator;
-
-  const production =
-    (drama.production || '').trim() ||
-    wikiDetails?.networkOrRelease ||
-    studioMeta.production;
-
-  const director: DirectorDetail = {
-    name: directorName,
-    role: 'Series Director',
-    bio: `${directorName} directs ${drama.title} (${drama.releaseYear || 2026}), crafting crisp visual framing, atmospheric pacing, and emotional character arcs across ${drama.subCategory || drama.category}.`,
-    network: production,
-    yearsActive: `${Math.max(2010, (drama.releaseYear || 2025) - 10)} – Present`,
-    notableStyle: `${drama.subCategory || drama.category} • Cinematic Pacing`,
-    directedWorks: [
-      drama.title,
-      ...allDramas
-        .filter((d) => d.title !== drama.title && d.category === drama.category)
-        .slice(0, 5)
-        .map((d) => d.title),
-    ],
-  };
-
-  return { cast, director, creator, production };
-}
-
 
 
 

@@ -83,6 +83,31 @@ export function playNotificationSound(): void {
   }
 }
 
+export const LATEST_APP_VERSION = 'v2.5.0';
+export const APP_VERSION_STORAGE_KEY = 'asiaflix_app_version';
+
+const swUpdateListeners = new Set<(hasUpdate: boolean) => void>();
+let swHasWaitingUpdate = false;
+
+function notifySwUpdateAvailable(hasUpdate: boolean): void {
+  swHasWaitingUpdate = hasUpdate;
+  swUpdateListeners.forEach((cb) => {
+    try {
+      cb(hasUpdate);
+    } catch {
+      // ignore listener error
+    }
+  });
+}
+
+export function subscribeServiceWorkerUpdate(cb: (hasUpdate: boolean) => void): () => void {
+  swUpdateListeners.add(cb);
+  cb(swHasWaitingUpdate);
+  return () => {
+    swUpdateListeners.delete(cb);
+  };
+}
+
 /**
  * Register /sw.js for background & closed-tab OS push notifications + periodicSync
  */
@@ -95,6 +120,19 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
   swRegistrationPromise = navigator.serviceWorker
     .register('/sw.js', { scope: '/' })
     .then(async (registration) => {
+      if (registration.waiting) {
+        notifySwUpdateAvailable(true);
+      }
+      registration.addEventListener('updatefound', () => {
+        const installing = registration.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            notifySwUpdateAvailable(true);
+          }
+        });
+      });
+
       try {
         const target = registration.active || registration.waiting || registration.installing;
         target?.postMessage({
@@ -120,6 +158,50 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
     .catch(() => null);
 
   return swRegistrationPromise;
+}
+
+export async function activateWaitingServiceWorkerAndClearUiCache(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        registrations.map(async (reg) => {
+          try {
+            await reg.update();
+          } catch {
+            // ignore offline update check error
+          }
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+          if (reg.installing) {
+            reg.installing.postMessage({ type: 'SKIP_WAITING' });
+          }
+        })
+      );
+    }
+  } catch {
+    // ignore SW errors
+  }
+
+  try {
+    if ('caches' in window) {
+      const cacheKeys = await caches.keys();
+      await Promise.all(
+        cacheKeys.map((key) => {
+          const lower = key.toLowerCase();
+          // Strictly preserve downloaded offline episodes vault!
+          if (lower.includes('offline_vault') || lower.includes('offline-vault')) {
+            return Promise.resolve(false);
+          }
+          return caches.delete(key);
+        })
+      );
+    }
+  } catch {
+    // ignore Cache Storage errors
+  }
 }
 
 /**

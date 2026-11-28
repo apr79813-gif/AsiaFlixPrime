@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Search, Clapperboard, Bookmark, User } from 'lucide-react';
+import { Home, Search, Clapperboard, Bookmark, User, BookOpen } from 'lucide-react';
 
 interface MobileBottomNavProps {
   onGoHome: () => void;
@@ -7,6 +7,7 @@ interface MobileBottomNavProps {
   onOpenWatchlist?: () => void;
   onOpenArcade?: () => void;
   onOpenSupport?: () => void;
+  onOpenAsiaFlixUse?: () => void;
   watchlistCount?: number;
   isInstalledApp?: boolean;
   activeAppTab?: 'home' | 'clips' | 'search' | 'watchlist' | 'profile';
@@ -19,6 +20,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onGoHome,
   onFocusSearch,
   onOpenWatchlist,
+  onOpenAsiaFlixUse,
   watchlistCount = 0,
   isInstalledApp = false,
   activeAppTab = 'home',
@@ -120,6 +122,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <Home className="w-4 h-4 text-zinc-200 group-hover:text-white" />
         <span>Home</span>
       </button>
+
+      {onOpenAsiaFlixUse && (
+        <button
+          onClick={onOpenAsiaFlixUse}
+          className="px-3 py-2.5 rounded-2xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 hover:text-white text-[13px] font-black flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          title="How to Use AsiaFlix"
+        >
+          <BookOpen className="w-4 h-4" />
+          <span className="hidden sm:inline">Guide</span>
+        </button>
+      )}
 
       <button
         onClick={onFocusSearch}

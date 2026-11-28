@@ -4,8 +4,8 @@ import {
   ArrowRight,
   AtSign,
   Bell,
-  Bookmark,
   BookOpen,
+  Bookmark,
   Camera,
   Check,
   CheckCircle2,
@@ -32,6 +32,7 @@ import {
   Mail,
   Pencil,
   Play,
+  RefreshCw,
   Search,
   Send,
   Settings,
@@ -309,6 +310,7 @@ interface UserProfileModalProps {
   onOpenWatchlist: () => void;
   onOpenNotifications?: () => void;
   onOpenSupport?: () => void;
+  onOpenAsiaFlixUse?: () => void;
   onOpenSearch?: () => void;
   onOpenDrama: (drama: DramaItem, epNum?: number, track?: AudioType) => void;
   onOpenClipById: (clipId: string) => void;
@@ -318,7 +320,9 @@ interface UserProfileModalProps {
   onOpenAdmin?: () => void;
   isAdminAuthenticated?: boolean;
   customLogoUrl?: string;
-  onOpenAsiaFlixUse?: () => void;
+  onOpenAppUpdate?: () => void;
+  hasAppUpdate?: boolean;
+  appVersion?: string;
 }
 
 type HubSubView = 'main' | 'history' | 'downloads' | 'liked' | 'reminders' | 'edit' | 'security' | 'about';
@@ -337,6 +341,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenWatchlist,
   onOpenNotifications,
   onOpenSupport,
+  onOpenAsiaFlixUse,
   onOpenSearch,
   onOpenDrama,
   onOpenClipById,
@@ -346,7 +351,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenAdmin,
   isAdminAuthenticated = false,
   customLogoUrl,
-  onOpenAsiaFlixUse,
+  onOpenAppUpdate,
+  hasAppUpdate = false,
+  appVersion = 'v2.4.0',
 }) => {
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -778,7 +785,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     if (!onOpenAdmin) return;
     const now = Date.now();
     const prev = adminTapTrackerRef.current;
-    const nextCount = now - prev.lastTapMs <= 1200 ? prev.count + 1 : 1;
+    const nextCount = now - prev.lastTapMs <= 900 ? prev.count + 1 : 1;
     adminTapTrackerRef.current = { count: nextCount, lastTapMs: now };
     if (nextCount >= 3) {
       adminTapTrackerRef.current = { count: 0, lastTapMs: 0 };
@@ -2072,28 +2079,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </span>
                   </button>
 
-                  {onOpenAsiaFlixUse && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenAsiaFlixUse();
-                      }}
-                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] text-left cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-300 flex items-center justify-center">
-                          <BookOpen className="w-4 h-4" />
-                        </span>
-                        <div>
-                          <span className="text-sm font-bold text-white block">📘 AsiaFlix Use</span>
-                          <span className="text-[11px] text-zinc-400 block">Video Tutorials &amp; App Guide</span>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-zinc-500" />
-                    </button>
-                  )}
-
                   <button
                     type="button"
                     onClick={() => {
@@ -2113,6 +2098,57 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <ChevronRight className="w-4 h-4 text-zinc-500" />
                   </button>
 
+                  {onOpenAsiaFlixUse && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAsiaFlixUse();
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center border border-amber-500/25">
+                          <BookOpen className="w-4 h-4" />
+                        </span>
+                        <span className="text-sm font-bold text-white">📘 AsiaFlix Use (App &amp; Website Guide)</span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-zinc-500" />
+                    </button>
+                  )}
+
+                  {onOpenAppUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAppUpdate();
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#e50914]/25 to-[#ff1e56]/25 text-[#ff3b6b] flex items-center justify-center border border-[#ff1e56]/35 shrink-0">
+                          <RefreshCw className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="block text-sm font-bold text-white">🔄 App Update</span>
+                          <span className="block text-[11px] text-zinc-400 truncate">
+                            Check for latest version &amp; sync new features
+                          </span>
+                        </div>
+                      </div>
+                      {appVersion === 'v2.5.0' && !hasAppUpdate ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-black shrink-0">
+                          v2.5.0 • Up to Date
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[11px] font-black shadow-[0_0_12px_rgba(229,9,20,0.45)] shrink-0">
+                          Update Now &gt;
+                        </span>
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setSubView('about')}
@@ -2125,7 +2161,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <span className="text-sm font-bold text-white">About AsiaFlix Prime</span>
                     </div>
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-400">
-                      <span>Version 2.4.0</span>
+                      <span>Version {appVersion.replace(/^v/i, '')}</span>
                       <ChevronRight className="w-4 h-4 text-zinc-500" />
                     </span>
                   </button>
@@ -2584,7 +2620,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onClick={handleSecretAdminTripleTap}
                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/12 text-[11px] font-mono font-bold text-zinc-300 select-none cursor-default"
                   >
-                    <span>Version 2.4.0 (Production Build 2026.11)</span>
+                    <span>Version {appVersion.replace(/^v/i, '')} (Production Build 2026.11)</span>
                   </button>
                   <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed pt-1">
                     AsiaFlix Prime is an ultra-clear Asian cinema and drama streaming destination built for seamless Hindi dubbed, fan-dubbed, and multi-language subtitled binge-watching across web and mobile apps.
@@ -2697,20 +2733,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     >
                       <Download className="w-4 h-4" />
                       <span>Install Official App</span>
-                    </button>
-                  )}
-
-                  {onOpenAsiaFlixUse && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenAsiaFlixUse();
-                      }}
-                      className="w-full p-3 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <BookOpen className="w-4 h-4 text-sky-300" />
-                      <span>📘 AsiaFlix Use (Video Guide)</span>
                     </button>
                   )}
 

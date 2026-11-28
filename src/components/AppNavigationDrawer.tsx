@@ -16,6 +16,7 @@ import {
   Check,
   Download,
   BookOpen,
+  RefreshCw,
 } from 'lucide-react';
 import { useTransparentLogo } from './AnimatedChannelLogo';
 
@@ -44,6 +45,9 @@ interface AppNavigationDrawerProps {
   onOpenAdmin: () => void;
   onOpenAppDownloadModal?: () => void;
   onOpenAsiaFlixUse?: () => void;
+  onOpenAppUpdate?: () => void;
+  hasAppUpdate?: boolean;
+  appVersion?: string;
 }
 
 export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
@@ -71,6 +75,9 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
   onOpenAdmin,
   onOpenAppDownloadModal,
   onOpenAsiaFlixUse,
+  onOpenAppUpdate,
+  hasAppUpdate = false,
+  appVersion = 'v2.4.0',
 }) => {
   const transparentLogoSrc = useTransparentLogo(logoUrl);
   if (!isOpen) return null;
@@ -285,6 +292,17 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <span>🎮 Arcade Hub</span>
           </button>
 
+          {onOpenAsiaFlixUse && (
+            <button
+              type="button"
+              onClick={() => runAction(onOpenAsiaFlixUse)}
+              className="w-full px-3 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-100 hover:text-white text-sm font-semibold flex items-center gap-3 transition-colors cursor-pointer text-left"
+            >
+              <BookOpen className="w-4 h-4 text-sky-400 shrink-0" />
+              <span>📘 AsiaFlix Use (Guide &amp; Videos)</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => runAction(onOpenSupport)}
@@ -293,17 +311,6 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <Headphones className="w-4 h-4 text-sky-400 shrink-0" />
             <span>🎧 Support & Report Issue</span>
           </button>
-
-          {onOpenAsiaFlixUse && (
-            <button
-              type="button"
-              onClick={() => runAction(onOpenAsiaFlixUse)}
-              className="w-full px-3 py-2.5 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 hover:text-white border border-sky-400/25 text-sm font-semibold flex items-center gap-3 transition-colors cursor-pointer text-left"
-            >
-              <BookOpen className="w-4 h-4 text-sky-400 shrink-0" />
-              <span>📘 AsiaFlix Use (Guide &amp; Tutorials)</span>
-            </button>
-          )}
 
           <a
             href="https://t.me/+yJH68LvfrT9hZDVl"
@@ -331,6 +338,22 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
               </span>
             )}
           </button>
+
+          {onOpenAppUpdate && (
+            <button
+              type="button"
+              onClick={() => runAction(onOpenAppUpdate)}
+              className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff4d88] hover:from-red-700 hover:to-pink-600 text-white border border-pink-400/50 text-sm font-black flex items-center justify-between gap-2 shadow-[0_0_20px_rgba(255,30,86,0.45)] transition-all cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <RefreshCw className="w-4 h-4 text-white shrink-0" />
+                <span className="truncate">🔄 Update App (v2.5.0)</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-black shrink-0">
+                {appVersion === 'v2.5.0' && !hasAppUpdate ? 'LIVE' : 'NEW'}
+              </span>
+            </button>
+          )}
 
           {onOpenAppDownloadModal && (
             <button

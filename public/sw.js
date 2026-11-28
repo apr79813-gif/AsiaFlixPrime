@@ -267,6 +267,10 @@ self.addEventListener('sync', (event) => {
 
 self.addEventListener('message', (event) => {
   const data = event.data || {};
+  if (data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
   if (data.type === 'CONFIG') {
     if (data.supabaseUrl) SUPABASE_URL = data.supabaseUrl;
     if (data.supabaseKey) SUPABASE_ANON_KEY = data.supabaseKey;

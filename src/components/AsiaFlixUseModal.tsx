@@ -1,224 +1,155 @@
-import React, { useState, useEffect, useRef } from 'react';
-import Hls from 'hls.js';
+import React, { useEffect, useState } from 'react';
 import {
-  X,
-  Play,
   BookOpen,
-  Smartphone,
+  CheckCircle2,
+  Clapperboard,
+  Download,
+  ExternalLink,
+  Film,
   Globe,
   Headphones,
-  Users,
+  Layers,
+  Minimize2,
+  Play,
+  Search,
+  Smartphone,
   Sparkles,
-  CheckCircle2,
-  Captions,
-  PictureInPicture2,
-  Download,
-  Loader2,
-  Film,
+  Subtitles,
+  Tv,
+  Users,
+  X,
 } from 'lucide-react';
-import { AsiaFlixUseGuideItem } from '../types/drama';
+import { AsiaFlixUseVideoItem } from '../types/drama';
 import {
-  resolveUniversalVideoSource,
-  resolveArchiveOrgMultiQualityStreams,
+  resolveArchiveOrgDirectStream,
   resolveOkRuOrVkNativeStream,
-  extractOkRuVideoId,
+  resolveUniversalVideoSource,
 } from '../services/vipPlayerHelper';
+import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 
 interface AsiaFlixUseModalProps {
   isOpen: boolean;
   onClose: () => void;
-  guides: AsiaFlixUseGuideItem[];
-  onOpenInstallApp?: () => void;
+  videos: AsiaFlixUseVideoItem[];
+  onOpenInstallModal?: () => void;
+  customLogoUrl?: string;
 }
 
 export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
   isOpen,
   onClose,
-  guides,
-  onOpenInstallApp,
+  videos,
+  onOpenInstallModal,
+  customLogoUrl,
 }) => {
-  const [activeTab, setActiveTab] = useState<'tutorials' | 'app' | 'website' | 'audio' | 'tips'>(
-    guides.length > 0 ? 'tutorials' : 'app'
-  );
-  const [selectedGuideId, setSelectedGuideId] = useState<string>(() => guides[0]?.id || '');
-  const [resolvedStream, setResolvedStream] = useState<{
-    mode: 'loading' | 'video' | 'hls' | 'iframe' | 'okru_masked_iframe';
+  const [selectedVideoIdx, setSelectedVideoIdx] = useState(0);
+  const [playerState, setPlayerState] = useState<{
+    type: 'video' | 'iframe' | 'loading';
     src: string;
-  }>({ mode: 'loading', src: '' });
+  }>({ type: 'loading', src: '' });
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    if (guides.length > 0 && !guides.some((g) => g.id === selectedGuideId)) {
-      setSelectedGuideId(guides[0].id);
-      setActiveTab('tutorials');
-    } else if (guides.length === 0 && activeTab === 'tutorials') {
-      setActiveTab('app');
-    }
-  }, [isOpen, guides, selectedGuideId]);
+  const transparentLogoUrl = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+    setSelectedVideoIdx(0);
+  }, [isOpen, videos.length]);
 
-  const activeGuide = guides.find((g) => g.id === selectedGuideId) || guides[0] || null;
+  const activeVideo = videos[selectedVideoIdx] || videos[0] || null;
 
   useEffect(() => {
-    if (!isOpen || !activeGuide?.videoUrl) {
-      setResolvedStream({ mode: 'loading', src: '' });
+    if (!isOpen || !activeVideo?.url) {
+      setPlayerState({ type: 'loading', src: '' });
       return;
     }
 
     let cancelled = false;
-    const rawUrl = activeGuide.videoUrl.trim();
-    const resolved = resolveUniversalVideoSource(rawUrl, 0);
+    const meta = resolveUniversalVideoSource(activeVideo.url);
 
-    if (resolved.asyncProvider) {
-      const meta = resolved.asyncProvider;
-      setResolvedStream({ mode: 'loading', src: '' });
+    if (meta.type === 'video' && !meta.asyncProvider) {
+      setPlayerState({ type: 'video', src: meta.src });
+      return;
+    }
 
-      if (meta.provider === 'archive') {
-        void resolveArchiveOrgMultiQualityStreams(meta.id).then((list) => {
-          if (cancelled) return;
-          const best = list[0]?.proxiedUrl || list[0]?.url;
-          if (best) {
-            setResolvedStream({
-              mode: /\.m3u8(\?|$)/i.test(best) ? 'hls' : 'video',
-              src: best,
-            });
-          } else {
-            setResolvedStream({
-              mode: 'iframe',
-              src: `https://archive.org/embed/${meta.id}`,
-            });
-          }
-        });
-      } else {
-        void resolveOkRuOrVkNativeStream(meta.rawUrl).then((res) => {
-          if (cancelled) return;
-          if (res.ok && (res.streams.length > 0 || res.proxiedHlsUrl)) {
-            const best = res.streams[0]?.proxiedUrl || res.proxiedHlsUrl || '';
-            const isHls =
-              Boolean(best) &&
-              (/\.m3u8(\?|$)/i.test(best) || best.toLowerCase().includes('.m3u8'));
-            setResolvedStream({
-              mode: isHls ? 'hls' : 'video',
-              src: best,
-            });
-          } else {
-            const okId = extractOkRuVideoId(meta.rawUrl);
-            if (okId) {
-              setResolvedStream({
-                mode: 'okru_masked_iframe',
-                src: `https://ok.ru/videoembed/${okId}?autoplay=1&hd=1`,
-              });
-            } else {
-              setResolvedStream({ mode: 'iframe', src: meta.rawUrl });
-            }
-          }
-        });
-      }
+    if (meta.asyncProvider?.provider === 'archive' && meta.asyncProvider.id) {
+      const archiveId = meta.asyncProvider.id;
+      setPlayerState({ type: 'loading', src: '' });
+      void resolveArchiveOrgDirectStream(archiveId).then((directUrl) => {
+        if (cancelled) return;
+        if (directUrl) {
+          setPlayerState({ type: 'video', src: directUrl });
+        } else {
+          setPlayerState({
+            type: 'iframe',
+            src: `https://archive.org/embed/${encodeURIComponent(archiveId)}?autoplay=1`,
+          });
+        }
+      });
       return () => {
         cancelled = true;
       };
     }
 
-    if (resolved.type === 'video' && resolved.src) {
-      const isHls = /\.m3u8(\?|$)/i.test(resolved.src);
-      setResolvedStream({ mode: isHls ? 'hls' : 'video', src: resolved.src });
-    } else {
-      const okId = extractOkRuVideoId(rawUrl);
-      if (okId) {
-        setResolvedStream({
-          mode: 'okru_masked_iframe',
-          src: `https://ok.ru/videoembed/${okId}?autoplay=1&hd=1`,
-        });
-      } else {
-        setResolvedStream({ mode: 'iframe', src: resolved.src || rawUrl });
-      }
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, activeGuide?.id, activeGuide?.videoUrl]);
-
-  useEffect(() => {
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
-    const vid = videoRef.current;
-    if (!vid || resolvedStream.mode !== 'hls' || !resolvedStream.src) return;
-
-    if (Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
-      hlsRef.current = hls;
-      hls.loadSource(resolvedStream.src);
-      hls.attachMedia(vid);
-      hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data.fatal && activeGuide?.videoUrl) {
-          const okId = extractOkRuVideoId(activeGuide.videoUrl);
-          if (okId) {
-            setResolvedStream({
-              mode: 'okru_masked_iframe',
-              src: `https://ok.ru/videoembed/${okId}?autoplay=1&hd=1`,
-            });
-          }
+    if (
+      meta.asyncProvider &&
+      (meta.asyncProvider.provider === 'okru' || meta.asyncProvider.provider === 'vk')
+    ) {
+      const embedFallback = meta.src;
+      setPlayerState({ type: 'loading', src: '' });
+      void resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl).then((res) => {
+        if (cancelled) return;
+        const picked =
+          res.streams?.find((s) => Boolean(s.proxiedUrl || s.url)) || res.streams?.[0];
+        const bestStream = picked?.proxiedUrl || picked?.url || res.proxiedHlsUrl || res.hlsUrl || '';
+        if (res.ok && bestStream) {
+          setPlayerState({ type: 'video', src: bestStream });
+        } else {
+          // Silent watermark-masked cinema embed fallback (never exposes error alerts)
+          setPlayerState({ type: 'iframe', src: embedFallback });
         }
       });
       return () => {
-        hls.destroy();
-        if (hlsRef.current === hls) hlsRef.current = null;
+        cancelled = true;
       };
-    } else if (vid.canPlayType('application/vnd.apple.mpegurl')) {
-      vid.src = resolvedStream.src;
     }
-  }, [resolvedStream.mode, resolvedStream.src, activeGuide?.videoUrl]);
+
+    setPlayerState({ type: 'iframe', src: meta.src });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeVideo?.url]);
 
   if (!isOpen) return null;
-
-  const sections = [
-    ...(guides.length > 0
-      ? [{ id: 'tutorials' as const, label: '🎬 Video Tutorials', short: 'Videos' }]
-      : []),
-    { id: 'app' as const, label: '📱 Official App', short: 'App Guide' },
-    { id: 'website' as const, label: '🌐 Website Guide', short: 'Website' },
-    { id: 'audio' as const, label: '🎧 Audio & Subs', short: 'Audio/CC' },
-    { id: 'tips' as const, label: '🌟 Cast & Mini-Player', short: 'Pro Tips' },
-  ];
 
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[85] bg-black/85 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 animate-fade-in"
       role="dialog"
       aria-modal="true"
-      aria-label="AsiaFlix Use Interactive Guide"
+      aria-label="AsiaFlix Use — Official App and Website Guide"
+      className="fixed inset-0 z-[92] bg-black/85 backdrop-blur-lg flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[92vh] bg-gradient-to-b from-[#121420] to-[#08090f] border border-white/15 rounded-3xl shadow-[0_25px_80px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col text-white"
+        className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[#0b0c14] border border-white/15 shadow-[0_30px_90px_rgba(0,0,0,0.95)] flex flex-col"
       >
-        {/* Modal Header */}
-        <div className="px-4 sm:px-6 py-4 bg-[#161928]/95 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+        {/* Sticky Header */}
+        <div className="sticky top-0 z-30 px-4 sm:px-6 py-4 bg-[#0b0c14]/95 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#e50914] to-[#ff1e56] flex items-center justify-center shadow-[0_0_20px_rgba(229,9,20,0.45)] shrink-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#e50914] to-[#ff1e56] flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(229,9,20,0.45)]">
               <BookOpen className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-xl font-black text-white truncate">
-                📘 AsiaFlix Use — Complete Guide
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base sm:text-xl font-black text-white tracking-tight truncate">
+                  📘 AsiaFlix Use — Official Guide
+                </h2>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-black text-emerald-300 uppercase">
+                  100% Free VIP
+                </span>
+              </div>
               <p className="text-[11px] sm:text-xs text-zinc-400 truncate">
-                HD tutorial walkthroughs, app install steps, multi-audio &amp; AI voice subtitles
+                Video tutorials, App vs. Website walkthroughs, Dual Audio &amp; AI Dubbing guide
               </p>
             </div>
           </div>
@@ -226,315 +157,347 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             aria-label="Close AsiaFlix Use Guide"
+            className="w-9 h-9 rounded-xl bg-white/[0.07] hover:bg-[#e50914] text-zinc-200 hover:text-white border border-white/10 flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Section Tabs */}
-        <div className="px-4 sm:px-6 py-2.5 bg-[#0c0d15] border-b border-white/10 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
-          {sections.map((sec) => {
-            const active = activeTab === sec.id;
-            return (
-              <button
-                key={sec.id}
-                type="button"
-                onClick={() => setActiveTab(sec.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition-all cursor-pointer shrink-0 ${
-                  active
-                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-red-400/50 shadow-[0_0_16px_rgba(229,9,20,0.4)]'
-                    : 'bg-white/[0.05] hover:bg-white/10 text-zinc-300 border-white/10'
-                }`}
-              >
-                {sec.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-          {/* SECTION 1: VIDEO TUTORIALS FROM GOOGLE SHEETS */}
-          {activeTab === 'tutorials' && guides.length > 0 && activeGuide && (
-            <div className="space-y-4">
-              {/* Selector Pills if multiple guide videos exist */}
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                {guides.map((g, idx) => {
-                  const selected = g.id === activeGuide.id;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => setSelectedGuideId(g.id)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border whitespace-nowrap flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                        selected
-                          ? 'bg-[#e50914] text-white border-red-400/60 shadow-[0_0_14px_rgba(229,9,20,0.45)]'
-                          : 'bg-white/[0.05] hover:bg-white/10 text-zinc-300 border-white/10'
-                      }`}
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>
-                        {idx + 1}. {g.title}
-                      </span>
-                    </button>
-                  );
-                })}
+        <div className="p-4 sm:p-6 space-y-7">
+          {/* SECTION 1: Official Video Guides (From Google Sheet) */}
+          <section className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                  <Clapperboard className="w-4 h-4 text-[#ff1e56]" />
+                  <span>🎬 Official Video Guides</span>
+                </h3>
+                <p className="text-[11px] sm:text-xs text-zinc-400 mt-0.5">
+                  Watch step-by-step walkthrough tutorials synced live from the AsiaFlix Google Sheet.
+                </p>
               </div>
+              {videos.length > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10 text-[11px] font-bold text-zinc-300">
+                  {videos.length} {videos.length === 1 ? 'Video' : 'Videos'} Available
+                </span>
+              )}
+            </div>
 
-              {/* Clean Watermark-Free Tutorial HD Player */}
-              <div className="rounded-2xl overflow-hidden border border-white/15 bg-black shadow-2xl">
-                <div className="px-4 py-2.5 bg-[#121422] border-b border-white/10 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Film className="w-4 h-4 text-[#e50914] shrink-0" />
-                    <span className="text-xs sm:text-sm font-black text-white truncate">
-                      {activeGuide.title}
-                    </span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[10px] font-black shrink-0">
-                    HD WALKTHROUGH
-                  </span>
-                </div>
-
-                <div className="relative aspect-video w-full bg-black overflow-hidden flex items-center justify-center">
-                  {resolvedStream.mode === 'loading' ? (
-                    <div className="flex flex-col items-center gap-2 text-zinc-300">
-                      <Loader2 className="w-8 h-8 animate-spin text-[#e50914]" />
-                      <span className="text-xs font-bold">Loading HD Walkthrough...</span>
+            {activeVideo ? (
+              <div className="rounded-2xl overflow-hidden bg-black border border-white/15 shadow-2xl">
+                {/* Cinema 16:9 Viewport */}
+                <div className="relative aspect-video w-full bg-black overflow-hidden">
+                  {playerState.type === 'loading' ? (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950">
+                      <div className="w-9 h-9 rounded-full border-2 border-white/20 border-t-[#e50914] animate-spin" />
+                      <span className="text-xs font-semibold text-zinc-400">
+                        Loading HD Tutorial Stream...
+                      </span>
                     </div>
-                  ) : resolvedStream.mode === 'okru_masked_iframe' ? (
-                    <div className="w-full h-full overflow-hidden relative bg-black">
-                      <iframe
-                        key={resolvedStream.src}
-                        src={resolvedStream.src}
-                        title={activeGuide.title}
-                        style={{ transform: 'scale(1.16)', transformOrigin: 'center center' }}
-                        className="w-full h-full border-0 bg-black"
-                        allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                        allowFullScreen
-                        referrerPolicy="no-referrer-when-downgrade"
-                      />
-                    </div>
-                  ) : resolvedStream.mode === 'iframe' ? (
-                    <iframe
-                      key={resolvedStream.src}
-                      src={resolvedStream.src}
-                      title={activeGuide.title}
-                      className="w-full h-full border-0 bg-black"
-                      allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                      allowFullScreen
-                      referrerPolicy="no-referrer-when-downgrade"
-                    />
-                  ) : (
+                  ) : playerState.type === 'video' ? (
                     <video
-                      ref={videoRef}
-                      key={resolvedStream.src}
-                      src={resolvedStream.mode === 'hls' ? undefined : resolvedStream.src}
+                      key={playerState.src}
+                      src={playerState.src}
                       controls
-                      autoPlay
                       playsInline
+                      autoPlay
                       className="w-full h-full object-contain bg-black"
                       onError={() => {
-                        const okId = extractOkRuVideoId(activeGuide.videoUrl);
-                        if (okId) {
-                          setResolvedStream({
-                            mode: 'okru_masked_iframe',
-                            src: `https://ok.ru/videoembed/${okId}?autoplay=1&hd=1`,
-                          });
+                        if (activeVideo.url) {
+                          const fallback = resolveUniversalVideoSource(activeVideo.url);
+                          setPlayerState({ type: 'iframe', src: fallback.src });
                         }
                       }}
                     />
+                  ) : (
+                    <div className="w-full h-full overflow-hidden bg-black flex items-center justify-center">
+                      <iframe
+                        key={playerState.src}
+                        src={playerState.src}
+                        title={activeVideo.title}
+                        allow="autoplay; fullscreen; encrypted-media"
+                        allowFullScreen
+                        referrerPolicy="no-referrer"
+                        style={{ transform: 'scale(1.2)', transformOrigin: 'center center' }}
+                        className="w-full h-full border-0"
+                      />
+                    </div>
+                  )}
+
+                  {/* Official Transparent Corner Watermark */}
+                  <img
+                    src={transparentLogoUrl}
+                    alt="AsiaFlix Prime"
+                    style={{
+                      filter: 'url(#asiaflix-remove-black)',
+                      mixBlendMode: 'screen',
+                    }}
+                    className="pointer-events-none absolute top-2.5 right-3 w-12 h-7 object-contain opacity-65"
+                  />
+                </div>
+
+                {/* Video Title Bar + Playlist Selector */}
+                <div className="p-3.5 sm:p-4 bg-[#10121c] border-t border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-red-400">
+                        Now Playing Guide #{selectedVideoIdx + 1}
+                      </p>
+                      <h4 className="text-sm sm:text-base font-extrabold text-white truncate">
+                        {activeVideo.title}
+                      </h4>
+                    </div>
+                    <a
+                      href={activeVideo.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-zinc-200 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open Source</span>
+                    </a>
+                  </div>
+
+                  {videos.length > 1 && (
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                      {videos.map((v, idx) => {
+                        const isSel = idx === selectedVideoIdx;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setSelectedVideoIdx(idx)}
+                            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                              isSel
+                                ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff1e56] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+                                : 'bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border-white/10'
+                            }`}
+                          >
+                            <Play className={`w-3 h-3 ${isSel ? 'fill-white' : ''}`} />
+                            <span className="max-w-[180px] truncate">{v.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* SECTION 2: OFFICIAL APP GUIDE */}
-          {activeTab === 'app' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-[#e50914]/15 via-[#ff1e56]/10 to-amber-500/10 border border-red-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            ) : (
+              <div className="rounded-2xl bg-gradient-to-br from-white/[0.04] to-white/[0.01] border border-white/10 p-5 flex items-center justify-between gap-4 flex-wrap">
                 <div className="space-y-1">
-                  <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
-                    <Smartphone className="w-4 h-4 text-[#ff2b54]" />
-                    <span>Install &amp; Use the Official AsiaFlix Prime App</span>
-                  </h3>
-                  <p className="text-xs text-zinc-300">
-                    Unlock Vertical Short Clips, Offline Downloads Vault, Resume Bar &amp; VIP Member Profile.
+                  <p className="text-sm font-bold text-white">
+                    📺 Video Walkthroughs Sync Automatically from Google Sheets
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    Read the interactive visual guides below to master every AsiaFlix Prime App &amp; Website feature in under 60 seconds.
                   </p>
                 </div>
-                {onOpenInstallApp && (
+                {onOpenInstallModal && (
                   <button
                     type="button"
                     onClick={() => {
                       onClose();
-                      onOpenInstallApp();
+                      onOpenInstallModal();
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-600 hover:to-pink-500 text-white text-xs font-black shadow-lg shrink-0 cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black flex items-center gap-1.5 shadow-lg cursor-pointer"
                   >
-                    📲 Install App Now
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Install App</span>
                   </button>
                 )}
               </div>
+            )}
+          </section>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  {
-                    step: 'Step 1',
-                    title: 'Install with One Tap',
-                    desc: 'Open AsiaFlix Prime in Chrome/Safari and tap "Install App" from the top header (or Share → Add to Home Screen on iOS).',
-                    badge: 'Instant WebAPK',
-                  },
-                  {
-                    step: 'Step 2',
-                    title: 'Full-Screen App Feed & Bottom Bar',
-                    desc: 'Launch from your home screen for distraction-free 16:9 hero banners, Continue Watching bar, and quick Home, Clips, Search, My List & Profile tabs.',
-                    badge: 'App Exclusive',
-                  },
-                  {
-                    step: 'Step 3',
-                    title: 'Swipe Vertical Short Clips',
-                    desc: 'Inside the installed app, tap the Clips tab to swipe highlight reels and jump straight into that exact episode timestamp.',
-                    badge: 'DRM Protected',
-                  },
-                  {
-                    step: 'Step 4',
-                    title: 'Offline Downloads & Profile',
-                    desc: 'Save episodes to your device Offline Vault to watch anywhere without internet, and track binge hours inside your VIP Profile.',
-                    badge: 'Zero Buffering',
-                  },
-                ].map((card) => (
-                  <div
-                    key={card.step}
-                    className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="px-2.5 py-0.5 rounded-lg bg-[#e50914]/20 text-red-300 border border-red-500/35 text-[11px] font-black">
-                        {card.step}
-                      </span>
-                      <span className="text-[10px] font-bold text-amber-300">{card.badge}</span>
-                    </div>
-                    <h4 className="text-sm font-black text-white">{card.title}</h4>
-                    <p className="text-xs text-zinc-300 leading-relaxed">{card.desc}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 3: WEBSITE STREAMING GUIDE */}
-          {activeTab === 'website' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1">
-                <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
-                  <Globe className="w-4 h-4 text-sky-400" />
-                  <span>Streaming on Browser Website (Desktop &amp; Mobile)</span>
-                </h3>
-                <p className="text-xs text-zinc-300">
-                  Instant streaming directly in your browser with zero sign-up barriers.
-                </p>
+          {/* SECTION 2 & 3 GRID: Official App Guide + Website Guide */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Section 2: How to Use the Official App */}
+            <section className="rounded-2xl bg-gradient-to-b from-[#131524] to-[#0d0e17] border border-white/12 p-4 sm:p-5 space-y-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-400/35 flex items-center justify-center text-rose-300 shrink-0">
+                  <Smartphone className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-white">
+                    📱 How to Use the Official App
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">Exclusive Clips, VIP Profile &amp; Offline Vault</p>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-2.5 text-xs text-zinc-300">
                 {[
                   {
-                    step: '1. Browse & Filter',
-                    desc: 'Use the Search modal or filter bar to sort by Hindi Dubbed, Fan Dubbed, Original Audio, K-Drama, C-Drama, Movies, or Mood.',
+                    step: '1',
+                    title: 'Install with 1 Tap',
+                    desc: 'Open AsiaFlix Prime in Chrome/Safari and tap "📲 Install App / Download APK" to unlock full-screen App Mode.',
                   },
                   {
-                    step: '2. Stream HD or Telegram',
-                    desc: 'Open any drama page, pick your preferred audio track, and tap "Play Episode" for 1080p HD streaming or use Telegram backup links.',
+                    step: '2',
+                    title: 'Browse Categories & Top-Right ☰ Menu',
+                    desc: 'Use the category pills (K-Dramas, C-Dramas, Movies, Hindi Dubbed) or tap the top-right ☰ menu for full genre filters.',
                   },
                   {
-                    step: '3. Smart Controls',
-                    desc: 'Tap once on the player to Play/Pause, double-tap left/right edges for -10s / +10s seek, or use Skip Intro (+85s) below the frame.',
+                    step: '3',
+                    title: 'Swipe Vertical Reels (App-Only Clips)',
+                    desc: 'Tap "Clips" on the bottom bar for instant scene highlights, double-tap to heart, and tap "Watch Ep" to jump right in.',
+                  },
+                  {
+                    step: '4',
+                    title: 'VIP Profile, Stats & Offline Vault',
+                    desc: 'Tap "Profile" to track your Watch Streak, Binge Minutes, Saved Episodes, Liked Clips, and Offline Downloads.',
                   },
                 ].map((item) => (
                   <div
                     key={item.step}
-                    className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2"
+                    className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]"
                   >
-                    <div className="flex items-center gap-2 text-emerald-300 text-xs font-black">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>{item.step}</span>
+                    <span className="w-5 h-5 rounded-full bg-[#e50914] text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                      {item.step}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-bold text-white">{item.title}</p>
+                      <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">{item.desc}</p>
                     </div>
-                    <p className="text-xs text-zinc-300 leading-relaxed">{item.desc}</p>
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            </section>
 
-          {/* SECTION 4: MULTI-AUDIO, 15 SUBTITLES & AI VOICE DUBBING */}
-          {activeTab === 'audio' && (
-            <div className="space-y-3">
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
-                <h3 className="text-sm font-black text-white flex items-center gap-2">
-                  <Headphones className="w-4 h-4 text-[#ff2a85]" />
-                  <span>Seamless Multi-Audio Track Switching</span>
-                </h3>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  Switch seamlessly between Official Hindi Dubbed, Hindi Fan Dubbed, and Original Korean/Chinese/Japanese audio tracks mid-episode without losing your timestamp. Use the Lip-Sync (+/- 0.5s) control inside the Audio menu whenever needed.
-                </p>
+            {/* Section 3: How to Use the Website */}
+            <section className="rounded-2xl bg-gradient-to-b from-[#111625] to-[#0d0e17] border border-white/12 p-4 sm:p-5 space-y-3.5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/35 flex items-center justify-center text-sky-300 shrink-0">
+                  <Globe className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-white">
+                    🌐 How to Use the Website
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">Fast Browser Streaming on Phone &amp; Laptop</p>
+                </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
-                <h3 className="text-sm font-black text-white flex items-center gap-2">
-                  <Captions className="w-4 h-4 text-cyan-400" />
-                  <span>15 Auto-Translated Subtitles + AI Caption Voice Dub</span>
-                </h3>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  Tap the Captions (CC) button inside the video player to choose Hindi, English, Korean, Urdu, Bengali, Tamil, Telugu, Marathi, and 7+ regional languages. Enable "Caption Voice Dub" to automatically duck original dialogue and narrate subtitles in BGM-preserving mode.
-                </p>
+              <div className="space-y-2.5 text-xs text-zinc-300">
+                {[
+                  {
+                    icon: Search,
+                    title: 'Smart Instant Search & Voice Mic',
+                    desc: 'Tap Search in the top header or bottom dock to filter instantly by Drama Title, Actor Name, Genre, or Audio Language.',
+                  },
+                  {
+                    icon: Tv,
+                    title: 'Auto-Adaptive 16:9 Phone & 21:9 Cinema Banners',
+                    desc: 'Swipe hero banners on mobile or desktop and hit the red ▶ Play button to jump straight to Episode 1 in HD.',
+                  },
+                  {
+                    icon: Layers,
+                    title: 'Telegram Batch Links + Built-in Cloud Stream',
+                    desc: 'Inside any series page, stream directly online with our custom player or grab official Telegram links with one tap.',
+                  },
+                  {
+                    icon: CheckCircle2,
+                    title: 'Live Release Drops & Request Desk',
+                    desc: 'Check Weekend Lineup for Sat/Sun 7 PM episodes, or tap "Request" to submit a new K-Drama/C-Drama wish.',
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.title}
+                      className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]"
+                    >
+                      <Icon className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="font-bold text-white">{item.title}</p>
+                        <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">{item.desc}</p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
-          )}
+            </section>
+          </div>
 
-          {/* SECTION 5: CAST, DIRECTORS & MINI-PLAYER PRO TIPS */}
-          {activeTab === 'tips' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
-                <h4 className="text-sm font-black text-white flex items-center gap-2">
-                  <Users className="w-4 h-4 text-amber-400" />
-                  <span>Explore Cast, Crew &amp; Directors</span>
-                </h4>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  Scroll any drama page to view actor portrait cards and the Director spotlight. Tap any actor or director to open their full Biography, Key Facts, and clickable AsiaFlix Filmography.
-                </p>
+          {/* SECTION 4 & 5 GRID: Audio/Subtitles & Cast/Mini-Player */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Section 4: Multi-Audio, 15-Language Subtitles & AI Voice Dubbing */}
+            <section className="rounded-2xl bg-gradient-to-b from-[#161321] to-[#0c0d14] border border-white/12 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0">
+                  <Headphones className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-white">
+                    🎧 Multi-Audio, Subtitles &amp; AI Dubbing
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">Switch Tracks Without Losing Your Timestamp</p>
+                </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
-                <h4 className="text-sm font-black text-white flex items-center gap-2">
-                  <PictureInPicture2 className="w-4 h-4 text-emerald-400" />
-                  <span>Floating Mini-Player &amp; Scene Vault</span>
-                </h4>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  Open the VIP Studio Deck below the player to launch the draggable Mini-Player while browsing other dramas, set A–B scene loops, or save favorite timestamps.
-                </p>
+              <ul className="space-y-2 text-xs text-zinc-300">
+                <li className="flex items-start gap-2 p-2 rounded-xl bg-white/[0.03]">
+                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white">3 Instant Audio Tracks:</strong> Switch seamlessly between{' '}
+                    <span className="text-rose-300 font-semibold">🇮🇳 Hindi Dubbed</span>,{' '}
+                    <span className="text-orange-300 font-semibold">🎙️ Hindi Fan Dubbed</span>, and{' '}
+                    <span className="text-sky-300 font-semibold">🌏 Original / Eng Sub</span> mid-episode.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2 p-2 rounded-xl bg-white/[0.03]">
+                  <Subtitles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white">15-Language CC &amp; Neural AI Dub Voice:</strong> Tap{' '}
+                    <span className="text-white font-semibold">CC</span> inside the player to load subtitles, upload custom `.srt/.vtt`, or toggle live AI Voice narration.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2 p-2 rounded-xl bg-white/[0.03]">
+                  <Film className="w-4 h-4 text-pink-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white">1-Tap Play/Pause &amp; 4K Ultra Clear:</strong> Tap the center screen once to Play/Pause, double-tap left/right edges to seek ±10s, and use the HDR / Ultra Clear boost for razor-sharp faces.
+                  </span>
+                </li>
+              </ul>
+            </section>
+
+            {/* Section 5: Cast, Directors & Floating Mini-Player */}
+            <section className="rounded-2xl bg-gradient-to-b from-[#13191d] to-[#0c0d14] border border-white/12 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center text-emerald-300 shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-white">
+                    🌟 Cast Profiles, Directors &amp; Mini-Player
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">Deep Series Insights &amp; Multitasking</p>
+                </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
-                <h4 className="text-sm font-black text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-pink-400" />
-                  <span>1080p Ultra Clarity &amp; Anti-Spoiler</span>
-                </h4>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  Toggle Auto HDR in Quality Settings for richer color contrast, and turn on Anti-Spoiler Shield above episode lists to blur titles of episodes you have not watched yet.
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
-                <h4 className="text-sm font-black text-white flex items-center gap-2">
-                  <Download className="w-4 h-4 text-sky-400" />
-                  <span>Share Episode &amp; Watch Party Links</span>
-                </h4>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  Copy direct episode deep-links or start a Watch Party room from VIP Studio Deck so friends land on the exact episode, audio track, and timestamp.
-                </p>
-              </div>
-            </div>
-          )}
+              <ul className="space-y-2 text-xs text-zinc-300">
+                <li className="flex items-start gap-2 p-2 rounded-xl bg-white/[0.03]">
+                  <Users className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white">Interactive Cast &amp; Director Drill-Downs:</strong> Tap any actor card or <span className="text-white font-semibold">See All &gt;</span> to inspect full biographies, birth dates, debut years, and director filmographies.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2 p-2 rounded-xl bg-white/[0.03]">
+                  <Minimize2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white">Draggable Floating Mini-Player:</strong> Minimize the active episode into a floating picture-in-picture window while you keep browsing the catalog.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2 p-2 rounded-xl bg-white/[0.03]">
+                  <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white">Anti-Spoiler Shield:</strong> Toggle the Anti-Spoiler lock above the episode list to blur future episode titles &amp; thumbnails until you reach them.
+                  </span>
+                </li>
+              </ul>
+            </section>
+          </div>
         </div>
       </div>
     </div>

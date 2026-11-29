@@ -146,7 +146,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           }
         }
       }}
-      className="relative overflow-hidden w-full aspect-[16/9] min-h-[220px] md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/10 shadow-2xl flex items-end md:items-center bg-[#050509]"
+      className="relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/10 shadow-2xl flex items-end md:items-center bg-[#07070c]"
     >
       {/* Responsive 16:9 Phone (Hero Banner 2) vs 21:9 Laptop (Hero Banner) */}
       <div className="absolute inset-0 z-0">
@@ -155,12 +155,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           src={resolvedBannerImg}
           alt={currentSlide.title}
           referrerPolicy="no-referrer"
-          className={`w-full h-full object-cover ${
-            isPhoneViewport ? 'object-[center_15%]' : 'object-center'
+          className={`w-full h-full ${
+            isPhoneViewport ? 'object-fill sm:object-cover object-center' : 'object-cover object-center'
           } transition-all duration-1000`}
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#050509]/95 via-[#050509]/55 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#050509] via-[#050509]/35 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#07070c]/95 via-[#07070c]/55 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#07070c] via-[#07070c]/35 to-transparent" />
       </div>
 
       <div className="relative z-20 max-w-[1600px] mx-auto px-4 py-3.5 sm:px-8 sm:py-12 lg:py-14 w-full">

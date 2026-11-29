@@ -18,6 +18,7 @@ import {
   Clapperboard,
   Dices,
   BookOpen,
+  RefreshCw,
 } from 'lucide-react';
 import { ParticleMode } from './SakuraCanvas';
 import { VipProfile } from '../types/drama';
@@ -55,6 +56,8 @@ interface NavbarProps {
   isInstalledApp?: boolean;
   onOpenAppMenu?: () => void;
   onOpenAsiaFlixUse?: () => void;
+  onOpenAppUpdate?: () => void;
+  hasAppUpdate?: boolean;
   activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule') => void;
 }
@@ -90,6 +93,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   isInstalledApp = false,
   onOpenAppMenu,
   onOpenAsiaFlixUse,
+  onOpenAppUpdate,
+  hasAppUpdate = false,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
 }) => {
@@ -286,7 +291,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/92 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
+    <header className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/95 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
       <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2 w-full">
         {/* Brand */}
         <div className="flex items-center gap-2 shrink-0 min-w-0">
@@ -449,11 +454,29 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={onRefreshSheet}
               disabled={isSheetSyncing}
               className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs md:text-[13px] font-extrabold transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-              title="Click to live-sync dramas, links, and posters from Google Sheets"
+              title="Click to live-sync dramas, links, and posters from catalog"
             >
               <span className={`w-2 h-2 rounded-full ${isSheetSyncing ? 'bg-amber-400 animate-spin' : 'bg-emerald-400 animate-pulse'}`} />
               <span>{isSheetSyncing ? 'Syncing...' : `Sheet: ${sheetSyncCount} Live`}</span>
               <span className={`text-xs ${isSheetSyncing ? 'animate-spin' : ''}`}>🔄</span>
+            </button>
+          )}
+
+          {/* Universal 1-Tap OTA App & Website Update Trigger */}
+          {onOpenAppUpdate && (
+            <button
+              type="button"
+              onClick={onOpenAppUpdate}
+              className="relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-[#e50914]/15 hover:bg-[#e50914]/30 border border-[#ff1e56]/40 text-pink-100 hover:text-white text-xs md:text-[13px] font-extrabold transition-all shadow-[0_0_12px_rgba(229,9,20,0.25)] cursor-pointer whitespace-nowrap shrink-0"
+              title="Check for latest AsiaFlix Prime OTA update & refresh cache"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-amber-300' : 'text-[#ff1e56]'}`} />
+              <span>Update</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  hasAppUpdate ? 'bg-amber-400 animate-ping' : 'bg-[#ff1e56] animate-pulse'
+                }`}
+              />
             </button>
           )}
 

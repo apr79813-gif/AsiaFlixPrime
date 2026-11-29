@@ -1,6 +1,8 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
+const CACHE_NAME = 'asiaflix-prime-zip6-v2.6.0';
+const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const LOGO_URL = 'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
 
@@ -205,10 +207,63 @@ self.addEventListener('install', () => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    self.clients.claim().then(() => {
-      startBackgroundPolling();
-      return loadShownIdsFromDB();
-    })
+    caches
+      .keys()
+      .then((cacheNames) =>
+        Promise.all(
+          cacheNames
+            .filter((name) => name !== CACHE_NAME && name !== OFFLINE_VAULT_CACHE)
+            .map((name) => caches.delete(name))
+        )
+      )
+      .catch(() => undefined)
+      .then(() => self.clients.claim())
+      .then(() => {
+        startBackgroundPolling();
+        return loadShownIdsFromDB();
+      })
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+
+  const isNavigation =
+    req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html');
+  const isCoreAsset =
+    url.pathname.startsWith('/assets/') && /\.(js|mjs|css)(\?.*)?$/i.test(url.pathname);
+
+  if (!isNavigation && !isCoreAsset) return;
+
+  event.respondWith(
+    fetch(new Request(req, { cache: 'no-store' }))
+      .then((networkRes) => {
+        if (networkRes && networkRes.ok && networkRes.status === 200) {
+          const clone = networkRes.clone();
+          caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.put(req, clone))
+            .catch(() => undefined);
+        }
+        return networkRes;
+      })
+      .catch(async () => {
+        const cached = await caches.match(req);
+        if (cached) return cached;
+        if (isNavigation) {
+          const fallback = await caches.match('/index.html');
+          if (fallback) return fallback;
+        }
+        return Response.error();
+      })
   );
 });
 

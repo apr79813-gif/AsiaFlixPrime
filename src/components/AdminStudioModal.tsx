@@ -3484,8 +3484,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          onUpdateCustomApkUrl?.(apkUrlDraft);
-                          setApkSaveFeedback('✅ Custom .APK URL saved for all Download buttons!');
+                          const raw = apkUrlDraft.trim();
+                          const normalized = raw.includes('huggingface.co') && /\/blob\//i.test(raw)
+                            ? raw.replace(/\/blob\//i, '/resolve/')
+                            : raw;
+                          setApkUrlDraft(normalized);
+                          onUpdateCustomApkUrl?.(normalized);
+                          setApkSaveFeedback('✅ Official .APK URL saved for all Download buttons!');
                           window.setTimeout(() => setApkSaveFeedback(null), 3000);
                         }}
                         className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"

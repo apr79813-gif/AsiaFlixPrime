@@ -43,7 +43,7 @@ import {
   activateWaitingServiceWorkerAndClearUiCache,
 } from './services/notificationService';
 import { getTrackEpisodeCounts, formatPermanentTimestamp } from './services/scheduleHelper';
-import { createDramaSlug, parseDeepLinkFromLocation } from './services/urlHelper';
+import { createDramaSlug, getDramaWatchPath, isMovieContent, parseDeepLinkFromLocation } from './services/urlHelper';
 import {
   getVipStats,
   VipStats,
@@ -73,6 +73,8 @@ import {
   getLocalAdConfig,
   fetchAdConfigFromSupabase,
   saveAdConfigToSupabase,
+  normalizeApkUrl,
+  parseAsiaFlixUseApkUrl,
   parseAsiaFlixUseCell,
   parseHeroBanner2Cell,
 } from './services/supabaseService';
@@ -131,12 +133,20 @@ const detectPhoneOrPortrait = (): boolean => {
 
 const detectInstalledAppMode = (): boolean => {
   if (typeof window === 'undefined') return false;
-  return Boolean(
+  const isStandalone = Boolean(
     window.matchMedia?.('(display-mode: standalone)').matches ||
       window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
       document.referrer.includes('android-app://')
   );
+  if (!isStandalone) {
+    try {
+      localStorage.removeItem('asiaflix_pwa_installed');
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return isStandalone;
 };
 
 export default function App() {
@@ -610,34 +620,75 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     return (
       window.location.search.includes('install=app') ||
+      window.location.search.includes('install=true') ||
       window.location.hash.toLowerCase() === '#install-app'
     );
   });
   const [directAppLinkCopied, setDirectAppLinkCopied] = useState<boolean>(false);
+  const [apkDownloadProgress, setApkDownloadProgress] = useState<number | null>(null);
+  const [apkDownloadStatusText, setApkDownloadStatusText] = useState<string>('');
   const [customApkUrl, setCustomApkUrl] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
-    const saved = (localStorage.getItem('asiaflix_custom_apk_url') || '').trim();
-    if (!saved || saved === '/AsiaFlix-Prime.apk' || !/^https?:\/\//i.test(saved)) {
+    const officialSaved = (localStorage.getItem('asiaflix_official_apk_url') || '').trim();
+    const legacySaved = (localStorage.getItem('asiaflix_custom_apk_url') || '').trim();
+    const candidate = officialSaved || legacySaved;
+    if (!candidate || candidate === '/AsiaFlix-Prime.apk') {
       return '';
     }
-    return saved;
+    return normalizeApkUrl(candidate);
   });
   const handleUpdateCustomApkUrl = (nextUrl: string) => {
     const rawTrimmed = (nextUrl || '').trim();
+    const normalized = rawTrimmed ? normalizeApkUrl(rawTrimmed) : '';
     const cleaned =
-      !rawTrimmed || rawTrimmed === '/AsiaFlix-Prime.apk' || !/^https?:\/\//i.test(rawTrimmed)
+      !normalized || normalized === '/AsiaFlix-Prime.apk'
         ? ''
-        : rawTrimmed;
+        : normalized;
     setCustomApkUrl(cleaned);
     try {
       if (cleaned) {
         localStorage.setItem('asiaflix_custom_apk_url', cleaned);
+        localStorage.setItem('asiaflix_official_apk_url', cleaned);
       } else {
         localStorage.removeItem('asiaflix_custom_apk_url');
+        localStorage.removeItem('asiaflix_official_apk_url');
       }
     } catch {
       // ignore storage quota errors
     }
+  };
+  const resolvedApkDownloadUrl = customApkUrl || '/AsiaFlix-Prime-v2.6.apk';
+  const handleStartOfficialApkDownload = async () => {
+    if (apkDownloadProgress !== null && apkDownloadProgress < 100) return;
+    setApkDownloadProgress(12);
+    setApkDownloadStatusText('Connecting to AsiaFlix Prime APK CDN...');
+    const targetUrl = resolvedApkDownloadUrl;
+
+    let pct = 18;
+    const progTimer = window.setInterval(() => {
+      pct = Math.min(92, pct + 14);
+      setApkDownloadProgress(pct);
+    }, 180);
+
+    try {
+      const a = document.createElement('a');
+      a.href = targetUrl;
+      a.download = 'AsiaFlix-Prime-v2.6.apk';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch {
+      // ignore fallback DOM anchor click errors
+    }
+
+    await new Promise((resolve) => window.setTimeout(resolve, 1100));
+    window.clearInterval(progTimer);
+    setApkDownloadProgress(100);
+    setApkDownloadStatusText('✅ AsiaFlix-Prime-v2.6.apk download started! Tap Open when complete.');
+    window.setTimeout(() => {
+      setApkDownloadProgress(null);
+    }, 6500);
   };
 
   // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (v2.4.0 -> v2.5.0) ---
@@ -749,9 +800,11 @@ export default function App() {
     const syncProfile = () => setVipProfile(loadVipProfile());
     const syncTimestamps = () => setWatchTimestampsVersion((v) => v + 1);
     const syncDisplayMode = () => setIsInstalledApp(detectInstalledAppMode());
+    syncDisplayMode();
     const handleHashInstall = () => {
       if (
         window.location.search.includes('install=app') ||
+        window.location.search.includes('install=true') ||
         window.location.hash.toLowerCase() === '#install-app'
       ) {
         setIsAppDownloadModalOpen(true);
@@ -899,22 +952,24 @@ export default function App() {
     }
 
     const slug = createDramaSlug(drama);
-    const shareTitle =
-      epNum !== null
-        ? `Ep ${epNum} • ${drama.title} | AsiaFlix Prime`
-        : `${drama.title} — Watch Online in HD | AsiaFlix Prime`;
+    const isFilm = isMovieContent(drama);
+    const shareTitle = isFilm
+      ? `${drama.title} — Full Movie (Watch Online in HD) | AsiaFlix Prime`
+      : epNum !== null
+      ? `Ep ${epNum} • ${drama.title} | AsiaFlix Prime`
+      : `${drama.title} — Watch Online in HD | AsiaFlix Prime`;
     const shareDesc =
       (drama.synopsis || '').trim().slice(0, 175) ||
-      `Watch ${drama.title} in ${drama.defaultAudio || 'Hindi Dubbed'} & 1080p HD on AsiaFlix Prime.`;
+      (isFilm
+        ? `Watch ${drama.title} Full Movie online in HD (${drama.defaultAudio || 'Hindi Dubbed'}) on AsiaFlix Prime.`
+        : `Watch ${drama.title} in ${drama.defaultAudio || 'Hindi Dubbed'} & 1080p HD on AsiaFlix Prime.`);
     const shareImage =
       drama.thumbnailUrl ||
       drama.backdrop ||
       drama.poster ||
       'https://asiaflixprime.pages.dev/pwa-512x512.png';
-    const shareUrl =
-      epNum !== null
-        ? `https://asiaflixprime.pages.dev/watch/${slug}/ep-${epNum}`
-        : `https://asiaflixprime.pages.dev/watch/${slug}`;
+    const watchPath = getDramaWatchPath(drama, epNum);
+    const shareUrl = `https://asiaflixprime.pages.dev${watchPath}`;
 
     document.title = shareTitle;
     setMetaTag('name', 'description', shareDesc);
@@ -939,7 +994,7 @@ export default function App() {
     setDeepLinkEpisode(epOverride);
     setSelectedDrama(drama);
     const slug = createDramaSlug(drama);
-    const targetPath = epOverride !== null ? `/watch/${slug}/ep-${epOverride}` : `/watch/${slug}`;
+    const targetPath = getDramaWatchPath(drama, epOverride);
     updateClientShareMetaTags(drama, epOverride);
     if (!isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
       window.history.pushState({ dramaSlug: slug, epNum: epOverride }, '', targetPath);
@@ -950,7 +1005,7 @@ export default function App() {
   const handleActiveEpisodeChange = (epNum: number | null) => {
     if (!selectedDrama) return;
     const slug = createDramaSlug(selectedDrama);
-    const targetPath = epNum !== null ? `/watch/${slug}/ep-${epNum}` : `/watch/${slug}`;
+    const targetPath = getDramaWatchPath(selectedDrama, epNum);
     updateClientShareMetaTags(selectedDrama, epNum);
     if (!isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
       window.history.pushState({ dramaSlug: slug, epNum }, '', targetPath);
@@ -1838,6 +1893,10 @@ export default function App() {
         (h) => h === 'asiaflix use' || h === 'asiaflixuse',
         (h) => h.includes('asiaflix use') || h === 'how to use' || h === 'tutorial video' || h === 'guide video',
       ]);
+      const apkLinkIdx = findHeaderCol([
+        (h) => h === 'apk' || h === 'apk link' || h === 'apk url' || h === 'android apk' || h === 'official apk',
+        (h) => h.includes('apk'),
+      ]);
       const noticeIdx = findHeaderCol([(h) => h.includes('notice')]);
       const trendingIdx = findHeaderCol([
         (h) => h.includes('top trending') || h.includes('trending now') || h.includes('trending'),
@@ -1901,15 +1960,24 @@ export default function App() {
       const parsedDramasMap = new Map<string, DramaItem>();
       const parsedHeroBanners: HeroBannerSlide[] = [];
       const collectedAsiaFlixUseVideos: AsiaFlixUseVideoItem[] = [];
+      let foundOfficialApkUrl = '';
 
       for (let r = headerRowIdx + 1; r < rows.length; r++) {
         const row = rows[r];
 
-        // Extract "Asiaflix Use" tutorial/guide entries even from rows that have no drama title or stream links
+        // Extract "Asiaflix Use" tutorial/guide entries & optional APK = https://... link
         const rawAsiaFlixUseCell = asiaFlixUseIdx >= 0 ? row[asiaFlixUseIdx]?.trim() || '' : '';
         if (rawAsiaFlixUseCell) {
           const parsedGuideEntries = parseAsiaFlixUseCell(rawAsiaFlixUseCell);
           parsedGuideEntries.forEach((entry) => collectedAsiaFlixUseVideos.push(entry));
+          if (!foundOfficialApkUrl) {
+            const parsedApkFromUse = parseAsiaFlixUseApkUrl(rawAsiaFlixUseCell);
+            if (parsedApkFromUse) foundOfficialApkUrl = parsedApkFromUse;
+          }
+        }
+        if (!foundOfficialApkUrl && apkLinkIdx >= 0 && row[apkLinkIdx]?.trim()) {
+          const parsedColApk = normalizeApkUrl(row[apkLinkIdx].trim());
+          if (parsedColApk) foundOfficialApkUrl = parsedColApk;
         }
 
         const title = row[titleIdx >= 0 ? titleIdx : 0];
@@ -2828,6 +2896,10 @@ export default function App() {
         } catch {
           // ignore storage quota errors
         }
+      }
+
+      if (foundOfficialApkUrl) {
+        handleUpdateCustomApkUrl(foundOfficialApkUrl);
       }
 
       // 100% strict control from Google Sheet: reverse parsedHeroBanners so newest added slide appears first
@@ -3973,6 +4045,8 @@ export default function App() {
               isInstalledApp={isInstalledApp}
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
               onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
+              onOpenAppUpdate={handleOpenAppUpdateModal}
+              hasAppUpdate={hasAppUpdate}
               activeAppQuickChip={activeAppQuickChip}
               onSelectAppQuickChip={handleSelectAppQuickChip}
             />
@@ -4067,7 +4141,9 @@ export default function App() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-white truncate">
-                        ▶ Continue Ep {latestResumeItem.entry.ep} • {latestResumeItem.drama.title}
+                        {isMovieContent(latestResumeItem.drama)
+                          ? `▶ Continue Full Movie • ${latestResumeItem.drama.title}`
+                          : `▶ Continue Ep ${latestResumeItem.entry.ep} • ${latestResumeItem.drama.title}`}
                       </p>
                       <p className="text-[10px] text-zinc-400 truncate">
                         Tap to resume playback
@@ -5021,18 +5097,18 @@ export default function App() {
         </div>
       )}
 
-      {/* 14. OFFICIAL ASIAFLIX PRIME APP INSTALL & ANDROID CHROME INSTALL MODAL */}
+      {/* 14. OFFICIAL ASIAFLIX PRIME DUAL APP INSTALL & ANDROID .APK DOWNLOAD MODAL */}
       {isAppDownloadModalOpen && (
         <div
           onClick={() => setIsAppDownloadModalOpen(false)}
-          className="fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          className="fixed inset-0 z-[85] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Download Official AsiaFlix Prime App"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#131522] to-[#090a10] border border-white/15 shadow-[0_25px_70px_rgba(0,0,0,0.95)] p-6 space-y-5 relative"
+            className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#131522] to-[#07070c] border border-white/15 shadow-[0_25px_70px_rgba(0,0,0,0.95)] p-5 sm:p-6 space-y-4 relative my-auto"
           >
             <button
               type="button"
@@ -5057,47 +5133,102 @@ export default function App() {
               />
               <div>
                 <h2 className="text-lg font-black text-white tracking-tight">
-                  📲 Install Official AsiaFlix Prime App
+                  📲 Get Official AsiaFlix Prime App
                 </h2>
                 <p className="text-xs text-zinc-400 font-medium mt-0.5">
-                  True full-screen native OTT experience with offline cache &amp; zero browser bars.
+                  Full-screen native OTT app, offline vault, Reels &amp; zero browser bars.
                 </p>
               </div>
             </div>
 
-            <div className="space-y-2.5">
-              {/* Option 1: 1-Click Instant WebAPK Install */}
-              <button
-                type="button"
-                onClick={handleInstallApp}
-                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-[#f6121d] hover:to-[#ff4268] text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
-              >
-                <span>⚡ 1-Click Instant App Install (Android / Windows / iOS)</span>
-              </button>
+            <div className="space-y-3">
+              {/* Method 1: 1-Tap Instant WebAPK Install + Chrome Intent fallback */}
+              <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-[#ff7a00]">
+                    Method 1 • Instant WebAPK (Recommended)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#e50914]/20 text-[#ff1e56] text-[10px] font-black">
+                    No File Needed
+                  </span>
+                </div>
 
-              {/* Option 2: Android Chrome Intent Deep Link (Escapes Telegram In-App Browser cleanly) */}
-              {typeof window !== 'undefined' && (
-                <a
-                  href={`intent://${window.location.host}${window.location.pathname}${window.location.search}#Intent;scheme=${window.location.protocol.replace(':', '') || 'https'};package=com.android.chrome;end`}
-                  className="w-full py-3 px-4 rounded-2xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 hover:text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                <button
+                  type="button"
+                  onClick={handleInstallApp}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-[#f6121d] hover:to-[#ff4268] text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
                 >
-                  <span>🌐 Open in Chrome for 1-Tap Android App Install</span>
-                </a>
-              )}
+                  <span>⚡ 1-Tap Instant App Install</span>
+                </button>
 
-              {/* Option 3: Verified External HTTPS .APK (Only if configured in Admin Studio) */}
-              {customApkUrl && /^https:\/\//i.test(customApkUrl) && !customApkUrl.includes('/AsiaFlix-Prime.apk') && (
-                <a
-                  href={customApkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3 px-4 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 hover:text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                {typeof window !== 'undefined' && (
+                  <a
+                    href={`intent://${window.location.host}/?install=true#Intent;scheme=${window.location.protocol.replace(':', '') || 'https'};package=com.android.chrome;end`}
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-zinc-200 hover:text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <span>🌐 Open in Chrome for 1-Tap Android Install</span>
+                  </a>
+                )}
+              </div>
+
+              {/* Method 2: Direct Official Android .APK File Downloader */}
+              <div className="p-3.5 rounded-2xl bg-[#10111a] border border-[#ff1e56]/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                    Method 2 • Direct Android .APK
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[10px] font-black">
+                    ~14 MB • v2.6
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleStartOfficialApkDownload()}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
                 >
-                  <span>📦 Download Official Android .APK File</span>
-                </a>
-              )}
+                  <span>📦 Download Official Android APK File (AsiaFlix-Prime-v2.6.apk)</span>
+                </button>
 
-              {/* Option 4: Copy Direct App Download Link */}
+                {apkDownloadProgress !== null && (
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-emerald-200 truncate">{apkDownloadStatusText}</span>
+                      <span className="font-mono text-emerald-300">{apkDownloadProgress}%</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        style={{ width: `${apkDownloadProgress}%` }}
+                        className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-300 transition-all duration-200"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Visual 3-Step APK Install Instructions Card */}
+                <div className="grid grid-cols-3 gap-1.5 pt-1 text-center">
+                  <div className="p-2 rounded-xl bg-black/40 border border-white/10 space-y-0.5">
+                    <span className="block text-xs font-black text-[#ff7a00]">Step 1</span>
+                    <span className="block text-[10px] text-zinc-300 leading-tight">
+                      Tap Download APK File
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-black/40 border border-white/10 space-y-0.5">
+                    <span className="block text-xs font-black text-[#ff1e56]">Step 2</span>
+                    <span className="block text-[10px] text-zinc-300 leading-tight">
+                      Tap Open when complete
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-black/40 border border-white/10 space-y-0.5">
+                    <span className="block text-xs font-black text-emerald-300">Step 3</span>
+                    <span className="block text-[10px] text-zinc-300 leading-tight">
+                      Tap Install (Allow Chrome once)
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Copy Direct App Download Link */}
               <button
                 type="button"
                 onClick={() => {
@@ -5106,7 +5237,7 @@ export default function App() {
                   setDirectAppLinkCopied(true);
                   window.setTimeout(() => setDirectAppLinkCopied(false), 2600);
                 }}
-                className="w-full py-2.5 px-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-zinc-200 hover:text-white text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-zinc-200 hover:text-white text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <span>
                   {directAppLinkCopied
@@ -5117,7 +5248,7 @@ export default function App() {
             </div>
 
             <p className="text-[11px] text-zinc-400 text-center leading-relaxed">
-              Share <span className="text-sky-300 font-semibold">{typeof window !== 'undefined' ? `${window.location.origin}/?install=app` : 'https://asiaflixprime.pages.dev/?install=app'}</span> directly on Telegram for 1-tap install.
+              Share <span className="text-[#ff7a00] font-semibold">{typeof window !== 'undefined' ? `${window.location.origin}/?install=app` : 'https://asiaflixprime.pages.dev/?install=app'}</span> directly on Telegram for 1-tap install.
             </p>
           </div>
         </div>

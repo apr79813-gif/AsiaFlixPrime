@@ -1154,11 +1154,16 @@ async function startServer(): Promise<void> {
       }
 
       if (matched) {
+        const isFullMovie = /\/full-movie(?:\/|\?|$)/i.test(req.originalUrl) || req.query.type === 'full-movie';
         const epMatch = req.originalUrl.match(/\/ep-(\d+)/i);
-        const epText = epMatch ? ` • Episode ${epMatch[1]}` : '';
+        const epText = !isFullMovie && epMatch ? ` • Episode ${epMatch[1]}` : '';
         html = injectWatchOgMeta(html, {
-          title: `${matched.title}${epText} — Watch in ${matched.audio} | AsiaFlix Prime`,
-          description: matched.description,
+          title: isFullMovie
+            ? `${matched.title} — Full Movie (Watch Online in HD) | AsiaFlix Prime`
+            : `${matched.title}${epText} — Watch in ${matched.audio} | AsiaFlix Prime`,
+          description: isFullMovie
+            ? `Watch ${matched.title} Full Movie online in HD (${matched.audio || 'Hindi Audio'}) on AsiaFlix Prime.`
+            : matched.description,
           image: matched.image,
           url: `${SITE_BASE_URL}${req.originalUrl}`,
         });

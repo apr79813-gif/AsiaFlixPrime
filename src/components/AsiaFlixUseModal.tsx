@@ -165,7 +165,7 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
         </div>
 
         <div className="p-4 sm:p-6 space-y-7">
-          {/* SECTION 1: Official Video Guides (From Google Sheet) */}
+          {/* SECTION 1: Official Video Guides */}
           <section className="space-y-3.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
@@ -174,7 +174,7 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
                   <span>🎬 Official Video Guides</span>
                 </h3>
                 <p className="text-[11px] sm:text-xs text-zinc-400 mt-0.5">
-                  Watch step-by-step walkthrough tutorials synced live from the AsiaFlix Google Sheet.
+                  Watch official step-by-step HD walkthrough tutorials curated by the AsiaFlix Prime team.
                 </p>
               </div>
               {videos.length > 0 && (
@@ -287,7 +287,7 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
               <div className="rounded-2xl bg-gradient-to-br from-white/[0.04] to-white/[0.01] border border-white/10 p-5 flex items-center justify-between gap-4 flex-wrap">
                 <div className="space-y-1">
                   <p className="text-sm font-bold text-white">
-                    📺 Video Walkthroughs Sync Automatically from Google Sheets
+                    📺 Official HD Video Guides Update Automatically
                   </p>
                   <p className="text-xs text-zinc-400">
                     Read the interactive visual guides below to master every AsiaFlix Prime App &amp; Website feature in under 60 seconds.

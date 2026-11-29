@@ -25,6 +25,7 @@ import {
   resolveOkRuOrVkNativeStream,
   resolveUniversalVideoSource,
 } from '../services/vipPlayerHelper';
+import { getDramaWatchPath, isMovieContent } from '../services/urlHelper';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 
 export const LIKED_CLIPS_STORAGE_KEY = 'asiaflix_liked_clips';
@@ -781,11 +782,13 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
   };
 
   const handleShareClip = () => {
-    const shareUrl = `${window.location.origin}/?drama=${encodeURIComponent(clip.dramaId)}&clip=${encodeURIComponent(clip.id)}`;
+    const dramaTarget = drama || { id: clip.dramaId, title: clip.title };
+    const sharePath = getDramaWatchPath(dramaTarget, clip.episodeNumber || 1);
+    const shareUrl = `${window.location.origin}${sharePath}?clip=${encodeURIComponent(clip.id)}`;
     if (navigator.share) {
       navigator
         .share({
-          title: `${clip.title} — ${clip.label || 'VIP Clip'}`,
+          title: `${clip.title} — ${clip.label || (isMovieContent(drama) ? 'Full Movie Clip' : 'VIP Clip')}`,
           text: `Watch this scene from ${clip.title} on AsiaFlix Prime!`,
           url: shareUrl,
         })
@@ -1163,7 +1166,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-[10px] font-black shadow-[0_2px_12px_rgba(229,9,20,0.65)] active:scale-95 transition-transform cursor-pointer"
             >
               <Play className="w-2.5 h-2.5 fill-current" />
-              <span>Watch Ep {clip.episodeNumber || 1}</span>
+              <span>{isMovieContent(drama) ? 'Watch Full Movie' : `Watch Ep ${clip.episodeNumber || 1}`}</span>
             </button>
           </div>
 

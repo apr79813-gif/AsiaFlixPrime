@@ -3,6 +3,48 @@ import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, 
 import { formatPermanentTimestamp } from './scheduleHelper';
 import { parseSheetSubtitleCell, parseSheetAudioCell, normalizeUniversalAssetUrl } from './vipPlayerHelper';
 
+export function normalizeApkUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) return trimmed;
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  if (trimmed.includes('huggingface.co') && /\/blob\//i.test(trimmed)) {
+    return trimmed.replace(/\/blob\//i, '/resolve/');
+  }
+  if (trimmed.includes('github.com') && /\/blob\//i.test(trimmed)) {
+    return trimmed
+      .replace('https://github.com/', 'https://raw.githubusercontent.com/')
+      .replace('http://github.com/', 'https://raw.githubusercontent.com/')
+      .replace('/blob/', '/');
+  }
+  return normalizeUniversalAssetUrl(trimmed) || trimmed;
+}
+
+export function parseAsiaFlixUseApkUrl(rawCell: string): string | undefined {
+  const text = (rawCell || '').trim();
+  if (!text) return undefined;
+  const lines = text
+    .split(/\r?\n|;(?=\s*[^=\n]*https?:\/\/)/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    const urlMatch = line.match(/https?:\/\/[^\s"'<>]+/i);
+    if (!urlMatch) continue;
+    const rawUrl = urlMatch[0].replace(/[,;]+$/, '');
+    const beforeUrl = line.slice(0, line.indexOf(urlMatch[0])).trim().toLowerCase();
+    const isApkLabel =
+      /^\s*(?:apk|android\s*apk|official\s*apk|app\s*apk|download\s*apk)\s*[:=\-|>]?$/i.test(beforeUrl) ||
+      beforeUrl.includes('apk');
+    const isApkExt = /\.apk(?:[?#]|$)/i.test(rawUrl);
+    if (isApkLabel || isApkExt) {
+      const normalized = normalizeApkUrl(rawUrl);
+      if (normalized) return normalized;
+    }
+  }
+  return undefined;
+}
+
 export function parseAsiaFlixUseCell(rawCell: string): AsiaFlixUseVideoItem[] {
   const text = (rawCell || '').trim();
   if (!text) return [];
@@ -17,11 +59,19 @@ export function parseAsiaFlixUseCell(rawCell: string): AsiaFlixUseVideoItem[] {
     const urlMatch = line.match(/https?:\/\/[^\s"'<>]+/i);
     if (!urlMatch) return;
     const rawUrl = urlMatch[0].replace(/[,;]+$/, '');
+    const beforeUrl = line.slice(0, line.indexOf(urlMatch[0])).trim();
+    const lowerBefore = beforeUrl.toLowerCase();
+    if (
+      /^\s*(?:apk|android\s*apk|official\s*apk|app\s*apk|download\s*apk)\s*[:=\-|>]?$/i.test(beforeUrl) ||
+      (lowerBefore.includes('apk') && /\.apk(?:[?#]|$)/i.test(rawUrl)) ||
+      /\.apk(?:[?#]|$)/i.test(rawUrl)
+    ) {
+      return;
+    }
     const normalizedUrl = normalizeUniversalAssetUrl(rawUrl) || rawUrl;
     if (!normalizedUrl || seenUrls.has(normalizedUrl)) return;
     seenUrls.add(normalizedUrl);
 
-    const beforeUrl = line.slice(0, line.indexOf(urlMatch[0])).trim();
     const cleanedTitle = beforeUrl
       .replace(/^[\-\*\d.\)]+\s*/, '')
       .replace(/\s*[:=\-|>]+\s*$/, '')

@@ -67,7 +67,7 @@ import {
   EPISODE_REMINDERS_UPDATED_EVENT,
 } from '../services/scheduleHelper';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
-import { createDramaSlug } from '../services/urlHelper';
+import { createDramaSlug, getDramaWatchPath, isMovieContent } from '../services/urlHelper';
 import { SubtitleVoiceEngine } from '../services/subtitleVoiceEngine';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import {
@@ -1225,12 +1225,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   if (!drama) return null;
 
-  const isMovie =
-    drama.isMovie ||
-    drama.category.toLowerCase().includes('movie') ||
-    drama.category.toLowerCase().includes('bolly') ||
-    drama.category.toLowerCase().includes('holly') ||
-    Boolean(drama.details && (drama.details.includes(':') || drama.details.toLowerCase().includes('movie')));
+  const isMovie = isMovieContent(drama);
 
   const hasActiveTrackSchedules = Boolean(drama.activeTrackSchedules && drama.activeTrackSchedules.length > 0);
   const isDroppingToday = hasActiveTrackSchedules
@@ -2749,7 +2744,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setSeekRipple({ side, nonce: Date.now() });
     seekRippleTimerRef.current = window.setTimeout(() => {
       setSeekRipple(null);
-    }, 550);
+    }, 500);
   };
 
   const bumpPlayerControlsActivity = () => {
@@ -2944,11 +2939,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const handleCopyEpisodeLink = () => {
     if (activeStreamEp === null) return;
-    const epUrl = `https://asiaflixprime.pages.dev/watch/${createDramaSlug(drama)}/ep-${activeStreamEp}`;
+    const epUrl = `https://asiaflixprime.pages.dev${getDramaWatchPath(drama, activeStreamEp)}`;
     navigator.clipboard?.writeText(epUrl).catch(() => {});
     setEpLinkCopied(true);
-    triggerShareToast(`✅ Direct Episode ${activeStreamEp} Link Copied!`);
-    showHudFeedback(`🔗 Ep ${activeStreamEp} Link Copied!`);
+    triggerShareToast(isMovie ? '✅ Direct Full Movie Link Copied!' : `✅ Direct Episode ${activeStreamEp} Link Copied!`);
+    showHudFeedback(isMovie ? '🔗 Full Movie Link Copied!' : `🔗 Ep ${activeStreamEp} Link Copied!`);
     setTimeout(() => setEpLinkCopied(false), 2500);
   };
 
@@ -3044,7 +3039,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!clickEvent || clickEvent.nativeEvent?.isTrusted) {
       setIsStreamUnlocked(true);
     }
-    showHudFeedback(`▶ Resuming Ep ${savedDramaProgress.ep} from ${formatTimeSeconds(savedDramaProgress.currentTime)}`);
+    showHudFeedback(
+      isMovie
+        ? `▶ Resuming Full Movie from ${formatTimeSeconds(savedDramaProgress.currentTime)}`
+        : `▶ Resuming Ep ${savedDramaProgress.ep} from ${formatTimeSeconds(savedDramaProgress.currentTime)}`
+    );
   };
 
   const handleSceneSnapshot = () => {
@@ -3176,7 +3175,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const handleCopyClipLink = () => {
     if (activeStreamEp === null) return;
     const t = Math.floor(loopPointA ?? videoRef.current?.currentTime ?? 0);
-    const clipUrl = `https://asiaflixprime.pages.dev/watch/${createDramaSlug(drama)}/ep-${activeStreamEp}?t=${t}`;
+    const clipUrl = `https://asiaflixprime.pages.dev${getDramaWatchPath(drama, activeStreamEp)}?t=${t}`;
     navigator.clipboard?.writeText(clipUrl).catch(() => {});
     triggerShareToast(`🔗 Clip Link Copied (${formatTimeSeconds(t)})!`);
     showHudFeedback(`🔗 Clip Link Copied (${formatTimeSeconds(t)})`);
@@ -3189,7 +3188,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       id: `bm-${Date.now()}`,
       ep: activeStreamEp,
       time: t,
-      label: `Ep ${activeStreamEp} • ${formatTimeSeconds(t)}`,
+      label: isMovie ? `Full Movie • ${formatTimeSeconds(t)}` : `Ep ${activeStreamEp} • ${formatTimeSeconds(t)}`,
       createdAt: Date.now(),
     };
     const next = saveSceneBookmark(drama.id, bm);
@@ -3223,7 +3222,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const t = Math.floor(videoRef.current?.currentTime ?? 0);
     const trackParam =
       activeAudio === 'Hindi Dubbed' ? 't1' : activeAudio.includes('Fan') ? 't2' : 't3';
-    const partyUrl = `https://asiaflixprime.pages.dev/watch/${createDramaSlug(drama)}/ep-${activeStreamEp}?party=${code}&t=${t}&track=${trackParam}`;
+    const partyUrl = `https://asiaflixprime.pages.dev${getDramaWatchPath(drama, activeStreamEp)}?party=${code}&t=${t}&track=${trackParam}`;
     navigator.clipboard?.writeText(partyUrl).catch(() => {});
     triggerShareToast(`👯‍♂️ Watch Party Room #${code} Link Copied!`);
     showHudFeedback(`👯‍♂️ Party #${code} Active!`);
@@ -3560,23 +3559,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
-          {/* Transparent Glassmorphic OTT Seek Indicator (auto-fades in 550ms) */}
+          {/* Netflix-Style Translucent Semi-Circular Glass Ripple Seek Wave (auto-fades in 500ms) */}
           {seekRipple && (
             <div
               key={seekRipple.nonce}
-              style={{
-                background: 'rgba(255, 255, 255, 0.1)',
-                backdropFilter: 'blur(10px)',
-                WebkitBackdropFilter: 'blur(10px)',
-                border: '1px solid rgba(255, 255, 255, 0.22)',
-                color: '#ffffff',
-                borderRadius: '9999px',
-              }}
-              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-30 px-4 py-2 text-xs sm:text-sm font-bold tracking-wide shadow-[0_4px_24px_rgba(0,0,0,0.35)] animate-fade-in ${
-                seekRipple.side === 'left' ? 'left-6 sm:left-10' : 'right-6 sm:right-10'
-              }`}
+              className={`pointer-events-none absolute inset-y-0 w-[38%] z-30 flex flex-col items-center justify-center animate-fade-in ${
+                seekRipple.side === 'left'
+                  ? 'left-0 rounded-r-full border-r border-white/25 bg-gradient-to-r from-white/20 via-white/10 to-transparent shadow-[12px_0_40px_rgba(255,255,255,0.12)]'
+                  : 'right-0 rounded-l-full border-l border-white/25 bg-gradient-to-l from-white/20 via-white/10 to-transparent shadow-[-12px_0_40px_rgba(255,255,255,0.12)]'
+              } backdrop-blur-md`}
             >
-              {seekRipple.side === 'left' ? '-10s' : '+10s'}
+              <div className="px-3.5 py-1.5 rounded-full bg-black/45 border border-white/25 text-white text-xs sm:text-sm font-black tracking-wide shadow-lg">
+                {seekRipple.side === 'left' ? '⏪ -10s' : '+10s ⏩'}
+              </div>
             </div>
           )}
 
@@ -6819,7 +6814,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 >
                   <Play className="w-3.5 h-3.5 fill-black" />
                   <span>
-                    Continue Ep {savedDramaProgress.ep} ({formatTimeSeconds(savedDramaProgress.currentTime)})
+                    {isMovie
+                      ? `Continue Full Movie (${formatTimeSeconds(savedDramaProgress.currentTime)})`
+                      : `Continue Ep ${savedDramaProgress.ep} (${formatTimeSeconds(savedDramaProgress.currentTime)})`}
                   </span>
                 </button>
               )}
@@ -6840,7 +6837,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   >
                     <Play className="w-4 h-4 fill-white shrink-0" />
                     <span className="truncate">
-                      {isMovie ? 'Play Movie (HD)' : `Play Episode ${heroStreamTarget.ep.epNum} (HD)`}
+                      {isMovie ? 'Watch Full Movie' : `Play Episode ${heroStreamTarget.ep.epNum} (HD)`}
                     </span>
                   </button>
                 )}
@@ -6899,7 +6896,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <div className="px-2.5 py-1.5 bg-[#0f1018] border-b border-white/10 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="px-2 py-0.5 rounded bg-[#e50914] text-white text-[10px] font-black uppercase shrink-0">
-                    {isMovie ? 'MOVIE' : `EP ${String(activeStreamEp).padStart(2, '0')} / ${totalEpisodesNum}`}
+                    {isMovie ? '🔴 Full Movie' : `EP ${String(activeStreamEp).padStart(2, '0')} / ${totalEpisodesNum}`}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-[#f59e0b]/20 border border-[#f59e0b]/50 text-[10px] font-bold text-amber-300 uppercase truncate">
                     {activeAudio === 'Hindi Dubbed'
@@ -7075,8 +7072,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
                 {isStudioToolsOpen && renderStudioToolsDeck()}
 
-                {/* Row 3: Compact Quick Episode Jump Pills */}
-                {activeTrackStreamables.length > 0 && (
+                {/* Row 3: Compact Quick Episode Jump Pills (Hidden for single-part movies) */}
+                {!isMovie && activeTrackStreamables.length > 0 && (
                   <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1 border-t border-white/[0.06]">
                     <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider shrink-0 mr-1">
                       EPISODES:
@@ -7372,7 +7369,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   >
                     <Play className="w-4 h-4 fill-black" />
                     <span>
-                      ▶ Resume Ep {savedDramaProgress.ep} from {formatTimeSeconds(savedDramaProgress.currentTime)}
+                      {isMovie
+                        ? `▶ Resume Full Movie from ${formatTimeSeconds(savedDramaProgress.currentTime)}`
+                        : `▶ Resume Ep ${savedDramaProgress.ep} from ${formatTimeSeconds(savedDramaProgress.currentTime)}`}
                     </span>
                   </button>
                 )}
@@ -7392,7 +7391,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     <Play className="w-4 h-4 fill-white" />
                     <span>
                       {isMovie
-                        ? 'Stream Movie Online in HD'
+                        ? 'Watch Full Movie (1080p HD)'
                         : `Stream Online in HD (Ep ${heroStreamTarget.ep.epNum})`}
                     </span>
                   </button>
@@ -7455,11 +7454,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
              ============================================================ */}
           {isPlayerActive && currentPlayingStream && (
             <div className={isMiniPlayer ? 'relative z-30' : 'relative z-30'}>
-              {/* Ambilight Reactive Cinema Backlight (outside overflow-hidden player shell) */}
+              {/* Ambilight Reactive Cinema Backlight (Crimson-Pink-Gold only, outside overflow-hidden shell) */}
               {isAmbilightOn && !isMiniPlayer && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -inset-4 sm:-inset-6 -z-10 rounded-3xl blur-3xl opacity-65 animate-pulse bg-gradient-to-r from-[#e50914]/50 via-[#f59e0b]/40 to-[#a855f7]/50"
+                  className={`pointer-events-none absolute -inset-4 sm:-inset-6 -z-10 rounded-3xl blur-3xl bg-gradient-to-r from-[#e50914]/55 via-[#ff1e56]/45 to-[#ff7a00]/45 transition-opacity duration-700 ${
+                    isVideoPlaying ? 'opacity-80 animate-pulse' : 'opacity-45'
+                  }`}
                 />
               )}
 
@@ -7484,7 +7485,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           </span>
                           <span>
                             {isMovie
-                              ? '🎬 FULL MOVIE • HD STREAM'
+                              ? '🎬 FULL MOVIE • 1080P FHD'
                               : `🎬 EPISODE ${String(activeStreamEp).padStart(2, '0')} / ${totalEpisodesNum}`}
                           </span>
                         </div>
@@ -7524,9 +7525,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             {epLinkCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Link2 className="w-3.5 h-3.5" />}
                             <span>
                               {epLinkCopied
-                                ? `Copied Ep ${activeStreamEp}!`
+                                ? isMovie
+                                  ? 'Copied Full Movie Link!'
+                                  : `Copied Ep ${activeStreamEp}!`
                                 : isMovie
-                                ? 'Copy Movie Link'
+                                ? 'Copy Full Movie Link'
                                 : `Copy Ep ${activeStreamEp} Link`}
                             </span>
                           </button>
@@ -7803,8 +7806,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Horizontal Quick Episode Selector Pills */}
-                      {activeTrackStreamables.length > 0 && (
+                      {/* Horizontal Quick Episode Selector Pills (Hidden for single-part movies) */}
+                      {!isMovie && activeTrackStreamables.length > 0 && (
                         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-white/[0.06]">
                           <span className="text-[10px] font-black text-zinc-400 uppercase tracking-wider shrink-0 mr-1">
                             Episodes:

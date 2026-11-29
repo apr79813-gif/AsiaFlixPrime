@@ -16,6 +16,7 @@ import {
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { getWatchTimestampForDrama } from '../services/vipPlayerHelper';
+import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 
@@ -134,7 +135,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = ({
           {showProgressBar && watchTs ? (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#e50914] text-white text-[9px] font-black shadow">
               <Play className="w-2.5 h-2.5 fill-white" />
-              <span>Ep {watchTs.ep}</span>
+              <span>{isMovieContent(drama) ? 'Full Movie' : `Ep ${watchTs.ep}`}</span>
             </span>
           ) : (
             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/75 text-amber-300 text-[10px] font-bold">
@@ -619,9 +620,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   }, [heroDrama]);
 
   return (
-    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-[#050509]">
+    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-[#07070c]">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
-      <div className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/92 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
+      <div className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/95 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
         <header className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -719,65 +720,71 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           {/* 1. Uncropped 16:9 Rounded Hero Banner Card Directly Below Top Category Bar */}
           {activeSlide && heroDrama && (
             <div className="max-w-[1440px] mx-auto w-full">
-              <section
-                onTouchStart={(e) => {
-                  touchStartXRef.current = e.touches[0]?.clientX ?? null;
-                }}
-                onTouchEnd={(e) => {
-                  if (touchStartXRef.current === null || heroSlides.length <= 1) return;
-                  const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
-                  const delta = endX - touchStartXRef.current;
-                  touchStartXRef.current = null;
-                  if (Math.abs(delta) > 40) {
-                    if (delta < 0) {
-                      setHeroIdx((i) => (i + 1) % heroSlides.length);
-                    } else {
-                      setHeroIdx((i) => (i - 1 + heroSlides.length) % heroSlides.length);
-                    }
-                  }
-                }}
-                className="mx-3 aspect-[16/9] min-h-[220px] md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/10 shadow-2xl bg-[#050509] select-none"
-              >
-                {/* Strict Phone (16:9 Hero Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
-                <img
-                  key={activeSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + (activeSlide.backdropUrl2 || activeSlide.backdropUrl)}
-                  src={
-                    isPhoneViewport
-                      ? activeSlide.backdropUrl2?.trim() ||
-                        heroDrama.heroBanner2?.trim() ||
-                        activeSlide.backdropUrl?.trim() ||
-                        heroDrama.heroBanner?.trim() ||
-                        heroDrama.backdrop?.trim() ||
-                        heroDrama.thumbnailUrl?.trim() ||
-                        heroDrama.poster
-                      : activeSlide.backdropUrl?.trim() ||
-                        heroDrama.heroBanner?.trim() ||
-                        activeSlide.backdropUrl2?.trim() ||
-                        heroDrama.heroBanner2?.trim() ||
-                        heroDrama.backdrop?.trim() ||
-                        heroDrama.thumbnailUrl?.trim() ||
-                        heroDrama.poster
-                  }
-                  alt={activeSlide.title}
-                  referrerPolicy="no-referrer"
-                  className={`absolute inset-0 w-full h-full object-cover ${
-                    isPhoneViewport ? 'object-[center_15%]' : 'object-center'
-                  } transition-all duration-700`}
+              <div className="relative mx-3">
+                {/* Cinema Ambilight Glow Behind Hero Card */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-1.5 rounded-3xl bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 blur-2xl opacity-75"
                 />
+                <section
+                  onTouchStart={(e) => {
+                    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+                  }}
+                  onTouchEnd={(e) => {
+                    if (touchStartXRef.current === null || heroSlides.length <= 1) return;
+                    const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+                    const delta = endX - touchStartXRef.current;
+                    touchStartXRef.current = null;
+                    if (Math.abs(delta) > 40) {
+                      if (delta < 0) {
+                        setHeroIdx((i) => (i + 1) % heroSlides.length);
+                      } else {
+                        setHeroIdx((i) => (i - 1 + heroSlides.length) % heroSlides.length);
+                      }
+                    }
+                  }}
+                  className="aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/10 shadow-2xl bg-[#07070c] select-none"
+                >
+                  {/* Strict Phone (16:9 Hero Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
+                  <img
+                    key={activeSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + (activeSlide.backdropUrl2 || activeSlide.backdropUrl)}
+                    src={
+                      isPhoneViewport
+                        ? activeSlide.backdropUrl2?.trim() ||
+                          heroDrama.heroBanner2?.trim() ||
+                          activeSlide.backdropUrl?.trim() ||
+                          heroDrama.heroBanner?.trim() ||
+                          heroDrama.backdrop?.trim() ||
+                          heroDrama.thumbnailUrl?.trim() ||
+                          heroDrama.poster
+                        : activeSlide.backdropUrl?.trim() ||
+                          heroDrama.heroBanner?.trim() ||
+                          activeSlide.backdropUrl2?.trim() ||
+                          heroDrama.heroBanner2?.trim() ||
+                          heroDrama.backdrop?.trim() ||
+                          heroDrama.thumbnailUrl?.trim() ||
+                          heroDrama.poster
+                    }
+                    alt={activeSlide.title}
+                    referrerPolicy="no-referrer"
+                    className={`absolute inset-0 w-full h-full ${
+                      isPhoneViewport ? 'object-fill sm:object-cover object-center' : 'object-cover object-center'
+                    } transition-all duration-700`}
+                  />
 
-                {/* Smooth Dark Gradient ONLY on Left 50% and Bottom 35% (Right Faces Stay Bright) */}
-                <div className="pointer-events-none absolute inset-y-0 left-0 w-[62%] bg-gradient-to-r from-black/90 via-black/45 to-transparent" />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
+                  {/* Smooth Dark Gradient ONLY on Left 50% and Bottom 35% (Right Faces Stay Bright) */}
+                  <div className="pointer-events-none absolute inset-y-0 left-0 w-[62%] bg-gradient-to-r from-black/90 via-black/45 to-transparent" />
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
 
-                {/* Left-Side Overlay Content */}
-                <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[75%] sm:max-w-[58%]">
-                  <span className="text-[10px] sm:text-xs font-black tracking-[0.2em] text-red-500 uppercase">
-                    {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22
-                      ? `🔥 ${activeSlide.badge.replace(/^🔥\s*/i, '')}`
-                      : heroDrama.isMovie
-                      ? '🅰️ FILM'
-                      : '🅰️ SERIES'}
-                  </span>
+                  {/* Left-Side Overlay Content */}
+                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[75%] sm:max-w-[58%]">
+                    <span className="text-[10px] sm:text-xs font-black tracking-[0.2em] text-red-500 uppercase">
+                      {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22
+                        ? `🔥 ${activeSlide.badge.replace(/^🔥\s*/i, '')}`
+                        : isMovieContent(heroDrama)
+                        ? '🎬 FULL MOVIE'
+                        : '🅰️ SERIES'}
+                    </span>
 
                   <h1 className="text-xl sm:text-4xl font-extrabold text-white leading-tight drop-shadow-lg line-clamp-1 mt-0.5">
                     {heroDrama.title}
@@ -833,7 +840,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     ))}
                   </div>
                 )}
-              </section>
+                </section>
+              </div>
             </div>
           )}
 
@@ -881,7 +889,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                         {primaryContinueDrama.title}
                       </h3>
                       <p className="text-[11px] sm:text-xs text-zinc-400 font-semibold mt-0.5">
-                        S1 E{primaryContinueTs?.ep || 1} • {continueRemainingMins} min remaining
+                        {isMovieContent(primaryContinueDrama)
+                          ? `Full Movie • ${continueRemainingMins} min remaining`
+                          : `S1 E${primaryContinueTs?.ep || 1} • ${continueRemainingMins} min remaining`}
                       </p>
                     </div>
                   </div>

@@ -170,9 +170,10 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       : [];
 
   const seriesSlug = decodeURIComponent(rawSegments[0] || '').toLowerCase().trim();
-  const epSegment = rawSegments[1] || '';
+  const epSegment = (rawSegments[1] || '').toLowerCase();
+  const isFullMovie = epSegment === 'full-movie' || url.searchParams.get('type') === 'full-movie';
   const epMatch = epSegment.match(/ep-(\d+)/i);
-  const epLabel = epMatch ? ` • Episode ${epMatch[1]}` : '';
+  const epLabel = !isFullMovie && epMatch ? ` • Episode ${epMatch[1]}` : '';
 
   const assetUrl = new URL('/index.html', url.origin);
   const assetResp = await context.env.ASSETS.fetch(new Request(assetUrl.toString()));
@@ -188,8 +189,12 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     return assetResp;
   }
 
-  const finalTitle = `${meta.title}${epLabel} — Watch in ${meta.audio} | AsiaFlix Prime`;
-  const finalDesc = meta.description;
+  const finalTitle = isFullMovie
+    ? `${meta.title} — Full Movie (Watch Online in HD) | AsiaFlix Prime`
+    : `${meta.title}${epLabel} — Watch in ${meta.audio} | AsiaFlix Prime`;
+  const finalDesc = isFullMovie
+    ? `Watch ${meta.title} Full Movie online in HD (${meta.audio || 'Hindi Audio'}) on AsiaFlix Prime.`
+    : meta.description;
   const finalImage = meta.image;
   const canonicalUrl = url.toString();
 

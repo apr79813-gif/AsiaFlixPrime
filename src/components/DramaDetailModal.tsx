@@ -110,6 +110,8 @@ import {
   normalizeUniversalAssetUrl,
   sanitizeExternalAudioUrl,
   isExtractorAudioUrl,
+  isExternalAudioFileUrl,
+  buildRawAudioFallbackUrl,
   resolveExternalAudioStream,
   getCachedExternalAudioResolution,
   SubtitleCue,
@@ -139,6 +141,7 @@ import {
   getAutoSkipIntroPref,
   setAutoSkipIntroPref,
 } from '../services/vipPlayerHelper';
+import { useAppTranslation } from '../services/i18nEngine';
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
 
@@ -171,6 +174,7 @@ interface DramaDetailModalProps {
     dataSaverDefault?: boolean;
     autoSkipIntro?: boolean;
   };
+  onToggleDataSaver?: (enabled: boolean) => void;
 }
 
 export interface VideoMirrorOption {
@@ -264,7 +268,7 @@ const QUALITY_OPTIONS = [
 type AudioEqMode = 'normal' | 'dialogue' | 'bass3d' | 'night';
 type VideoFitMode = 'contain' | 'cover' | 'cinema219' | 'stretch';
 type StudioTab = 'audio' | 'screen' | 'vault' | 'party';
-type SleepTimerMode = 'off' | '15m' | '30m' | '60m' | 'end_of_ep';
+type SleepTimerMode = 'off' | '15m' | '30m' | '45m' | '60m' | 'end_of_ep';
 
 export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   drama,
@@ -289,10 +293,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   customLogoUrl,
   onReportIssue,
   vipProfileDefaults,
+  onToggleDataSaver,
 }) => {
+  const { t } = useAppTranslation();
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const audioRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hudTimerRef = useRef<number | null>(null);
   const pendingRestoreTimeRef = useRef<{ time: number; shouldPlay: boolean } | null>(
@@ -544,12 +550,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isStudioToolsOpen, setIsStudioToolsOpen] = useState<boolean>(false);
   const [activeStudioTab, setActiveStudioTab] = useState<StudioTab>('audio');
   const [audioEqMode, setAudioEqMode] = useState<AudioEqMode>('normal');
-  const [volumeBoost, setVolumeBoost] = useState<100 | 150 | 200>(100);
+  const [volumeBoost, setVolumeBoost] = useState<number>(100);
   const [audibleCorsSupported, setAudibleCorsSupported] = useState<boolean>(false);
   const [videoFitMode, setVideoFitMode] = useState<VideoFitMode>('contain');
   const [isAmbilightOn, setIsAmbilightOn] = useState<boolean>(false);
   const [isEyeCareOn, setIsEyeCareOn] = useState<boolean>(false);
   const [isTouchLocked, setIsTouchLocked] = useState<boolean>(false);
+  const [touchLockPillFlash, setTouchLockPillFlash] = useState<boolean>(false);
   const [seekRipple, setSeekRipple] = useState<{ side: 'left' | 'right'; nonce: number } | null>(null);
 
   // Saved Timestamp Auto-Resume
@@ -634,7 +641,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [sessionDataMb, setSessionDataMb] = useState<number>(0);
   const autoSkippedEpKeyRef = useRef<string>('');
   const stageSingleTapTimerRef = useRef<number | null>(null);
-  const audioProxyRetriedRef = useRef<boolean>(false);
+  const audioRetryStageRef = useRef<number>(0);
+  const hold2xTimerRef = useRef<number | null>(null);
+  const hold2xPrevSpeedRef = useRef<number>(1);
+  const hold2xActivatedRef = useRef<boolean>(false);
+  const [isHolding2x, setIsHolding2x] = useState<boolean>(false);
+  const [sleepTimerPausedNotice, setSleepTimerPausedNotice] = useState<boolean>(false);
   const autoNextCancelledForEpRef = useRef<boolean>(false);
 
   // Flagship OTT Features 1-6 States
@@ -718,7 +730,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setBufferedEnd(0);
     setActiveHudPopover('none');
     setHoverSeekInfo(null);
-    audioProxyRetriedRef.current = false;
+    audioRetryStageRef.current = 0;
+    setIsHolding2x(false);
+    hold2xActivatedRef.current = false;
+    setSleepTimerPausedNotice(false);
     autoNextCancelledForEpRef.current = false;
     setLoopPointA(null);
     setLoopPointB(null);
@@ -745,7 +760,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIframeControlNotice(false);
     setForceBuiltinAudio(false);
     setIsExternalAudioConfirmedPlaying(false);
-    audioProxyRetriedRef.current = false;
+    audioRetryStageRef.current = 0;
   }, [activeAudio]);
 
   // Synchronize activeAudio & reset/auto-open player from deep link when drama or initialEpisode changes
@@ -778,7 +793,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setCurrentVideoTime(0);
     setVideoDuration(0);
     setBufferedEnd(0);
-    audioProxyRetriedRef.current = false;
+    audioRetryStageRef.current = 0;
+    setIsHolding2x(false);
+    hold2xActivatedRef.current = false;
+    setSleepTimerPausedNotice(false);
     autoNextCancelledForEpRef.current = false;
     isCinematicIntroPlayingRef.current = false;
     setIsCinematicIntroPlaying(false);
@@ -1748,23 +1766,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       ? resolvedExternalAudioSrc.src
       : '';
   const isExternalAudioActive =
-    Boolean(trackCustomAudio) && !forceBuiltinAudio && resolvedPlayerSource?.type === 'video';
-  const shouldMuteVideoForExternalAudio = isExternalAudioActive && isExternalAudioConfirmedPlaying;
+    Boolean(trackCustomAudio) &&
+    !forceBuiltinAudio &&
+    (resolvedPlayerSource?.type === 'video' || isIframeFallbackActive || resolvedPlayerSource?.type === 'iframe');
+  const shouldMuteVideoForExternalAudio = isExternalAudioActive;
 
   // Reset confirmed external audio state whenever episode/track/source changes
   useEffect(() => {
     setIsExternalAudioConfirmedPlaying(false);
+    audioRetryStageRef.current = 0;
   }, [activeStreamEp, activeAudio, trackCustomAudio, forceBuiltinAudio, streamReloadNonce]);
 
-  // Silent fallback timeout: allow enough time for proxy retries, then fall back to built-in video sound silently
+  // Silent fallback timeout: allow enough time for HF/proxy retries, then fall back to built-in video sound silently
   useEffect(() => {
     if (!isExternalAudioActive || isExternalAudioConfirmedPlaying || !isStreamUnlocked || !effectiveVideoSrc) {
       return;
     }
     const timeoutMs =
-      isExtractorAudioUrl(trackCustomAudio) || activeExternalAudioUrl.includes('/api/okru-proxy')
-        ? 7500
-        : 5500;
+      isExtractorAudioUrl(trackCustomAudio) ||
+      isExternalAudioFileUrl(trackCustomAudio) ||
+      activeExternalAudioUrl.includes('/api/okru-proxy')
+        ? 9500
+        : 6500;
     const timer = window.setTimeout(() => {
       const aud = audioRef.current;
       if (!aud || aud.error || aud.paused || aud.readyState < 2) {
@@ -1873,7 +1896,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
     const drift = Math.abs(aud.currentTime - targetTime);
-    if (Number.isFinite(targetTime) && (immediateSeek ? drift > 0.05 : drift > 0.22)) {
+    if (Number.isFinite(targetTime) && (immediateSeek ? drift > 0.08 : drift > 0.35)) {
       try {
         aud.currentTime = targetTime;
       } catch {
@@ -1881,8 +1904,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     }
 
-    // Only mute native <video> (both muted=true and volume=0) when external audio is actively playing without error
-    if (isExternalAudioConfirmedPlaying && !aud.paused) {
+    // Strictly mute native <video> whenever external dubbed audio track is active
+    if (shouldMuteVideoForExternalAudio) {
       vid.muted = true;
       vid.volume = 0;
     } else {
@@ -2207,7 +2230,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         aud.muted = isAudioMuted;
         aud.playbackRate = vid.playbackRate || playbackSpeed;
         const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
-        if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.22) {
+        if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.35) {
           try {
             aud.currentTime = targetTime;
           } catch {
@@ -2638,14 +2661,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => window.clearTimeout(timer);
   }, [autoNextCountdown]);
 
-  // Sleep Timer (15m / 30m / 60m) fade & pause
+  // Sleep Timer (15m / 30m / 45m / 60m) fade & pause
   useEffect(() => {
-    if (sleepTimerMode !== '15m' && sleepTimerMode !== '30m' && sleepTimerMode !== '60m') return;
+    if (
+      sleepTimerMode !== '15m' &&
+      sleepTimerMode !== '30m' &&
+      sleepTimerMode !== '45m' &&
+      sleepTimerMode !== '60m'
+    ) {
+      return;
+    }
     const ms =
       sleepTimerMode === '15m'
         ? 15 * 60 * 1000
         : sleepTimerMode === '30m'
         ? 30 * 60 * 1000
+        : sleepTimerMode === '45m'
+        ? 45 * 60 * 1000
         : 60 * 60 * 1000;
     const timer = window.setTimeout(() => {
       const vid = videoRef.current;
@@ -2656,22 +2688,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         const fade = window.setInterval(() => {
           step += 1;
           const factor = Math.max(0, 1 - step / 10);
-          vid.volume = startVol * factor;
+          vid.volume = shouldMuteVideoForExternalAudio ? 0 : startVol * factor;
           if (aud) aud.volume = startVol * factor;
           if (step >= 10) {
             window.clearInterval(fade);
             vid.pause();
             if (aud) aud.pause();
-            vid.volume = startVol;
+            vid.volume = shouldMuteVideoForExternalAudio ? 0 : startVol;
             if (aud) aud.volume = startVol;
           }
         }, 200);
+      } else if (aud) {
+        aud.pause();
       }
       setSleepTimerMode('off');
-      showHudFeedback('🌙 Sleep Timer: Playback Paused');
+      setSleepTimerPausedNotice(true);
+      showHudFeedback('🌙 Sleep Timer Paused Playback');
     }, ms);
     return () => window.clearTimeout(timer);
-  }, [sleepTimerMode]);
+  }, [sleepTimerMode, shouldMuteVideoForExternalAudio]);
 
   const currentStreamIndex = currentPlayingStream
     ? activeTrackStreamables.findIndex((item) => item.epNum === currentPlayingStream.epNum)
@@ -2996,6 +3031,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return;
     }
     setSelectedQuality(qualityId);
+    onToggleDataSaver?.(qualityId.includes('480'));
     if (resolvedPlayerSource?.type === 'iframe') {
       iframeRef.current?.focus();
       setIframeControlNotice(true);
@@ -3802,25 +3838,76 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           ) : null}
 
-          {/* Mobile Touch-Lock Screen Shield */}
+          {/* Floating Hold-for-2x Speed Pill */}
+          {isHolding2x && !isMiniPlayer && (
+            <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-[44] px-3.5 py-1.5 rounded-full bg-black/80 border border-[#ff1e56]/70 text-white text-xs font-black tracking-wide shadow-[0_0_20px_rgba(229,9,20,0.65)] backdrop-blur-md flex items-center gap-1.5 animate-fade-in">
+              <span>⏩ 2x Fast Forward</span>
+            </div>
+          )}
+
+          {/* Sleep Timer Paused Dismissible Overlay */}
+          {sleepTimerPausedNotice && !isMiniPlayer && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute inset-0 z-[46] bg-black/80 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center gap-3 animate-fade-in"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-[#10111a] border border-amber-400/45 flex items-center justify-center shadow-[0_0_25px_rgba(255,122,0,0.35)]">
+                <Moon className="w-6 h-6 text-amber-300" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm sm:text-base font-black text-white">
+                  🌙 Sleep Timer Paused Playback
+                </h4>
+                <p className="text-xs text-zinc-400">Playback gently faded out to let you rest.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSleepTimerPausedNotice(false);
+                    videoRef.current?.play().catch(() => {});
+                  }}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black shadow-[0_0_18px_rgba(229,9,20,0.5)] cursor-pointer"
+                >
+                  ▶ Resume Watching
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSleepTimerPausedNotice(false)}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-zinc-200 text-xs font-bold border border-white/15 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Mobile Touch-Lock Screen Shield (1-tap pill unlock; stage tap flashes pill) */}
           {isTouchLocked && (
             <div
               onClick={() => {
-                const now = Date.now();
-                if (now - lastTapUnlockRef.current <= 500) {
-                  setIsTouchLocked(false);
-                  lastTapUnlockRef.current = 0;
-                  showHudFeedback('🔓 Screen Touch Unlocked');
-                } else {
-                  lastTapUnlockRef.current = now;
-                }
+                setTouchLockPillFlash(true);
+                window.setTimeout(() => setTouchLockPillFlash(false), 1100);
               }}
-              className="absolute inset-0 z-40 flex items-end justify-center pb-6 cursor-pointer select-none"
+              className="absolute inset-0 z-40 flex items-end justify-center pb-6 select-none"
             >
-              <div className="px-4 py-2 rounded-full bg-black/85 border border-amber-400/60 text-amber-200 text-xs font-black shadow-[0_0_25px_rgba(0,0,0,0.9)] flex items-center gap-2 backdrop-blur-md">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsTouchLocked(false);
+                  setTouchLockPillFlash(false);
+                  showHudFeedback('🔓 Screen Touch Unlocked');
+                }}
+                className={`px-4 py-2 rounded-full bg-black/85 border text-xs font-black shadow-[0_0_25px_rgba(0,0,0,0.9)] flex items-center gap-2 backdrop-blur-md cursor-pointer transition-all ${
+                  touchLockPillFlash
+                    ? 'border-[#ff1e56] text-white scale-105 shadow-[0_0_22px_rgba(255,30,86,0.7)]'
+                    : 'border-amber-400/60 text-amber-200 hover:border-white'
+                }`}
+              >
                 <Unlock className="w-3.5 h-3.5 text-amber-400" />
-                <span>🔓 Tap Twice to Unlock Screen</span>
-              </div>
+                <span>🔓 Tap to Unlock Screen</span>
+              </button>
             </div>
           )}
 
@@ -3918,7 +4005,62 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     aria-label="Tap center to play or pause video"
                   />
                   <div
+                    onPointerDown={() => {
+                      if (hold2xTimerRef.current) window.clearTimeout(hold2xTimerRef.current);
+                      hold2xActivatedRef.current = false;
+                      hold2xTimerRef.current = window.setTimeout(() => {
+                        const vid = videoRef.current;
+                        if (!vid || vid.paused) return;
+                        hold2xPrevSpeedRef.current = playbackSpeed;
+                        hold2xActivatedRef.current = true;
+                        vid.playbackRate = 2;
+                        if (audioRef.current) audioRef.current.playbackRate = 2;
+                        setIsHolding2x(true);
+                      }, 350);
+                    }}
+                    onPointerUp={() => {
+                      if (hold2xTimerRef.current) {
+                        window.clearTimeout(hold2xTimerRef.current);
+                        hold2xTimerRef.current = null;
+                      }
+                      if (hold2xActivatedRef.current) {
+                        const restoreRate = hold2xPrevSpeedRef.current || 1;
+                        if (videoRef.current) videoRef.current.playbackRate = restoreRate;
+                        if (audioRef.current) audioRef.current.playbackRate = restoreRate;
+                        setIsHolding2x(false);
+                      }
+                    }}
+                    onPointerLeave={() => {
+                      if (hold2xTimerRef.current) {
+                        window.clearTimeout(hold2xTimerRef.current);
+                        hold2xTimerRef.current = null;
+                      }
+                      if (hold2xActivatedRef.current) {
+                        const restoreRate = hold2xPrevSpeedRef.current || 1;
+                        if (videoRef.current) videoRef.current.playbackRate = restoreRate;
+                        if (audioRef.current) audioRef.current.playbackRate = restoreRate;
+                        setIsHolding2x(false);
+                        hold2xActivatedRef.current = false;
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      if (hold2xTimerRef.current) {
+                        window.clearTimeout(hold2xTimerRef.current);
+                        hold2xTimerRef.current = null;
+                      }
+                      if (hold2xActivatedRef.current) {
+                        const restoreRate = hold2xPrevSpeedRef.current || 1;
+                        if (videoRef.current) videoRef.current.playbackRate = restoreRate;
+                        if (audioRef.current) audioRef.current.playbackRate = restoreRate;
+                        setIsHolding2x(false);
+                        hold2xActivatedRef.current = false;
+                      }
+                    }}
                     onClick={() => {
+                      if (hold2xActivatedRef.current) {
+                        hold2xActivatedRef.current = false;
+                        return;
+                      }
                       const now = Date.now();
                       if (now - lastTapRightRef.current <= 300) {
                         if (stageSingleTapTimerRef.current) {
@@ -3937,7 +4079,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       }
                     }}
                     className="absolute top-0 bottom-20 right-0 w-[30%] z-20 cursor-pointer"
-                    aria-label="Tap to play or pause, double tap right to forward 10 seconds"
+                    aria-label="Tap to play or pause, double tap right to forward 10 seconds, hold for 2x speed"
                   />
                 </>
               )}
@@ -4197,7 +4339,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 }}
                 onVolumeChange={(e) => {
                   const vid = e.currentTarget;
-                  if (shouldMuteVideoForExternalAudio) return;
+                  if (shouldMuteVideoForExternalAudio) {
+                    vid.muted = true;
+                    vid.volume = 0;
+                    return;
+                  }
                   setAudioVolume(vid.volume);
                   setIsAudioMuted(vid.muted);
                   if (audioRef.current) {
@@ -4212,7 +4358,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   recordEpisodeCompleted();
                   if (sleepTimerMode === 'end_of_ep') {
                     setSleepTimerMode('off');
-                    showHudFeedback('🌙 Sleep Timer: Episode Finished');
+                    setSleepTimerPausedNotice(true);
+                    showHudFeedback('🌙 Sleep Timer Paused Playback');
                     return;
                   }
                   if (nextStreamItem && !isMovie && vipProfileDefaults?.autoPlayNext !== false) {
@@ -4343,9 +4490,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
 
-                  // 6. Final 45-Second / 85% Smart Pre-Loader for Next Episode
+                  // 6. Final 45-Second / 85% Smart Pre-Loader for Next Episode (disabled in 480p Smart Data Saver mode)
                   if (
                     nextStreamItem &&
+                    !selectedQuality.includes('480') &&
                     Number.isFinite(vid.duration) &&
                     vid.duration > 30 &&
                     (vid.duration - vid.currentTime <= 45 || vid.currentTime / vid.duration >= 0.85) &&
@@ -4369,16 +4517,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
 
-                  // 7. External Audio Sync (> 0.22s drift auto-resync + strict main video mute guard)
+                  // 7. External Audio Sync (> 0.35s drift auto-resync + strict main video mute guard)
                   if (isExternalAudioActive && audioRef.current) {
                     const aud = audioRef.current;
-                    if (isExternalAudioConfirmedPlaying && !aud.paused) {
-                      vid.muted = true;
-                      vid.volume = 0;
-                    }
+                    vid.muted = true;
+                    vid.volume = 0;
                     if (!vid.paused) {
                       const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
-                      if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.22) {
+                      if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.35) {
                         try {
                           aud.currentTime = targetTime;
                         } catch {
@@ -4413,75 +4559,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 className={`w-full h-full ${videoFitClass} bg-black transition-[filter] duration-300`}
               />
 
-              {/* Track-Specific Synced External Dubbed Audio Element (hidden <video> supports MP3, M4A, Archive.org, OK.ru/VK progressive MP4 & HLS with silent fallback) */}
-              {isExternalAudioActive && activeExternalAudioUrl && (
-                <video
-                  ref={audioRef}
-                  key={`${activeAudio}-${activeStreamEp}-${activeExternalAudioUrl}`}
-                  src={resolvedExternalAudioSrc.isHls ? undefined : activeExternalAudioUrl}
-                  playsInline
-                  preload="auto"
-                  style={{ display: 'none' }}
-                  onLoadedMetadata={(e) => {
-                    if (isCinematicIntroPlayingRef.current) {
-                      if (!e.currentTarget.paused) e.currentTarget.pause();
-                      return;
-                    }
-                    syncAudioToVideo();
-                  }}
-                  onCanPlay={(e) => {
-                    if (isCinematicIntroPlayingRef.current) {
-                      if (!e.currentTarget.paused) e.currentTarget.pause();
-                      return;
-                    }
-                    syncAudioToVideo(!videoRef.current?.paused);
-                  }}
-                  onPlaying={() => {
-                    setIsExternalAudioConfirmedPlaying(true);
-                    if (videoRef.current) {
-                      videoRef.current.muted = true;
-                      videoRef.current.volume = 0;
-                    }
-                  }}
-                  onPause={() => {
-                    setIsExternalAudioConfirmedPlaying(false);
-                    if (videoRef.current) {
-                      videoRef.current.muted = isAudioMuted;
-                      if (!isSubtitleAudioOn) {
-                        videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-                      }
-                    }
-                  }}
-                  onError={() => {
-                    if (
-                      !audioProxyRetriedRef.current &&
-                      activeExternalAudioUrl &&
-                      !activeExternalAudioUrl.includes('/api/okru-proxy') &&
-                      /^https?:\/\//i.test(activeExternalAudioUrl)
-                    ) {
-                      audioProxyRetriedRef.current = true;
-                      setResolvedExternalAudioSrc((prev) => ({
-                        ...prev,
-                        src: `/api/okru-proxy?url=${encodeURIComponent(activeExternalAudioUrl)}`,
-                      }));
-                      return;
-                    }
-                    setIsExternalAudioConfirmedPlaying(false);
-                    setForceBuiltinAudio(true);
-                    const vid = videoRef.current;
-                    if (vid) {
-                      vid.muted = isAudioMuted;
-                      if (!isSubtitleAudioOn) {
-                        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-                      }
-                      if (vid.paused && isStreamUnlocked) {
-                        vid.play().catch(() => {});
-                      }
-                    }
-                  }}
-                  className="hidden"
-                />
-              )}
+              {/* External Audio moved just below video/iframe branch so both native <video> and OK.ru/VK iframe fallback share it cleanly */}
 
               {/* Video Host Failure Recovery Overlay */}
               {mediaErrorState && (
@@ -4889,6 +4967,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          bumpPlayerControlsActivity();
+                          setIsCaptionMenuOpen(false);
+                          setActiveHudPopover((p) => (p === 'sleep' ? 'none' : 'sleep'));
+                        }}
+                        className={`px-2.5 h-7 rounded-lg text-[10.5px] font-black border transition-all cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap ${
+                          sleepTimerMode !== 'off' || activeHudPopover === 'sleep'
+                            ? 'bg-amber-400 text-black border-amber-200'
+                            : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
+                        }`}
+                      >
+                        <Moon className="w-3 h-3" />
+                        <span>
+                          {sleepTimerMode === 'off'
+                            ? 'Sleep'
+                            : sleepTimerMode === 'end_of_ep'
+                            ? 'End Ep'
+                            : sleepTimerMode}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
                           setActiveHudPopover('none');
                           setIsCaptionMenuOpen(false);
                           setIsTouchLocked(true);
@@ -4916,8 +5017,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <div className="w-full h-full overflow-hidden flex items-center justify-center bg-black">
               <iframe
                 ref={iframeRef}
-                key={`${isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src}-${activeMirrorIndex}-${streamReloadNonce}`}
-                src={isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src}
+                key={`${isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src}-${activeMirrorIndex}-${streamReloadNonce}-${isExternalAudioActive ? 'muted' : 'audio'}`}
+                src={(() => {
+                  const baseIframeSrc = isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src;
+                  if (!isExternalAudioActive || !baseIframeSrc) return baseIframeSrc;
+                  const sep = baseIframeSrc.includes('?') ? '&' : '?';
+                  return `${baseIframeSrc}${sep}muted=1&volume=0`;
+                })()}
+                onLoad={(e) => {
+                  if (isExternalAudioActive) {
+                    try {
+                      e.currentTarget.contentWindow?.postMessage(
+                        JSON.stringify({ method: 'setVolume', value: 0 }),
+                        '*'
+                      );
+                    } catch {
+                      // Ignore cross-origin iframe restriction
+                    }
+                  }
+                }}
                 title={`${drama.title} Ep ${activeStreamEp}`}
                 style={{ transform: 'scale(1.22)', transformOrigin: 'center center' }}
                 className="w-full h-full border-0 bg-black"
@@ -4928,6 +5046,91 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           ) : (
             <div className="w-full h-full bg-black" />
+          )}
+
+          {/* Track-Specific Synced External Dubbed Audio Element (NO crossOrigin for Hugging Face / CDN compatibility, 3-stage fallback) */}
+          {isExternalAudioActive && activeExternalAudioUrl && (
+            <audio
+              ref={audioRef}
+              key={`${activeAudio}-${activeStreamEp}-${activeExternalAudioUrl}`}
+              src={resolvedExternalAudioSrc.isHls ? undefined : activeExternalAudioUrl}
+              playsInline
+              preload="auto"
+              style={{ display: 'none' }}
+              onLoadedMetadata={(e) => {
+                if (isCinematicIntroPlayingRef.current) {
+                  if (!e.currentTarget.paused) e.currentTarget.pause();
+                  return;
+                }
+                syncAudioToVideo();
+              }}
+              onCanPlay={(e) => {
+                if (isCinematicIntroPlayingRef.current) {
+                  if (!e.currentTarget.paused) e.currentTarget.pause();
+                  return;
+                }
+                syncAudioToVideo(!videoRef.current?.paused);
+              }}
+              onPlaying={() => {
+                setIsExternalAudioConfirmedPlaying(true);
+                if (videoRef.current) {
+                  videoRef.current.muted = true;
+                  videoRef.current.volume = 0;
+                }
+              }}
+              onPause={() => {
+                setIsExternalAudioConfirmedPlaying(false);
+              }}
+              onError={() => {
+                const stage = audioRetryStageRef.current;
+                const rawTrackUrl = trackCustomAudio || activeExternalAudioUrl;
+                const hfFallback = buildRawAudioFallbackUrl(rawTrackUrl);
+
+                // Stage 0 -> 1: Try Hugging Face ?download=true raw redirect if /resolve/ stripped failed
+                if (stage === 0 && hfFallback && hfFallback !== activeExternalAudioUrl) {
+                  audioRetryStageRef.current = 1;
+                  setResolvedExternalAudioSrc((prev) => ({
+                    ...prev,
+                    src: hfFallback,
+                    isHls: false,
+                  }));
+                  return;
+                }
+
+                // Stage <= 1 -> 2: Try CORS/range streaming proxy (/api/okru-proxy)
+                if (
+                  stage <= 1 &&
+                  activeExternalAudioUrl &&
+                  !activeExternalAudioUrl.includes('/api/okru-proxy') &&
+                  /^https?:\/\//i.test(rawTrackUrl)
+                ) {
+                  audioRetryStageRef.current = 2;
+                  const cleanTarget = normalizeUniversalAssetUrl(rawTrackUrl);
+                  setResolvedExternalAudioSrc((prev) => ({
+                    ...prev,
+                    src: `/api/okru-proxy?url=${encodeURIComponent(cleanTarget)}`,
+                    isHls: false,
+                  }));
+                  return;
+                }
+
+                // Stage 3: Final safe fallback to built-in video audio
+                audioRetryStageRef.current = 3;
+                setIsExternalAudioConfirmedPlaying(false);
+                setForceBuiltinAudio(true);
+                const vid = videoRef.current;
+                if (vid) {
+                  vid.muted = isAudioMuted;
+                  if (!isSubtitleAudioOn) {
+                    vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                  }
+                  if (vid.paused && isStreamUnlocked) {
+                    vid.play().catch(() => {});
+                  }
+                }
+              }}
+              className="hidden"
+            />
           )}
 
           {/* 8-Second Netflix-Style Full-Frame "AsiaFlix Prime" Cinematic Intro Overlay (Video pre-buffers underneath!) */}
@@ -5073,26 +5276,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                  Volume Boost
-                </span>
-                <div className="flex items-center gap-1">
-                  {([100, 150, 200] as const).map((lvl) => (
-                    <button
-                      type="button"
-                      key={`hud-boost-${lvl}`}
-                      onClick={() => {
-                        setVolumeBoost(lvl);
-                        showHudFeedback(`🔊 Volume Boost: ${lvl}%`);
-                      }}
-                      className={`px-2 py-1 rounded text-[10px] font-black cursor-pointer ${
-                        volumeBoost === lvl ? 'bg-amber-400 text-black' : 'bg-white/10 text-zinc-200'
-                      }`}
-                    >
-                      {lvl}%
-                    </button>
-                  ))}
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    🔊 Volume Boost
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-400 text-black text-[10px] font-black tabular-nums">
+                    {volumeBoost}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={100}
+                  max={200}
+                  step={5}
+                  value={volumeBoost}
+                  onChange={(e) => setVolumeBoost(Number(e.target.value))}
+                  className="w-full h-1.5 accent-amber-400 cursor-pointer"
+                  aria-label="Volume Boost Percentage"
+                />
+                <div className="flex items-center justify-between text-[9px] font-bold text-zinc-500">
+                  <span>100% Standard</span>
+                  <span>150% Cinema</span>
+                  <span>200% Ultra</span>
                 </div>
               </div>
             </div>
@@ -5144,19 +5350,40 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 ))}
               </div>
 
-              <div className="pt-2 border-t border-white/10 flex items-center justify-between">
-                <span className="text-[11px] font-bold text-zinc-200">✨ Auto HDR Clarity</span>
-                <button
-                  type="button"
-                  onClick={handleToggleAutoHdr}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
-                    isAutoHdrOn
-                      ? 'bg-emerald-500 text-black border-emerald-300'
-                      : 'bg-white/10 text-zinc-300 border-white/15'
-                  }`}
-                >
-                  {isAutoHdrOn ? 'ON' : 'OFF'}
-                </button>
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-zinc-200">✨ Auto HDR Clarity</span>
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoHdr}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
+                      isAutoHdrOn
+                        ? 'bg-emerald-500 text-black border-emerald-300'
+                        : 'bg-white/10 text-zinc-300 border-white/15'
+                    }`}
+                  >
+                    {isAutoHdrOn ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-zinc-200">🔋 {t('dataSaver')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextSaver = !selectedQuality.includes('480');
+                      const nextQ = nextSaver ? '480p Saver' : '1080p FHD (Ultra)';
+                      handleQualityChange(nextQ);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
+                      selectedQuality.includes('480')
+                        ? 'bg-amber-400 text-black border-amber-200'
+                        : 'bg-white/10 text-zinc-300 border-white/15'
+                    }`}
+                  >
+                    {selectedQuality.includes('480') ? 'ON (480p)' : 'OFF'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -5196,6 +5423,58 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }`}
                   >
                     {rate === 1 ? '1.0x Normal' : `${rate}x`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* In-Player Scroll-Up Sleep Timer Popover */}
+          {activeHudPopover === 'sleep' && !isMiniPlayer && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-14 right-2.5 sm:right-4 z-[45] w-[235px] max-w-[calc(100%-20px)] max-h-[72%] overflow-y-auto no-scrollbar rounded-2xl bg-[#0a0c16]/95 backdrop-blur-xl border border-amber-400/40 shadow-[0_12px_40px_rgba(0,0,0,0.92)] p-3.5 space-y-2.5 text-xs animate-fade-in"
+            >
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="font-black text-white flex items-center gap-1.5">
+                  <Moon className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Auto Sleep Timer</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveHudPopover('none')}
+                  className="w-6 h-6 rounded-lg bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'off' as SleepTimerMode, label: '🚫 Off' },
+                    { id: '15m' as SleepTimerMode, label: '15 Mins' },
+                    { id: '30m' as SleepTimerMode, label: '30 Mins' },
+                    { id: '45m' as SleepTimerMode, label: '45 Mins' },
+                    { id: '60m' as SleepTimerMode, label: '60 Mins' },
+                    { id: 'end_of_ep' as SleepTimerMode, label: 'End of Ep' },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    type="button"
+                    key={`hud-slp-${st.id}`}
+                    onClick={() => {
+                      setSleepTimerMode(st.id);
+                      setSleepTimerPausedNotice(false);
+                      setActiveHudPopover('none');
+                      showHudFeedback(st.id === 'off' ? '🌙 Sleep Timer Off' : `🌙 Sleep Timer: ${st.label}`);
+                    }}
+                    className={`py-2 px-2 rounded-xl text-[11px] font-black border cursor-pointer ${
+                      sleepTimerMode === st.id
+                        ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-amber-200'
+                        : 'bg-white/[0.06] hover:bg-white/15 text-zinc-200 border-white/10'
+                    }`}
+                  >
+                    {st.label}
                   </button>
                 ))}
               </div>
@@ -5405,26 +5684,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-black text-amber-300 uppercase tracking-wider mr-1">
+            <div className="flex flex-1 min-w-[220px] items-center gap-3">
+              <span className="text-[11px] font-black text-amber-300 uppercase tracking-wider shrink-0">
                 ⚡ Volume Boost:
               </span>
-              {([100, 150, 200] as const).map((lvl) => (
-                <button
-                  key={lvl}
-                  onClick={() => {
-                    setVolumeBoost(lvl);
-                    showHudFeedback(`🔊 Volume Boost: ${lvl}%`);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer ${
-                    volumeBoost === lvl
-                      ? 'bg-amber-400 text-black border-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.5)]'
-                      : 'bg-[#141622] hover:bg-[#1e2235] text-zinc-200 border-white/15'
-                  }`}
-                >
-                  {lvl === 200 ? '200% ULTRA' : `${lvl}%`}
-                </button>
-              ))}
+              <input
+                type="range"
+                min={100}
+                max={200}
+                step={5}
+                value={volumeBoost}
+                onChange={(e) => setVolumeBoost(Number(e.target.value))}
+                className="flex-1 h-1.5 accent-amber-400 cursor-pointer"
+                aria-label="VIP Volume Boost Slider"
+              />
+              <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-black text-xs font-black tabular-nums shrink-0">
+                {volumeBoost}%
+              </span>
             </div>
 
             {wantsAudioStudio && !audibleCorsSupported && resolvedPlayerSource?.type === 'video' && (
@@ -5747,6 +6023,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   { id: 'off' as SleepTimerMode, label: 'OFF' },
                   { id: '15m' as SleepTimerMode, label: '15m' },
                   { id: '30m' as SleepTimerMode, label: '30m' },
+                  { id: '45m' as SleepTimerMode, label: '45m' },
                   { id: '60m' as SleepTimerMode, label: '60m' },
                   { id: 'end_of_ep' as SleepTimerMode, label: 'End of Ep' },
                 ] as const
@@ -7080,7 +7357,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
               {/* Series Title + Subtle Genres Text Line */}
               <div className="space-y-1">
-                <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                <h2 className="font-cinema-display text-xl sm:text-2xl font-extrabold bg-gradient-to-r from-white via-pink-100 to-amber-100 bg-clip-text text-transparent tracking-tight leading-tight drop-shadow-[0_2px_10px_rgba(229,9,20,0.45)]">
                   {drama.title}
                 </h2>
                 {(drama.subCategory || drama.originalTitle) && (
@@ -7152,7 +7429,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }`}
                   >
                     <Bookmark className={`w-3.5 h-3.5 shrink-0 ${isWatchlisted ? 'fill-amber-400 text-amber-400' : ''}`} />
-                    <span>{isWatchlisted ? 'Saved' : '+ Watchlist'}</span>
+                    <span>{isWatchlisted ? t('saved') : t('addToWatchlist')}</span>
                   </button>
 
                   <button
@@ -7636,7 +7913,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   ) : null}
                 </div>
 
-                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight">
+                <h2 className="font-cinema-display text-2xl sm:text-3xl lg:text-4xl font-black bg-gradient-to-r from-white via-pink-100 to-amber-100 bg-clip-text text-transparent tracking-tight drop-shadow-[0_4px_18px_rgba(229,9,20,0.45)]">
                   {drama.title}
                 </h2>
                 {drama.originalTitle && (

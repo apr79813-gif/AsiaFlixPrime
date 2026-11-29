@@ -3,12 +3,13 @@
   "name": "AsiaFlix Prime",
   "short_name": "AsiaFlix",
   "description": "Stream Asian Dramas & Movies in Clean Hindi Audio & 1080p HD.",
-  "start_url": "/",
+  "start_url": "/?mode=standalone",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["fullscreen", "standalone", "minimal-ui"],
   "orientation": "portrait",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#07070c",
+  "theme_color": "#07070c",
   "icons": [
     {
       "src": "/pwa-192x192.png?v=2",

@@ -14,6 +14,7 @@ import {
   ImageIcon
 } from 'lucide-react';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
+import { useAppTranslation } from '../services/i18nEngine';
 
 interface HeroBannerProps {
   featuredDramas: DramaItem[];
@@ -34,6 +35,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   onOpenAdminBanners,
   isAdminAuthenticated = false,
 }) => {
+  const { t } = useAppTranslation();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [copied, setCopied] = useState(false);
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
@@ -258,7 +260,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           </div>
 
           {/* Main Title */}
-          <h1 className="text-xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight mb-1 sm:mb-3 line-clamp-1 sm:line-clamp-2 drop-shadow-lg text-balance">
+          <h1 className="font-cinema-display text-xl sm:text-4xl lg:text-5xl font-black tracking-wide leading-tight mb-1 sm:mb-3 line-clamp-1 sm:line-clamp-2 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)] text-balance">
             {currentSlide.title}
           </h1>
 
@@ -276,7 +278,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 className="flex items-center gap-1.5 sm:gap-2 px-4 py-2 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
-                <span>Play</span>
+                <span>{t('play')}</span>
               </button>
             ) : (
               <a
@@ -286,7 +288,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 className="flex items-center gap-1.5 sm:gap-2 px-4 py-2 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all"
               >
                 <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
-                <span>Play</span>
+                <span>{t('play')}</span>
               </a>
             )}
 
@@ -314,12 +316,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 {inWatchlist ? (
                   <>
                     <BookmarkCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
-                    <span className="hidden sm:inline">Saved</span>
+                    <span className="hidden sm:inline">{t('saved')}</span>
                   </>
                 ) : (
                   <>
                     <Bookmark className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                    <span className="hidden sm:inline">Watchlist</span>
+                    <span className="hidden sm:inline">{t('watchlist')}</span>
                   </>
                 )}
               </button>

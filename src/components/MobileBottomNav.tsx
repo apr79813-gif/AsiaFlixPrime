@@ -1,5 +1,6 @@
 import React from 'react';
 import { Home, Search, Clapperboard, Bookmark, User, BookOpen } from 'lucide-react';
+import { useAppTranslation } from '../services/i18nEngine';
 
 interface MobileBottomNavProps {
   onGoHome: () => void;
@@ -28,6 +29,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onOpenProfile,
   vipAvatar,
 }) => {
+  const { t } = useAppTranslation();
+
   if (isInstalledApp) {
     return (
       <nav
@@ -42,7 +45,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <Home className={`w-5 h-5 ${activeAppTab === 'home' ? 'text-[#e50914]' : ''}`} />
-          <span className="text-[10px] font-bold tracking-tight">Home</span>
+          <span className="text-[10px] font-bold tracking-tight">{t('home')}</span>
         </button>
 
         <button
@@ -53,7 +56,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <Clapperboard className={`w-5 h-5 ${activeAppTab === 'clips' ? 'text-[#ff1e56]' : ''}`} />
-          <span className="text-[10px] font-bold tracking-tight">Clips</span>
+          <span className="text-[10px] font-bold tracking-tight">{t('clips')}</span>
         </button>
 
         <button
@@ -64,7 +67,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <Search className={`w-5 h-5 ${activeAppTab === 'search' ? 'text-[#e50914]' : ''}`} />
-          <span className="text-[10px] font-bold tracking-tight">Search</span>
+          <span className="text-[10px] font-bold tracking-tight">{t('search')}</span>
         </button>
 
         <button
@@ -82,7 +85,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               </span>
             )}
           </div>
-          <span className="text-[10px] font-bold tracking-tight">Watchlist</span>
+          <span className="text-[10px] font-bold tracking-tight">{t('watchlist')}</span>
         </button>
 
         <button
@@ -95,7 +98,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           {vipAvatar && (vipAvatar.startsWith('data:image') || vipAvatar.startsWith('http')) ? (
             <img
               src={vipAvatar}
-              alt="Profile"
+              alt={t('profile')}
               className={`w-5 h-5 rounded-full object-cover border ${
                 activeAppTab === 'profile' ? 'border-[#e50914]' : 'border-white/30'
               }`}
@@ -103,7 +106,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           ) : (
             <User className={`w-5 h-5 ${activeAppTab === 'profile' ? 'text-[#e50914]' : ''}`} />
           )}
-          <span className="text-[10px] font-bold tracking-tight">Profile</span>
+          <span className="text-[10px] font-bold tracking-tight">{t('profile')}</span>
         </button>
       </nav>
     );
@@ -120,7 +123,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         title="Return to Home & Reset All Filters"
       >
         <Home className="w-4 h-4 text-zinc-200 group-hover:text-white" />
-        <span>Home</span>
+        <span>{t('home')}</span>
       </button>
 
       {onOpenAsiaFlixUse && (
@@ -130,7 +133,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           title="How to Use AsiaFlix"
         >
           <BookOpen className="w-4 h-4" />
-          <span className="hidden sm:inline">Guide</span>
+          <span className="hidden sm:inline">{t('guide')}</span>
         </button>
       )}
 
@@ -140,7 +143,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         title="Instant Search Dramas, Movies, and Cast"
       >
         <Search className="w-4 h-4" />
-        <span>Search</span>
+        <span>{t('search')}</span>
       </button>
     </aside>
   );

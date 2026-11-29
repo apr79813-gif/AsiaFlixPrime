@@ -5,6 +5,7 @@ export type ParticleMode = 'snow' | 'sakura' | 'embers' | 'off';
 interface SakuraCanvasProps {
   enabled?: boolean;
   mode?: ParticleMode;
+  paused?: boolean;
 }
 
 interface FallingParticle {
@@ -25,13 +26,20 @@ interface FallingParticle {
 export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
   enabled = true,
   mode = 'snow',
+  paused = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (!enabled || mode === 'off') return;
-
     const canvas = canvasRef.current;
+    if (!enabled || mode === 'off' || paused) {
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        ctx?.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      return;
+    }
+
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -47,7 +55,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1.5 : 2);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -58,8 +66,9 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     resize();
     window.addEventListener('resize', resize);
 
-    // 20 crisp particles gently falling from top to bottom
-    const count = 20;
+    const isMobileViewport = width < 768;
+    // Cap to 10 crisp particles on mobile for steady 60fps UI scroll, 20 on desktop
+    const count = isMobileViewport ? 10 : 20;
     const particles: FallingParticle[] = Array.from({ length: count }).map((_, i) => {
       let size = 4;
       if (mode === 'snow') {
@@ -97,7 +106,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       if (p.variant === 'secondary') {
         // Tiny 2px glowing Netflix-red micro-spark
         ctx.shadowColor = '#e50914';
-        ctx.shadowBlur = 5;
+        ctx.shadowBlur = isMobileViewport ? 0 : 5;
         ctx.fillStyle = `rgba(229, 9, 20, ${p.alpha.toFixed(2)})`;
         ctx.beginPath();
         ctx.moveTo(0, -p.size);
@@ -109,7 +118,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       } else {
         // Sharp 6-point geometric ice-crystal snowflake
         ctx.shadowColor = '#bae6fd';
-        ctx.shadowBlur = 4;
+        ctx.shadowBlur = isMobileViewport ? 0 : 4;
         ctx.strokeStyle = `rgba(224, 242, 254, ${p.alpha.toFixed(2)})`;
         ctx.lineWidth = 1;
         ctx.lineCap = 'round';
@@ -161,7 +170,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
 
       const isGold = p.variant === 'secondary';
       ctx.shadowColor = isGold ? '#f59e0b' : '#e50914';
-      ctx.shadowBlur = 5;
+      ctx.shadowBlur = isMobileViewport ? 0 : 5;
       ctx.fillStyle = isGold
         ? `rgba(245, 158, 11, ${p.alpha.toFixed(2)})`
         : `rgba(229, 9, 20, ${p.alpha.toFixed(2)})`;
@@ -210,8 +219,13 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     if (prefersReducedMotion) {
       renderFrame(false);
     } else {
-      const loop = () => {
-        renderFrame(true);
+      let lastFrameTime = 0;
+      const minIntervalMs = isMobileViewport ? 33 : 0; // ~30fps cap on mobile
+      const loop = (now: number) => {
+        if (!minIntervalMs || now - lastFrameTime >= minIntervalMs) {
+          lastFrameTime = now;
+          renderFrame(true);
+        }
         animationId = requestAnimationFrame(loop);
       };
       animationId = requestAnimationFrame(loop);
@@ -221,7 +235,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       window.removeEventListener('resize', resize);
       if (animationId) cancelAnimationFrame(animationId);
     };
-  }, [enabled, mode]);
+  }, [enabled, mode, paused]);
 
   if (!enabled || mode === 'off') return null;
 

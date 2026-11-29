@@ -80,6 +80,13 @@ import {
   getLikedClipsList,
 } from './ClipsFeedModal';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
+import {
+  APP_LANGUAGES,
+  AppLanguageCode,
+  getLanguageNativeLabel,
+  setSavedAppLanguage,
+  useAppTranslation,
+} from '../services/i18nEngine';
 
 export const VIP_PROFILE_STORAGE_KEY = 'asiaflix_vip_profile';
 export const VIP_ACCOUNTS_REGISTRY_KEY = 'asiaflix_vip_accounts_v1';
@@ -378,13 +385,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     loadSavedGoogleAccounts()
   );
 
-  const [appLang, setAppLang] = useState<'en' | 'hi'>(() => {
-    try {
-      return localStorage.getItem(VIP_APP_LANG_KEY) === 'hi' ? 'hi' : 'en';
-    } catch {
-      return 'en';
-    }
-  });
+  const { lang: appLang, setLang: setAppLang, t } = useAppTranslation();
+  const [isLangPickerOpen, setIsLangPickerOpen] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem(VIP_NOTIFS_PREF_KEY) !== '0';
@@ -547,16 +549,28 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       .filter((x): x is { entry: WatchlistEntry; drama: DramaItem } => Boolean(x.drama));
   }, [watchlistEntries, dramaById]);
 
-  const toggleLanguagePref = () => {
-    setAppLang((prev) => {
-      const next = prev === 'en' ? 'hi' : 'en';
-      try {
-        localStorage.setItem(VIP_APP_LANG_KEY, next);
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+  const handleSelectAppLanguage = (code: AppLanguageCode) => {
+    setAppLang(code);
+    setSavedAppLanguage(code);
+    setIsLangPickerOpen(false);
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  const handleToggleQuickDataSaver = () => {
+    const nextVal = !dataSaverInput;
+    setDataSaverInput(nextVal);
+    if (profile) {
+      const nextProfile: VipProfile = {
+        ...profile,
+        dataSaverDefault: nextVal,
+        updatedAt: Date.now(),
+      };
+      saveVipProfile(nextProfile);
+      onSaveProfile(nextProfile);
+    }
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 1800);
   };
 
   const toggleNotificationsPref = () => {
@@ -999,7 +1013,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={toggleLanguagePref}
+                onClick={() => handleSelectAppLanguage(appLang === 'hi' ? 'en' : 'hi')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0b0c14] border border-white/12 hover:border-[#ff1e56]/50 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
               >
                 <Settings className="w-3.5 h-3.5 text-[#ff1e56]" />
@@ -1326,7 +1340,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
               <button
                 type="button"
-                onClick={toggleLanguagePref}
+                onClick={() => handleSelectAppLanguage(appLang === 'hi' ? 'en' : 'hi')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/15 text-white text-xs font-bold cursor-pointer"
               >
                 <Globe className="w-3.5 h-3.5 text-[#ff1e56]" />
@@ -1804,18 +1818,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         <div className="px-4 sm:px-6 space-y-5 flex-1">
           {subView === 'main' && (
             <>
-              {/* Single-Piece 3-Column Stats Bar */}
+              {/* Single-Piece 3-Column Stats Bar (Horizontal Icon LEFT + Number & Label RIGHT) */}
               <div className="rounded-2xl bg-[#10111a]/95 border border-white/10 grid grid-cols-3 divide-x divide-white/10 overflow-hidden shadow-lg">
                 <button
                   type="button"
                   onClick={() => setSubView('history')}
-                  className="py-3 px-2 hover:bg-white/[0.04] text-center space-y-0.5 cursor-pointer transition-colors"
+                  className="py-3.5 px-2.5 sm:px-3.5 hover:bg-white/[0.04] flex items-center justify-center gap-2 sm:gap-2.5 text-left cursor-pointer transition-colors"
                 >
-                  <div className="inline-flex items-center justify-center gap-1.5 text-base sm:text-lg font-black text-white">
-                    <Play className="w-3.5 h-3.5 text-[#e50914] fill-[#e50914]" />
-                    <span>{watchedCount}</span>
+                  <Play className="w-5 h-5 text-[#ff1e56] fill-[#ff1e56] shrink-0" />
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-base sm:text-lg font-black text-white">{watchedCount}</div>
+                    <p className="text-[10.5px] font-semibold text-zinc-400 truncate">{t('watched')}</p>
                   </div>
-                  <p className="text-[11px] font-semibold text-zinc-400">Watched</p>
                 </button>
 
                 <button
@@ -1824,21 +1838,21 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onClose();
                     onOpenWatchlist();
                   }}
-                  className="py-3 px-2 hover:bg-white/[0.04] text-center space-y-0.5 cursor-pointer transition-colors"
+                  className="py-3.5 px-2.5 sm:px-3.5 hover:bg-white/[0.04] flex items-center justify-center gap-2 sm:gap-2.5 text-left cursor-pointer transition-colors"
                 >
-                  <div className="inline-flex items-center justify-center gap-1.5 text-base sm:text-lg font-black text-white">
-                    <Bookmark className="w-3.5 h-3.5 text-[#ff7a00] fill-[#ff7a00]" />
-                    <span>{watchlistCount}</span>
+                  <Bookmark className="w-5 h-5 text-[#ff7a00] fill-[#ff7a00] shrink-0" />
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-base sm:text-lg font-black text-white">{watchlistCount}</div>
+                    <p className="text-[10.5px] font-semibold text-zinc-400 truncate">{t('inWatchlist')}</p>
                   </div>
-                  <p className="text-[11px] font-semibold text-zinc-400">In Watchlist</p>
                 </button>
 
-                <div className="py-3 px-2 text-center space-y-0.5">
-                  <div className="inline-flex items-center justify-center gap-1.5 text-base sm:text-lg font-black text-white">
-                    <Clock className="w-3.5 h-3.5 text-[#ff1e56]" />
-                    <span>{watchTimeLabel}</span>
+                <div className="py-3.5 px-2.5 sm:px-3.5 flex items-center justify-center gap-2 sm:gap-2.5 text-left">
+                  <Clock className="w-5 h-5 text-[#ff1e56] shrink-0" />
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-base sm:text-lg font-black text-white">{watchTimeLabel}</div>
+                    <p className="text-[10.5px] font-semibold text-zinc-400 truncate">{t('watchTime')}</p>
                   </div>
-                  <p className="text-[11px] font-semibold text-zinc-400">Watch Time</p>
                 </div>
               </div>
 
@@ -1855,7 +1869,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           featuredHistoryItem.entry.track || 'Hindi Dubbed'
                         );
                       }}
-                      className="relative h-28 rounded-2xl overflow-hidden border border-[#ff1e56]/30 bg-[#10111a] cursor-pointer group shadow-[0_10px_28px_rgba(0,0,0,0.65)]"
+                      className="relative h-32 sm:h-36 rounded-2xl overflow-hidden border border-[#ff1e56]/30 bg-[#10111a] cursor-pointer group shadow-[0_10px_28px_rgba(0,0,0,0.65)]"
                     >
                       <img
                         src={
@@ -1869,32 +1883,35 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       />
                       <div className="absolute inset-0 bg-gradient-to-r from-[#10111a] via-[#10111a]/90 to-transparent" />
 
-                      <div className="relative z-10 h-full px-4 flex items-center justify-between gap-3">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-sm sm:text-base font-black text-white">
-                              My Watch History
+                      <div className="relative z-10 h-full px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 flex flex-col justify-between h-full">
+                          <div className="space-y-0.5 min-w-0">
+                            <h3 className="text-sm sm:text-base font-black text-white truncate">
+                              {t('myWatchHistory')}
                             </h3>
+                            <p className="text-[11px] text-zinc-300 font-semibold truncate">
+                              {t('continueWhereLeftOff')} • {featuredHistoryItem.drama.title}
+                            </p>
+                            <p className="text-[10px] font-bold text-[#ff1e56] truncate">
+                              {isMovieContent(featuredHistoryItem.drama)
+                                ? `Full Movie • ${featuredRemainingMins} ${t('minRemaining')}`
+                                : `EP ${featuredHistoryItem.entry.ep || 1} • ${featuredRemainingMins} ${t('minRemaining')}`}
+                            </p>
+                          </div>
+
+                          <div className="pt-1">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSubView('history');
                               }}
-                              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-white/10 hover:bg-[#ff1e56]/30 border border-white/15 text-[10px] font-black text-[#ff7a00] cursor-pointer"
+                              className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-white/10 hover:bg-[#ff1e56]/30 border border-white/15 text-[10.5px] font-black text-[#ff7a00] cursor-pointer"
                             >
-                              <span>View All</span>
+                              <span>{t('viewAll')}</span>
                               <ChevronRight className="w-3 h-3" />
                             </button>
                           </div>
-                          <p className="text-[11px] text-zinc-300 font-semibold truncate">
-                            Continue from where you left off • {featuredHistoryItem.drama.title}
-                          </p>
-                          <p className="text-[10px] font-bold text-[#ff1e56] truncate">
-                            {isMovieContent(featuredHistoryItem.drama)
-                              ? `Full Movie • ${featuredRemainingMins} min remaining`
-                              : `EP ${featuredHistoryItem.entry.ep || 1} • ${featuredRemainingMins} min remaining`}
-                          </p>
                         </div>
 
                         <button
@@ -1938,7 +1955,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       onClose();
                       onOpenDrama(featuredFallbackDrama);
                     }}
-                    className="relative h-28 rounded-2xl overflow-hidden border border-[#ff1e56]/30 bg-[#10111a] cursor-pointer group"
+                    className="relative h-32 sm:h-36 rounded-2xl overflow-hidden border border-[#ff1e56]/30 bg-[#10111a] cursor-pointer group"
                   >
                     <img
                       src={featuredFallbackDrama.backdrop || featuredFallbackDrama.poster}
@@ -1946,27 +1963,29 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       referrerPolicy="no-referrer"
                       className="absolute right-0 inset-y-0 w-[68%] h-full object-cover opacity-75 group-hover:scale-105 transition-transform"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#10111a] via-[#10111a]/90 to-transparent px-4 flex items-center justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-sm sm:text-base font-black text-white">
-                            My Watch History
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#10111a] via-[#10111a]/90 to-transparent px-4 py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 flex flex-col justify-between h-full">
+                        <div className="space-y-0.5 min-w-0">
+                          <h3 className="text-sm sm:text-base font-black text-white truncate">
+                            {t('myWatchHistory')}
                           </h3>
+                          <p className="text-[11px] text-zinc-300 truncate">
+                            {t('continueWhereLeftOff')} • {featuredFallbackDrama.title}
+                          </p>
+                        </div>
+                        <div className="pt-1">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSubView('history');
                             }}
-                            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-black text-[#ff7a00] cursor-pointer"
+                            className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10.5px] font-black text-[#ff7a00] cursor-pointer"
                           >
-                            <span>View All</span>
+                            <span>{t('viewAll')}</span>
                             <ChevronRight className="w-3 h-3" />
                           </button>
                         </div>
-                        <p className="text-[11px] text-zinc-300 truncate">
-                          Continue from where you left off • Start {featuredFallbackDrama.title}
-                        </p>
                       </div>
                       <span className="w-11 h-11 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(229,9,20,0.55)]">
                         <Play className="w-4 h-4 fill-white ml-0.5" />
@@ -1988,7 +2007,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 >
                   <Bookmark className="w-5 h-5 text-[#ff7a00]" />
                   <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
-                    My List
+                    {t('myList')}
                   </span>
                   {watchlistCount > 0 && (
                     <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.9)]" />
@@ -2002,7 +2021,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 >
                   <History className="w-5 h-5 text-[#ff1e56]" />
                   <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
-                    Continue
+                    {t('continueLabel')}
                   </span>
                 </button>
 
@@ -2013,7 +2032,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 >
                   <Download className="w-5 h-5 text-[#e50914]" />
                   <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
-                    Downloads
+                    {t('downloads')}
                   </span>
                   {offlineItems.length > 0 && (
                     <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[9px] font-black flex items-center justify-center">
@@ -2036,7 +2055,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 >
                   <Bell className="w-5 h-5 text-[#ff7a00]" />
                   <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
-                    Notifications
+                    {t('notifications')}
                   </span>
                   {unreadNotifsCount > 0 && (
                     <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#e50914] text-white text-[9px] font-black flex items-center justify-center">
@@ -2046,16 +2065,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </button>
               </div>
 
-              {/* SECTION 4: ACCOUNT OPTIONS (EXACT 6 CARDS WITH SUBTITLES + CENTERED LOG OUT PILL) */}
+              {/* SECTION 4: ACCOUNT OPTIONS (CRIMSON-PINK-GOLD ONLY) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm sm:text-base font-black text-white">Account Options</h3>
+                  <h3 className="text-sm sm:text-base font-black text-white">{t('accountOptions')}</h3>
                   <button
                     type="button"
                     onClick={() => setSubView('edit')}
                     className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff2a85] hover:text-[#ff7a00] cursor-pointer"
                   >
-                    <span>See All</span>
+                    <span>{t('seeAll')}</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -2071,7 +2090,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <User className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
-                        <span className="block text-sm font-bold text-white">Edit Profile</span>
+                        <span className="block text-sm font-bold text-white">{t('editProfile')}</span>
                         <span className="block text-[11px] text-zinc-400 truncate">
                           Name, avatar &amp; playback preferences
                         </span>
@@ -2090,7 +2109,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <Shield className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
-                        <span className="block text-sm font-bold text-white">Account Security</span>
+                        <span className="block text-sm font-bold text-white">{t('accountSecurity')}</span>
                         <span className="block text-[11px] text-zinc-400 truncate">
                           Update sign-in password &amp; security PIN
                         </span>
@@ -2102,28 +2121,44 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenAppUpdate?.()}
-                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-[#ff1e56]/25 hover:border-[#ff1e56]/55 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                    className={`w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${
+                      hasAppUpdate
+                        ? 'border-amber-400/40 hover:border-amber-400/70'
+                        : 'border-emerald-500/30 hover:border-emerald-400/60'
+                    }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e50914]/25 to-[#ff1e56]/25 text-[#ff1e56] border border-[#ff1e56]/35 flex items-center justify-center shrink-0">
+                      <span
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                          hasAppUpdate
+                            ? 'bg-gradient-to-br from-[#e50914]/25 to-[#ff7a00]/25 text-amber-300 border-amber-400/35'
+                            : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
+                        }`}
+                      >
                         <RefreshCw className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
-                        <span className="block text-sm font-bold text-white">App Update</span>
+                        <span className="block text-sm font-bold text-white">{t('appUpdate')}</span>
                         <span className="block text-[11px] text-zinc-400 truncate">
                           Sync latest OTA build &amp; live catalog updates
                         </span>
                       </div>
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-[#e50914]/20 to-[#ff1e56]/20 border border-[#ff1e56]/40 text-pink-100 text-[11px] font-black shrink-0">
-                      <span>{appVersion} • Update</span>
-                      <ChevronRight className="w-3 h-3" />
-                    </span>
+                    {hasAppUpdate ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-[#e50914]/25 to-[#ff7a00]/25 border border-amber-400/45 text-amber-200 text-[11px] font-black shrink-0">
+                        <span>{appVersion} • {t('update')}</span>
+                        <ChevronRight className="w-3 h-3" />
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-black shrink-0">
+                        <span>✅ {appVersion} • {t('updated')}</span>
+                      </span>
+                    )}
                   </button>
 
                   <button
                     type="button"
-                    onClick={toggleLanguagePref}
+                    onClick={() => setIsLangPickerOpen(true)}
                     className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -2131,15 +2166,43 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <Globe className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
-                        <span className="block text-sm font-bold text-white">Language</span>
+                        <span className="block text-sm font-bold text-white">{t('language')}</span>
                         <span className="block text-[11px] text-zinc-400 truncate">
                           App interface &amp; subtitle language preference
                         </span>
                       </div>
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[#ff7a00] shrink-0">
-                      <span>{appLang === 'hi' ? 'हिंदी' : 'English'}</span>
+                      <span>{getLanguageNativeLabel(appLang)}</span>
                       <ChevronRight className="w-4 h-4 text-zinc-500" />
+                    </span>
+                  </button>
+
+                  {/* 1-Tap Smart Data Saver Toggle */}
+                  <button
+                    type="button"
+                    onClick={handleToggleQuickDataSaver}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                        <Zap className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="block text-sm font-bold text-white">{t('dataSaver')}</span>
+                        <span className="block text-[11px] text-zinc-400 truncate">
+                          {t('dataSaverSub')}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-black border shrink-0 transition-all ${
+                        dataSaverInput
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                          : 'bg-white/5 border-white/15 text-zinc-400'
+                      }`}
+                    >
+                      {dataSaverInput ? '🔋 ON (480p)' : 'OFF (HD)'}
                     </span>
                   </button>
 
@@ -2161,7 +2224,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <HelpCircle className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
-                        <span className="block text-sm font-bold text-white">Help &amp; Support</span>
+                        <span className="block text-sm font-bold text-white">{t('helpSupport')}</span>
                         <span className="block text-[11px] text-zinc-400 truncate">
                           24/7 VIP support desk &amp; troubleshooting
                         </span>
@@ -2180,7 +2243,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <Info className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
-                        <span className="block text-sm font-bold text-white">About AsiaFlix Prime</span>
+                        <span className="block text-sm font-bold text-white">{t('aboutApp')}</span>
                         <span className="block text-[11px] text-zinc-400 truncate">
                           Terms, privacy, legal &amp; app guide
                         </span>
@@ -2202,9 +2265,65 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   className="w-60 mx-auto mt-4 py-3 rounded-full border border-[#e50914]/60 bg-[#18070d]/80 hover:bg-[#e50914]/25 text-[#ff1e56] text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(229,9,20,0.22)] transition-all cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span>Log Out</span>
+                  <span>{t('logOut')}</span>
                 </button>
               </div>
+
+              {/* 8-Language Selector Sheet */}
+              {isLangPickerOpen && (
+                <div
+                  onClick={() => setIsLangPickerOpen(false)}
+                  className="fixed inset-0 z-[140] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[#10111a] border border-[#ff1e56]/35 shadow-[0_25px_70px_rgba(0,0,0,0.95)] p-5 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="text-base font-black text-white flex items-center gap-2">
+                          <Globe className="w-4 h-4 text-[#ff7a00]" />
+                          <span>{t('chooseLanguage')}</span>
+                        </h4>
+                        <p className="text-[11px] text-zinc-400">
+                          Instant UI translation across Home, Player &amp; Profile
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsLangPickerOpen(false)}
+                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {APP_LANGUAGES.map((item) => {
+                        const active = appLang === item.code;
+                        return (
+                          <button
+                            key={item.code}
+                            type="button"
+                            onClick={() => handleSelectAppLanguage(item.code)}
+                            className={`p-3 rounded-2xl border text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                              active
+                                ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/20 border-[#ff1e56] text-white shadow-[0_0_18px_rgba(229,9,20,0.3)]'
+                                : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/10 text-zinc-200'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-black truncate">{item.nativeLabel}</div>
+                              <div className="text-[10.5px] text-zinc-400 truncate">{item.englishName}</div>
+                            </div>
+                            {active && <Check className="w-4 h-4 text-[#ff7a00] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
             </>
           )}
 

@@ -9,8 +9,10 @@
           var isApp =
             (window.matchMedia &&
               (window.matchMedia('(display-mode: standalone)').matches ||
+                window.matchMedia('(display-mode: fullscreen)').matches ||
                 window.matchMedia('(display-mode: window-controls-overlay)').matches)) ||
             window.navigator.standalone === true ||
+            window.location.search.indexOf('mode=standalone') !== -1 ||
             document.referrer.indexOf('android-app://') !== -1;
           if (isApp) {
             var vp = document.querySelector('meta[name="viewport"]');
@@ -36,7 +38,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#07070c" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
     <meta name="description" content="Stream Asian Dramas & Movies in Clean Hindi Audio & 1080p HD. Private VIP network with Watchlist, notifications, and instant Telegram episode links." />
@@ -55,7 +57,7 @@
     <meta name="twitter:image" content="https://asiaflixprime.pages.dev/pwa-512x512.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Outfit:wght@600;700;800;900&family=Playfair+Display:ital,wght@0,800;0,900;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=2" />
     <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png?v=2" />
     <script type="application/ld+json">

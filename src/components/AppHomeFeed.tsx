@@ -12,6 +12,7 @@ import {
   Menu,
   Flame,
   RefreshCw,
+  Dices,
 } from 'lucide-react';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
@@ -19,6 +20,7 @@ import { getWatchTimestampForDrama } from '../services/vipPlayerHelper';
 import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
+import { useAppTranslation } from '../services/i18nEngine';
 
 interface AppPosterCardProps {
   drama: DramaItem;
@@ -71,7 +73,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = ({
   return (
     <article
       onClick={() => onSelectDrama(drama)}
-      className={`group cursor-pointer flex flex-col bg-[#0b0c14] rounded-xl border border-white/10 hover:border-[#ff1e56]/60 overflow-hidden transition-transform duration-200 active:scale-[0.98] ${
+      className={`gpu-card group cursor-pointer flex flex-col bg-[#0b0c14] rounded-xl border border-white/10 hover:border-[#ff1e56]/60 overflow-hidden transition-transform duration-200 active:scale-[0.98] ${
         inGrid
           ? 'w-full'
           : 'w-[31%] min-w-[116px] max-w-[175px] sm:w-[168px] md:w-[182px] lg:w-[192px] shrink-0 snap-start'
@@ -295,6 +297,7 @@ interface AppHomeFeedProps {
   onOpenAdmin?: () => void;
   onOpenAppUpdate?: () => void;
   hasAppUpdate?: boolean;
+  onSurpriseMe?: () => void;
   activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (
     chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
@@ -349,9 +352,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   onOpenAdmin,
   onOpenAppUpdate,
   hasAppUpdate = false,
+  onSurpriseMe,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
 }) => {
+  const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
@@ -495,21 +500,21 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppUpdate}
-          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
-          aria-label="Check App Updates"
-          title="Update App (v2.5.0)"
+          className={`relative h-8 sm:h-9 px-2.5 sm:px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            hasAppUpdate
+              ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+              : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
+          }`}
+          aria-label={t('appUpdate')}
+          title={hasAppUpdate ? 'New OTA Update Ready' : 'App Updated'}
         >
-          <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${hasAppUpdate ? 'text-emerald-400' : 'text-zinc-200'}`} />
+          <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-amber-300' : 'text-emerald-400'}`} />
+          <span className="hidden sm:inline">{t('appUpdate')}</span>
           <span
-            className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-[#07070c] ${
-              hasAppUpdate
-                ? 'bg-emerald-400 animate-ping'
-                : 'bg-[#ff1e56] animate-pulse'
+            className={`w-2 h-2 rounded-full ${
+              hasAppUpdate ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'
             }`}
           />
-          {hasAppUpdate && (
-            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-[#07070c]" />
-          )}
         </button>
       )}
       {onOpenNotifications && (
@@ -564,11 +569,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     id: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed';
     label: string;
   }> = [
-    { id: 'all', label: '🏠 Home' },
-    { id: 'K-Drama', label: '🎬 K-Dramas' },
-    { id: 'C-Drama', label: '📺 C-Dramas' },
-    { id: 'Asian Movies', label: '🎥 Movies' },
-    { id: 'Hindi Dubbed', label: '🎧 Hindi Dubbed' },
+    { id: 'all', label: `🏠 ${t('home')}` },
+    { id: 'K-Drama', label: `🎬 ${t('kdramas')}` },
+    { id: 'C-Drama', label: `📺 ${t('cdramas')}` },
+    { id: 'Asian Movies', label: `🎥 ${t('movies')}` },
+    { id: 'Hindi Dubbed', label: `🎧 ${t('hindiDubbed')}` },
   ];
 
   const renderTopCategoryBar = () => (
@@ -603,7 +608,18 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           onClick={onOpenWatchlist}
           className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-[#0b0c14]/90 text-zinc-200 border-white/12 hover:border-[#ff1e56]/40 transition-all cursor-pointer"
         >
-          ⭐ My List
+          ⭐ {t('myList')}
+        </button>
+      )}
+      {onSurpriseMe && (
+        <button
+          type="button"
+          onClick={onSurpriseMe}
+          className="px-3.5 py-1.5 rounded-full text-xs font-black whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/25 to-[#ff7a00]/25 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_14px_rgba(255,30,86,0.35)] inline-flex items-center gap-1 transition-all cursor-pointer"
+          title="Play a surprise top-rated series or movie"
+        >
+          <Dices className="w-3.5 h-3.5 text-[#ff7a00]" />
+          <span>🎲 {t('surpriseMe')}</span>
         </button>
       )}
     </div>
@@ -721,10 +737,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           {activeSlide && heroDrama && (
             <div className="max-w-[1440px] mx-auto w-full">
               <div className="relative mx-3">
-                {/* Cinema Ambilight Glow Behind Hero Card */}
+                {/* Cinema Ambilight Glow Behind Hero Card (Desktop only for 60fps mobile) */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -inset-1.5 rounded-3xl bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 blur-2xl opacity-75"
+                  className="hidden sm:block pointer-events-none absolute -inset-1.5 rounded-3xl bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 blur-lg opacity-65"
                 />
                 <section
                   onTouchStart={(e) => {
@@ -786,7 +802,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                         : '🅰️ SERIES'}
                     </span>
 
-                  <h1 className="text-xl sm:text-4xl font-extrabold text-white leading-tight drop-shadow-lg line-clamp-1 mt-0.5">
+                  <h1 className="font-cinema-display text-xl sm:text-4xl font-black tracking-wide leading-tight line-clamp-1 mt-0.5 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)]">
                     {heroDrama.title}
                   </h1>
 
@@ -808,7 +824,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       className="bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.5)] active:scale-95 transition-all cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5 fill-white" />
-                      <span>Play</span>
+                      <span>{t('play')}</span>
                     </button>
 
                     <button
@@ -817,7 +833,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       className="bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
                     >
                       <Info className="w-3.5 h-3.5" />
-                      <span>More Info</span>
+                      <span>{t('moreInfo')}</span>
                     </button>
                   </div>
                 </div>
@@ -850,14 +866,14 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             <section id="app-sec-continue" className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
-                  Continue Watching
+                  {t('continueWatching')}
                 </h2>
                 <button
                   type="button"
                   onClick={() => onOpenProfile?.()}
                   className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] cursor-pointer"
                 >
-                  <span>See All</span>
+                  <span>{t('seeAll')}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -890,8 +906,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       </h3>
                       <p className="text-[11px] sm:text-xs text-zinc-400 font-semibold mt-0.5">
                         {isMovieContent(primaryContinueDrama)
-                          ? `Full Movie • ${continueRemainingMins} min remaining`
-                          : `S1 E${primaryContinueTs?.ep || 1} • ${continueRemainingMins} min remaining`}
+                          ? `Full Movie • ${continueRemainingMins} ${t('minRemaining')}`
+                          : `S1 E${primaryContinueTs?.ep || 1} • ${continueRemainingMins} ${t('minRemaining')}`}
                       </p>
                     </div>
                   </div>
@@ -916,7 +932,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.45)] cursor-pointer"
                     >
                       <Play className="w-3 h-3 fill-white" />
-                      <span>Resume</span>
+                      <span>{t('resume')}</span>
                     </button>
                   </div>
                 </div>
@@ -928,7 +944,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           {myListDramas.length > 0 && (
             <AppCatalogRow
               id="app-sec-mylist"
-              title="My List"
+              title={t('myList')}
               dramas={myListDramas}
               onSelectDrama={onSelectDrama}
               onToggleWatchlist={onToggleWatchlist}
@@ -943,7 +959,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               <div className="flex items-baseline justify-between gap-2">
                 <div>
                   <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
-                    🔥 Top 10 Trending Spotlight
+                    {t('top10Trending')}
                   </h2>
                   <p className="text-[11px] sm:text-xs text-zinc-400">
                     Most-watched series right now on AsiaFlix Prime
@@ -985,7 +1001,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           {/* 7. Organized Catalog Poster Rows */}
           <AppCatalogRow
             id="app-sec-recommended"
-            title="🎯 Recommended for You"
+            title={t('recommendedForYou')}
             subtitle="Handpicked VIP series and top-rated releases"
             dramas={recommendedDramas}
             onSelectDrama={onSelectDrama}
@@ -995,7 +1011,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-hindi"
-            title="🇮🇳 Hindi Dubbed Collection"
+            title={t('hindiDubbedCollection')}
             subtitle="Crystal clear official Hindi audio in 1080p"
             dramas={hindiDubbedList}
             onSelectDrama={onSelectDrama}
@@ -1005,7 +1021,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-kdrama"
-            title="🇰🇷 K-Dramas (Korean)"
+            title={`🇰🇷 ${t('kdramas')}`}
             dramas={kdramaList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
@@ -1014,7 +1030,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-cdrama"
-            title="🇨🇳 C-Dramas (Chinese)"
+            title={`🇨🇳 ${t('cdramas')}`}
             dramas={cdramaList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
@@ -1023,7 +1039,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-ongoing"
-            title="🆕 Ongoing Drops & Latest"
+            title={t('ongoingDrops')}
             dramas={ongoingDramas}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
@@ -1032,7 +1048,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-fandub"
-            title="🎙️ Hindi Fan Dubbed"
+            title={t('hindiFanDubbed')}
             dramas={fanDubbedList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
@@ -1041,7 +1057,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-orig"
-            title="🌐 Original Audio / Eng Sub"
+            title={t('originalAudio')}
             dramas={origEngSubList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
@@ -1050,7 +1066,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-movies"
-            title="🎬 Asian Movies"
+            title={`🎬 ${t('movies')}`}
             dramas={asianMoviesList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}

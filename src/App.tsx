@@ -22,7 +22,7 @@ import { SupportDeskModal } from './components/SupportDeskModal';
 import { ArcadeHubModal } from './components/ArcadeHubModal';
 import { AdminStudioModal } from './components/AdminStudioModal';
 import { ClipsFeedModal } from './components/ClipsFeedModal';
-import { UserProfileModal, VIP_PROFILE_UPDATED_EVENT, loadVipProfile, clearVipProfile } from './components/UserProfileModal';
+import { UserProfileModal, VIP_PROFILE_UPDATED_EVENT, loadVipProfile, saveVipProfile, clearVipProfile } from './components/UserProfileModal';
 import { PolicySafetySection } from './components/PolicySafetySection';
 import { Footer } from './components/Footer';
 import { LiveToastNotification } from './components/LiveToastNotification';
@@ -58,6 +58,7 @@ import {
   parseSheetAudioCell,
   parseSheetClipsCell,
   resolveSubtitleLangMeta,
+  isExternalAudioFileUrl,
 } from './services/vipPlayerHelper';
 import { 
   fetchDramasFromSupabase, 
@@ -138,13 +139,16 @@ const detectInstalledAppMode = (): boolean => {
   if (typeof window === 'undefined') return false;
   const isStandalone = Boolean(
     window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches ||
       window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+      window.location.search.includes('mode=standalone') ||
       document.referrer.includes('android-app://')
   );
   if (!isStandalone) {
     try {
       localStorage.removeItem('asiaflix_pwa_installed');
+      localStorage.removeItem('asiaflix_app_installed');
     } catch {
       // ignore storage errors
     }
@@ -260,7 +264,7 @@ export default function App() {
               episodes: Array.isArray(p.episodes)
                 ? p.episodes.map((ep: EpisodeItem) => {
                     const isDeadHf = (u?: string) =>
-                      Boolean(u && u.toLowerCase().includes('huggingface.co/datasets/asiaflixprime/') && /\.mp3(\?|$)/i.test(u));
+                      Boolean(u && u.toLowerCase().includes('huggingface.co/datasets/asiaflixprime/') && isExternalAudioFileUrl(u));
                     if (!isDeadHf(ep.hindiCustomAudioLink) && !isDeadHf(ep.fanDubCustomAudioLink) && !isDeadHf(ep.origCustomAudioLink)) {
                       return ep;
                     }
@@ -919,8 +923,10 @@ export default function App() {
     window.addEventListener('hashchange', handleHashInstall);
 
     const standaloneMq = window.matchMedia?.('(display-mode: standalone)');
+    const fullscreenMq = window.matchMedia?.('(display-mode: fullscreen)');
     const overlayMq = window.matchMedia?.('(display-mode: window-controls-overlay)');
     standaloneMq?.addEventListener?.('change', syncDisplayMode);
+    fullscreenMq?.addEventListener?.('change', syncDisplayMode);
     overlayMq?.addEventListener?.('change', syncDisplayMode);
 
     const handleBeforeInstall = (e: Event) => {
@@ -952,6 +958,7 @@ export default function App() {
       window.removeEventListener('storage', syncTimestamps);
       window.removeEventListener('hashchange', handleHashInstall);
       standaloneMq?.removeEventListener?.('change', syncDisplayMode);
+      fullscreenMq?.removeEventListener?.('change', syncDisplayMode);
       overlayMq?.removeEventListener?.('change', syncDisplayMode);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('appinstalled', handleAppInstalled);
@@ -970,7 +977,8 @@ export default function App() {
         if (choice?.outcome === 'accepted') {
           deferredInstallPromptRef.current = null;
           winWithPrompt.__deferredInstallPrompt = null;
-          setIsInstalledApp(true);
+          setInstallGuideToast('📲 Installing AsiaFlix Prime fullscreen app on your device...');
+          window.setTimeout(() => setInstallGuideToast(null), 4000);
           return;
         }
       } catch {
@@ -1519,7 +1527,7 @@ export default function App() {
 
   const applyBuiltInAudioFallbacks = (list: DramaItem[]): DramaItem[] => {
     const isDeadHfAudio = (u?: string) =>
-      Boolean(u && u.toLowerCase().includes('huggingface.co/datasets/asiaflixprime/') && /\.mp3(\?|$)/i.test(u));
+      Boolean(u && u.toLowerCase().includes('huggingface.co/datasets/asiaflixprime/') && isExternalAudioFileUrl(u));
 
     let hasFamilyMatters = false;
     const mapped = list.map((d) => {
@@ -4066,8 +4074,12 @@ export default function App() {
         />
       )}
 
-      {/* Crisp Falling Particle Ambience Canvas */}
-      <SakuraCanvas enabled={particleMode !== 'off'} mode={particleMode} />
+      {/* Crisp Falling Particle Ambience Canvas (Paused automatically during player/clips for 60fps playback) */}
+      <SakuraCanvas
+        enabled={particleMode !== 'off'}
+        mode={particleMode}
+        paused={Boolean((selectedDrama && !isMiniPlayer) || isClipsOpen)}
+      />
 
       {selectedDrama && (
         <div className={isMiniPlayer ? '' : 'w-full min-w-full min-h-screen bg-[#050508] relative z-50'}>
@@ -4096,6 +4108,16 @@ export default function App() {
             onReportIssue={() => {
               handleCloseDrama();
               setIsSupportOpen(true);
+            }}
+            onToggleDataSaver={(enabled) => {
+              if (!vipProfile) return;
+              const nextProfile: VipProfile = {
+                ...vipProfile,
+                dataSaverDefault: enabled,
+                updatedAt: Date.now(),
+              };
+              saveVipProfile(nextProfile);
+              setVipProfile(nextProfile);
             }}
             vipProfileDefaults={
               vipProfile
@@ -4219,6 +4241,7 @@ export default function App() {
                 onOpenAdmin={handleAdminEntryTrigger}
                 onOpenAppUpdate={handleOpenAppUpdateModal}
                 hasAppUpdate={hasAppUpdate}
+                onSurpriseMe={handleSurpriseMe}
                 activeAppQuickChip={activeAppQuickChip}
                 onSelectAppQuickChip={handleSelectAppQuickChip}
               />
@@ -5245,10 +5268,10 @@ export default function App() {
               <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-[#ff7a00]">
-                    Method 1 • Instant WebAPK (Recommended)
+                    Method 1 • Direct Fullscreen App (Recommended)
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#e50914]/20 text-[#ff1e56] text-[10px] font-black">
-                    No File Needed
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black">
+                    No Play Protect Scan
                   </span>
                 </div>
 
@@ -5257,7 +5280,7 @@ export default function App() {
                   onClick={handleInstallApp}
                   className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-[#f6121d] hover:to-[#ff4268] text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
                 >
-                  <span>⚡ 1-Tap Instant App Install</span>
+                  <span>⚡ Direct Fullscreen App Install (No URL Bar &amp; No Play Protect Scan)</span>
                 </button>
 
                 {typeof window !== 'undefined' && (
@@ -5590,7 +5613,23 @@ export default function App() {
               </div>
             </div>
 
-            {/* Version Comparison Card */}
+            {/* Version Comparison & Current App Updated Status */}
+            {!hasAppUpdate && !isAppUpdating && (
+              <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/45 flex items-center justify-between gap-3 shadow-[0_0_24px_rgba(16,185,129,0.2)]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="block text-sm font-black text-emerald-300">
+                      ✅ App Updated ({installedAppVersion})
+                    </span>
+                    <span className="block text-[11px] text-emerald-200/80">
+                      You are running the latest build &amp; catalog release.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-0.5">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
@@ -5618,7 +5657,7 @@ export default function App() {
               </div>
               <ul className="space-y-1.5 text-[11px] text-zinc-300 pl-1">
                 <li>• Wikipedia Full Multi-Paragraph Storyline &amp; Complete Character Cast Encyclopedia</li>
-                <li>• YouTube-Style Multi-Language AI Audio Dubbing (Original OST BGM Preserved)</li>
+                <li>• External MP3 Audio Stream Engine + Hold-for-2x Speed &amp; Sleep Timer</li>
                 <li>• Dynamic Live Deploy Sync — Offline Vault, Profile &amp; Watch History 100% preserved</li>
               </ul>
             </div>
@@ -5654,28 +5693,45 @@ export default function App() {
             )}
 
             <div className="flex items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={isAppUpdating}
-                onClick={handleRunAppOtaUpdate}
-                className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff4d88] hover:from-red-700 hover:to-pink-600 disabled:opacity-60 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.5)] flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <RefreshCw className={`w-4 h-4 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
-                <span>
-                  {isAppUpdating
-                    ? appUpdateDone
-                      ? 'Reloading App...'
-                      : 'Updating & Syncing...'
-                    : `Update & Sync Now (${LATEST_APP_VERSION})`}
-                </span>
-              </button>
+              {hasAppUpdate || isAppUpdating ? (
+                <button
+                  type="button"
+                  disabled={isAppUpdating}
+                  onClick={handleRunAppOtaUpdate}
+                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff4d88] hover:from-red-700 hover:to-pink-600 disabled:opacity-60 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.5)] flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isAppUpdating
+                      ? appUpdateDone
+                        ? 'Reloading App...'
+                        : 'Updating & Syncing...'
+                      : `🔄 Update & Sync Now (${LATEST_APP_VERSION})`}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <div className="flex-1 py-3 px-4 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-sm font-black flex items-center justify-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>App Updated ({installedAppVersion})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRunAppOtaUpdate}
+                    className="px-4 py-3 rounded-2xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-zinc-100 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>🔄 Force Re-Sync</span>
+                  </button>
+                </>
+              )}
               {!isAppUpdating && (
                 <button
                   type="button"
                   onClick={() => setIsAppUpdateModalOpen(false)}
                   className="px-4 py-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 text-xs font-bold cursor-pointer transition-colors"
                 >
-                  Later
+                  Close
                 </button>
               )}
             </div>

@@ -220,6 +220,7 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
       });
 
       // Share single video URL across Hindi/Fan/Original tracks for matching episodes, or play external audio URL itself when no video exists
+      const borrowedTrackEpisodes: EpisodeItem[] = [];
       episodes.forEach((ep) => {
         const epNum = typeof ep.episodeNumber === 'number' ? ep.episodeNumber : 1;
         const otherWithVideo = episodes.find(
@@ -246,7 +247,35 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
           ep.engSubStreamLink = sharedVideo || ep.origCustomAudioLink;
           if (!availableAudios.includes('Original / Eng Sub')) availableAudios.push('Original / Eng Sub');
         }
+
+        const ensureBorrowedTrackRow = (trackName: AudioType) => {
+          const existsInList =
+            episodes.some(
+              (item) =>
+                item.episodeNumber === ep.episodeNumber &&
+                (trackName === 'Hindi Fan Dubbed'
+                  ? item.audio === 'Hindi Fan Dubbed' || item.audio === 'Fan Dubbed'
+                  : item.audio === trackName)
+            ) ||
+            borrowedTrackEpisodes.some(
+              (item) => item.episodeNumber === ep.episodeNumber && item.audio === trackName
+            );
+          if (!existsInList) {
+            borrowedTrackEpisodes.push({
+              ...ep,
+              id: `${ep.id}-${trackName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+              audio: trackName,
+            });
+          }
+        };
+
+        if (ep.hindiCustomAudioLink) ensureBorrowedTrackRow('Hindi Dubbed');
+        if (ep.fanDubCustomAudioLink) ensureBorrowedTrackRow('Hindi Fan Dubbed');
+        if (ep.origCustomAudioLink) ensureBorrowedTrackRow('Original / Eng Sub');
       });
+      if (borrowedTrackEpisodes.length > 0) {
+        episodes.push(...borrowedTrackEpisodes);
+      }
 
       // Map content_type
       let category: DramaCategory = 'K-Drama';

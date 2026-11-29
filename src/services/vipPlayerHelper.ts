@@ -864,13 +864,40 @@ export async function preResolveStreamUrl(rawUrl?: string): Promise<void> {
   }
 }
 
+export function isExternalAudioFileUrl(rawUrl?: string): boolean {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return false;
+  return /\.(mp3|m4a|wav|ogg|aac)(\?.*|#.*|$)/i.test(trimmed);
+}
+
+export function buildRawAudioFallbackUrl(rawUrl?: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/huggingface\.co/i.test(trimmed)) {
+    let next = trimmed.replace(/\/blob\//i, '/resolve/');
+    if (!/[?&]download=true\b/i.test(next)) {
+      next += (next.includes('?') ? '&' : '?') + 'download=true';
+    }
+    return next;
+  }
+  return trimmed;
+}
+
 export function normalizeUniversalAssetUrl(rawUrl: string): string {
   let trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';
 
-  // 1. Hugging Face /blob/ -> /resolve/
-  if (/huggingface\.co/i.test(trimmed) && /\/blob\//i.test(trimmed)) {
-    trimmed = trimmed.replace(/\/blob\//i, '/resolve/');
+  // 1. Hugging Face /blob/ -> /resolve/ and strip ?download=true for direct HTTP 206 streaming
+  if (/huggingface\.co/i.test(trimmed)) {
+    if (/\/blob\//i.test(trimmed)) {
+      trimmed = trimmed.replace(/\/blob\//i, '/resolve/');
+    }
+    if (isExternalAudioFileUrl(trimmed) || /\.(mp4|m4v|webm|mkv|mov|m3u8)(\?.*|#.*|$)/i.test(trimmed)) {
+      trimmed = trimmed
+        .replace(/\?download=true$/i, '')
+        .replace(/([?&])download=true(&)/gi, '$1')
+        .replace(/&download=true$/i, '');
+    }
   }
 
   // 2. GitHub /blob/ -> raw.githubusercontent.com
@@ -1254,11 +1281,11 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'iframe', src, mirrors: [{ label: '🇮🇳 Main HD Server', url: src }] };
   }
 
-  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, GitHub Raw, jsDelivr, Cloudflare R2, Backblaze B2, MP4/M3U8/MKV/WEBM)
+  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, GitHub Raw, jsDelivr, Cloudflare R2, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
   const lowerUrl = trimmed.toLowerCase();
   const pathWithoutQuery = trimmed.split(/[?#]/)[0].toLowerCase();
   if (
-    /\.(mp4|m3u8|webm|ogg|mkv|mov)$/i.test(pathWithoutQuery) ||
+    /\.(mp4|m3u8|webm|ogg|mkv|mov|mp3|m4a|wav|aac)$/i.test(pathWithoutQuery) ||
     (lowerUrl.includes('huggingface.co') && lowerUrl.includes('/resolve/')) ||
     (lowerUrl.includes('archive.org') && lowerUrl.includes('/download/')) ||
     lowerUrl.includes('raw.githubusercontent.com') ||
@@ -1410,7 +1437,7 @@ export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageDefinition[] = [
   { code: 'mr', shortPrefix: 'Mar', label: '🇮🇳 Marathi (मराठी)', langTag: 'mr-IN', gtxCode: 'mr', aliases: ['mar', 'mr', 'marathi'] },
   { code: 'ta', shortPrefix: 'Tam', label: '🇮🇳 Tamil (தமிழ்)', langTag: 'ta-IN', gtxCode: 'ta', aliases: ['tam', 'ta', 'tamil'] },
   { code: 'te', shortPrefix: 'Tel', label: '🇮🇳 Telugu (తెలుగు)', langTag: 'te-IN', gtxCode: 'te', aliases: ['tel', 'te', 'telugu'] },
-  { code: 'gu', shortPrefix: 'Guj', label: '🇮     Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'] },
+  { code: 'gu', shortPrefix: 'Guj', label: '🇮🇳 Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'] },
   { code: 'pa', shortPrefix: 'Pun', label: '🇮🇳 Punjabi (ਪੰਜਾਬੀ)', langTag: 'pa-IN', gtxCode: 'pa', aliases: ['pun', 'pa', 'pan', 'punjabi'] },
   { code: 'ne', shortPrefix: 'Nep', label: '🇳🇵 Nepali (नेपाली)', langTag: 'ne-NP', gtxCode: 'ne', aliases: ['nep', 'ne', 'nepali'] },
   { code: 'zh', shortPrefix: 'Chi', label: '🇨🇳 Chinese', langTag: 'zh-CN', gtxCode: 'zh-CN', aliases: ['chi', 'zh', 'chinese', 'mandarin'] },
@@ -1618,14 +1645,14 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     .replace(/https?:\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi, ' ');
 
   const normalizeAudioTarget = (u: string): string => {
-    const trimmed = u.trim();
+    const trimmed = u.trim().replace(/[,;]+$/, '');
     if (!trimmed) return '';
     if (isExtractorAudioUrl(trimmed)) return trimmed;
     return normalizeUniversalAssetUrl(trimmed);
   };
 
   const hdPattern = /\b(?:hd|hindi\s*(?:ep(?:isode)?)?|hin(?:\s*ep(?:isode)?)?|h|d)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-  const fdPattern = /\b(?:fd|ed|fan\s*(?:dub(?:bed)?)?(?:\s*ep(?:isode)?)?|f)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+  const fdPattern = /\b(?:hfd|hindi\s*fan(?:\s*dub(?:bed)?)?(?:\s*ep(?:isode)?)?|fd|ed|fan\s*(?:dub(?:bed)?)?(?:\s*ep(?:isode)?)?|f)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
   const osPattern = /\b(?:os|od|orig(?:inal)?(?:\s*ep(?:isode)?)?|o)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
 
   let am: RegExpExecArray | null;
@@ -1667,6 +1694,17 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     }
   }
 
+  // Bare numbered episode audio fallback: `1 = https://.../ep1.mp3?download=true`
+  const bareLineAudioRegex = /^\s*(\d+)\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gm;
+  while ((am = bareLineAudioRegex.exec(withoutTrackAudio)) !== null) {
+    const epNum = parseInt(am[1], 10);
+    const rawCandidate = am[2].trim().replace(/[,;]+$/, '');
+    if (!Number.isNaN(epNum) && isExternalAudioFileUrl(rawCandidate) && !defaultAudioMap.has(epNum)) {
+      const aUrl = normalizeAudioTarget(rawCandidate);
+      if (aUrl) defaultAudioMap.set(epNum, aUrl);
+    }
+  }
+
   // S01E01 filename fallback
   const allRawAudioUrls = withoutTrackAudio.match(/https?:\/\/[^\s,\n|"'<>]+/g) || [];
   allRawAudioUrls.forEach((rawUrl) => {
@@ -1684,7 +1722,7 @@ export function parseSheetAudioCell(rawAudioCell: string): {
   if (hdUnnumbered && !hindiAudioMap.has(1)) {
     hindiAudioMap.set(1, normalizeAudioTarget(hdUnnumbered[1]));
   }
-  const fdUnnumbered = cellWithoutSubtitles.match(/\b(?:fd|ed|fan(?:\s*dub)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const fdUnnumbered = cellWithoutSubtitles.match(/\b(?:hfd|fd|ed|fan(?:\s*dub)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
   if (fdUnnumbered && !fanDubAudioMap.has(1)) {
     fanDubAudioMap.set(1, normalizeAudioTarget(fdUnnumbered[1]));
   }

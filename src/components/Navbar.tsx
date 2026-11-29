@@ -24,6 +24,7 @@ import { ParticleMode } from './SakuraCanvas';
 import { VipProfile } from '../types/drama';
 import { VipStats, getVipRankMeta } from '../services/vipPlayerHelper';
 import { useTransparentLogo } from './AnimatedChannelLogo';
+import { useAppTranslation } from '../services/i18nEngine';
 
 interface NavbarProps {
   unreadNotifsCount: number;
@@ -98,6 +99,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
 }) => {
+  const { t } = useAppTranslation();
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -419,7 +421,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               title="Return to Home Screen & Reset Filters"
             >
               <Home className="w-3.5 h-3.5 text-zinc-200 group-hover:text-white" />
-              <span>Home</span>
+              <span>{t('home')}</span>
             </button>
           )}
 
@@ -444,7 +446,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               title="Quick Search Dramas, Movies, and Cast"
             >
               <Search className="w-3.5 h-3.5 text-white" />
-              <span>Search</span>
+              <span>{t('search')}</span>
             </button>
           )}
 
@@ -467,14 +469,18 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={onOpenAppUpdate}
-              className="relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-[#e50914]/15 hover:bg-[#e50914]/30 border border-[#ff1e56]/40 text-pink-100 hover:text-white text-xs md:text-[13px] font-extrabold transition-all shadow-[0_0_12px_rgba(229,9,20,0.25)] cursor-pointer whitespace-nowrap shrink-0"
-              title="Check for latest AsiaFlix Prime OTA update & refresh cache"
+              className={`relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-xs md:text-[13px] font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
+                hasAppUpdate
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50 text-amber-200 hover:text-white shadow-[0_0_14px_rgba(245,158,11,0.3)]'
+                  : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-200 hover:text-white shadow-[0_0_10px_rgba(16,185,129,0.2)]'
+              }`}
+              title={hasAppUpdate ? 'New OTA Update Available' : 'App Updated — Check Sync Status'}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-amber-300' : 'text-[#ff1e56]'}`} />
-              <span>Update</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-amber-300' : 'text-emerald-400'}`} />
+              <span>{t('appUpdate')}</span>
               <span
                 className={`w-2 h-2 rounded-full ${
-                  hasAppUpdate ? 'bg-amber-400 animate-ping' : 'bg-[#ff1e56] animate-pulse'
+                  hasAppUpdate ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'
                 }`}
               />
             </button>
@@ -538,7 +544,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             title="My Watchlist"
           >
             <Bookmark className="w-3.5 h-3.5 text-amber-400" />
-            <span>Watchlist</span>
+            <span>{t('watchlist')}</span>
             {watchlistCount > 0 && (
               <span className="bg-amber-400/20 text-amber-300 px-1.5 py-0.5 text-[11px] rounded font-black">
                 {watchlistCount}
@@ -619,11 +625,11 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="max-w-[1600px] mx-auto px-3 md:px-4 pb-2 pt-0.5 flex items-center gap-2 overflow-x-auto no-scrollbar border-t border-white/[0.05]">
           {(
             [
-              { id: 'all', label: '🏠 Home' },
-              { id: 'K-Drama', label: '🎬 K-Dramas' },
-              { id: 'C-Drama', label: '📺 C-Dramas' },
-              { id: 'Asian Movies', label: '🎥 Movies' },
-              { id: 'Hindi Dubbed', label: '🎧 Hindi Dubbed' },
+              { id: 'all', label: `🏠 ${t('home')}` },
+              { id: 'K-Drama', label: `🎬 ${t('kdramas')}` },
+              { id: 'C-Drama', label: `📺 ${t('cdramas')}` },
+              { id: 'Asian Movies', label: `🎥 ${t('movies')}` },
+              { id: 'Hindi Dubbed', label: `🎧 ${t('hindiDubbed')}` },
             ] as const
           ).map((chip) => {
             const isActive = activeAppQuickChip === chip.id;
@@ -647,8 +653,19 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={onOpenWatchlist}
             className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 border-white/10 transition-all cursor-pointer"
           >
-            ⭐ My List
+            ⭐ {t('myList')}
           </button>
+          {onSurpriseMe && (
+            <button
+              type="button"
+              onClick={onSurpriseMe}
+              className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-black whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/25 to-[#ff7a00]/25 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_14px_rgba(255,30,86,0.3)] inline-flex items-center gap-1 transition-all cursor-pointer"
+              title="Play a surprise top-rated series or movie"
+            >
+              <Dices className="w-3.5 h-3.5 text-[#ff7a00]" />
+              <span>🎲 {t('surpriseMe')}</span>
+            </button>
+          )}
         </div>
       )}
     </header>

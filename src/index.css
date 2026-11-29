@@ -178,3 +178,13 @@
 .animate-logo-sheen {
   animation: logoSheenSweep 5.5s ease-in-out infinite;
 }
+
+.font-cinema-display {
+  font-family: 'Cinzel Decorative', 'Playfair Display', 'Outfit', serif;
+}
+
+.gpu-card {
+  will-change: transform;
+  transform: translateZ(0);
+}
+

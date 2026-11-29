@@ -83,8 +83,58 @@ export function playNotificationSound(): void {
   }
 }
 
-export const LATEST_APP_VERSION = 'v2.5.0';
+export const LATEST_APP_VERSION = 'v2.6.0';
 export const APP_VERSION_STORAGE_KEY = 'asiaflix_app_version';
+export const APP_BUILD_HASH_STORAGE_KEY = 'asiaflix_build_hash_v1';
+
+export function computeClientBundleHash(catalogSalt = ''): string {
+  if (typeof document === 'undefined') return `${LATEST_APP_VERSION}-ssr`;
+  const parts: string[] = [LATEST_APP_VERSION];
+  try {
+    const scripts = Array.from(document.querySelectorAll('script[src], link[rel="stylesheet"][href]'));
+    for (const el of scripts) {
+      const ref = el.getAttribute('src') || el.getAttribute('href') || '';
+      if (ref) parts.push(ref);
+    }
+  } catch {
+    // ignore DOM read errors
+  }
+  if (catalogSalt) parts.push(catalogSalt);
+  const raw = parts.join('|');
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${LATEST_APP_VERSION}-${(h >>> 0).toString(36)}`;
+}
+
+export async function fetchLiveDeploymentMeta(): Promise<{
+  version: string;
+  buildHash: string;
+  apkUrl?: string;
+}> {
+  const clientFallbackHash = computeClientBundleHash();
+  try {
+    const res = await fetch('/api/version', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data.buildHash === 'string' && data.buildHash.trim()) {
+        return {
+          version: typeof data.version === 'string' ? data.version : LATEST_APP_VERSION,
+          buildHash: `${data.version || LATEST_APP_VERSION}-${data.buildHash.trim()}`,
+          apkUrl: typeof data.apkUrl === 'string' ? data.apkUrl : undefined,
+        };
+      }
+    }
+  } catch {
+    // Fallback cleanly when deployed on static CDN without /api/version
+  }
+  return {
+    version: LATEST_APP_VERSION,
+    buildHash: clientFallbackHash,
+  };
+}
 
 const swUpdateListeners = new Set<(hasUpdate: boolean) => void>();
 let swHasWaitingUpdate = false;

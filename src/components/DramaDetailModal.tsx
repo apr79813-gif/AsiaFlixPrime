@@ -68,7 +68,7 @@ import {
 } from '../services/scheduleHelper';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { createDramaSlug, getDramaWatchPath, isMovieContent } from '../services/urlHelper';
-import { SubtitleVoiceEngine } from '../services/subtitleVoiceEngine';
+import { SubtitleVoiceEngine, AI_DUB_AUDIO_TRACKS } from '../services/subtitleVoiceEngine';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import {
   AnimatedChannelLogo,
@@ -130,6 +130,7 @@ import {
   DirectorProfile,
   fetchActorWikiProfile,
   fetchExtendedActorProfile,
+  batchFetchActorPortraits,
   DramaWikiDetails,
   fetchDramaWikiDetails,
   generateCastPortraitFallbackUrl,
@@ -605,6 +606,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return window.innerWidth < 1024;
   });
   const [isSubtitleAudioOn, setIsSubtitleAudioOn] = useState<boolean>(false);
+  const [activeAiDubTrack, setActiveAiDubTrack] = useState<string | null>(null);
+  const [aiDubCues, setAiDubCues] = useState<SubtitleCue[]>([]);
+  const [isAiDubLoading, setIsAiDubLoading] = useState<boolean>(false);
+  const aiDubBaseCuesCacheRef = useRef<Record<string, SubtitleCue[]>>({});
   const transparentLogoUrl = useTransparentLogo(customLogoUrl || OFFICIAL_LOGO_URL);
   const [mediaErrorState, setMediaErrorState] = useState<{ source: 'video'; reason: string } | null>(null);
   const [asyncResolvedStream, setAsyncResolvedStream] = useState<{
@@ -797,6 +802,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setDetectedHardcodedSubs(false);
     hardSubCorsBlockedRef.current = false;
     setUploadedSubCues(null);
+    setActiveAiDubTrack(null);
+    setAiDubCues([]);
+    setIsAiDubLoading(false);
+    setIsSubtitleAudioOn(false);
+    voiceEngineRef.current?.disable();
     setRevealedSpoilerEpKeys({});
     pendingRestoreTimeRef.current =
       initialTimestamp && initialTimestamp > 0 ? { time: initialTimestamp, shouldPlay: true } : null;
@@ -884,7 +894,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [playbackSpeed, activeStreamEp, activeAudio, isStreamUnlocked, streamReloadNonce, activeMirrorIndex]);
 
-  // Keep SubtitleVoiceEngine & active visual cue synced whenever parsed/translated cues update
+  // Keep SubtitleVoiceEngine & active visual cue synced whenever parsed/translated/AI-dub cues update
+  const activeVoiceCues = activeAiDubTrack ? aiDubCues : parsedSubCues;
+
   useEffect(() => {
     const engine = voiceEngineRef.current;
     const tNow = videoRef.current?.currentTime ?? 0;
@@ -898,13 +910,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setActiveCue(null);
     }
     if (!engine) return;
-    engine.setCues(parsedSubCues);
-    if (isSubtitleAudioOn && parsedSubCues.length > 0 && activeSubLang !== 'off') {
-      const idx = parsedSubCues.findIndex((c) => tNow >= c.start && tNow <= c.end);
-      const upcoming = idx >= 0 ? idx : parsedSubCues.findIndex((c) => c.start > tNow);
+    engine.setCues(activeVoiceCues);
+    if (isSubtitleAudioOn && activeVoiceCues.length > 0 && (Boolean(activeAiDubTrack) || activeSubLang !== 'off')) {
+      const idx = activeVoiceCues.findIndex((c) => tNow >= c.start && tNow <= c.end);
+      const upcoming = idx >= 0 ? idx : activeVoiceCues.findIndex((c) => c.start > tNow);
       engine.enable(idx, upcoming, videoRef.current ? videoRef.current.paused : true);
     }
-  }, [parsedSubCues, activeSubLang]);
+  }, [parsedSubCues, aiDubCues, activeSubLang, activeAiDubTrack, isSubtitleAudioOn]);
 
   useEffect(() => {
     voiceEngineRef.current?.setPlaybackRate(playbackSpeed);
@@ -1011,14 +1023,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     const initialResolved = resolveSeriesCastAndDirector(drama, null);
     const loadActorPortraits = (actorsList: string[]) => {
-      actorsList.slice(0, 10).forEach((actor) => {
-        void fetchExtendedActorProfile(actor).then((prof) => {
-          if (cancelled) return;
-          setCastPhotoMap((prev) => ({
-            ...prev,
-            [actor]: prof?.photoUrl || generateCastPortraitFallbackUrl(actor),
-          }));
-        });
+      const targetActors = actorsList.slice(0, 20);
+      if (targetActors.length === 0) return;
+      void batchFetchActorPortraits(targetActors).then((batchMap) => {
+        if (cancelled) return;
+        setCastPhotoMap((prev) => ({
+          ...prev,
+          ...batchMap,
+        }));
       });
     };
 
@@ -2301,8 +2313,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return { matchedIdx, matchedCue, upcomingIdx };
   };
 
+  const getVoiceIndicesAtTime = (tNow: number) => {
+    const voiceCues = activeAiDubTrack ? aiDubCues : parsedSubCues;
+    if (!isSubtitleAudioOn || voiceCues.length === 0) {
+      return { matchedIdx: -1, matchedCue: null, upcomingIdx: -1 };
+    }
+    const matchedIdx = voiceCues.findIndex((c) => tNow >= c.start && tNow <= c.end);
+    const matchedCue = matchedIdx >= 0 ? voiceCues[matchedIdx] : null;
+    const upcomingIdx =
+      matchedIdx >= 0 ? matchedIdx : voiceCues.findIndex((c) => c.start > tNow);
+    return { matchedIdx, matchedCue, upcomingIdx };
+  };
+
   const syncSubtitleAndVoiceOnTime = (tNow: number, isSeekEvent: boolean, isPaused: boolean) => {
-    const { matchedIdx, matchedCue, upcomingIdx } = getSubtitleIndicesAtTime(tNow);
+    const { matchedIdx, matchedCue } = getSubtitleIndicesAtTime(tNow);
+    const voiceIdxState = getVoiceIndicesAtTime(tNow);
 
     // Zero caption-gap flashing brand watermark
     setIsInCaptionGapWatermark((prev) => (prev ? false : prev));
@@ -2317,12 +2342,138 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       } else {
         setCaptionShowBrandPrefix(false);
       }
-      if (!isSeekEvent && !isPaused) {
-        voiceEngineRef.current?.onActiveCueChanged(matchedIdx);
-      }
     }
-    if (isSeekEvent) {
-      voiceEngineRef.current?.handleSeek(matchedIdx, upcomingIdx, isPaused);
+
+    if (isSubtitleAudioOn && !isSeekEvent && !isPaused) {
+      voiceEngineRef.current?.onActiveCueChanged(voiceIdxState.matchedIdx);
+    }
+    if (isSeekEvent && isSubtitleAudioOn) {
+      voiceEngineRef.current?.handleSeek(voiceIdxState.matchedIdx, voiceIdxState.upcomingIdx, isPaused);
+    }
+  };
+
+  const buildFallbackStoryGuideCues = (): SubtitleCue[] => {
+    const baseText =
+      (wikiDetails?.storyParagraphs && wikiDetails.storyParagraphs.length > 0
+        ? wikiDetails.storyParagraphs.slice(0, 3).join(' ')
+        : drama?.synopsis) ||
+      `${drama?.title || 'This series'} brings intense drama, unforgettable emotions, and gripping twists.`;
+    const sentences = baseText
+      .split(/(?<=[.!?।])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 10)
+      .slice(0, 8);
+    if (sentences.length === 0) {
+      sentences.push(`Now streaming ${drama?.title || 'this series'} with AI voice narration and original background music.`);
+    }
+    return sentences.map((text, i) => ({
+      id: 9000 + i + 1,
+      start: 2 + i * 22,
+      end: 2 + i * 22 + 12,
+      text,
+    }));
+  };
+
+  const handleSelectAiDubTrack = async (langCode: string | null) => {
+    const engine = voiceEngineRef.current;
+    const vid = videoRef.current;
+
+    if (!langCode) {
+      setActiveAiDubTrack(null);
+      setAiDubCues([]);
+      setIsAiDubLoading(false);
+      if (isSubtitleAudioOn) {
+        engine?.disable();
+        setIsSubtitleAudioOn(false);
+      }
+      showHudFeedback('🔊 Studio Audio Active (AI Dub Off)');
+      return;
+    }
+
+    const option = AI_DUB_AUDIO_TRACKS.find((t) => t.code === langCode);
+    if (!option || !engine) return;
+
+    setActiveAiDubTrack(option.code);
+    setIsAiDubLoading(true);
+    showHudFeedback(`🎙️ Preparing ${option.label} AI Dub (BGM Preserved)...`);
+
+    try {
+      let baseCues: SubtitleCue[] = [];
+      let baseLang = 'auto';
+
+      const directMatch = availableSubLanguages.find(
+        (s) => s.code === option.code && s.isDirect && s.url
+      );
+      if (directMatch?.url) {
+        const normUrl = normalizeSubtitleUrl(directMatch.url);
+        if (aiDubBaseCuesCacheRef.current[normUrl]) {
+          baseCues = aiDubBaseCuesCacheRef.current[normUrl];
+        } else {
+          const txt = await fetchSubtitleTextWithFallback(normUrl);
+          baseCues = parseSrtOrVttContent(txt);
+          if (baseCues.length > 0) aiDubBaseCuesCacheRef.current[normUrl] = baseCues;
+        }
+        baseLang = option.gtxCode;
+      } else if (parsedSubCues.length > 0 && activeSubLang !== 'off') {
+        baseCues = parsedSubCues;
+        const activeMeta = availableSubLanguages.find((s) => s.code === activeSubLang);
+        baseLang = activeMeta?.gtxCode || activeSubLang;
+      } else {
+        const preferredBase =
+          availableSubLanguages.find((s) => s.isDirect && s.code === 'en' && s.url) ||
+          availableSubLanguages.find((s) => s.isDirect && s.code === 'hi' && s.url) ||
+          availableSubLanguages.find((s) => s.isDirect && s.url) ||
+          availableSubLanguages.find((s) => s.url);
+        if (preferredBase?.url) {
+          const normUrl = normalizeSubtitleUrl(preferredBase.url);
+          if (aiDubBaseCuesCacheRef.current[normUrl]) {
+            baseCues = aiDubBaseCuesCacheRef.current[normUrl];
+          } else {
+            const txt = await fetchSubtitleTextWithFallback(normUrl);
+            baseCues = parseSrtOrVttContent(txt);
+            if (baseCues.length > 0) aiDubBaseCuesCacheRef.current[normUrl] = baseCues;
+          }
+          baseLang = preferredBase.gtxCode || preferredBase.code;
+        }
+      }
+
+      if (baseCues.length === 0) {
+        baseCues = buildFallbackStoryGuideCues();
+        baseLang = 'en';
+      }
+
+      const finalCues =
+        baseLang.toLowerCase() === option.gtxCode.toLowerCase()
+          ? baseCues
+          : await translateSubtitleCues(
+              baseCues,
+              option.gtxCode,
+              `aidub:${drama?.id || 'ep'}:${activeStreamEp || 1}:${option.code}`
+            );
+
+      setAiDubCues(finalCues);
+      setIsAiDubLoading(false);
+
+      if (vid && vid.currentTime > 0.3 && activeAudibleUrl && corsCheckCacheRef.current[activeAudibleUrl]) {
+        pendingRestoreTimeRef.current = { time: vid.currentTime, shouldPlay: !vid.paused };
+      }
+
+      const curTime = vid?.currentTime ?? 0;
+      const isPaused = vid ? vid.paused : true;
+      engine.setLanguage(option.code, option.langTag);
+      engine.attachVideo(vid);
+      engine.setExternalAudioMode(false);
+      engine.setPlaybackRate(playbackSpeed);
+      engine.setCues(finalCues);
+      const matchedIdx = finalCues.findIndex((c) => curTime >= c.start && curTime <= c.end);
+      const upcomingIdx =
+        matchedIdx >= 0 ? matchedIdx : finalCues.findIndex((c) => c.start > curTime);
+      engine.enable(matchedIdx, upcomingIdx, isPaused);
+      setIsSubtitleAudioOn(true);
+      showHudFeedback(`🎙️ ${option.label} AI Dub Active • Original BGM Preserved`);
+    } catch {
+      setIsAiDubLoading(false);
+      showHudFeedback(`⚠️ Could not initialize ${option.label} AI Dub`);
     }
   };
 
@@ -2336,6 +2487,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
       engine.disable();
       setIsSubtitleAudioOn(false);
+      setActiveAiDubTrack(null);
       showHudFeedback('🔇 Subtitle Audio: OFF');
       return;
     }
@@ -2365,7 +2517,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       matchedIdx >= 0 ? matchedIdx : parsedSubCues.findIndex((c) => c.start > curTime);
     engine.enable(matchedIdx, upcomingIdx, isPaused);
     setIsSubtitleAudioOn(true);
-    showHudFeedback('🔊 Subtitle Audio: ON (BGM-Only Mode)');
+    showHudFeedback('🔊 Subtitle Audio: ON (BGM-Preserved Mode)');
   };
 
   const handleSelectSubLang = (langCode: string) => {
@@ -2373,18 +2525,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setActiveCue(null);
     activeCueRef.current = null;
     if (langCode === 'off') {
-      if (isSubtitleAudioOn) {
+      if (isSubtitleAudioOn && !activeAiDubTrack) {
         voiceEngineRef.current?.disable();
         setIsSubtitleAudioOn(false);
       }
       showHudFeedback('💬 Subtitles: Off');
     } else if (langCode === 'local') {
-      voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
+      if (!activeAiDubTrack) voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
       showHudFeedback('💬 Subtitles: Local File Active');
     } else {
       const matched = availableSubLanguages.find((s) => s.code === langCode);
       if (matched) {
-        voiceEngineRef.current?.setLanguage(matched.code, matched.langTag);
+        if (!activeAiDubTrack) voiceEngineRef.current?.setLanguage(matched.code, matched.langTag);
         showHudFeedback(
           matched.isDirect
             ? `💬 ${matched.label} Active`
@@ -2551,15 +2703,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return list.some((s) => s.epNum === activeStreamEp);
   });
 
-  const activeAudioBadgeText =
-    activeAudio === 'Hindi Dubbed'
+  const activeAiDubMeta = activeAiDubTrack
+    ? AI_DUB_AUDIO_TRACKS.find((t) => t.code === activeAiDubTrack)
+    : null;
+
+  const activeAudioBadgeText = activeAiDubMeta
+    ? `🎙️ ${activeAiDubMeta.shortLabel.toUpperCase()} + BGM`
+    : activeAudio === 'Hindi Dubbed'
       ? '🔊 HINDI DUBBED'
       : activeAudio.includes('Fan')
       ? '🎙️ FAN DUBBED'
       : '💬 ORIGINAL';
 
   const handleSwitchPlayerTrack = (nextTrack: AudioType) => {
-    if (nextTrack === activeAudio) return;
+    if (activeAiDubTrack) {
+      setActiveAiDubTrack(null);
+      setAiDubCues([]);
+      voiceEngineRef.current?.disable();
+      setIsSubtitleAudioOn(false);
+    }
+    if (nextTrack === activeAudio) {
+      showHudFeedback(`🎧 Audio: ${nextTrack} (Original Audio)`);
+      return;
+    }
     const vid = videoRef.current;
     const currentTime = vid && Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
     const wasPlaying = vid ? !vid.paused : false;
@@ -3823,8 +3989,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     vid.volume = 0;
                   } else {
                     vid.muted = isAudioMuted;
-                    vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-                    applyStudioEqGraph(vid);
+                    if (!isSubtitleAudioOn) {
+                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      applyStudioEqGraph(vid);
+                    }
                   }
                   const pending = pendingRestoreTimeRef.current;
                   if (isCinematicIntroPlayingRef.current) {
@@ -3903,8 +4071,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     vid.volume = 0;
                   } else {
                     vid.muted = isAudioMuted;
-                    vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-                    applyStudioEqGraph(vid);
+                    if (!isSubtitleAudioOn) {
+                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      applyStudioEqGraph(vid);
+                    }
                   }
                   if (isCinematicIntroPlayingRef.current && !vid.paused) {
                     vid.pause();
@@ -3925,17 +4095,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       vid.volume = 0;
                     } else {
                       vid.muted = isAudioMuted;
-                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      if (!isSubtitleAudioOn) {
+                        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      }
                     }
                   }
                   voiceEngineRef.current?.attachVideo(vid);
                   syncAudioToVideo(true);
                   if (vid) {
                     if (vid.readyState >= 3) setIsVideoFrameReady(true);
-                    const { matchedIdx, matchedCue, upcomingIdx } = getSubtitleIndicesAtTime(vid.currentTime);
+                    const { matchedCue } = getSubtitleIndicesAtTime(vid.currentTime);
                     activeCueRef.current = matchedCue;
                     setActiveCue(matchedCue);
-                    voiceEngineRef.current?.syncResume(matchedIdx, upcomingIdx);
+                    const vIdx = getVoiceIndicesAtTime(vid.currentTime);
+                    voiceEngineRef.current?.syncResume(vIdx.matchedIdx, vIdx.upcomingIdx);
                   }
                 }}
                 onPlaying={() => {
@@ -3957,16 +4130,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       vid.volume = 0;
                     } else {
                       vid.muted = isAudioMuted;
-                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      if (!isSubtitleAudioOn) {
+                        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      }
                     }
                   }
                   voiceEngineRef.current?.attachVideo(vid);
                   syncAudioToVideo(true);
                   if (vid) {
-                    const { matchedIdx, matchedCue, upcomingIdx } = getSubtitleIndicesAtTime(vid.currentTime);
+                    const { matchedCue } = getSubtitleIndicesAtTime(vid.currentTime);
                     activeCueRef.current = matchedCue;
                     setActiveCue(matchedCue);
-                    voiceEngineRef.current?.syncResume(matchedIdx, upcomingIdx);
+                    const vIdx = getVoiceIndicesAtTime(vid.currentTime);
+                    voiceEngineRef.current?.syncResume(vIdx.matchedIdx, vIdx.upcomingIdx);
                   }
                 }}
                 onPause={() => {
@@ -4080,10 +4256,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     syncAudioToVideo(!vid.paused, true);
                   }
 
-                  // 2. Active Subtitle Cue Matcher + Neural Subtitle Voice Engine + Hard-Sub Detector
-                  if (activeSubLang !== 'off' && parsedSubCues.length > 0) {
+                  // 2. Active Subtitle Cue Matcher + Neural Subtitle/AI-Dub Voice Engine + Hard-Sub Detector
+                  if (
+                    (activeSubLang !== 'off' && parsedSubCues.length > 0) ||
+                    (isSubtitleAudioOn && activeVoiceCues.length > 0)
+                  ) {
                     syncSubtitleAndVoiceOnTime(vid.currentTime, false, vid.paused);
-                    if (!vid.paused) {
+                    if (!vid.paused && activeSubLang !== 'off') {
                       detectLowerRegionHardSubs(vid);
                     }
                   } else if (activeCueRef.current) {
@@ -4594,13 +4773,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           setActiveHudPopover((p) => (p === 'audio' ? 'none' : 'audio'));
                         }}
                         className={`px-2.5 h-7 rounded-lg text-[10.5px] font-black border transition-all cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap ${
-                          activeHudPopover === 'audio'
+                          activeHudPopover === 'audio' || activeAiDubTrack
                             ? 'bg-[#e50914] text-white border-red-300'
                             : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
                         }`}
                       >
                         <Headphones className="w-3 h-3" />
-                        <span>Audio</span>
+                        <span>{activeAiDubMeta ? activeAiDubMeta.shortLabel : 'Audio'}</span>
                       </button>
 
                       <button
@@ -4782,7 +4961,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
               <div className="space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">
-                  Audio Track
+                  Uploaded Studio Tracks
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {playerTrackSwitcherList.map((item) => (
@@ -4791,7 +4970,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       key={`hud-aud-${item.track}`}
                       onClick={() => handleSwitchPlayerTrack(item.track)}
                       className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer ${
-                        activeAudio === item.track
+                        activeAudio === item.track && !activeAiDubTrack
                           ? 'bg-[#e50914] text-white border-red-300'
                           : 'bg-white/[0.06] text-zinc-200 border-white/10 hover:bg-white/10'
                       }`}
@@ -4799,6 +4978,53 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       {item.label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#ff7a00] flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    <span>AI Dubbed Audio (BGM Preserved)</span>
+                  </span>
+                  {activeAiDubTrack && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectAiDubTrack(null)}
+                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-[#e50914] text-[9.5px] font-black text-zinc-200 hover:text-white cursor-pointer"
+                    >
+                      Turn Off
+                    </button>
+                  )}
+                </div>
+                <p className="text-[10px] text-zinc-400 leading-snug">
+                  Attenuates original vocals while preserving OST &amp; sound effects (60% idle / 24% ducking) + Neural AI Voice.
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {AI_DUB_AUDIO_TRACKS.map((aiTrack) => {
+                    const isActiveAi = activeAiDubTrack === aiTrack.code;
+                    return (
+                      <button
+                        type="button"
+                        key={`hud-aidub-${aiTrack.code}`}
+                        onClick={() =>
+                          void handleSelectAiDubTrack(isActiveAi ? null : aiTrack.code)
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl text-[10.5px] font-black border flex items-center justify-between gap-1 text-left cursor-pointer transition-all ${
+                          isActiveAi
+                            ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-red-300 shadow-[0_0_12px_rgba(229,9,20,0.5)]'
+                            : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="truncate">{aiTrack.shortLabel}</span>
+                        {isActiveAi && isAiDubLoading ? (
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        ) : isActiveAi ? (
+                          <Check className="w-3 h-3 shrink-0" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -5560,14 +5786,62 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (detailSubView === 'cast-directory') {
       const members = resolvedCastAndDirector.cast;
       const directorsList = resolvedCastAndDirector.directors;
+      const isLeadMember = (m: CastMemberProfile) =>
+        m.roleTier === 'Main / Lead' || m.roleType === 'Lead Actor' || m.roleType === 'Main Cast';
       const filteredMembers =
         castDirFilter === 'lead'
-          ? members.filter((m) => m.roleType === 'Lead Actor' || m.roleType === 'Main Cast')
+          ? members.filter(isLeadMember)
           : castDirFilter === 'supporting'
-          ? members.filter((m) => m.roleType === 'Supporting' || m.roleType === 'Special Guest')
+          ? members.filter((m) => !isLeadMember(m))
           : castDirFilter === 'crew'
           ? []
           : members;
+
+      const leadMembersGroup = filteredMembers.filter(isLeadMember);
+      const supportingMembersGroup = filteredMembers.filter((m) => !isLeadMember(m));
+
+      const renderCastCard = (member: CastMemberProfile, idx: number, prefix: string) => {
+        const portrait = castPhotoMap[member.name] || generateCastPortraitFallbackUrl(member.name);
+        const isLead = isLeadMember(member);
+        return (
+          <button
+            key={`${prefix}-${member.name}-${idx}`}
+            type="button"
+            onClick={() => handleOpenActorHub(member.name, member)}
+            className="rounded-2xl bg-[#10121c] hover:bg-[#171a29] border border-white/10 hover:border-[#ff1e56]/60 overflow-hidden text-left cursor-pointer group transition-all flex flex-col"
+          >
+            <div className="aspect-[3/4] w-full bg-zinc-900 relative overflow-hidden">
+              <img
+                src={portrait}
+                alt={member.name}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+              />
+              <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black via-black/60 to-transparent" />
+              <span
+                className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
+                  isLead
+                    ? 'bg-[#e50914]/90 text-white border-red-300/40'
+                    : 'bg-black/75 text-zinc-200 border-white/20'
+                }`}
+              >
+                {member.roleTier || member.roleType}
+              </span>
+            </div>
+            <div className="p-2.5 space-y-1 flex-1 flex flex-col">
+              <p className="text-xs sm:text-sm font-black text-white truncate">{member.name}</p>
+              <p className="text-[10.5px] text-[#ff7a00] font-bold truncate">
+                {member.characterName ? `as ${member.characterName}` : 'Series Cast'}
+              </p>
+              {member.characterDescription && (
+                <p className="text-[10px] text-zinc-400 leading-snug line-clamp-2 pt-0.5">
+                  {member.characterDescription}
+                </p>
+              )}
+            </div>
+          </button>
+        );
+      };
 
       return (
         <div className="min-h-screen bg-[#07070b] text-white flex flex-col animate-fade-in">
@@ -5580,18 +5854,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <ArrowLeft className="w-4 h-4" />
               <span>Cast &amp; Crew</span>
             </button>
-            <span className="text-xs sm:text-sm font-black text-zinc-300 truncate">{drama.title}</span>
+            <span className="text-xs sm:text-sm font-black text-zinc-300 truncate">
+              {drama.title} • Characters Encyclopedia
+            </span>
           </header>
 
-          <div className="max-w-5xl w-full mx-auto px-4 sm:px-8 py-5 space-y-5">
+          <div className="max-w-5xl w-full mx-auto px-4 sm:px-8 py-5 space-y-6">
             {/* Filter Pills */}
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
               {(
                 [
                   { id: 'all', label: `All (${members.length + directorsList.length})` },
-                  { id: 'lead', label: 'Lead Cast' },
-                  { id: 'supporting', label: 'Supporting' },
-                  { id: 'crew', label: 'Crew & Director' },
+                  { id: 'lead', label: `🌟 Main & Lead (${members.filter(isLeadMember).length})` },
+                  { id: 'supporting', label: `🎭 Supporting (${members.filter((m) => !isLeadMember(m)).length})` },
+                  { id: 'crew', label: '🎬 Crew & Director' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -5609,44 +5885,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               ))}
             </div>
 
-            {filteredMembers.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3 sm:gap-4">
-                {filteredMembers.map((member, idx) => {
-                  const portrait = castPhotoMap[member.name] || generateCastPortraitFallbackUrl(member.name);
-                  return (
-                    <button
-                      key={`dir-cast-${member.name}-${idx}`}
-                      type="button"
-                      onClick={() => handleOpenActorHub(member.name, member)}
-                      className="rounded-2xl bg-[#10121c] hover:bg-[#171a29] border border-white/10 hover:border-[#ff1e56]/60 overflow-hidden text-left cursor-pointer group transition-all"
-                    >
-                      <div className="aspect-[3/4] w-full bg-zinc-900 relative overflow-hidden">
-                        <img
-                          src={portrait}
-                          alt={member.name}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
-                        />
-                        <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black via-black/60 to-transparent" />
-                        <span
-                          className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
-                            member.roleType === 'Lead Actor' || member.roleType === 'Main Cast'
-                              ? 'bg-[#e50914]/90 text-white border-red-300/40'
-                              : 'bg-black/75 text-zinc-200 border-white/20'
-                          }`}
-                        >
-                          {member.roleType}
-                        </span>
-                      </div>
-                      <div className="p-2.5 space-y-0.5">
-                        <p className="text-xs sm:text-sm font-black text-white truncate">{member.name}</p>
-                        <p className="text-[10.5px] text-zinc-400 font-semibold truncate">
-                          {member.characterName || 'Main Series Cast'}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
+            {leadMembersGroup.length > 0 && (
+              <div className="space-y-3">
+                <h4 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                  <span>🌟 Main &amp; Lead Characters</span>
+                  <span className="text-[11px] font-bold text-zinc-400">({leadMembersGroup.length})</span>
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3 sm:gap-4">
+                  {leadMembersGroup.map((member, idx) => renderCastCard(member, idx, 'dir-lead'))}
+                </div>
+              </div>
+            )}
+
+            {supportingMembersGroup.length > 0 && (
+              <div className="space-y-3">
+                <h4 className="text-xs sm:text-sm font-black text-zinc-200 uppercase tracking-wider flex items-center gap-2">
+                  <span>🎭 Supporting Characters &amp; Cameos</span>
+                  <span className="text-[11px] font-bold text-zinc-400">({supportingMembersGroup.length})</span>
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3 sm:gap-4">
+                  {supportingMembersGroup.map((member, idx) => renderCastCard(member, idx, 'dir-supp'))}
+                </div>
               </div>
             )}
 
@@ -5946,8 +6205,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Unified 5-Section Series Details Architecture (Mobile + Desktop)
   const renderSeriesDetailsSections = (compactMobile: boolean) => {
-    const synopsisText = wikiDetails?.fullStory || wikiDetails?.summary || drama.synopsis || '';
-    const isLongSynopsis = synopsisText.length > 210;
+    const adminSynopsis = (drama.synopsis || '').trim();
+    const wikiParagraphs = (wikiDetails?.storyParagraphs || []).filter((p) => p.trim().length > 0);
+    const mergedStoryParagraphs: string[] = [];
+    if (adminSynopsis) {
+      const firstWikiLower = (wikiParagraphs[0] || '').toLowerCase();
+      if (!firstWikiLower.includes(adminSynopsis.slice(0, 48).toLowerCase())) {
+        mergedStoryParagraphs.push(adminSynopsis);
+      }
+    }
+    wikiParagraphs.forEach((para) => {
+      if (!mergedStoryParagraphs.includes(para)) {
+        mergedStoryParagraphs.push(para);
+      }
+    });
+    if (mergedStoryParagraphs.length === 0) {
+      const fallbackText = wikiDetails?.fullStory || wikiDetails?.summary || adminSynopsis || '';
+      if (fallbackText) mergedStoryParagraphs.push(fallbackText);
+    }
+    const visibleStoryParagraphs = isAboutExpanded
+      ? mergedStoryParagraphs
+      : mergedStoryParagraphs.slice(0, 2);
+    const hasMoreStoryline =
+      mergedStoryParagraphs.length > 2 ||
+      mergedStoryParagraphs.join('\n').length > 520;
     const totalEpDisplay = isMovie
       ? 'Full Movie'
       : `${Math.max(episodesForActiveAudio.length, activeTrackStreamables.length, totalEpisodesNum)} Episodes`;
@@ -6033,26 +6314,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               {wikiLoading && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff1e56]" />
-                  <span>Enriching...</span>
+                  <span>Loading Full Story...</span>
                 </span>
               )}
             </div>
 
-            <div>
-              <p
-                className={`text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line ${
-                  !isAboutExpanded ? 'line-clamp-3' : ''
-                }`}
-              >
-                {synopsisText}
-              </p>
-              {isLongSynopsis && (
+            <div className="space-y-2.5">
+              {visibleStoryParagraphs.map((paragraph, pIdx) => (
+                <p
+                  key={`about-para-${pIdx}`}
+                  className={`text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line ${
+                    !isAboutExpanded && mergedStoryParagraphs.length === 1 ? 'line-clamp-4' : ''
+                  }`}
+                >
+                  {paragraph}
+                </p>
+              ))}
+              {hasMoreStoryline && (
                 <button
                   type="button"
                   onClick={() => setIsAboutExpanded((prev) => !prev)}
-                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-black text-[#ff4d6d] hover:text-white cursor-pointer"
+                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914]/20 to-[#ff1e56]/20 border border-[#ff1e56]/40 text-xs font-black text-[#ff4d6d] hover:text-white hover:border-[#ff1e56] shadow-[0_0_14px_rgba(255,30,86,0.2)] cursor-pointer transition-all"
                 >
-                  <span>{isAboutExpanded ? 'Show Less' : 'Read More'}</span>
+                  <span>{isAboutExpanded ? 'Show Less' : 'Read Full Storyline'}</span>
                   {isAboutExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
               )}

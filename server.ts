@@ -311,9 +311,12 @@ function synthesizeEdgeNeuralTts(
 
 async function synthesizeGoogleGtxTts(text: string, lang: string): Promise<Buffer> {
   const cleanLang = (lang || 'hi').trim();
+  const base = cleanLang.split('-')[0].toLowerCase();
   const tl = cleanLang.toLowerCase().startsWith('zh')
     ? 'zh-CN'
-    : cleanLang.split('-')[0] || 'hi';
+    : base === 'mai' || base === 'bho'
+      ? 'hi'
+      : base || 'hi';
   const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
     tl
   )}&q=${encodeURIComponent(text.slice(0, 200))}`;
@@ -465,6 +468,115 @@ async function getWatchCatalogMeta(): Promise<WatchMetaItem[]> {
     // Keep existing cache
   }
   return cachedCatalogMeta.items;
+}
+
+function computeServerLiveBuildHash(): string {
+  try {
+    const hash = crypto.createHash('sha256');
+    const candidateFiles = [
+      path.resolve(process.cwd(), 'package.json'),
+      path.resolve(process.cwd(), 'dist', 'index.html'),
+      path.resolve(process.cwd(), 'src', 'App.tsx'),
+      path.resolve(process.cwd(), 'public', 'sw.js'),
+    ];
+    for (const filePath of candidateFiles) {
+      if (fs.existsSync(filePath)) {
+        const stat = fs.statSync(filePath);
+        hash.update(`${path.basename(filePath)}:${stat.size}:${Math.floor(stat.mtimeMs)}|`);
+        if (filePath.endsWith('index.html') || filePath.endsWith('package.json')) {
+          hash.update(fs.readFileSync(filePath, 'utf8').slice(0, 4096));
+        }
+      }
+    }
+    return hash.digest('hex').slice(0, 12);
+  } catch {
+    return Date.now().toString(36);
+  }
+}
+
+const LIVE_BUILD_HASH = computeServerLiveBuildHash();
+
+let cachedSheetApkMeta: { fetchedAt: number; url: string | null } = {
+  fetchedAt: 0,
+  url: null,
+};
+
+async function getLiveSheetApkUrl(): Promise<string | null> {
+  const envUrl = (process.env.OFFICIAL_APK_URL || '').trim();
+  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+    return envUrl;
+  }
+
+  const now = Date.now();
+  if (now - cachedSheetApkMeta.fetchedAt < 90_000) {
+    return cachedSheetApkMeta.url;
+  }
+
+  try {
+    const sheetUrl = process.env.VITE_GOOGLE_SHEET_URL || DEFAULT_SHEET_CSV_URL;
+    const resp = await fetch(sheetUrl, { headers: { Accept: 'text/csv' } });
+    if (!resp.ok) return cachedSheetApkMeta.url;
+    const csvText = await resp.text();
+    const rows = parseCsvRows(csvText);
+    if (rows.length < 2) return cachedSheetApkMeta.url;
+
+    const headers = rows[0].map((h) => h.trim().toLowerCase());
+    const idxApk = headers.findIndex(
+      (h) =>
+        h === 'apk' ||
+        h === 'apk link' ||
+        h === 'apk url' ||
+        h === 'android apk' ||
+        h === 'official apk' ||
+        h.includes('apk')
+    );
+    const idxTitle = headers.findIndex((h) => h === 'title' || h.includes('title'));
+    const idxCategory = headers.findIndex((h) => h.includes('cat') || h.includes('type'));
+
+    let resolved: string | null = null;
+    for (let r = 1; r < rows.length; r++) {
+      const cols = rows[r];
+      if (idxApk >= 0) {
+        const candidate = (cols[idxApk] || '').trim();
+        if (/^https?:\/\/.+/i.test(candidate)) {
+          resolved = candidate;
+          break;
+        }
+      }
+      const rowTitle = idxTitle >= 0 ? (cols[idxTitle] || '').trim() : '';
+      const rowCat = idxCategory >= 0 ? (cols[idxCategory] || '').trim() : '';
+      const combined = `${rowTitle} ${rowCat}`;
+      if (/asiaflix\s*use/i.test(combined)) {
+        const apkLineMatch = cols
+          .join('\n')
+          .match(/^\s*apk(?:\s*link|\s*url)?\s*[:=]\s*(https?:\/\/\S+)/im);
+        if (apkLineMatch?.[1]) {
+          resolved = apkLineMatch[1].trim();
+          break;
+        }
+      }
+    }
+
+    cachedSheetApkMeta = { fetchedAt: now, url: resolved };
+    return resolved;
+  } catch {
+    return cachedSheetApkMeta.url;
+  }
+}
+
+function findLocalApkFilePath(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'AsiaFlix-Prime-Latest.apk'),
+    path.resolve(process.cwd(), 'public', 'AsiaFlix-Prime-Latest.apk'),
+    path.resolve(process.cwd(), 'dist', 'AsiaFlix-Prime-v2.6.apk'),
+    path.resolve(process.cwd(), 'public', 'AsiaFlix-Prime-v2.6.apk'),
+  ];
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      return filePath;
+    }
+  }
+  return null;
 }
 
 function injectWatchOgMeta(
@@ -637,6 +749,8 @@ async function startServer(): Promise<void> {
       else if (baseLang === 'bn') voice = gender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
       else if (baseLang === 'ta') voice = gender === 'male' ? 'ta-IN-ValluvarNeural' : 'ta-IN-PallaviNeural';
       else if (baseLang === 'te') voice = gender === 'male' ? 'te-IN-MohanNeural' : 'te-IN-ShrutiNeural';
+      else if (baseLang === 'mr') voice = gender === 'male' ? 'mr-IN-ManoharNeural' : 'mr-IN-AarohiNeural';
+      else if (baseLang === 'mai' || baseLang === 'bho') voice = gender === 'male' ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
       else if (baseLang === 'ja') voice = gender === 'male' ? 'ja-JP-KeitaNeural' : 'ja-JP-NanamiNeural';
       else if (baseLang === 'zh') voice = gender === 'male' ? 'zh-CN-YunxiNeural' : 'zh-CN-XiaoxiaoNeural';
 
@@ -1117,6 +1231,64 @@ async function startServer(): Promise<void> {
     } catch {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.status(502).send('Blocked or unreachable media stream');
+    }
+  });
+
+  // 2D. Dynamic Live Deployment Version & Auto-Updating APK Bridge
+  app.get('/api/version', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({
+      ok: true,
+      version: 'v2.6.0',
+      buildHash: LIVE_BUILD_HASH,
+      apkUrl: `/api/latest-apk?build=${LIVE_BUILD_HASH}`,
+      timestamp: Date.now(),
+    });
+  });
+
+  app.get(['/api/latest-apk', '/AsiaFlix-Prime-Latest.apk', '/AsiaFlix-Prime-v2.6.apk'], async (req: Request, res: Response) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+
+      const sheetOrEnvApk = await getLiveSheetApkUrl();
+      if (sheetOrEnvApk) {
+        const parsed = await assertSafePublicUrl(sheetOrEnvApk);
+        if (req.method === 'HEAD') {
+          res.status(200).setHeader('X-APK-Source', 'remote').end();
+          return;
+        }
+        res.redirect(302, parsed.toString());
+        return;
+      }
+
+      const localApk = findLocalApkFilePath();
+      if (localApk) {
+        if (req.method === 'HEAD') {
+          res
+            .status(200)
+            .setHeader('Content-Type', 'application/vnd.android.package-archive')
+            .setHeader('X-APK-Source', 'local')
+            .end();
+          return;
+        }
+        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+        res.setHeader('Content-Disposition', 'attachment; filename="AsiaFlix-Prime-Latest.apk"');
+        res.sendFile(localApk);
+        return;
+      }
+
+      res.status(404).json({
+        ok: false,
+        fallbackInstallUrl: '/?install=true',
+        buildHash: LIVE_BUILD_HASH,
+        error: 'No standalone APK binary configured yet; use instant WebAPK install.',
+      });
+    } catch {
+      res.status(400).json({
+        ok: false,
+        fallbackInstallUrl: '/?install=true',
+        error: 'Blocked or invalid APK source URL.',
+      });
     }
   });
 

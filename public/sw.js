@@ -1,7 +1,7 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-zip6-v2.6.0';
+const CACHE_NAME = 'asiaflix-prime-zip10-v2.6.1';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const LOGO_URL = 'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
@@ -236,12 +236,15 @@ self.addEventListener('fetch', (event) => {
   }
   if (url.origin !== self.location.origin) return;
 
+  if (url.pathname.startsWith('/api/')) return;
+
   const isNavigation =
     req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html');
+  const isManifest = url.pathname === '/manifest.json';
   const isCoreAsset =
     url.pathname.startsWith('/assets/') && /\.(js|mjs|css)(\?.*)?$/i.test(url.pathname);
 
-  if (!isNavigation && !isCoreAsset) return;
+  if (!isNavigation && !isCoreAsset && !isManifest) return;
 
   event.respondWith(
     fetch(new Request(req, { cache: 'no-store' }))
@@ -324,6 +327,23 @@ self.addEventListener('message', (event) => {
   const data = event.data || {};
   if (data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+  if (data.type === 'FORCE_REFRESH') {
+    event.waitUntil(
+      caches
+        .keys()
+        .then((names) =>
+          Promise.all(
+            names
+              .filter((n) => n !== OFFLINE_VAULT_CACHE)
+              .map((n) => caches.delete(n))
+          )
+        )
+        .then(() => self.skipWaiting())
+        .then(() => self.clients.claim())
+        .catch(() => undefined)
+    );
     return;
   }
   if (data.type === 'CONFIG') {

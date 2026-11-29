@@ -34,9 +34,12 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       .slice(0, 200);
 
     const rawLang = (reqUrl.searchParams.get('lang') || 'hi').trim();
+    const baseLang = rawLang.split('-')[0].toLowerCase();
     const tl = rawLang.toLowerCase().startsWith('zh')
       ? 'zh-CN'
-      : rawLang.split('-')[0] || 'hi';
+      : baseLang === 'mai' || baseLang === 'bho'
+        ? 'hi'
+        : baseLang || 'hi';
 
     const gtxUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
       tl

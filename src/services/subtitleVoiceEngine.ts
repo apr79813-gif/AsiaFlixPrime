@@ -161,6 +161,26 @@ const LANGUAGE_VOICE_BANKS: Record<
   },
 };
 
+export interface AiDubAudioTrackOption {
+  code: string;
+  langTag: string;
+  gtxCode: string;
+  label: string;
+  shortLabel: string;
+}
+
+export const AI_DUB_AUDIO_TRACKS: AiDubAudioTrackOption[] = [
+  { code: 'hi', langTag: 'hi-IN', gtxCode: 'hi', label: '🇮🇳 Hindi (AI Voice + Original BGM)', shortLabel: '🇮🇳 Hindi AI Dub' },
+  { code: 'en', langTag: 'en-US', gtxCode: 'en', label: '🇬🇧 English (AI Voice + Original BGM)', shortLabel: '🇬🇧 English AI Dub' },
+  { code: 'ta', langTag: 'ta-IN', gtxCode: 'ta', label: '🇮🇳 Tamil (AI Voice + Original BGM)', shortLabel: '🇮🇳 Tamil AI Dub' },
+  { code: 'te', langTag: 'te-IN', gtxCode: 'te', label: '🇮🇳 Telugu (AI Voice + Original BGM)', shortLabel: '🇮🇳 Telugu AI Dub' },
+  { code: 'bn', langTag: 'bn-IN', gtxCode: 'bn', label: '🇧🇩 Bengali (AI Voice + Original BGM)', shortLabel: '🇧🇩 Bengali AI Dub' },
+  { code: 'ur', langTag: 'ur-PK', gtxCode: 'ur', label: '🇵🇰 Urdu (AI Voice + Original BGM)', shortLabel: '🇵🇰 Urdu AI Dub' },
+  { code: 'mr', langTag: 'mr-IN', gtxCode: 'mr', label: '🇮🇳 Marathi (AI Voice + Original BGM)', shortLabel: '🇮🇳 Marathi AI Dub' },
+  { code: 'bho', langTag: 'hi-IN', gtxCode: 'bho', label: '🇮🇳 Bhojpuri / Maithili (AI Voice + Original BGM)', shortLabel: '🇮🇳 Bhojpuri AI Dub' },
+  { code: 'ko', langTag: 'ko-KR', gtxCode: 'ko', label: '🇰🇷 Korean / 🇯🇵 Japanese (AI Voice + Original BGM)', shortLabel: '🇰🇷 Korean AI Dub' },
+];
+
 interface DialogueTurn {
   text: string;
   profileId: ProfileId;
@@ -473,106 +493,72 @@ export class SubtitleVoiceEngine {
         const srcNode = ctx.createMediaElementSource(this.attachedVideo);
         this.videoSourceNode = srcNode;
 
-        // Pre-subtraction pitch analyser (Layer 1 Acoustic F0)
+        // Pre-attenuation pitch analyser (Layer 1 Acoustic F0)
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 2048;
         this.vocalAnalyser = analyser;
         srcNode.connect(analyser);
 
-        // Master output gain for BGM bed
+        // Master output gain for BGM bed (dynamically ducked between 0.60 and 0.24)
         const outGain = ctx.createGain();
         outGain.gain.value = 1.0;
         this.videoGainNode = outGain;
         outGain.connect(ctx.destination);
 
-        // Dry path (used when Subtitle Dub is OFF)
+        // Dry path (used when AI Dubbing is OFF)
         const dryGain = ctx.createGain();
         dryGain.gain.value = 1.0;
         this.midSideDryGain = dryGain;
         srcNode.connect(dryGain);
         dryGain.connect(outGain);
 
-        // Mid-Side Center Vocal Canceller path (used when Subtitle Dub is ON)
-        // 1) Stereo Side difference: Left - Right cancels center-panned dialogue
+        // Wet path: Vocal-Frequency Notch / Band-Reject Filter (350Hz - 3000Hz) + BGM Bass/Treble Preservation
         const wetGain = ctx.createGain();
         wetGain.gain.value = 0.0;
         this.midSideCancellerGain = wetGain;
 
-        const splitter = ctx.createChannelSplitter(2);
-        const merger = ctx.createChannelMerger(2);
-        const invL = ctx.createGain();
-        invL.gain.value = -1;
-        const invR = ctx.createGain();
-        invR.gain.value = -1;
+        // 1) Attenuate human speech mid-band (350 Hz - 3000 Hz, peaking -14 dB, Q = 1.2)
+        const nLow = ctx.createBiquadFilter();
+        nLow.type = 'peaking';
+        nLow.frequency.value = 620;
+        nLow.Q.value = 1.2;
+        nLow.gain.value = -14;
 
-        this.splitterNode = splitter;
-        this.mergerNode = merger;
-        this.invertLeftGain = invL;
-        this.invertRightGain = invR;
+        const nMid = ctx.createBiquadFilter();
+        nMid.type = 'peaking';
+        nMid.frequency.value = 1350;
+        nMid.Q.value = 1.2;
+        nMid.gain.value = -14;
 
-        // L_out = L - R ; R_out = R - L
-        srcNode.connect(splitter);
-        splitter.connect(merger, 0, 0);
-        splitter.connect(invR, 1);
-        invR.connect(merger, 0, 0);
+        const nHigh = ctx.createBiquadFilter();
+        nHigh.type = 'peaking';
+        nHigh.frequency.value = 2450;
+        nHigh.Q.value = 1.2;
+        nHigh.gain.value = -14;
 
-        splitter.connect(merger, 1, 1);
-        splitter.connect(invL, 0);
-        invL.connect(merger, 0, 1);
+        this.vocalNotchLow = nLow;
+        this.vocalNotchMid = nMid;
+        this.vocalNotchHigh = nHigh;
 
-        // 2) Steep -40dB multi-band vocal notch across 220Hz-3800Hz on side bus
-        const n1 = ctx.createBiquadFilter();
-        n1.type = 'peaking';
-        n1.frequency.value = 420;
-        n1.Q.value = 1.1;
-        n1.gain.value = -24;
+        // 2) Preserve & gently boost Low Bass (< 220 Hz) and High Treble Ambient OST (> 4500 Hz)
+        const bassShelf = ctx.createBiquadFilter();
+        bassShelf.type = 'lowshelf';
+        bassShelf.frequency.value = 215;
+        bassShelf.gain.value = 4.5;
+        this.subBassPreserveFilter = bassShelf;
 
-        const n2 = ctx.createBiquadFilter();
-        n2.type = 'peaking';
-        n2.frequency.value = 1250;
-        n2.Q.value = 0.75;
-        n2.gain.value = -40;
+        const trebleShelf = ctx.createBiquadFilter();
+        trebleShelf.type = 'highshelf';
+        trebleShelf.frequency.value = 4550;
+        trebleShelf.gain.value = 4.0;
+        this.ambiencePreserveFilter = trebleShelf;
 
-        const n3 = ctx.createBiquadFilter();
-        n3.type = 'peaking';
-        n3.frequency.value = 2850;
-        n3.Q.value = 1.1;
-        n3.gain.value = -28;
-
-        this.vocalNotchLow = n1;
-        this.vocalNotchMid = n2;
-        this.vocalNotchHigh = n3;
-
-        merger.connect(n1);
-        n1.connect(n2);
-        n2.connect(n3);
-        n3.connect(wetGain);
-
-        // 3) Warm Sub-Bass (<160Hz) & Airy Ambience (>4800Hz) preservation shelves
-        const subLp = ctx.createBiquadFilter();
-        subLp.type = 'lowpass';
-        subLp.frequency.value = 160;
-        subLp.Q.value = 0.7;
-        const subBoost = ctx.createGain();
-        subBoost.gain.value = 0.75;
-        this.subBassPreserveFilter = subLp;
-
-        const airHp = ctx.createBiquadFilter();
-        airHp.type = 'highpass';
-        airHp.frequency.value = 4800;
-        airHp.Q.value = 0.7;
-        const airBoost = ctx.createGain();
-        airBoost.gain.value = 0.6;
-        this.ambiencePreserveFilter = airHp;
-
-        srcNode.connect(subLp);
-        subLp.connect(subBoost);
-        subBoost.connect(wetGain);
-
-        srcNode.connect(airHp);
-        airHp.connect(airBoost);
-        airBoost.connect(wetGain);
-
+        srcNode.connect(nLow);
+        nLow.connect(nMid);
+        nMid.connect(nHigh);
+        nHigh.connect(bassShelf);
+        bassShelf.connect(trebleShelf);
+        trebleShelf.connect(wetGain);
         wetGain.connect(outGain);
       } catch {
         this.corsAudioBlocked = true;
@@ -639,7 +625,8 @@ export class SubtitleVoiceEngine {
       this.duckHoldTimer = null;
     }
 
-    const targetGain = speakingNow ? 0.16 : 0.32;
+    // Smart Dynamic BGM Ducking: 60% volume during non-dialogue moments, 24% when dubbed voice line speaks
+    const targetGain = speakingNow ? 0.24 : 0.60;
     const hasGraph = this.ensureVideoBgmGraph();
 
     if (
@@ -652,11 +639,17 @@ export class SubtitleVoiceEngine {
       const now = this.audioCtx.currentTime;
       this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.05);
       this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.05);
-      this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.07);
-    } else {
-      // Non-CORS fallback: smooth volume ducking (0.06 during dub speech, 0.20 between cues)
+      this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.08);
       try {
-        this.attachedVideo.volume = speakingNow ? 0.06 : 0.20;
+        // Never mute video to 0% silence when WebAudio BGM preservation is active
+        this.attachedVideo.muted = false;
+        this.attachedVideo.volume = Math.max(0.5, this.originalVideoVolume || 1);
+      } catch {}
+    } else {
+      // Non-CORS fallback: keep OST & ambience audible at 60% / 24% (never 0% silence)
+      try {
+        this.attachedVideo.muted = false;
+        this.attachedVideo.volume = speakingNow ? 0.24 : 0.60;
       } catch {}
     }
   }

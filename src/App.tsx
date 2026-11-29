@@ -39,6 +39,9 @@ import {
   syncShownIdsToServiceWorker,
   LATEST_APP_VERSION,
   APP_VERSION_STORAGE_KEY,
+  APP_BUILD_HASH_STORAGE_KEY,
+  computeClientBundleHash,
+  fetchLiveDeploymentMeta,
   subscribeServiceWorkerUpdate,
   activateWaitingServiceWorkerAndClearUiCache,
 } from './services/notificationService';
@@ -657,14 +660,74 @@ export default function App() {
       // ignore storage quota errors
     }
   };
-  const resolvedApkDownloadUrl = customApkUrl || '/AsiaFlix-Prime-v2.6.apk';
+  const [liveBuildHash, setLiveBuildHash] = useState<string>(() => computeClientBundleHash());
+  const [seenBuildHash, setSeenBuildHash] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const resolvedApkDownloadUrl = useMemo(() => {
+    const cleanTag = encodeURIComponent(liveBuildHash || LATEST_APP_VERSION);
+    if (customApkUrl) {
+      try {
+        const u = new URL(customApkUrl, typeof window !== 'undefined' ? window.location.origin : 'https://asiaflixprime.pages.dev');
+        if (u.origin === (typeof window !== 'undefined' ? window.location.origin : '')) {
+          u.searchParams.set('build', liveBuildHash);
+        }
+        return u.toString();
+      } catch {
+        return customApkUrl;
+      }
+    }
+    if (typeof window !== 'undefined') {
+      return `${window.location.origin}/api/latest-apk?build=${cleanTag}`;
+    }
+    return `/AsiaFlix-Prime-Latest.apk?build=${cleanTag}`;
+  }, [customApkUrl, liveBuildHash]);
+
   const handleStartOfficialApkDownload = async () => {
     if (apkDownloadProgress !== null && apkDownloadProgress < 100) return;
-    setApkDownloadProgress(12);
-    setApkDownloadStatusText('Connecting to AsiaFlix Prime APK CDN...');
-    const targetUrl = resolvedApkDownloadUrl;
+    setApkDownloadProgress(14);
+    setApkDownloadStatusText('Checking latest AsiaFlix Prime APK release...');
 
-    let pct = 18;
+    let finalDownloadUrl = '';
+    const buildParam = encodeURIComponent(liveBuildHash || LATEST_APP_VERSION);
+
+    if (customApkUrl) {
+      finalDownloadUrl = resolvedApkDownloadUrl;
+    } else if (typeof window !== 'undefined') {
+      const apiApkUrl = `${window.location.origin}/api/latest-apk?build=${buildParam}`;
+      const staticApkUrl = `${window.location.origin}/AsiaFlix-Prime-Latest.apk?build=${buildParam}`;
+      for (const probeUrl of [apiApkUrl, staticApkUrl]) {
+        try {
+          const probe = await fetch(probeUrl, { method: 'HEAD', cache: 'no-store' });
+          const ct = (probe.headers.get('content-type') || '').toLowerCase();
+          if (probe.ok && !ct.includes('text/html') && !ct.includes('application/json')) {
+            finalDownloadUrl = probeUrl;
+            break;
+          }
+        } catch {
+          // probe next endpoint
+        }
+      }
+    }
+
+    if (!finalDownloadUrl) {
+      setApkDownloadProgress(100);
+      setApkDownloadStatusText('⚡ Instant WebAPK mode ready — launching 1-Tap App Install...');
+      window.setTimeout(() => {
+        setApkDownloadProgress(null);
+      }, 4200);
+      await handleInstallApp();
+      return;
+    }
+
+    setApkDownloadStatusText('Downloading AsiaFlix-Prime-Latest.apk...');
+    let pct = 24;
     const progTimer = window.setInterval(() => {
       pct = Math.min(92, pct + 14);
       setApkDownloadProgress(pct);
@@ -672,8 +735,8 @@ export default function App() {
 
     try {
       const a = document.createElement('a');
-      a.href = targetUrl;
-      a.download = 'AsiaFlix-Prime-v2.6.apk';
+      a.href = finalDownloadUrl;
+      a.download = 'AsiaFlix-Prime-Latest.apk';
       a.rel = 'noopener noreferrer';
       document.body.appendChild(a);
       a.click();
@@ -685,19 +748,19 @@ export default function App() {
     await new Promise((resolve) => window.setTimeout(resolve, 1100));
     window.clearInterval(progTimer);
     setApkDownloadProgress(100);
-    setApkDownloadStatusText('✅ AsiaFlix-Prime-v2.6.apk download started! Tap Open when complete.');
+    setApkDownloadStatusText('✅ AsiaFlix-Prime-Latest.apk download started! Tap Open when complete.');
     window.setTimeout(() => {
       setApkDownloadProgress(null);
     }, 6500);
   };
 
-  // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (v2.4.0 -> v2.5.0) ---
+  // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (Dynamic Deploy Build Sync) ---
   const [installedAppVersion, setInstalledAppVersion] = useState<string>(() => {
-    if (typeof window === 'undefined') return 'v2.4.0';
+    if (typeof window === 'undefined') return LATEST_APP_VERSION;
     try {
-      return localStorage.getItem(APP_VERSION_STORAGE_KEY) || 'v2.4.0';
+      return localStorage.getItem(APP_VERSION_STORAGE_KEY) || LATEST_APP_VERSION;
     } catch {
-      return 'v2.4.0';
+      return LATEST_APP_VERSION;
     }
   });
   const [hasSwWaitingUpdate, setHasSwWaitingUpdate] = useState<boolean>(false);
@@ -706,13 +769,37 @@ export default function App() {
   const [appUpdateProgress, setAppUpdateProgress] = useState<number>(0);
   const [appUpdateStepText, setAppUpdateStepText] = useState<string>('');
   const [appUpdateDone, setAppUpdateDone] = useState<boolean>(false);
-  const hasAppUpdate = hasSwWaitingUpdate || installedAppVersion !== LATEST_APP_VERSION;
+  const hasAppUpdate =
+    hasSwWaitingUpdate ||
+    installedAppVersion !== LATEST_APP_VERSION ||
+    Boolean(seenBuildHash && liveBuildHash && seenBuildHash !== liveBuildHash);
 
   useEffect(() => {
     const unsubscribe = subscribeServiceWorkerUpdate((waiting) => {
       setHasSwWaitingUpdate(waiting);
     });
-    return unsubscribe;
+
+    let active = true;
+    void fetchLiveDeploymentMeta().then((meta) => {
+      if (!active) return;
+      setLiveBuildHash(meta.buildHash);
+      try {
+        const stored = localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY);
+        if (!stored) {
+          localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, meta.buildHash);
+          setSeenBuildHash(meta.buildHash);
+        } else {
+          setSeenBuildHash(stored);
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const handleOpenAppUpdateModal = () => {
@@ -730,39 +817,51 @@ export default function App() {
     try {
       setAppUpdateProgress(25);
       setAppUpdateStepText('Checking AsiaFlix Prime cloud server for latest build...');
-      await new Promise((resolve) => window.setTimeout(resolve, 420));
+      const latestMeta = await fetchLiveDeploymentMeta();
+      setLiveBuildHash(latestMeta.buildHash);
+      await new Promise((resolve) => window.setTimeout(resolve, 380));
 
       setAppUpdateProgress(55);
       setAppUpdateStepText('Updating Service Worker & clearing outdated UI cache...');
+      if ('serviceWorker' in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          reg.active?.postMessage({ type: 'FORCE_REFRESH' });
+        } catch {
+          // ignore SW messaging error
+        }
+      }
       await activateWaitingServiceWorkerAndClearUiCache();
-      await new Promise((resolve) => window.setTimeout(resolve, 380));
+      await new Promise((resolve) => window.setTimeout(resolve, 360));
 
       setAppUpdateProgress(85);
       setAppUpdateStepText('Syncing latest Google Sheet dramas, Hero Banner 2, Audio & Subtitles...');
       await fetchGoogleSheetData();
-      await new Promise((resolve) => window.setTimeout(resolve, 360));
+      await new Promise((resolve) => window.setTimeout(resolve, 340));
 
       try {
         localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+        localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, latestMeta.buildHash);
       } catch {
         // ignore storage errors
       }
       setInstalledAppVersion(LATEST_APP_VERSION);
+      setSeenBuildHash(latestMeta.buildHash);
       setHasSwWaitingUpdate(false);
       setAppUpdateProgress(100);
-      setAppUpdateStepText(`✅ App Successfully Updated to ${LATEST_APP_VERSION}! Reloading...`);
+      setAppUpdateStepText(`✅ App Successfully Updated to ${LATEST_APP_VERSION} (${latestMeta.buildHash.split('-').pop()})! Reloading...`);
       setAppUpdateDone(true);
 
       window.setTimeout(() => {
         window.location.reload();
-      }, 950);
+      }, 900);
     } catch {
       setAppUpdateProgress(100);
       setAppUpdateStepText(`✅ Synced latest catalog & ${LATEST_APP_VERSION} assets! Reloading...`);
       setAppUpdateDone(true);
       window.setTimeout(() => {
         window.location.reload();
-      }, 950);
+      }, 900);
     }
   };
 
@@ -5178,7 +5277,7 @@ export default function App() {
                     Method 2 • Direct Android .APK
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[10px] font-black">
-                    ~14 MB • v2.6
+                    Auto-Synced • {LATEST_APP_VERSION}
                   </span>
                 </div>
 
@@ -5187,8 +5286,12 @@ export default function App() {
                   onClick={() => void handleStartOfficialApkDownload()}
                   className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
                 >
-                  <span>📦 Download Official Android APK File (AsiaFlix-Prime-v2.6.apk)</span>
+                  <span>📦 Download Official Android APK (AsiaFlix-Prime-Latest.apk)</span>
                 </button>
+
+                <p className="text-[10.5px] text-zinc-400 leading-relaxed">
+                  Installed Android APK &amp; WebAPK shells stay synced with your latest deployed site automatically via Network-First Service Worker + 1-tap <strong className="text-zinc-200">🔄 Update App</strong>.
+                </p>
 
                 {apkDownloadProgress !== null && (
                   <div className="space-y-1.5 pt-0.5">
@@ -5511,12 +5614,12 @@ export default function App() {
             <div className="p-3.5 rounded-2xl bg-[#07070c]/90 border border-white/10 space-y-2 text-xs text-zinc-300">
               <div className="flex items-center gap-2 font-bold text-white">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>Release Highlights ({LATEST_APP_VERSION})</span>
+                <span>Release Highlights ({liveBuildHash})</span>
               </div>
               <ul className="space-y-1.5 text-[11px] text-zinc-300 pl-1">
-                <li>• Strict 16:9 Phone (Hero Banner 2) &amp; 21:9 Laptop Hero layout</li>
-                <li>• Sticky top header &amp; category pills always locked on scroll</li>
-                <li>• Offline Downloads Vault, Profile &amp; Watch History 100% preserved</li>
+                <li>• Wikipedia Full Multi-Paragraph Storyline &amp; Complete Character Cast Encyclopedia</li>
+                <li>• YouTube-Style Multi-Language AI Audio Dubbing (Original OST BGM Preserved)</li>
+                <li>• Dynamic Live Deploy Sync — Offline Vault, Profile &amp; Watch History 100% preserved</li>
               </ul>
             </div>
 

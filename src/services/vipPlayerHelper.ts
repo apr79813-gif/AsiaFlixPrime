@@ -2247,10 +2247,14 @@ export interface ActorWikiProfile {
   awardsSummary?: string;
 }
 
+export type CharacterRoleTier = 'Main / Lead' | 'Supporting' | 'Special Appearance';
+
 export interface CastMemberProfile {
   name: string;
   characterName: string;
   roleType: 'Lead Actor' | 'Main Cast' | 'Supporting' | 'Special Guest';
+  roleTier: CharacterRoleTier;
+  characterDescription?: string;
   photoUrl?: string;
 }
 
@@ -2269,15 +2273,18 @@ const SYNOPSIS_REJECT_RE =
 export function isValidPersonName(raw: string): boolean {
   const s = (raw || '')
     .replace(/\([^)]*\)/g, '')
+    .replace(/\[[^\]]*\]/g, '')
     .replace(/["'“”]/g, '')
     .trim();
-  if (!s || s.length < 3 || s.length > 36) return false;
+  if (!s || s.length < 3 || s.length > 40) return false;
   if (/[.!?;:\n\r\/\\]/.test(s)) return false;
   if (/\d{2,}/.test(s)) return false;
   if (SYNOPSIS_REJECT_RE.test(s)) return false;
   const words = s.split(/\s+/).filter(Boolean);
-  if (words.length < 1 || words.length > 4) return false;
-  if (/^(asiaflix|cast|actor|actress|director|n\/a|none|tba|unknown)$/i.test(s)) return false;
+  if (words.length < 1 || words.length > 5) return false;
+  if (/^(asiaflix|cast|actor|actress|director|n\/a|none|tba|unknown|main|supporting|special|cameo)$/i.test(s)) {
+    return false;
+  }
   return /^[A-Za-zÀ-ÖØ-öø-ÿ'’.\-\s]+$/.test(s);
 }
 
@@ -2287,11 +2294,12 @@ export function generateCastPortraitFallbackUrl(
   accentHueSeed = 0
 ): string {
   const cleanName = (name || 'Artist').trim();
-  const initials = cleanName
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() || '')
-    .join('') || 'AF';
+  const initials =
+    cleanName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'AF';
   let hash = accentHueSeed;
   for (let i = 0; i < cleanName.length; i++) {
     hash = (hash * 31 + cleanName.charCodeAt(i)) % 360;
@@ -2329,6 +2337,158 @@ export function generateCastPortraitFallbackUrl(
 
 const actorWikiMemCache = new Map<string, ActorWikiProfile>();
 const ACTOR_WIKI_SESSION_KEY = 'asiaflix_actor_wiki_v2';
+const ACTOR_PORTRAIT_LOCAL_KEY = 'asiaflix_actor_portraits_v1';
+const PORTRAIT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function readPortraitLocalCache(): Record<string, { url: string; ts: number }> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(ACTOR_PORTRAIT_LOCAL_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, { url: string; ts: number }>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePortraitLocalCache(updates: Record<string, string>): void {
+  if (typeof window === 'undefined' || Object.keys(updates).length === 0) return;
+  try {
+    const existing = readPortraitLocalCache();
+    const now = Date.now();
+    const next: Record<string, { url: string; ts: number }> = {};
+    for (const [k, v] of Object.entries(existing)) {
+      if (v && typeof v.ts === 'number' && now - v.ts < PORTRAIT_TTL_MS && v.url) {
+        next[k] = v;
+      }
+    }
+    for (const [name, url] of Object.entries(updates)) {
+      if (url) {
+        next[name.trim().toLowerCase()] = { url, ts: now };
+      }
+    }
+    const keys = Object.keys(next);
+    if (keys.length > 260) {
+      keys.slice(0, keys.length - 260).forEach((oldKey) => {
+        delete next[oldKey];
+      });
+    }
+    localStorage.setItem(ACTOR_PORTRAIT_LOCAL_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function batchFetchActorPortraits(actorNames: string[]): Promise<Record<string, string>> {
+  const uniqueClean = Array.from(
+    new Set(actorNames.map((n) => (n || '').trim()).filter((n) => n.length >= 2))
+  ).slice(0, 20);
+
+  const resultMap: Record<string, string> = {};
+  if (uniqueClean.length === 0) return resultMap;
+
+  const cachedMap = readPortraitLocalCache();
+  const now = Date.now();
+  const missingNames: string[] = [];
+
+  uniqueClean.forEach((name) => {
+    const key = name.toLowerCase();
+    const mem = actorWikiMemCache.get(key);
+    if (mem?.photoUrl) {
+      resultMap[name] = mem.photoUrl;
+      return;
+    }
+    const localHit = cachedMap[key];
+    if (localHit && localHit.url && now - localHit.ts < PORTRAIT_TTL_MS) {
+      resultMap[name] = localHit.url;
+      return;
+    }
+    missingNames.push(name);
+  });
+
+  if (missingNames.length === 0) {
+    return resultMap;
+  }
+
+  const newlyResolved: Record<string, string> = {};
+  const chunk = missingNames.slice(0, 20);
+
+  try {
+    const titlesParam = chunk.join('|');
+    const url = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(
+      titlesParam
+    )}&prop=pageimages&piprop=thumbnail&pithumbsize=500&redirects=1&format=json&origin=*`;
+    const resp = await fetch(url);
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        query?: {
+          normalized?: Array<{ from: string; to: string }>;
+          redirects?: Array<{ from: string; to: string }>;
+          pages?: Record<string, { title?: string; thumbnail?: { source?: string } }>;
+        };
+      };
+
+      const normMap = new Map<string, string>();
+      (data.query?.normalized || []).forEach((n) => normMap.set(n.from.toLowerCase(), n.to));
+      const redirMap = new Map<string, string>();
+      (data.query?.redirects || []).forEach((r) => redirMap.set(r.from.toLowerCase(), r.to));
+
+      const pagePhotoByTitle = new Map<string, string>();
+      Object.values(data.query?.pages || {}).forEach((p) => {
+        if (p?.title && p?.thumbnail?.source) {
+          pagePhotoByTitle.set(p.title.toLowerCase(), p.thumbnail.source);
+        }
+      });
+
+      chunk.forEach((origName) => {
+        const step1 = normMap.get(origName.toLowerCase()) || origName;
+        const step2 = redirMap.get(step1.toLowerCase()) || step1;
+        const photo =
+          pagePhotoByTitle.get(step2.toLowerCase()) ||
+          pagePhotoByTitle.get(origName.toLowerCase());
+        if (photo) {
+          resultMap[origName] = photo;
+          newlyResolved[origName] = photo;
+        }
+      });
+    }
+  } catch {
+    // fallback silently to individual fetch/placeholder below
+  }
+
+  // Fallback for actors whose Wikipedia article uses an alternate title (e.g. "Actor Name (actor)")
+  const stillMissing = chunk.filter((n) => !resultMap[n]).slice(0, 6);
+  if (stillMissing.length > 0) {
+    await Promise.all(
+      stillMissing.map(async (actor) => {
+        try {
+          const searchResp = await fetch(
+            `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+              actor
+            )}&gsrlimit=2&prop=pageimages&piprop=thumbnail&pithumbsize=500&format=json&origin=*`
+          );
+          if (searchResp.ok) {
+            const sJson = (await searchResp.json()) as {
+              query?: { pages?: Record<string, { title?: string; thumbnail?: { source?: string } }> };
+            };
+            const pages = Object.values(sJson.query?.pages || {});
+            const firstWithImg = pages.find((p) => Boolean(p?.thumbnail?.source));
+            if (firstWithImg?.thumbnail?.source) {
+              resultMap[actor] = firstWithImg.thumbnail.source;
+              newlyResolved[actor] = firstWithImg.thumbnail.source;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      })
+    );
+  }
+
+  writePortraitLocalCache(newlyResolved);
+  return resultMap;
+}
 
 export async function fetchActorWikiProfile(actorName: string): Promise<ActorWikiProfile> {
   const cleanName = actorName.trim();
@@ -2350,7 +2510,7 @@ export async function fetchActorWikiProfile(actorName: string): Promise<ActorWik
     const [resp, extResp] = await Promise.all([
       fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`),
       fetch(
-        `https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages&exintro=false&explaintext=true&titles=${encodeURIComponent(
+        `https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages&exintro=false&explaintext=true&piprop=original|thumbnail&pithumbsize=500&redirects=1&titles=${encodeURIComponent(
           cleanName
         )}&format=json&origin=*`
       ).catch(() => null),
@@ -2364,21 +2524,28 @@ export async function fetchActorWikiProfile(actorName: string): Promise<ActorWik
         content_urls?: { desktop?: { page?: string } };
       };
       let fullText = data.extract || '';
+      let queryPhoto: string | undefined;
       if (extResp && extResp.ok) {
         try {
           const extJson = (await extResp.json()) as {
-            query?: { pages?: Record<string, { extract?: string }> };
+            query?: {
+              pages?: Record<
+                string,
+                { extract?: string; thumbnail?: { source?: string }; original?: { source?: string } }
+              >;
+            };
           };
           const page = Object.values(extJson?.query?.pages || {})[0];
           if (page?.extract && page.extract.length > fullText.length) {
             fullText = page.extract;
           }
+          queryPhoto = page?.thumbnail?.source || page?.original?.source;
         } catch {
           // ignore extended extract error
         }
       }
 
-      if (data && (data.extract || data.thumbnail?.source)) {
+      if (data && (data.extract || data.thumbnail?.source || queryPhoto)) {
         const dobMatch = fullText.match(
           /\(\s*(?:born\s+)?([A-Z][a-z]+\s+\d{1,2},\s+\d{4}|\d{1,2}\s+[A-Z][a-z]+\s+\d{4})/i
         );
@@ -2406,10 +2573,15 @@ export async function fetchActorWikiProfile(actorName: string): Promise<ActorWik
             });
         });
 
+        const photoUrl = data.thumbnail?.source || data.originalimage?.source || queryPhoto;
+        if (photoUrl) {
+          writePortraitLocalCache({ [cleanName]: photoUrl });
+        }
+
         const profile: ActorWikiProfile = {
           name: data.title || cleanName,
           bio: data.extract || `${cleanName} is a featured Asian drama artist.`,
-          photoUrl: data.thumbnail?.source || data.originalimage?.source,
+          photoUrl,
           wikiUrl: data.content_urls?.desktop?.page,
           dob: dobMatch?.[1],
           debutYear: debutMatch?.[1],
@@ -2438,13 +2610,22 @@ export async function fetchExtendedActorProfile(actorName: string): Promise<Acto
   return fetchActorWikiProfile(actorName);
 }
 
+export interface DramaWikiCastEntry {
+  actorName: string;
+  characterName: string;
+  roleTier: CharacterRoleTier;
+  characterDescription?: string;
+}
+
 export interface DramaWikiDetails {
   title: string;
   summary: string;
+  storyParagraphs: string[];
   fullStory: string;
   productionNote?: string;
   networkOrRelease?: string;
   extractedCast: string[];
+  extractedCastEntries: DramaWikiCastEntry[];
   extractedDirector?: string;
   extractedCreator?: string;
   wikiUrl?: string;
@@ -2452,7 +2633,7 @@ export interface DramaWikiDetails {
 }
 
 const dramaWikiMemCache = new Map<string, DramaWikiDetails>();
-const DRAMA_WIKI_SESSION_KEY = 'asiaflix_drama_wiki_v2';
+const DRAMA_WIKI_SESSION_KEY = 'asiaflix_drama_wiki_v3';
 
 function cleanDramaSearchTitle(rawTitle: string): string {
   return (rawTitle || '')
@@ -2470,7 +2651,7 @@ export function extractDirectorAndCastFromWiki(text: string): {
   if (!text) return { cast: [] };
   const candidates = new Set<string>();
   const starringRegex =
-    /(?:starring|stars|cast\s+includes|featuring|led\s+by)\s+([^.;\n]{6,220})/gi;
+    /(?:starring|stars|cast\s+includes|featuring|led\s+by)\s+([^.;\n]{6,260})/gi;
   let sm: RegExpExecArray | null;
   while ((sm = starringRegex.exec(text)) !== null) {
     const rawParts = sm[1]
@@ -2498,10 +2679,143 @@ export function extractDirectorAndCastFromWiki(text: string): {
   }
 
   return {
-    cast: Array.from(candidates).slice(0, 8),
+    cast: Array.from(candidates).slice(0, 14),
     director,
     creator,
   };
+}
+
+function splitExtractSections(fullExtract: string): Array<{ heading: string; level: number; body: string }> {
+  const lines = (fullExtract || '').split(/\r?\n/);
+  const sections: Array<{ heading: string; level: number; body: string }> = [];
+  let currentHeading = 'Intro';
+  let currentLevel = 1;
+  let buf: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const eqMatch = trimmed.match(/^(={2,4})\s*(.+?)\s*\1$/);
+    if (eqMatch) {
+      sections.push({
+        heading: currentHeading,
+        level: currentLevel,
+        body: buf.join('\n').trim(),
+      });
+      currentHeading = eqMatch[2].trim();
+      currentLevel = eqMatch[1].length;
+      buf = [];
+    } else {
+      buf.push(line);
+    }
+  }
+  sections.push({
+    heading: currentHeading,
+    level: currentLevel,
+    body: buf.join('\n').trim(),
+  });
+  return sections;
+}
+
+function parseWikiCastSection(fullExtract: string): DramaWikiCastEntry[] {
+  const sections = splitExtractSections(fullExtract);
+  const castStartIdx = sections.findIndex((s) =>
+    /^(?:cast|cast\s+and\s+characters|starring|characters|cast\s*&\s*characters)$/i.test(s.heading)
+  );
+  if (castStartIdx < 0) return [];
+
+  const baseLevel = sections[castStartIdx].level;
+  const collectedSubsections: Array<{ heading: string; body: string }> = [
+    { heading: sections[castStartIdx].heading, body: sections[castStartIdx].body },
+  ];
+
+  for (let i = castStartIdx + 1; i < sections.length; i++) {
+    if (sections[i].level <= baseLevel) break;
+    collectedSubsections.push({ heading: sections[i].heading, body: sections[i].body });
+  }
+
+  const entries: DramaWikiCastEntry[] = [];
+  const seenActors = new Set<string>();
+
+  for (const sub of collectedSubsections) {
+    const subLow = sub.heading.toLowerCase();
+    let tier: CharacterRoleTier = 'Main / Lead';
+    if (/(special|cameo|guest|appearance)/i.test(subLow)) {
+      tier = 'Special Appearance';
+    } else if (/(support|recurring|other|extended|people around)/i.test(subLow)) {
+      tier = 'Supporting';
+    } else if (/(main|lead|starring)/i.test(subLow)) {
+      tier = 'Main / Lead';
+    }
+
+    const lines = sub.body.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (const rawLine of lines) {
+      if (entries.length >= 24) break;
+      const line = rawLine.replace(/^[*•\-–—]+\s*/, '').trim();
+      if (!line || line.length < 5) continue;
+
+      // Pattern 1: "Actor Name as Character Name – Description" or "Actor Name as Character Name: Description"
+      let actorRaw = '';
+      let charRaw = '';
+      let descRaw = '';
+
+      const asMatch = line.match(
+        /^([A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.\-\s]{1,36}?)\s+as\s+([^:–—.;\n]{2,55})(?:[:–—\-.]\s*|\.\s+)(.+)$/i
+      );
+      if (asMatch) {
+        actorRaw = asMatch[1];
+        charRaw = asMatch[2];
+        descRaw = asMatch[3];
+      } else {
+        const asSimple = line.match(/^([A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.\-\s]{1,36}?)\s+as\s+([^.\n]{2,60})\.?$/i);
+        if (asSimple) {
+          actorRaw = asSimple[1];
+          charRaw = asSimple[2];
+        } else {
+          const dashSplit = line.match(
+            /^([A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.\-\s]{1,36}?)\s*(?:–|—|:|-)\s*([^:–—\n]{2,65})(?:[:–—.]\s*(.+))?$/
+          );
+          if (dashSplit) {
+            actorRaw = dashSplit[1];
+            charRaw = dashSplit[2];
+            descRaw = dashSplit[3] || '';
+          }
+        }
+      }
+
+      const cleanActor = actorRaw.replace(/\([^)]*\)/g, '').replace(/\[[^\]]*\]/g, '').trim();
+      if (!isValidPersonName(cleanActor)) continue;
+      const actorKey = cleanActor.toLowerCase();
+      if (seenActors.has(actorKey)) continue;
+      seenActors.add(actorKey);
+
+      const cleanChar = (charRaw || '')
+        .replace(/\[[^\]]*\]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 56);
+      const cleanDesc = (descRaw || '')
+        .replace(/\[[^\]]*\]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 190);
+
+      // Infer tier if subheading was generic "Cast"
+      let resolvedTier: CharacterRoleTier = tier;
+      if (subLow === 'cast' || subLow === 'cast and characters' || subLow === 'characters') {
+        resolvedTier =
+          entries.length < 4 ? 'Main / Lead' : entries.length < 16 ? 'Supporting' : 'Special Appearance';
+      }
+
+      entries.push({
+        actorName: cleanActor,
+        characterName: cleanChar || (resolvedTier === 'Main / Lead' ? 'Lead Role' : 'Supporting Role'),
+        roleTier: resolvedTier,
+        characterDescription: cleanDesc || undefined,
+      });
+    }
+  }
+
+  return entries;
 }
 
 export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWikiDetails | null> {
@@ -2518,99 +2832,131 @@ export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWiki
     return sess;
   }
 
-  const tryFetchSummaryAndExtract = async (pageTitle: string): Promise<DramaWikiDetails | null> => {
+  const fetchFullArticleByTitle = async (pageTitle: string): Promise<DramaWikiDetails | null> => {
     try {
-      const slug = encodeURIComponent(pageTitle.replace(/\s+/g, '_'));
-      const [sumResp, queryResp] = await Promise.all([
-        fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`),
-        fetch(
-          `https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages&exintro=false&explaintext=true&exsectionformat=plain&titles=${encodeURIComponent(
-            pageTitle
-          )}&format=json&origin=*`
-        ),
-      ]);
+      const apiUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages|revisions&explaintext=true&piprop=original|thumbnail&pithumbsize=600&redirects=1&titles=${encodeURIComponent(
+        pageTitle
+      )}&format=json&origin=*`;
+      const resp = await fetch(apiUrl);
+      if (!resp.ok) return null;
 
-      let summary = '';
-      let wikiUrl: string | undefined;
-      let photoUrl: string | undefined;
-      let resolvedTitle = pageTitle;
-
-      if (sumResp.ok) {
-        const sData = (await sumResp.json()) as {
-          type?: string;
-          title?: string;
-          extract?: string;
-          thumbnail?: { source?: string };
-          originalimage?: { source?: string };
-          content_urls?: { desktop?: { page?: string } };
+      const qData = (await resp.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              pageid?: number;
+              title?: string;
+              extract?: string;
+              thumbnail?: { source?: string };
+              original?: { source?: string };
+            }
+          >;
         };
-        if (sData?.type === 'disambiguation') return null;
-        if (sData?.extract) summary = sData.extract;
-        if (sData?.title) resolvedTitle = sData.title;
-        wikiUrl = sData?.content_urls?.desktop?.page;
-        photoUrl = sData?.thumbnail?.source || sData?.originalimage?.source;
+      };
+
+      const pages = qData?.query?.pages ? Object.values(qData.query.pages) : [];
+      const firstPage = pages.find((p) => Boolean(p?.extract && p.extract.length > 60));
+      if (!firstPage || !firstPage.extract) return null;
+
+      const resolvedTitle = firstPage.title || pageTitle;
+      const fullExtract = firstPage.extract;
+      const photoUrl = firstPage.original?.source || firstPage.thumbnail?.source;
+
+      if (/may refer to:/i.test(fullExtract.slice(0, 260))) {
+        return null;
       }
 
-      let fullExtract = '';
-      if (queryResp.ok) {
-        const qData = (await queryResp.json()) as {
-          query?: { pages?: Record<string, { title?: string; extract?: string }> };
-        };
-        const pages = qData?.query?.pages ? Object.values(qData.query.pages) : [];
-        const firstPage = pages[0];
-        if (firstPage?.extract) {
-          fullExtract = firstPage.extract;
-        }
-        if (firstPage?.title) {
-          resolvedTitle = firstPage.title;
-        }
-      }
-
-      const combinedText = fullExtract || summary;
-      if (!combinedText || combinedText.length < 40) return null;
-
-      // Extract Plot / Synopsis section from plain-text extract if present
-      const paragraphs = combinedText
-        .split(/\n{2,}/)
+      const sections = splitExtractSections(fullExtract);
+      const introSection = sections[0]?.body || '';
+      const introParagraphs = introSection
+        .split(/\n{2,}|\n/)
         .map((p) => p.trim())
-        .filter((p) => p.length > 35 && !/^(references|external links|notes|awards|ratings)$/i.test(p));
+        .filter((p) => p.length > 50);
 
-      const plotIdx = combinedText.search(/\n(?:Plot|Synopsis|Premise|Storyline)\n/i);
-      let fullStory = summary;
-      if (plotIdx >= 0) {
-        const afterPlot = combinedText.slice(plotIdx).split(/\n(?:Cast|Production|Release|Reception|Soundtrack|Episodes|Awards|References)\n/i)[0];
-        const cleanPlot = afterPlot
-          .replace(/^\s*(?:Plot|Synopsis|Premise|Storyline)\s*\n+/i, '')
-          .trim();
-        if (cleanPlot.length > 60) {
-          fullStory = cleanPlot.slice(0, 1400);
+      const plotSections = sections.filter((s) =>
+        /^(?:plot|synopsis|premise|storyline|story|overview|summary|plot summary)$/i.test(s.heading)
+      );
+      const productionSections = sections.filter((s) =>
+        /^(?:production|development|broadcast|release|background)$/i.test(s.heading)
+      );
+
+      const collectedParagraphs: string[] = [];
+      const pushParagraphsFrom = (text: string, maxTake: number) => {
+        const paras = text
+          .split(/\n{2,}|\n/)
+          .map((p) => p.replace(/\[[^\]]*\]/g, '').trim())
+          .filter(
+            (p) =>
+              p.length > 55 &&
+              !/^(?:references|external links|notes|awards|ratings|see also)$/i.test(p)
+          );
+        for (const p of paras) {
+          if (collectedParagraphs.length >= 6 || maxTake <= 0) break;
+          if (!collectedParagraphs.some((existing) => existing.slice(0, 60) === p.slice(0, 60))) {
+            collectedParagraphs.push(p);
+            maxTake--;
+          }
         }
-      } else if (paragraphs.length > 1) {
-        fullStory = paragraphs.slice(0, 3).join('\n\n').slice(0, 1400);
+      };
+
+      // Priority: Intro overview + Full Plot/Synopsis paragraphs + optional Production context (3 to 6 detailed paragraphs)
+      pushParagraphsFrom(introSection, 2);
+      plotSections.forEach((sec) => pushParagraphsFrom(sec.body, 4));
+      if (collectedParagraphs.length < 3) {
+        productionSections.forEach((sec) => pushParagraphsFrom(sec.body, 2));
+      }
+      if (collectedParagraphs.length < 2) {
+        sections.slice(1).forEach((sec) => {
+          if (!/references|external links|awards|acc|ratings|cast/i.test(sec.heading)) {
+            pushParagraphsFrom(sec.body, 2);
+          }
+        });
       }
 
-      const prodMatch = combinedText.match(/\n(?:Production|Broadcast|Release)\n+([\s\S]{40,420})/i);
-      const productionNote = prodMatch?.[1]?.split('\n')[0]?.trim();
+      const storyParagraphs = collectedParagraphs.slice(0, 6);
+      const summary = introParagraphs[0] || storyParagraphs[0] || '';
+      const fullStory = storyParagraphs.join('\n\n') || summary;
+
+      const productionNote = productionSections[0]?.body
+        ?.split(/\n+/)
+        .find((l) => l.trim().length > 40)
+        ?.trim();
 
       const netMatch = summary.match(
         /\b(?:aired on|broadcast on|released on|streaming on|originally aired on|network)\s+([^.,;\n]{3,60})/i
       );
       const networkOrRelease = netMatch?.[1]?.trim();
 
+      const wikiCastEntries = parseWikiCastSection(fullExtract);
       const parsedWikiPeople = extractDirectorAndCastFromWiki(
-        `${summary}\n${combinedText.slice(0, 3600)}`
+        `${summary}\n${fullExtract.slice(0, 4200)}`
       );
+
+      const mergedCastNames: string[] = [];
+      wikiCastEntries.forEach((entry) => {
+        if (!mergedCastNames.some((n) => n.toLowerCase() === entry.actorName.toLowerCase())) {
+          mergedCastNames.push(entry.actorName);
+        }
+      });
+      parsedWikiPeople.cast.forEach((name) => {
+        if (!mergedCastNames.some((n) => n.toLowerCase() === name.toLowerCase())) {
+          mergedCastNames.push(name);
+        }
+      });
 
       return {
         title: resolvedTitle,
-        summary: summary || paragraphs[0] || '',
-        fullStory: fullStory || summary || '',
+        summary,
+        storyParagraphs,
+        fullStory,
         productionNote,
         networkOrRelease,
-        extractedCast: parsedWikiPeople.cast,
+        extractedCast: mergedCastNames.slice(0, 24),
+        extractedCastEntries: wikiCastEntries.slice(0, 24),
         extractedDirector: parsedWikiPeople.director,
         extractedCreator: parsedWikiPeople.creator,
-        wikiUrl: wikiUrl || `https://en.wikipedia.org/wiki/${encodeURIComponent(resolvedTitle.replace(/\s+/g, '_'))}`,
+        wikiUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(resolvedTitle.replace(/\s+/g, '_'))}`,
         photoUrl,
       };
     } catch {
@@ -2618,28 +2964,51 @@ export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWiki
     }
   };
 
-  // 1. Direct exact title match, then Wikipedia opensearch for TV series / drama
-  let result = await tryFetchSummaryAndExtract(cleaned);
-  if (!result) {
-    try {
-      const searchResp = await fetch(
-        `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
-          `${cleaned} television series`
-        )}&limit=3&namespace=0&format=json&origin=*`
-      );
-      if (searchResp.ok) {
-        const sArr = (await searchResp.json()) as [string, string[]];
-        const titles = Array.isArray(sArr?.[1]) ? sArr[1] : [];
-        for (const candidate of titles) {
-          const hit = await tryFetchSummaryAndExtract(candidate);
-          if (hit) {
-            result = hit;
-            break;
-          }
+  // Step 1: Search Wikipedia using CORS MediaWiki Search API for exact or closest TV series / movie article
+  let resolvedCandidates: string[] = [];
+  try {
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      `${cleaned} (TV series) OR ${cleaned}`
+    )}&srlimit=6&format=json&origin=*`;
+    const searchResp = await fetch(searchUrl);
+    if (searchResp.ok) {
+      const sData = (await searchResp.json()) as {
+        query?: { search?: Array<{ title: string; snippet?: string }> };
+      };
+      const hits = sData?.query?.search || [];
+      const scoreHit = (item: { title: string; snippet?: string }): number => {
+        const t = item.title.toLowerCase();
+        const sn = (item.snippet || '').toLowerCase();
+        const cLow = cleaned.toLowerCase();
+        let score = 0;
+        if (t === `${cLow} (tv series)` || t === `${cLow} (south korean tv series)`) score += 120;
+        else if (t === cLow) score += 90;
+        else if (t.includes(cLow)) score += 50;
+        if (/\((?:tv series|television series|web series|film|miniseries)/i.test(t)) score += 35;
+        if (/\b(?:south korean|chinese|japanese|asian|drama|television series|starring|directed by|film)\b/i.test(sn)) {
+          score += 25;
         }
-      }
-    } catch {
-      // ignore search error
+        if (/disambiguation|list of/i.test(t)) score -= 80;
+        return score;
+      };
+      resolvedCandidates = [...hits]
+        .sort((a, b) => scoreHit(b) - scoreHit(a))
+        .map((h) => h.title);
+    }
+  } catch {
+    // fallback to direct title
+  }
+
+  if (!resolvedCandidates.includes(cleaned)) {
+    resolvedCandidates.push(cleaned);
+  }
+
+  let result: DramaWikiDetails | null = null;
+  for (const candidate of resolvedCandidates.slice(0, 3)) {
+    const hit = await fetchFullArticleByTitle(candidate);
+    if (hit) {
+      result = hit;
+      break;
     }
   }
 
@@ -2764,10 +3133,16 @@ export function resolveSeriesCastAndDirector(
     ...(Array.isArray(drama.cast) ? drama.cast : []),
   ];
 
+  const wikiEntryByName = new Map<string, DramaWikiCastEntry>();
+  (wikiDetails?.extractedCastEntries || []).forEach((entry) => {
+    wikiEntryByName.set(entry.actorName.toLowerCase(), entry);
+  });
+
   const cleanedNames: string[] = [];
   const pushValid = (name: string) => {
     const trimmed = name
       .replace(/\([^)]*\)/g, '')
+      .replace(/\[[^\]]*\]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (!isValidPersonName(trimmed)) return;
@@ -2777,6 +3152,7 @@ export function resolveSeriesCastAndDirector(
   };
 
   rawSheetNames.forEach(pushValid);
+  (wikiDetails?.extractedCastEntries || []).forEach((entry) => pushValid(entry.actorName));
   (wikiDetails?.extractedCast || []).forEach(pushValid);
 
   let hash = 0;
@@ -2794,22 +3170,33 @@ export function resolveSeriesCastAndDirector(
 
   const cast: CastMemberProfile[] =
     cleanedNames.length > 0
-      ? cleanedNames.slice(0, 10).map((name, idx) => ({
-          name,
-          characterName: defaultRoles[idx] || 'Main Cast',
-          roleType:
-            idx === 0
-              ? 'Lead Actor'
-              : idx <= 2
-              ? 'Main Cast'
-              : idx <= 6
-              ? 'Supporting'
-              : 'Special Guest',
-        }))
+      ? cleanedNames.slice(0, 24).map((name, idx) => {
+          const wikiEntry = wikiEntryByName.get(name.toLowerCase());
+          const roleTier: CharacterRoleTier =
+            wikiEntry?.roleTier ||
+            (idx < 4 ? 'Main / Lead' : idx < 16 ? 'Supporting' : 'Special Appearance');
+          const roleType: CastMemberProfile['roleType'] =
+            roleTier === 'Main / Lead'
+              ? idx === 0
+                ? 'Lead Actor'
+                : 'Main Cast'
+              : roleTier === 'Special Appearance'
+              ? 'Special Guest'
+              : 'Supporting';
+
+          return {
+            name,
+            characterName: wikiEntry?.characterName || defaultRoles[idx] || 'Main Cast',
+            roleType,
+            roleTier,
+            characterDescription: wikiEntry?.characterDescription,
+          };
+        })
       : preset.actors.map((a, idx) => ({
           name: a.name,
           characterName: a.character,
           roleType: idx === 0 ? 'Lead Actor' : idx <= 2 ? 'Main Cast' : 'Supporting',
+          roleTier: idx <= 2 ? 'Main / Lead' : 'Supporting',
         }));
 
   const rawDirector =

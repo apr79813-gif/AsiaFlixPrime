@@ -1410,7 +1410,7 @@ export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageDefinition[] = [
   { code: 'mr', shortPrefix: 'Mar', label: '🇮🇳 Marathi (मराठी)', langTag: 'mr-IN', gtxCode: 'mr', aliases: ['mar', 'mr', 'marathi'] },
   { code: 'ta', shortPrefix: 'Tam', label: '🇮🇳 Tamil (தமிழ்)', langTag: 'ta-IN', gtxCode: 'ta', aliases: ['tam', 'ta', 'tamil'] },
   { code: 'te', shortPrefix: 'Tel', label: '🇮🇳 Telugu (తెలుగు)', langTag: 'te-IN', gtxCode: 'te', aliases: ['tel', 'te', 'telugu'] },
-  { code: 'gu', shortPrefix: 'Guj', label: '🇮������ Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'] },
+  { code: 'gu', shortPrefix: 'Guj', label: '🇮     Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'] },
   { code: 'pa', shortPrefix: 'Pun', label: '🇮🇳 Punjabi (ਪੰਜਾਬੀ)', langTag: 'pa-IN', gtxCode: 'pa', aliases: ['pun', 'pa', 'pan', 'punjabi'] },
   { code: 'ne', shortPrefix: 'Nep', label: '🇳🇵 Nepali (नेपाली)', langTag: 'ne-NP', gtxCode: 'ne', aliases: ['nep', 'ne', 'nepali'] },
   { code: 'zh', shortPrefix: 'Chi', label: '🇨🇳 Chinese', langTag: 'zh-CN', gtxCode: 'zh-CN', aliases: ['chi', 'zh', 'chinese', 'mandarin'] },

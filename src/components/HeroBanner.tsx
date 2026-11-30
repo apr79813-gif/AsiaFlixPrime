@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { useAppTranslation } from '../services/i18nEngine';
+import { getPosterTitleStyleClass } from '../services/vipPlayerHelper';
 
 interface HeroBannerProps {
   featuredDramas: DramaItem[];
@@ -259,8 +260,16 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             )}
           </div>
 
-          {/* Main Title */}
-          <h1 className="font-['Outfit','Plus_Jakarta_Sans',sans-serif] text-xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight mb-1 sm:mb-3 line-clamp-1 sm:line-clamp-2 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)] text-balance">
+          {/* Official Series Poster Logo Typography */}
+          <h1
+            className={`${getPosterTitleStyleClass(
+              associatedDrama || {
+                id: currentSlide.id,
+                title: currentSlide.title,
+                category: currentSlide.category,
+              }
+            )} text-xl sm:text-4xl lg:text-5xl leading-tight mb-1 sm:mb-3 line-clamp-1 sm:line-clamp-2 text-balance`}
+          >
             {currentSlide.title}
           </h1>
 

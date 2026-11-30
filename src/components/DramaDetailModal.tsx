@@ -146,7 +146,9 @@ import {
   AUTO_SKIP_INTRO_STORAGE_KEY,
   getAutoSkipIntroPref,
   setAutoSkipIntroPref,
+  getPosterTitleStyleClass,
 } from '../services/vipPlayerHelper';
+import { VideoEngagementBar } from './VideoEngagementBar';
 import { useAppTranslation } from '../services/i18nEngine';
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
@@ -2072,13 +2074,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [effectiveVideoSrc, isHlsVideoSrc]);
 
-  // CORS-safe probe before attaching crossOrigin / Web Audio (EQ+Boost or Mid-Side Subtitle Voice Dub)
+  // CORS-safe probe on active video load ONLY (never flips on/off during AI Dubbing so <video> never reloads mid-stream)
   const activeAudibleUrl =
     !isExternalAudioActive && resolvedPlayerSource?.type === 'video' ? effectiveVideoSrc : '';
   const wantsAudioStudio =
     !isExternalAudioActive && !isSubtitleAudioOn && (audioEqMode !== 'normal' || volumeBoost > 100);
-  const wantsCorsVideo =
-    !isExternalAudioActive && (isSubtitleAudioOn || audioEqMode !== 'normal' || volumeBoost > 100);
+  const wantsCorsVideo = Boolean(activeAudibleUrl);
 
   useEffect(() => {
     if (!wantsCorsVideo || !activeAudibleUrl) {
@@ -2103,10 +2104,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         const ok = res.ok;
         corsCheckCacheRef.current[activeAudibleUrl] = ok;
         if (!cancelled) {
-          const vid = videoRef.current;
-          if (ok && vid && vid.currentTime > 0.3 && !pendingRestoreTimeRef.current) {
-            pendingRestoreTimeRef.current = { time: vid.currentTime, shouldPlay: !vid.paused };
-          }
           setAudibleCorsSupported(ok);
         }
       })
@@ -2493,10 +2490,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setAiDubCues(finalCues);
       setIsAiDubLoading(false);
 
-      if (vid && vid.currentTime > 0.3 && activeAudibleUrl && corsCheckCacheRef.current[activeAudibleUrl]) {
-        pendingRestoreTimeRef.current = { time: vid.currentTime, shouldPlay: !vid.paused };
-      }
-
       const curTime = vid?.currentTime ?? 0;
       const isPaused = vid ? vid.paused : true;
       engine.setLanguage(option.code, option.langTag);
@@ -2522,9 +2515,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!engine) return;
     const vid = videoRef.current;
     if (isSubtitleAudioOn) {
-      if (vid && vid.currentTime > 0.3 && audibleCorsSupported && audioEqMode === 'normal' && volumeBoost === 100) {
-        pendingRestoreTimeRef.current = { time: vid.currentTime, shouldPlay: !vid.paused };
-      }
       engine.disable();
       setIsSubtitleAudioOn(false);
       setActiveAiDubTrack(null);
@@ -2537,10 +2527,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (activeSubLang === 'off' && availableSubLanguages.length > 0) {
       selectedTrack = availableSubLanguages.find((s) => s.code === 'hi') || availableSubLanguages[0];
       setActiveSubLang(selectedTrack.code);
-    }
-
-    if (vid && vid.currentTime > 0.3 && activeAudibleUrl && corsCheckCacheRef.current[activeAudibleUrl]) {
-      pendingRestoreTimeRef.current = { time: vid.currentTime, shouldPlay: !vid.paused };
     }
 
     const curTime = vid?.currentTime ?? 0;
@@ -4124,9 +4110,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
               <video
                 ref={videoRef}
-                key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}-${!isExternalAudioActive && wantsCorsVideo && audibleCorsSupported ? 'cors' : 'direct'}`}
+                key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}`}
                 src={isHlsVideoSrc ? undefined : effectiveVideoSrc || undefined}
-                crossOrigin={!isExternalAudioActive && wantsCorsVideo && audibleCorsSupported ? 'anonymous' : undefined}
+                crossOrigin={!isExternalAudioActive && audibleCorsSupported ? 'anonymous' : undefined}
                 poster={activeCustomThumbnail || drama.backdrop || drama.poster || ''}
                 controls={false}
                 preload="auto"
@@ -5219,16 +5205,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   )}
                 </div>
                 <p className="text-[10px] text-zinc-400 leading-snug">
-                  Attenuates original vocals while preserving OST &amp; sound effects (60% idle / 24% ducking) + Neural AI Voice.
+                  Silences original vocal dialogue while preserving soft OST/BGM (18% idle / 8% ducking) + Studio AI Voices.
                 </p>
-                <div className="flex items-center justify-between gap-1.5 py-1">
-                  <span className="text-[10px] font-bold text-zinc-400">Dub Voice:</span>
-                  <div className="flex items-center gap-1">
+                <div className="space-y-1.5 py-1">
+                  <span className="text-[10px] font-bold text-zinc-400 block">Character Voice Persona (Zero Reload):</span>
+                  <div className="grid grid-cols-3 gap-1">
                     {(
                       [
                         { id: 'auto' as VoicePersonaMode, label: '🎭 Auto' },
-                        { id: 'male' as VoicePersonaMode, label: '👨 Male' },
-                        { id: 'female' as VoicePersonaMode, label: '👩 Female' },
+                        { id: 'male' as VoicePersonaMode, label: '👨 Male Lead' },
+                        { id: 'female' as VoicePersonaMode, label: '👩 Female Lead' },
+                        { id: 'child' as VoicePersonaMode, label: '🧒 Child' },
+                        { id: 'deep_male' as VoicePersonaMode, label: '🧔 Deep Male' },
+                        { id: 'young_female' as VoicePersonaMode, label: '👱 Young Girl' },
                       ] as const
                     ).map((vp) => (
                       <button
@@ -5239,7 +5228,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           voiceEngineRef.current?.setVoicePersona(vp.id);
                           showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
                         }}
-                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black border cursor-pointer transition-all ${
+                        className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
                           voicePersona === vp.id
                             ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
                             : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
@@ -5626,14 +5615,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       {isSubtitleAudioOn ? 'ON' : 'OFF'}
                     </button>
                   </div>
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[10px] font-bold text-zinc-400">Dub Voice:</span>
-                    <div className="flex items-center gap-1">
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-bold text-zinc-400 block">Character Voice Persona:</span>
+                    <div className="grid grid-cols-3 gap-1">
                       {(
                         [
                           { id: 'auto' as VoicePersonaMode, label: '🎭 Auto' },
-                          { id: 'male' as VoicePersonaMode, label: '👨 Male' },
-                          { id: 'female' as VoicePersonaMode, label: '👩 Female' },
+                          { id: 'male' as VoicePersonaMode, label: '👨 Male Lead' },
+                          { id: 'female' as VoicePersonaMode, label: '👩 Female Lead' },
+                          { id: 'child' as VoicePersonaMode, label: '🧒 Child' },
+                          { id: 'deep_male' as VoicePersonaMode, label: '🧔 Deep Male' },
+                          { id: 'young_female' as VoicePersonaMode, label: '👱 Young Girl' },
                         ] as const
                       ).map((vp) => (
                         <button
@@ -5644,7 +5636,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             voiceEngineRef.current?.setVoicePersona(vp.id);
                             showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
                           }}
-                          className={`px-2 py-0.5 rounded-lg text-[10px] font-black border cursor-pointer transition-all ${
+                          className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
                             voicePersona === vp.id
                               ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
                               : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
@@ -7803,6 +7795,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 )}
               </div>
             )}
+            {/* Mobile Player Engagement Action Bar & Live Comments */}
+            {!isTouchLocked && currentPlayingStream && (
+              <div className="px-3 py-2 bg-[#07080e] border-b border-white/[0.08]">
+                <VideoEngagementBar
+                  itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
+                  title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
+                  rating={drama.rating}
+                  releasedAtMs={drama.releaseYear ? Date.UTC(Number(drama.releaseYear) || 2026, 0, 1) : undefined}
+                  isSaved={isWatchlisted}
+                  onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
+                  onShare={handleShare}
+                  onDownload={() =>
+                    currentPlayingStream &&
+                    void handleDownloadEpisode(
+                      currentPlayingStream.epNum,
+                      currentPlayingStream.streamUrl,
+                      trackCustomAudio,
+                      currentEpObj?.subtitleTracks?.[0]?.url
+                    )
+                  }
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -8040,7 +8055,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   ) : null}
                 </div>
 
-                <h2 className="font-cinema-display text-2xl sm:text-3xl lg:text-4xl font-black bg-gradient-to-r from-white via-pink-100 to-amber-100 bg-clip-text text-transparent tracking-tight drop-shadow-[0_4px_18px_rgba(229,9,20,0.45)]">
+                <h2 className={`${getPosterTitleStyleClass(drama)} text-2xl sm:text-3xl lg:text-4xl`}>
                   {drama.title}
                 </h2>
                 {drama.originalTitle && (
@@ -8539,6 +8554,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Desktop Player Engagement Action Bar & Live Comments */}
+            {!isMiniPlayer && !isTouchLocked && currentPlayingStream && (
+              <div className="mt-4">
+                <VideoEngagementBar
+                  itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
+                  title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
+                  rating={drama.rating}
+                  releasedAtMs={drama.releaseYear ? Date.UTC(Number(drama.releaseYear) || 2026, 0, 1) : undefined}
+                  isSaved={isWatchlisted}
+                  onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
+                  onShare={handleShare}
+                  onDownload={() =>
+                    currentPlayingStream &&
+                    void handleDownloadEpisode(
+                      currentPlayingStream.epNum,
+                      currentPlayingStream.streamUrl,
+                      trackCustomAudio,
+                      currentEpObj?.subtitleTracks?.[0]?.url
+                    )
+                  }
+                />
+              </div>
+            )}
           </div>
           )}
 

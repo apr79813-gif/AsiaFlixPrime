@@ -1,49 +1,104 @@
 import React, { useState } from 'react';
-import { X, Headphones, Send, CheckCircle2, AlertCircle } from 'lucide-react';
-import { SupportTicket } from '../types/drama';
+import { X, Headphones, Send } from 'lucide-react';
+import { SupportTicket, TelegramBotSettings } from '../types/drama';
+import {
+  CHAT_SUPPORT_BOT_NAME,
+  DEFAULT_CHAT_SUPPORT_ID,
+  sendSupportOrRequestTelegramMessage,
+} from '../services/notificationService';
 
 interface SupportDeskModalProps {
   isOpen: boolean;
   onClose: () => void;
   tickets: SupportTicket[];
+  telegramBotSettings?: TelegramBotSettings;
 }
 
-export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({ isOpen, onClose, tickets }) => {
+export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
+  isOpen,
+  onClose,
+  tickets,
+  telegramBotSettings,
+}) => {
   const [activeTab, setActiveTab] = useState<'submit' | 'tickets'>('submit');
   const [userName, setUserName] = useState('');
   const [issueCategory, setIssueCategory] = useState('Telegram Link Not Working / Broken');
   const [dramaTitle, setDramaTitle] = useState('');
   const [issueDetails, setIssueDetails] = useState('');
+  const [isSending, setIsSending] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [sentDirectlyToApi, setSentDirectlyToApi] = useState(false);
+  const [fallbackTelegramUrl, setFallbackTelegramUrl] = useState('');
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const targetSupportId =
+    telegramBotSettings?.adminSupportChatId?.trim() || DEFAULT_CHAT_SUPPORT_ID;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userName.trim() || !issueDetails.trim()) return;
+    if (!userName.trim() || !issueDetails.trim() || isSending) return;
 
-    const formattedText = `🎧 *NEW SUPPORT TICKET* 🎧\n\n👤 *User:* ${userName.trim()}\n⚠️ *Issue:* ${issueCategory}\n🎬 *Drama:* ${dramaTitle.trim() || 'General'}\n💬 *Message:* ${issueDetails.trim()}\n\n🌐 _Sent via AsiaFlix Prime Portal_`;
+    setIsSending(true);
+    const cleanUser = userName.trim();
+    const cleanTitle = dramaTitle.trim() || 'General';
+    const cleanDetails = issueDetails.trim();
 
-    const botUrl = `https://t.me/asiaflix_request_bot?text=${encodeURIComponent(formattedText)}`;
-    window.open(botUrl, '_blank');
+    const htmlText = [
+      `🎧 <b>NEW SUPPORT TICKET (${CHAT_SUPPORT_BOT_NAME})</b> 🎧`,
+      '',
+      `👤 <b>User:</b> ${cleanUser}`,
+      `⚠️ <b>Issue:</b> ${issueCategory}`,
+      `🎬 <b>Drama:</b> ${cleanTitle}`,
+      `💬 <b>Message:</b> ${cleanDetails}`,
+      `🆔 <b>Support ID:</b> ${targetSupportId}`,
+      '',
+      `🌐 <i>Sent via AsiaFlix Prime Portal</i>`,
+    ].join('\n');
 
+    const plainText = `🎧 NEW SUPPORT TICKET 🎧\n\n👤 User: ${cleanUser}\n⚠️ Issue: ${issueCategory}\n🎬 Drama: ${cleanTitle}\n💬 Message: ${cleanDetails}\n\n🌐 Sent via AsiaFlix Prime Portal`;
+    const botUsername = (telegramBotSettings?.botUsername || 'asiaflix_request_bot').replace(/^@/, '');
+    const botUrl = `https://t.me/${botUsername}?text=${encodeURIComponent(plainText)}`;
+    setFallbackTelegramUrl(botUrl);
+
+    const apiRes = await sendSupportOrRequestTelegramMessage(telegramBotSettings, htmlText);
+    setSentDirectlyToApi(apiRes.success);
+    setIsSending(false);
     setSubmitted(true);
-    setTimeout(() => {
+
+    if (!apiRes.success) {
+      try {
+        const a = document.createElement('a');
+        a.href = botUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {
+        // Fallback button remains visible inside confirmation UI
+      }
+    }
+
+    window.setTimeout(() => {
       setSubmitted(false);
       onClose();
       setIssueDetails('');
-    }, 2200);
+    }, apiRes.success ? 2400 : 3400);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div 
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+    >
+      <div
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg bg-[#14151b] border border-white/10 rounded-2xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col"
       >
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 text-zinc-400 hover:text-white rounded-lg transition-colors"
+          className="absolute top-4 right-4 p-2 text-zinc-400 hover:text-white rounded-lg transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -54,7 +109,9 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({ isOpen, onCl
           </div>
           <div>
             <h3 className="text-base font-black text-white">Support & User Help Desk</h3>
-            <p className="text-xs text-zinc-400">Official AsiaFlix private ticket portal</p>
+            <p className="text-xs text-zinc-400">
+              {CHAT_SUPPORT_BOT_NAME} Private Support Bot • ID {targetSupportId}
+            </p>
           </div>
         </div>
 
@@ -89,17 +146,34 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({ isOpen, onCl
         {activeTab === 'submit' ? (
           <div className="overflow-y-auto pr-1 flex-1">
             {submitted ? (
-              <div className="py-8 text-center space-y-2">
+              <div className="py-7 text-center space-y-2.5">
                 <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto text-xl">
                   ✓
                 </div>
-                <h4 className="text-sm font-black text-white">Ticket Sent to Telegram!</h4>
-                <p className="text-xs text-zinc-400">
-                  The AsiaFlix admin bot is receiving your ticket and will resolve it shortly. 🌸
+                <h4 className="text-sm font-black text-white">
+                  {sentDirectlyToApi
+                    ? `Ticket Sent to ${CHAT_SUPPORT_BOT_NAME}!`
+                    : 'Ticket Ready for Telegram!'}
+                </h4>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  {sentDirectlyToApi
+                    ? `Dispatched directly to ${CHAT_SUPPORT_BOT_NAME} Support Desk (ID ${targetSupportId}). 🌸`
+                    : `The ${CHAT_SUPPORT_BOT_NAME} admin bot is receiving your ticket and will resolve it shortly. 🌸`}
                 </p>
+                {!sentDirectlyToApi && fallbackTelegramUrl && (
+                  <a
+                    href={fallbackTelegramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#229ed9] hover:bg-[#2bb0f0] text-white text-xs font-black transition-all"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Open {CHAT_SUPPORT_BOT_NAME} in Telegram</span>
+                  </a>
+                )}
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-3.5">
+              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-bold text-zinc-300 mb-1">
                     Your Telegram Username / Name *
@@ -160,10 +234,15 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({ isOpen, onCl
                 <div className="pt-2">
                   <button
                     type="submit"
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-[#229ed9] to-[#1778b5] hover:from-[#2bb0f0] hover:to-[#1c8ad0] text-white text-xs font-black flex items-center justify-center gap-2 shadow-lg transition-all"
+                    disabled={isSending}
+                    className="w-full py-3 rounded-xl bg-gradient-to-r from-[#229ed9] to-[#1778b5] hover:from-[#2bb0f0] hover:to-[#1c8ad0] disabled:opacity-60 text-white text-xs font-black flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
-                    <span>Open Bot in Telegram & Send</span>
+                    <span>
+                      {isSending
+                        ? `Dispatching to ${CHAT_SUPPORT_BOT_NAME}...`
+                        : `Send Ticket to ${CHAT_SUPPORT_BOT_NAME}`}
+                    </span>
                   </button>
                 </div>
               </form>
@@ -202,3 +281,4 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({ isOpen, onCl
     </div>
   );
 };
+

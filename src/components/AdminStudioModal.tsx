@@ -48,7 +48,16 @@ import {
   AdConfig,
   DEFAULT_AD_CONFIG
 } from '../services/supabaseService';
-import { sendTelegramBroadcast, sendBrandedTelegramEpisodePost, sendNativePushNotification } from '../services/notificationService';
+import {
+  sendTelegramBroadcast,
+  sendBrandedTelegramEpisodePost,
+  sendNativePushNotification,
+  DEFAULT_STREAM_RELEASE_ID,
+  DEFAULT_CHAT_SUPPORT_ID,
+  CHAT_SUPPORT_BOT_NAME,
+  getResolvedStreamReleaseDestination,
+  getResolvedChatSupportDestination,
+} from '../services/notificationService';
 import { createDramaSlug } from '../services/urlHelper';
 import {
   parseSrtOrVttContent,
@@ -156,14 +165,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [apkSaveFeedback, setApkSaveFeedback] = useState<string | null>(null);
   const [installLinkCopied, setInstallLinkCopied] = useState<boolean>(false);
 
-  // Telegram Bot Local State
+  // Telegram Bot Local State (Dual Destinations: Stream Release 9127939787 & AsiaFlix Prime Support 7817480736)
   const [botDraft, setBotDraft] = useState<TelegramBotSettings>(() => {
     return telegramBotSettings || {
       botUsername: 'asiaflix_request_bot',
       botToken: '',
-      channelId: '@asiaflixprime',
-      streamReleaseChatId: '@asiaflixprime',
-      adminSupportChatId: '',
+      streamBotToken: '',
+      supportBotToken: '',
+      channelId: DEFAULT_STREAM_RELEASE_ID,
+      streamReleaseChatId: DEFAULT_STREAM_RELEASE_ID,
+      adminSupportChatId: DEFAULT_CHAT_SUPPORT_ID,
       isEnabled: true,
     };
   });
@@ -640,19 +651,19 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setBatchUrlsText('');
 
     let tgFeedback = '';
-    const streamTargetChannel = botDraft.streamReleaseChatId?.trim() || botDraft.channelId?.trim();
+    const streamDest = getResolvedStreamReleaseDestination(botDraft);
     if (
       batchAutoPostTelegram &&
       batchField === 'video' &&
-      botDraft.botToken?.trim() &&
-      streamTargetChannel
+      streamDest.token &&
+      streamDest.chatId
     ) {
       const latestEpNum = Math.max(...parsedEntries.map((item) => item.epNum));
       const slug = createDramaSlug(targetDrama);
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}/ep-${latestEpNum}`;
       const isFilm = targetDrama.isMovie || targetDrama.category === 'Asian Movies';
       const totalEpsNum = targetDrama.totalEpisodes || nextEpisodes.length;
-      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, streamTargetChannel, {
+      const tgRes = await sendBrandedTelegramEpisodePost(streamDest.token, streamDest.chatId, {
         title: targetDrama.title,
         episodeNumber: latestEpNum,
         totalEpisodesCount: totalEpsNum,
@@ -669,7 +680,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         imageUrl: targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.thumbnailUrl || targetDrama.heroBanner2 || targetDrama.heroBanner || targetDrama.poster,
         watchUrl,
       });
-      tgFeedback = tgRes.success ? ' + Branded 16:9 Telegram Post Sent!' : ` (Telegram: ${tgRes.error})`;
+      tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${streamDest.chatId})!` : ` (Telegram: ${tgRes.error})`;
     }
 
     setSuccessMessage(`Applied ${parsedEntries.length} ${batchField} links to "${targetDrama.title}"!${tgFeedback}`);
@@ -1438,12 +1449,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     let tgPosted = false;
     let tgErrMsg = '';
-    const releaseTargetChannel = botDraft.streamReleaseChatId?.trim() || botDraft.channelId?.trim();
-    if (autoPostNewDramaTelegram && botDraft.botToken?.trim() && releaseTargetChannel) {
+    const streamDest = getResolvedStreamReleaseDestination(botDraft);
+    if (autoPostNewDramaTelegram && streamDest.token && streamDest.chatId) {
       const slug = createDramaSlug({ title: title.trim(), id: newDrama.id });
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}`;
       const isFilm = newDrama.isMovie || newDrama.category === 'Asian Movies';
-      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, releaseTargetChannel, {
+      const tgRes = await sendBrandedTelegramEpisodePost(streamDest.token, streamDest.chatId, {
         title: newDrama.title,
         audioLabel: audio,
         totalEpisodesCount: parseInt(String(episodesCount), 10) || (isFilm ? 1 : 16),
@@ -1546,13 +1557,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     onUpdateDramasCuration(nextDramas);
 
     let tgFeedback = '';
-    const quickReleaseTarget = botDraft.streamReleaseChatId?.trim() || botDraft.channelId?.trim();
-    if (quickEpAutoPostTelegram && botDraft.botToken?.trim() && quickReleaseTarget) {
+    const quickStreamDest = getResolvedStreamReleaseDestination(botDraft);
+    if (quickEpAutoPostTelegram && quickStreamDest.token && quickStreamDest.chatId) {
       const slug = createDramaSlug(updatedDrama);
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}/ep-${epNum}`;
       const isFilm = updatedDrama.isMovie || updatedDrama.category === 'Asian Movies';
       const totalEpsNum = updatedDrama.totalEpisodes || updatedDrama.episodes.length;
-      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, quickReleaseTarget, {
+      const tgRes = await sendBrandedTelegramEpisodePost(quickStreamDest.token, quickStreamDest.chatId, {
         title: updatedDrama.title,
         episodeNumber: epNum,
         totalEpisodesCount: totalEpsNum,
@@ -1569,7 +1580,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         imageUrl: updatedDrama.episodeThumbnails?.[epNum] || updatedDrama.thumbnailUrl || updatedDrama.heroBanner2 || updatedDrama.heroBanner || updatedDrama.poster,
         watchUrl,
       });
-      tgFeedback = tgRes.success ? ' + Branded 16:9 Telegram Post Sent! 📣' : ` (Telegram: ${tgRes.error})`;
+      tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${quickStreamDest.chatId})! 📣` : ` (Telegram: ${tgRes.error})`;
     }
 
     setIsPushingQuickEp(false);
@@ -1628,18 +1639,24 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   const handleTestBotPing = async () => {
-    const targetChat = botDraft.adminSupportChatId?.trim() || botDraft.channelId?.trim();
-    if (!botDraft.botToken || !targetChat) {
-      setBotTestFeedback({ type: 'error', message: 'Please enter Bot Token and Channel/Chat ID first.' });
+    const supportDest = getResolvedChatSupportDestination(botDraft);
+    const streamDest = getResolvedStreamReleaseDestination(botDraft);
+    const tokenToUse = supportDest.token || streamDest.token;
+    const chatToUse = supportDest.chatId || streamDest.chatId;
+    if (!tokenToUse || !chatToUse) {
+      setBotTestFeedback({ type: 'error', message: 'Please enter Bot Token and Destination ID first.' });
       return;
     }
     setIsTestingBot(true);
     setBotTestFeedback(null);
-    const text = `🌸 <b>AsiaFlix VIP Bot Connected!</b>\n\nNotification broadcast channel is active and verified. Audience will receive all new episode drops here! 🔥`;
-    const res = await sendTelegramBroadcast(botDraft.botToken, targetChat, text);
+    const text = `🌸 <b>${CHAT_SUPPORT_BOT_NAME} Support &amp; Stream Bot Connected!</b>\n\n📣 <b>Stream Release ID:</b> <code>${streamDest.chatId}</code>\n💬 <b>Chat &amp; Support ID:</b> <code>${supportDest.chatId}</code>\n\nAudience release cards &amp; private user support tickets are strictly separated and active! 🔥`;
+    const res = await sendTelegramBroadcast(tokenToUse, chatToUse, text);
     setIsTestingBot(false);
     if (res.success) {
-      setBotTestFeedback({ type: 'success', message: `✅ Test ping delivered to ${targetChat} (Msg ID #${res.messageId})!` });
+      setBotTestFeedback({
+        type: 'success',
+        message: `✅ Test ping delivered to ${CHAT_SUPPORT_BOT_NAME} (${chatToUse}, Msg ID #${res.messageId})!`,
+      });
     } else {
       setBotTestFeedback({ type: 'error', message: `❌ Failed: ${res.error}` });
     }
@@ -1692,19 +1709,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       });
     }
 
-    // 4. Telegram Bot Broadcast to channel
+    // 4. Telegram Bot Broadcast to Stream Release Destination (9127939787 / Channel)
     let tgMsg = '';
-    if (broadcastToTelegram && botDraft.botToken && botDraft.channelId) {
+    const streamDest = getResolvedStreamReleaseDestination(botDraft);
+    if (broadcastToTelegram && streamDest.token && streamDest.chatId) {
       const formattedTgText = `🌸 <b>${notifTitle.trim()}</b> 🌸\n\n${notifMessage.trim()}\n\n🎬 <i>Stream 1080p FHD Audio on AsiaFlix Prime VIP Network</i>`;
       const tgRes = await sendTelegramBroadcast(
-        botDraft.botToken,
-        botDraft.channelId,
+        streamDest.token,
+        streamDest.chatId,
         formattedTgText,
         notifButtonText.trim() || undefined,
         notifButtonUrl.trim() || undefined
       );
       if (tgRes.success) {
-        tgMsg = ` + Telegram Broadcast sent to ${botDraft.channelId}! 🚀`;
+        tgMsg = ` + Telegram Broadcast sent to ${streamDest.chatId}! 🚀`;
       } else {
         tgMsg = ` (Telegram error: ${tgRes.error})`;
       }
@@ -3187,20 +3205,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             {/* TAB 4: BROADCAST NOTIFICATIONS & TELEGRAM BOT */}
             {activeTab === 'broadcast' && (
               <div className="space-y-4">
-                {/* 1. Telegram Bot Integration Card */}
+                {/* 1. Dual Telegram Bot Integration Card */}
                 <div className="p-4 rounded-xl bg-gradient-to-r from-[#0088cc]/15 via-black/40 to-white/[0.02] border border-[#0088cc]/30 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-2 text-white font-black text-xs">
                       <Send className="w-4 h-4 text-sky-400" />
-                      <span>Telegram Bot Configuration (Audience Broadcast)</span>
+                      <span>Dual Telegram Bots &amp; Routing Configuration</span>
                     </div>
                     <span className="text-[10px] text-sky-300 font-bold bg-[#0088cc]/20 px-2 py-0.5 rounded border border-[#0088cc]/40">
-                      Official Bot API
+                      Strict Channel Isolation
                     </span>
                   </div>
 
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Yahan apna Telegram Bot Token aur Channel ID set karein. Jab bhi aap nayi release ka notification bhejenge, yeh direct aapke Telegram channel aur bot subscribers ko deliver hoga!
+                    Episodes, Final Episodes, aur Full Movies strictly <strong>Stream Release Bot ({DEFAULT_STREAM_RELEASE_ID})</strong> ko jaate hain, jabki Drama Requests, Support Tickets aur Help pings strictly <strong>{CHAT_SUPPORT_BOT_NAME} ({DEFAULT_CHAT_SUPPORT_ID})</strong> ko route hote hain.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -3219,7 +3237,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
                     <div>
                       <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Bot Token (from @BotFather)
+                        Shared Fallback Bot Token
                       </label>
                       <input
                         type="password"
@@ -3238,37 +3256,82 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         type="text"
                         value={botDraft.channelId}
                         onChange={(e) => setBotDraft({ ...botDraft, channelId: e.target.value })}
-                        placeholder="@asiaflixprime or -100..."
+                        placeholder={DEFAULT_STREAM_RELEASE_ID}
                         className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-white text-xs outline-none focus:border-sky-400"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                    <div>
-                      <label className="block text-[10px] font-bold text-emerald-300 uppercase tracking-wider mb-1">
-                        📣 Stream Release Channel ID (New Ep/Movie Posters Only)
-                      </label>
-                      <input
-                        type="text"
-                        value={botDraft.streamReleaseChatId ?? botDraft.channelId ?? ''}
-                        onChange={(e) => setBotDraft({ ...botDraft, streamReleaseChatId: e.target.value })}
-                        placeholder="@asiaflixprime or -100..."
-                        className="w-full px-3 py-2 rounded-lg bg-black/40 border border-emerald-500/30 text-white text-xs outline-none focus:border-emerald-400"
-                      />
+                  {/* Two Dedicated Bot Destination Sub-Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/30 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                          📣 Bot 1 • Stream Release
+                        </span>
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200">
+                          ID: {DEFAULT_STREAM_RELEASE_ID}
+                        </span>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-300 mb-1">
+                          Stream Release Channel / Bot ID (16:9 Posters Only)
+                        </label>
+                        <input
+                          type="text"
+                          value={botDraft.streamReleaseChatId ?? DEFAULT_STREAM_RELEASE_ID}
+                          onChange={(e) => setBotDraft({ ...botDraft, streamReleaseChatId: e.target.value })}
+                          placeholder={DEFAULT_STREAM_RELEASE_ID}
+                          className="w-full px-3 py-1.5 rounded-lg bg-black/50 border border-emerald-500/30 text-white text-xs font-mono outline-none focus:border-emerald-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                          Dedicated Stream Bot Token (Optional)
+                        </label>
+                        <input
+                          type="password"
+                          value={botDraft.streamBotToken ?? ''}
+                          onChange={(e) => setBotDraft({ ...botDraft, streamBotToken: e.target.value })}
+                          placeholder="Uses shared token if blank"
+                          className="w-full px-3 py-1.5 rounded-lg bg-black/50 border border-emerald-500/20 text-white text-xs font-mono outline-none focus:border-emerald-400"
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[10px] font-bold text-amber-300 uppercase tracking-wider mb-1">
-                        🛡️ Admin Support &amp; Requests Chat ID (Private Tickets)
-                      </label>
-                      <input
-                        type="text"
-                        value={botDraft.adminSupportChatId ?? ''}
-                        onChange={(e) => setBotDraft({ ...botDraft, adminSupportChatId: e.target.value })}
-                        placeholder="Admin Chat ID or private group -100..."
-                        className="w-full px-3 py-2 rounded-lg bg-black/40 border border-amber-500/30 text-white text-xs outline-none focus:border-amber-400"
-                      />
+                    <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-500/30 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                          💬 Bot 2 • {CHAT_SUPPORT_BOT_NAME}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200">
+                          ID: {DEFAULT_CHAT_SUPPORT_ID}
+                        </span>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-300 mb-1">
+                          Chat, Requests &amp; Support ID
+                        </label>
+                        <input
+                          type="text"
+                          value={botDraft.adminSupportChatId ?? DEFAULT_CHAT_SUPPORT_ID}
+                          onChange={(e) => setBotDraft({ ...botDraft, adminSupportChatId: e.target.value })}
+                          placeholder={DEFAULT_CHAT_SUPPORT_ID}
+                          className="w-full px-3 py-1.5 rounded-lg bg-black/50 border border-amber-500/30 text-white text-xs font-mono outline-none focus:border-amber-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                          Dedicated Support Bot Token (Optional)
+                        </label>
+                        <input
+                          type="password"
+                          value={botDraft.supportBotToken ?? ''}
+                          onChange={(e) => setBotDraft({ ...botDraft, supportBotToken: e.target.value })}
+                          placeholder="Uses shared token if blank"
+                          className="w-full px-3 py-1.5 rounded-lg bg-black/50 border border-amber-500/20 text-white text-xs font-mono outline-none focus:border-amber-400"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -3280,24 +3343,24 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-2 pt-1 flex-wrap">
                     <button
                       type="button"
                       onClick={handleSaveBotSettings}
-                      className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shadow transition-all flex items-center gap-1.5"
+                      className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shadow transition-all flex items-center gap-1.5 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>Save Bot Config</span>
+                      <span>Save Dual Bot Config</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleTestBotPing}
                       disabled={isTestingBot}
-                      className="px-3.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-sky-300 text-xs font-bold border border-white/10 transition-all flex items-center gap-1.5"
+                      className="px-3.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-sky-300 text-xs font-bold border border-white/10 transition-all flex items-center gap-1.5 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      <span>{isTestingBot ? 'Testing...' : 'Send Test Ping to Channel'}</span>
+                      <span>{isTestingBot ? 'Testing...' : `Ping ${CHAT_SUPPORT_BOT_NAME} (${DEFAULT_CHAT_SUPPORT_ID})`}</span>
                     </button>
                   </div>
                 </div>
@@ -3507,13 +3570,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <input
                       type="text"
                       readOnly
-                      value={typeof window !== 'undefined' ? `${window.location.origin}/?install=app` : 'https://asiaflixprime.pages.dev/?install=app'}
+                      value={typeof window !== 'undefined' ? `${window.location.origin}/install` : 'https://asiaflixprime.pages.dev/install'}
                       className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-sky-300 text-xs font-mono outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        const directUrl = `${window.location.origin}/?install=app`;
+                        const directUrl = `${window.location.origin}/install`;
                         navigator.clipboard?.writeText(directUrl).catch(() => {});
                         setInstallLinkCopied(true);
                         window.setTimeout(() => setInstallLinkCopied(false), 2400);
@@ -3521,7 +3584,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       className="px-3.5 py-2 rounded-lg bg-[#e50914] hover:bg-[#f6121d] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      <span>{installLinkCopied ? 'Copied!' : 'Copy ?install=app Link'}</span>
+                      <span>{installLinkCopied ? 'Copied!' : 'Copy /install Link'}</span>
                     </button>
                   </div>
 

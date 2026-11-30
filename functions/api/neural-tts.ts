@@ -34,16 +34,24 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       .slice(0, 200);
 
     const rawLang = (reqUrl.searchParams.get('lang') || 'hi').trim();
+    const rawPersona = (reqUrl.searchParams.get('persona') || 'auto').trim().toLowerCase();
+    const rawGender = (reqUrl.searchParams.get('gender') || 'female').trim().toLowerCase();
+    const rawRate = parseFloat(reqUrl.searchParams.get('rate') || '1.0');
+    const rawPitch = parseFloat(reqUrl.searchParams.get('pitch') || '1.0');
+    const clampedRate = Number.isFinite(rawRate) ? Math.min(1.45, Math.max(0.75, rawRate)) : 1.0;
+    const clampedPitch = Number.isFinite(rawPitch) ? Math.min(1.35, Math.max(0.75, rawPitch)) : 1.0;
     const baseLang = rawLang.split('-')[0].toLowerCase();
     const tl = rawLang.toLowerCase().startsWith('zh')
       ? 'zh-CN'
-      : baseLang === 'mai' || baseLang === 'bho'
+      : baseLang === 'mai' || baseLang === 'bho' || baseLang === 'hinglish'
         ? 'hi'
         : baseLang || 'hi';
 
+    // Prefer fast, clean sentence chunk for natural TTS speed
+    const ttsspeed = clampedRate >= 1.15 ? '1.0' : '0.96';
     const gtxUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
       tl
-    )}&q=${encodeURIComponent(cleanText)}`;
+    )}&ttsspeed=${ttsspeed}&q=${encodeURIComponent(cleanText)}`;
 
     const upstream = await fetch(gtxUrl, {
       headers: {
@@ -66,8 +74,9 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       headers: {
         'Content-Type': 'audio/mpeg',
         'X-TTS-Provider': 'gtx',
+        'X-TTS-Persona': `${rawPersona}:${rawGender}:${clampedPitch.toFixed(2)}`,
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Expose-Headers': 'X-TTS-Provider',
+        'Access-Control-Expose-Headers': 'X-TTS-Provider, X-TTS-Persona',
         'Cache-Control': 'public, max-age=3600',
       },
     });

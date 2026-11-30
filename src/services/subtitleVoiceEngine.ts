@@ -6,7 +6,10 @@ export type ProfileId =
   | 'Male_Char_3'
   | 'Female_Lead_1'
   | 'Female_Char_2'
-  | 'Female_Char_3';
+  | 'Female_Char_3'
+  | 'Child_Char'
+  | 'Deep_Male_Char'
+  | 'Young_Female_Char';
 
 export interface CharacterVoiceProfile {
   id: ProfileId;
@@ -29,41 +32,65 @@ export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
   Male_Char_2: {
     id: 'Male_Char_2',
     voice: 'en-IN-PrabhatNeural',
-    baseRate: 1.08,
-    basePitch: 1.06,
+    baseRate: 1.07,
+    basePitch: 1.04,
     detuneCents: 45,
     gender: 'M',
   },
   Male_Char_3: {
     id: 'Male_Char_3',
     voice: 'hi-IN-MadhurNeural',
-    baseRate: 1.01,
-    basePitch: 0.88,
-    detuneCents: -115,
+    baseRate: 1.0,
+    basePitch: 0.86,
+    detuneCents: -140,
     gender: 'M',
   },
   Female_Lead_1: {
     id: 'Female_Lead_1',
     voice: 'hi-IN-SwaraNeural',
-    baseRate: 1.05,
-    basePitch: 1.03,
+    baseRate: 1.04,
+    basePitch: 1.04,
     detuneCents: 0,
     gender: 'F',
   },
   Female_Char_2: {
     id: 'Female_Char_2',
     voice: 'en-IN-NeerjaNeural',
-    baseRate: 1.06,
-    basePitch: 0.96,
-    detuneCents: -40,
+    baseRate: 1.05,
+    basePitch: 0.98,
+    detuneCents: -35,
     gender: 'F',
   },
   Female_Char_3: {
     id: 'Female_Char_3',
     voice: 'hi-IN-SwaraNeural',
-    baseRate: 1.11,
-    basePitch: 1.11,
-    detuneCents: 95,
+    baseRate: 1.08,
+    basePitch: 1.12,
+    detuneCents: 105,
+    gender: 'F',
+  },
+  Child_Char: {
+    id: 'Child_Char',
+    voice: 'hi-IN-SwaraNeural',
+    baseRate: 1.08,
+    basePitch: 1.24,
+    detuneCents: 260,
+    gender: 'F',
+  },
+  Deep_Male_Char: {
+    id: 'Deep_Male_Char',
+    voice: 'hi-IN-MadhurNeural',
+    baseRate: 1.0,
+    basePitch: 0.86,
+    detuneCents: -185,
+    gender: 'M',
+  },
+  Young_Female_Char: {
+    id: 'Young_Female_Char',
+    voice: 'hi-IN-SwaraNeural',
+    baseRate: 1.06,
+    basePitch: 1.12,
+    detuneCents: 115,
     gender: 'F',
   },
 };
@@ -71,14 +98,14 @@ export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
 const PROFILE_ROTATION: ProfileId[] = [
   'Female_Lead_1',
   'Male_Lead_1',
-  'Female_Char_2',
+  'Young_Female_Char',
   'Male_Char_2',
-  'Female_Char_3',
-  'Male_Char_3',
+  'Female_Char_2',
+  'Deep_Male_Char',
 ];
 
-const MALE_PROFILES: ProfileId[] = ['Male_Lead_1', 'Male_Char_2', 'Male_Char_3'];
-const FEMALE_PROFILES: ProfileId[] = ['Female_Lead_1', 'Female_Char_2', 'Female_Char_3'];
+const MALE_PROFILES: ProfileId[] = ['Male_Lead_1', 'Male_Char_2', 'Deep_Male_Char'];
+const FEMALE_PROFILES: ProfileId[] = ['Female_Lead_1', 'Young_Female_Char', 'Female_Char_2'];
 
 const LANGUAGE_VOICE_BANKS: Record<
   string,
@@ -161,7 +188,7 @@ const LANGUAGE_VOICE_BANKS: Record<
   },
 };
 
-export type VoicePersonaMode = 'auto' | 'male' | 'female';
+export type VoicePersonaMode = 'auto' | 'male' | 'female' | 'child' | 'deep_male' | 'young_female';
 
 export interface AiDubAudioTrackOption {
   code: string;
@@ -465,6 +492,9 @@ export class SubtitleVoiceEngine {
   private lastSpokenCueIndex = -1;
   private lastSpokenNormText = '';
   private lastSpokenWallMs = 0;
+  private activeSpeechStartedAtMs = 0;
+  private activeSpeechExpectedMs = 0;
+  private preDecodedTextMap = new Map<string, string>();
 
   public isEnabled(): boolean {
     return this.enabled;
@@ -475,7 +505,8 @@ export class SubtitleVoiceEngine {
   }
 
   public setVoicePersona(mode: VoicePersonaMode): void {
-    const next: VoicePersonaMode = mode === 'male' || mode === 'female' ? mode : 'auto';
+    const validModes: VoicePersonaMode[] = ['auto', 'male', 'female', 'child', 'deep_male', 'young_female'];
+    const next: VoicePersonaMode = validModes.includes(mode) ? mode : 'auto';
     if (this.voicePersona !== next) {
       this.voicePersona = next;
       this.cache.clear();
@@ -498,6 +529,7 @@ export class SubtitleVoiceEngine {
       this.activeLangCode = cleanCode;
       this.activeLangTag = nextTag;
       this.cache.clear();
+      this.preDecodedTextMap.clear();
       this.queuedCueKeys.clear();
       this.turnQueue = [];
     }
@@ -505,21 +537,18 @@ export class SubtitleVoiceEngine {
 
   private getVoiceForProfile(profileId: ProfileId): string {
     const bank = LANGUAGE_VOICE_BANKS[this.activeLangCode] || LANGUAGE_VOICE_BANKS.hi;
-    if (this.voicePersona === 'male') {
-      if (profileId === 'Female_Lead_1') return bank.male[0];
-      if (profileId === 'Female_Char_2') return bank.male[1];
-      if (profileId === 'Female_Char_3') return bank.male[2];
-    } else if (this.voicePersona === 'female') {
-      if (profileId === 'Male_Lead_1') return bank.female[0];
-      if (profileId === 'Male_Char_2') return bank.female[1];
-      if (profileId === 'Male_Char_3') return bank.female[2];
-    }
+    if (this.voicePersona === 'male') return bank.male[0];
+    if (this.voicePersona === 'deep_male') return bank.male[2] || bank.male[0];
+    if (this.voicePersona === 'female') return bank.female[0];
+    if (this.voicePersona === 'child') return bank.female[2] || bank.female[0];
+    if (this.voicePersona === 'young_female') return bank.female[2] || bank.female[1] || bank.female[0];
+
     if (profileId === 'Male_Lead_1') return bank.male[0];
     if (profileId === 'Male_Char_2') return bank.male[1];
-    if (profileId === 'Male_Char_3') return bank.male[2];
+    if (profileId === 'Male_Char_3' || profileId === 'Deep_Male_Char') return bank.male[2] || bank.male[0];
     if (profileId === 'Female_Lead_1') return bank.female[0];
     if (profileId === 'Female_Char_2') return bank.female[1];
-    return bank.female[2];
+    return bank.female[2] || bank.female[0];
   }
 
   public setExternalAudioMode(active: boolean): void {
@@ -605,7 +634,7 @@ export class SubtitleVoiceEngine {
         this.vocalAnalyser = analyser;
         srcNode.connect(analyser);
 
-        // Master output gain for BGM bed (dynamically ducked between 0.60 and 0.24)
+        // Master output gain for BGM bed (soft stereo ambient OST bed at 18% idle, 6% while speaking)
         const outGain = ctx.createGain();
         outGain.gain.value = 1.0;
         this.videoGainNode = outGain;
@@ -618,48 +647,69 @@ export class SubtitleVoiceEngine {
         srcNode.connect(dryGain);
         dryGain.connect(outGain);
 
-        // Wet path: Vocal-Frequency Notch / Band-Reject Filter (350Hz - 3000Hz) + BGM Bass/Treble Preservation
+        // Wet path: True Stereo Mid-Side (L - R) Center-Vocal Canceller + Deep 250Hz-3800Hz Vocal Notch (-28 dB)
         const wetGain = ctx.createGain();
         wetGain.gain.value = 0.0;
         this.midSideCancellerGain = wetGain;
 
-        // 1) Attenuate human speech mid-band (350 Hz - 3000 Hz, peaking -14 dB, Q = 1.2)
+        const splitter = ctx.createChannelSplitter(2);
+        const merger = ctx.createChannelMerger(2);
+        const leftInv = ctx.createGain();
+        leftInv.gain.value = -1.0;
+        const rightInv = ctx.createGain();
+        rightInv.gain.value = -1.0;
+        this.splitterNode = splitter;
+        this.mergerNode = merger;
+        this.invertLeftGain = leftInv;
+        this.invertRightGain = rightInv;
+
+        // Left channel gets (L - R), Right channel gets (R - L) -> cancels center-panned dialogue cleanly!
+        srcNode.connect(splitter);
+        splitter.connect(merger, 0, 0);
+        splitter.connect(rightInv, 1);
+        rightInv.connect(merger, 0, 0);
+
+        splitter.connect(merger, 1, 1);
+        splitter.connect(leftInv, 0);
+        leftInv.connect(merger, 0, 1);
+
+        // Deep speech-formant attenuation across 250 Hz - 3800 Hz (-28 dB cumulative center/formant cut)
         const nLow = ctx.createBiquadFilter();
         nLow.type = 'peaking';
-        nLow.frequency.value = 620;
-        nLow.Q.value = 1.2;
-        nLow.gain.value = -14;
+        nLow.frequency.value = 460;
+        nLow.Q.value = 0.9;
+        nLow.gain.value = -24;
 
         const nMid = ctx.createBiquadFilter();
         nMid.type = 'peaking';
-        nMid.frequency.value = 1350;
-        nMid.Q.value = 1.2;
-        nMid.gain.value = -14;
+        nMid.frequency.value = 1450;
+        nMid.Q.value = 0.85;
+        nMid.gain.value = -28;
 
         const nHigh = ctx.createBiquadFilter();
         nHigh.type = 'peaking';
-        nHigh.frequency.value = 2450;
-        nHigh.Q.value = 1.2;
-        nHigh.gain.value = -14;
+        nHigh.frequency.value = 3050;
+        nHigh.Q.value = 1.0;
+        nHigh.gain.value = -24;
 
         this.vocalNotchLow = nLow;
         this.vocalNotchMid = nMid;
         this.vocalNotchHigh = nHigh;
 
-        // 2) Preserve & gently boost Low Bass (< 220 Hz) and High Treble Ambient OST (> 4500 Hz)
+        // Warm Ambient OST Bass (< 215 Hz) & Air Treble (> 4600 Hz) preservation
         const bassShelf = ctx.createBiquadFilter();
         bassShelf.type = 'lowshelf';
         bassShelf.frequency.value = 215;
-        bassShelf.gain.value = 4.5;
+        bassShelf.gain.value = 3.5;
         this.subBassPreserveFilter = bassShelf;
 
         const trebleShelf = ctx.createBiquadFilter();
         trebleShelf.type = 'highshelf';
-        trebleShelf.frequency.value = 4550;
-        trebleShelf.gain.value = 4.0;
+        trebleShelf.frequency.value = 4600;
+        trebleShelf.gain.value = 3.0;
         this.ambiencePreserveFilter = trebleShelf;
 
-        srcNode.connect(nLow);
+        merger.connect(nLow);
         nLow.connect(nMid);
         nMid.connect(nHigh);
         nHigh.connect(bassShelf);
@@ -731,8 +781,8 @@ export class SubtitleVoiceEngine {
       this.duckHoldTimer = null;
     }
 
-    // Smart Dynamic BGM Ducking: 60% volume during non-dialogue moments, 24% when dubbed voice line speaks
-    const targetGain = speakingNow ? 0.24 : 0.60;
+    // With Mid-Side vocal cancellation active, keep stereo OST at 18% idle / 8% while speaking;
+    // when CORS prevents WebAudio node attachment, silence original vocals strictly down to 6% ambient floor (1.5% during speech)
     const hasGraph = this.ensureVideoBgmGraph();
 
     if (
@@ -743,19 +793,18 @@ export class SubtitleVoiceEngine {
       this.videoGainNode
     ) {
       const now = this.audioCtx.currentTime;
-      this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.05);
-      this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.05);
-      this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.08);
+      const targetGain = speakingNow ? 0.08 : 0.18;
+      this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
+      this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.04);
+      this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.06);
       try {
-        // Never mute video to 0% silence when WebAudio BGM preservation is active
         this.attachedVideo.muted = false;
-        this.attachedVideo.volume = Math.max(0.5, this.originalVideoVolume || 1);
+        this.attachedVideo.volume = Math.max(0.7, this.originalVideoVolume || 1);
       } catch {}
     } else {
-      // Non-CORS fallback: keep OST & ambience audible at 60% / 24% (never 0% silence)
       try {
         this.attachedVideo.muted = false;
-        this.attachedVideo.volume = speakingNow ? 0.24 : 0.60;
+        this.attachedVideo.volume = speakingNow ? 0.02 : 0.06;
       } catch {}
     }
   }
@@ -973,22 +1022,37 @@ export class SubtitleVoiceEngine {
         }
       }
 
-      // Gender-matched selection across persona override, Layer 1 Acoustic F0 & Layer 2 Grammar cues
+      // Character Persona assignment across all 5 studio voice personas + auto speaker/child/commander cues
       if (this.voicePersona === 'male') {
         explicitGender = 'M';
-        profileId = MALE_PROFILES[this.nextMaleIdx % MALE_PROFILES.length];
-        if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
-          this.nextMaleIdx++;
-        }
+        profileId = 'Male_Lead_1';
+      } else if (this.voicePersona === 'deep_male') {
+        explicitGender = 'M';
+        profileId = 'Deep_Male_Char';
       } else if (this.voicePersona === 'female') {
         explicitGender = 'F';
-        profileId = FEMALE_PROFILES[this.nextFemaleIdx % FEMALE_PROFILES.length];
-        if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
-          this.nextFemaleIdx++;
-        }
+        profileId = 'Female_Lead_1';
+      } else if (this.voicePersona === 'child') {
+        explicitGender = 'F';
+        profileId = 'Child_Char';
+      } else if (this.voicePersona === 'young_female') {
+        explicitGender = 'F';
+        profileId = 'Young_Female_Char';
       } else if (!profileId) {
+        const childCue = /\b(?:kid|child|little\s+(?:girl|boy)|baby|baccha|bacchi|beta|beti|bholu|chotu)\b|बच्चा|बेटा|बेटी|नन्हे/i.test(
+          text
+        );
+        const elderDeepCue = /\b(?:commander|general|king|emperor|father|grandfather|chairman|master|uncle|sir)\b|राजा|महाराज|सेनापति|पिताजी|दादाजी/i.test(
+          text
+        );
         const chosenGender = explicitGender || (idx === 0 ? liveAcousticGender : null);
-        if (chosenGender === 'M') {
+        if (childCue) {
+          profileId = 'Child_Char';
+          explicitGender = 'F';
+        } else if (elderDeepCue && chosenGender !== 'F') {
+          profileId = 'Deep_Male_Char';
+          explicitGender = 'M';
+        } else if (chosenGender === 'M') {
           profileId = MALE_PROFILES[this.nextMaleIdx % MALE_PROFILES.length];
           if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
             this.nextMaleIdx++;
@@ -1029,14 +1093,15 @@ export class SubtitleVoiceEngine {
     return `${this.activeLangCode}:${this.voicePersona}:${cueIndex}:${turnIdx}:${turn.profileId}:${turn.text}`;
   }
 
-  // Pre-fetch & decode next 15 cues ahead smoothly so every line starts at 0ms delay
+  // Pre-fetch & decode next 25 cues ahead smoothly so every line starts at 0ms delay with zero skipped dialogues
   private prefetchAround(cueIndex: number): void {
     const start = Math.max(0, cueIndex);
-    const end = Math.min(this.cues.length - 1, start + 14);
+    const end = Math.min(this.cues.length - 1, start + 24);
     for (let i = start; i <= end; i++) {
       const turns = this.parseCueDialogueTurns(i);
       turns.forEach((turn, tIdx) => {
         const key = this.getCacheKey(i, tIdx, turn);
+        this.preDecodedTextMap.set(`${i}:${tIdx}`, turn.text);
         if (!this.cache.has(key)) {
           this.cache.set(key, this.fetchAndDecodeTurn(turn));
         }
@@ -1049,14 +1114,14 @@ export class SubtitleVoiceEngine {
     const effectivePitch = profile.basePitch * turn.pitchMult;
     const selectedVoice = this.getVoiceForProfile(turn.profileId);
     const forcedGender =
-      this.voicePersona === 'male'
+      this.voicePersona === 'male' || this.voicePersona === 'deep_male'
         ? 'male'
-        : this.voicePersona === 'female'
+        : this.voicePersona === 'female' || this.voicePersona === 'child' || this.voicePersona === 'young_female'
         ? 'female'
         : profile.gender === 'M'
         ? 'male'
         : 'female';
-    const idbKey = `${this.activeLangCode}:${selectedVoice}:${turn.text.toLowerCase()}`;
+    const idbKey = `${this.activeLangCode}:${this.voicePersona}:${selectedVoice}:${turn.text.toLowerCase()}`;
 
     try {
       const ctx = this.ensureAudioContext();
@@ -1073,6 +1138,7 @@ export class SubtitleVoiceEngine {
           text: turn.text,
           voice: selectedVoice,
           lang: this.activeLangTag,
+          persona: this.voicePersona,
           rate: profile.baseRate * turn.rateMult,
           pitch: effectivePitch,
         }),
@@ -1081,6 +1147,7 @@ export class SubtitleVoiceEngine {
         const qs = new URLSearchParams({
           text: turn.text,
           gender: forcedGender,
+          persona: this.voicePersona,
           lang: this.activeLangCode || 'hi',
           rate: String(profile.baseRate * turn.rateMult),
           pitch: String(effectivePitch),
@@ -1164,24 +1231,8 @@ export class SubtitleVoiceEngine {
   private async drainQueue(): Promise<void> {
     if (this.isSpeaking || !this.enabled) return;
 
-    // Zero-lag sync: discard any queued dialogue turns whose subtitle cue has already passed
-    let nextItem = this.turnQueue.shift();
-    const currentVideoTime = this.attachedVideo?.currentTime;
-    while (nextItem) {
-      const cue = this.cues[nextItem.cueIndex];
-      if (
-        cue &&
-        typeof currentVideoTime === 'number' &&
-        Number.isFinite(currentVideoTime) &&
-        cue.end > 0 &&
-        cue.end <= currentVideoTime - 0.12 &&
-        this.turnQueue.length > 0
-      ) {
-        nextItem = this.turnQueue.shift();
-        continue;
-      }
-      break;
-    }
+    // Do NOT discard rapid back-to-back dialogues! Drain every queued dialogue smoothly without skipping lines
+    const nextItem = this.turnQueue.shift();
 
     if (!nextItem) {
       this.applyBgmDucking(false);
@@ -1209,7 +1260,7 @@ export class SubtitleVoiceEngine {
         Boolean(cacheEntry.usedGtxFallback)
       );
     } else {
-      await this.playWebSpeechFallback(nextItem.turn, gen);
+      await this.playWebSpeechFallback(nextItem.turn, nextItem.cueDuration, gen);
     }
 
     if (gen === this.generationId) {
@@ -1221,7 +1272,7 @@ export class SubtitleVoiceEngine {
           if (!this.isSpeaking && this.enabled) {
             this.applyBgmDucking(false);
           }
-        }, 180);
+        }, 200);
       }
     }
   }
@@ -1246,32 +1297,48 @@ export class SubtitleVoiceEngine {
         source.buffer = buffer;
 
         const profile = CHARACTER_PROFILES[turn.profileId];
-        // Fit speech cleanly inside exact cue window [0.96x .. 1.24x] * video.playbackRate
-        const naturalFit = buffer.duration / Math.max(0.85, cueDuration - 0.08);
-        const targetRate = Math.min(1.24, Math.max(0.96, naturalFit)) * this.videoPlaybackRate;
+        // Dynamic speech speed scaling up to 1.45x so every dialogue finishes 100% cleanly before next subtitle window
+        const naturalTtsDur = buffer.duration || 2.2;
+        const requiredRate = Math.min(1.45, Math.max(1.0, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
+        const targetRate = requiredRate * this.videoPlaybackRate;
 
         const isGtxMaleShift = usedGtxFallback && profile.gender === 'M';
-        if (isGtxMaleShift) {
-          source.playbackRate.value = Math.min(1.75, Math.max(0.85, targetRate * 1.18));
-        } else {
-          source.playbackRate.value = Math.min(1.8, Math.max(0.75, targetRate));
+        const isGtxDeepShift = usedGtxFallback && turn.profileId === 'Deep_Male_Char';
+        const isGtxChildShift = usedGtxFallback && turn.profileId === 'Child_Char';
+        const isGtxYoungFemaleShift = usedGtxFallback && turn.profileId === 'Young_Female_Char';
+
+        let effectiveRate = Math.min(1.65, Math.max(0.85, targetRate));
+        if (isGtxDeepShift) {
+          effectiveRate = Math.min(1.65, Math.max(0.85, targetRate * 1.15));
+        } else if (isGtxMaleShift) {
+          effectiveRate = Math.min(1.65, Math.max(0.85, targetRate * 1.12));
+        } else if (isGtxChildShift) {
+          effectiveRate = Math.min(1.65, Math.max(0.92, targetRate * 0.94));
         }
+        source.playbackRate.value = effectiveRate;
 
         if (typeof source.detune !== 'undefined') {
-          const emotionCents = Math.round((turn.pitchMult - 1) * 180);
-          source.detune.value = isGtxMaleShift
-            ? -320 + emotionCents
-            : profile.detuneCents + emotionCents;
+          const emotionCents = Math.round((turn.pitchMult - 1) * 160);
+          const personaDetune = isGtxDeepShift
+            ? -390
+            : isGtxMaleShift
+            ? -290
+            : isGtxChildShift
+            ? 240
+            : isGtxYoungFemaleShift
+            ? 110
+            : profile.detuneCents;
+          source.detune.value = personaDetune + emotionCents;
         }
 
         const itemGain = ctx.createGain();
-        itemGain.gain.value = Math.min(1.35, turn.volumeMult);
+        itemGain.gain.value = Math.min(1.38, turn.volumeMult);
 
-        if (isGtxMaleShift) {
+        if (isGtxMaleShift || isGtxDeepShift) {
           const maleFormantShelf = ctx.createBiquadFilter();
           maleFormantShelf.type = 'lowshelf';
-          maleFormantShelf.frequency.value = 150;
-          maleFormantShelf.gain.value = 5;
+          maleFormantShelf.frequency.value = isGtxDeepShift ? 140 : 165;
+          maleFormantShelf.gain.value = isGtxDeepShift ? 7 : 5;
           source.connect(maleFormantShelf);
           maleFormantShelf.connect(itemGain);
           itemGain.connect(gain);
@@ -1280,11 +1347,15 @@ export class SubtitleVoiceEngine {
           itemGain.connect(gain);
         }
         this.activeSource = source;
+        this.activeSpeechStartedAtMs = Date.now();
+        this.activeSpeechExpectedMs = Math.max(400, (naturalTtsDur / effectiveRate) * 1000);
 
         source.onended = () => {
           if (this.activeSource === source) {
             this.activeSource = null;
           }
+          this.activeSpeechStartedAtMs = 0;
+          this.activeSpeechExpectedMs = 0;
           try {
             source.disconnect();
             itemGain.disconnect();
@@ -1299,7 +1370,7 @@ export class SubtitleVoiceEngine {
     });
   }
 
-  private playWebSpeechFallback(turn: DialogueTurn, gen: number): Promise<void> {
+  private playWebSpeechFallback(turn: DialogueTurn, cueDuration: number, gen: number): Promise<void> {
     return new Promise((resolve) => {
       if (
         typeof window === 'undefined' ||
@@ -1329,8 +1400,10 @@ export class SubtitleVoiceEngine {
           voices[0];
         if (preferred) utter.voice = preferred;
         utter.lang = this.activeLangTag || 'hi-IN';
-        utter.rate = Math.min(1.35, Math.max(0.95, profile.baseRate * turn.rateMult * this.videoPlaybackRate));
-        utter.pitch = Math.min(1.4, Math.max(0.72, profile.basePitch * turn.pitchMult));
+        const estSec = Math.max(1.4, turn.text.split(/\s+/).length * 0.42);
+        const requiredRate = Math.min(1.45, Math.max(1.0, estSec / Math.max(0.85, cueDuration * 0.92)));
+        utter.rate = Math.min(1.45, Math.max(0.95, requiredRate * profile.baseRate * turn.rateMult * this.videoPlaybackRate));
+        utter.pitch = Math.min(1.45, Math.max(0.72, profile.basePitch * turn.pitchMult));
         utter.volume = Math.min(1, turn.volumeMult);
         utter.onend = () => resolve();
         utter.onerror = () => resolve();

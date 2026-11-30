@@ -245,10 +245,12 @@ export interface HeroBannerSlide {
 
 export interface TelegramBotSettings {
   botUsername: string; // e.g. "asiaflix_request_bot"
-  botToken: string; // e.g. "123456:ABC-DEF..."
+  botToken: string; // Default/fallback bot token (e.g. "123456:ABC-DEF...")
+  streamBotToken?: string; // Dedicated bot token for Stream Releases (ID 9127939787)
+  supportBotToken?: string; // Dedicated bot token for AsiaFlix Prime Chat, Requests & Support (ID 7817480736)
   channelId: string; // e.g. "@asiaflixprime" or "-100123456789"
-  streamReleaseChatId?: string; // Public channel exclusively for automated episode/movie stream drops
-  adminSupportChatId?: string; // Private admin group/chat for test pings, support & drama requests
+  streamReleaseChatId?: string; // Stream Release channel/chat (default 9127939787) exclusively for Ep/Movie posters
+  adminSupportChatId?: string; // Chat/Request/Support group/chat (default 7817480736)
   isEnabled: boolean;
 }
 

@@ -33,6 +33,7 @@ import {
   resolveOkRuOrVkNativeStream,
 } from '../services/vipPlayerHelper';
 import { AnimatedChannelLogo, OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
+import { VideoEngagementBar } from './VideoEngagementBar';
 
 interface AsiaFlixMusicModalProps {
   isOpen: boolean;
@@ -554,49 +555,15 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     </div>
                   )}
 
-                  {/* KINETIC TYPOGRAPHY LYRIC OVERLAY ENGINE (Verse vs Chorus) */}
+                  {/* CLEAN SINGLE-TEXT SEMI-BOLD TRANSPARENT LYRIC DISPLAY */}
                   {activeKineticCue && !isIframeMode && (
-                    <div className="pointer-events-none absolute inset-0 z-25 overflow-hidden">
-                      {activeKineticCue.mode === 'verse' ? (
-                        /* VERSE STYLE: Expressive Italic Serif Anchored Upper-Left */
-                        <div
-                          key={`verse-${activeKineticCue.id}`}
-                          className="absolute top-[16%] left-[6%] max-w-[78%] animate-fade-in"
-                        >
-                          <p
-                            style={{
-                              fontFamily: 'Georgia, "Times New Roman", serif',
-                              fontStyle: 'italic',
-                              textShadow: '0 4px 18px rgba(0,0,0,0.95), 0 0 24px rgba(229,9,20,0.45)',
-                            }}
-                            className="text-xl sm:text-3xl md:text-4xl font-semibold text-white/95 leading-snug tracking-tight"
-                          >
-                            {activeKineticCue.text}
-                          </p>
-                        </div>
-                      ) : (
-                        /* CHORUS / HOOK STYLE: Centered Giant Sans + Blurred Ghost Shadow Echo Word */
-                        <div
-                          key={`chorus-${activeKineticCue.id}`}
-                          className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center animate-fade-in"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="absolute text-5xl sm:text-7xl md:text-8xl font-black uppercase tracking-[0.14em] text-amber-400/15 blur-[3px] scale-125 select-none"
-                          >
-                            {activeKineticCue.focusWord}
-                          </span>
-                          <p
-                            style={{
-                              fontFamily: '"Outfit", "Plus Jakarta Sans", sans-serif',
-                              textShadow: '0 6px 26px rgba(0,0,0,0.98), 0 0 28px rgba(255,30,86,0.55)',
-                            }}
-                            className="relative text-2xl sm:text-4xl md:text-5xl font-black uppercase tracking-[0.06em] text-white leading-tight"
-                          >
-                            {activeKineticCue.text}
-                          </p>
-                        </div>
-                      )}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-16 sm:bottom-20 z-25 px-6 sm:px-10 flex justify-center text-center">
+                      <p
+                        key={`lyric-${activeKineticCue.id}`}
+                        className="font-['Outfit','Plus_Jakarta_Sans',sans-serif] font-medium sm:font-semibold text-lg sm:text-2xl tracking-wide text-white/75 drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] transition-all duration-500 max-w-2xl leading-snug"
+                      >
+                        {activeKineticCue.text}
+                      </p>
                     </div>
                   )}
 
@@ -678,6 +645,19 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* YouTube-Style Engagement Action Bar & Live Comments for Music OST */}
+              {activeTrack && (
+                <VideoEngagementBar
+                  itemId={`music:${activeTrack.id}`}
+                  title={`${activeTrack.songTitle} • ${activeTrack.dramaTitle}`}
+                  rating={activeDrama?.rating ?? 9.2}
+                  isMusic={true}
+                  onShare={() => {
+                    navigator.clipboard?.writeText(window.location.href).catch(() => {});
+                  }}
+                />
               )}
 
               {/* Inherited Parent Series Metadata Card */}

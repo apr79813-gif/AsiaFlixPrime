@@ -276,6 +276,51 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerServiceWorker();
 }
 
+export const DEFAULT_STREAM_RELEASE_ID = '9127939787';
+export const DEFAULT_CHAT_SUPPORT_ID = '7817480736';
+export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
+
+export function getResolvedStreamReleaseDestination(settings?: {
+  botToken?: string;
+  streamBotToken?: string;
+  streamReleaseChatId?: string;
+  channelId?: string;
+}): { token: string; chatId: string } {
+  const token = (settings?.streamBotToken || settings?.botToken || '').trim();
+  const rawChat = (settings?.streamReleaseChatId || settings?.channelId || '').trim();
+  const chatId = rawChat || DEFAULT_STREAM_RELEASE_ID;
+  return { token, chatId };
+}
+
+export function getResolvedChatSupportDestination(settings?: {
+  botToken?: string;
+  supportBotToken?: string;
+  adminSupportChatId?: string;
+}): { token: string; chatId: string; botLabel: string } {
+  const token = (settings?.supportBotToken || settings?.botToken || '').trim();
+  const rawChat = (settings?.adminSupportChatId || '').trim();
+  const chatId = rawChat || DEFAULT_CHAT_SUPPORT_ID;
+  return { token, chatId, botLabel: CHAT_SUPPORT_BOT_NAME };
+}
+
+export async function sendSupportOrRequestTelegramMessage(
+  settings: {
+    botToken?: string;
+    supportBotToken?: string;
+    adminSupportChatId?: string;
+  } | undefined,
+  text: string
+): Promise<TelegramBroadcastResult> {
+  const { token, chatId } = getResolvedChatSupportDestination(settings);
+  if (!token) {
+    return {
+      success: false,
+      error: `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+    };
+  }
+  return sendTelegramBroadcast(token, chatId, text);
+}
+
 /**
  * Send official broadcast message via Telegram Bot API
  * Directly reaches thousands of channel subscribers or users
@@ -688,7 +733,7 @@ export async function sendBrandedTelegramEpisodePost(
   );
 
   const caption = captionLines.join('\n');
-  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/?install=app';
+  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
   const channelUrl =
     payload.channelLink ||
     (cleanChannel.startsWith('@')

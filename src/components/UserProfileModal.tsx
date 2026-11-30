@@ -1658,33 +1658,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         className="hidden"
       />
 
-      <div className="relative w-full max-w-2xl min-h-full pb-12 flex flex-col">
-        {/* SECTION 1: CUSTOM COVER BANNER + SIDE-BY-SIDE AVATAR & IDENTITY + 3-COL STATS BAR */}
-        <div className="relative w-full overflow-hidden">
-          <div className="relative h-52 w-full overflow-hidden rounded-b-3xl bg-[#10111a]">
-            {activeCoverBanner && (
-              <img
-                src={activeCoverBanner}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center opacity-80"
-              />
-            )}
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-black/25 to-[#07070c]" />
+      <div className="relative w-full max-w-2xl min-h-full pb-28 flex flex-col">
+        {/* SECTION 1: CUSTOM COVER BANNER STRICTLY ON MAIN PROFILE PAGE */}
+        {subView === 'main' ? (
+          <div className="relative w-full overflow-hidden">
+            <div className="relative h-52 w-full overflow-hidden rounded-b-3xl bg-[#10111a]">
+              {activeCoverBanner && (
+                <img
+                  src={activeCoverBanner}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center opacity-80"
+                />
+              )}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-black/25 to-[#07070c]" />
 
-            {/* Top Bar Inside Cover Banner */}
-            <div className="relative z-20 px-4 sm:px-6 pt-4 flex items-center justify-between gap-2">
-              {subView !== 'main' ? (
-                <button
-                  type="button"
-                  onClick={() => setSubView('main')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white text-xs font-bold cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to Profile</span>
-                </button>
-              ) : (
+              {/* Top Bar Inside Cover Banner */}
+              <div className="relative z-20 px-4 sm:px-6 pt-4 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <img
                     src={transparentLogoSrc}
@@ -1704,66 +1695,64 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </span>
                   </div>
                 </div>
-              )}
 
-              <div className="flex items-center gap-1.5">
-                {savedNotice && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-black">
-                    <Check className="w-3 h-3" /> Saved
-                  </span>
-                )}
-                {onOpenSearch && (
+                <div className="flex items-center gap-1.5">
+                  {savedNotice && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-black">
+                      <Check className="w-3 h-3" /> Saved
+                    </span>
+                  )}
+                  {onOpenSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSearch();
+                      }}
+                      className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
+                      aria-label="Search"
+                    >
+                      <Search className="w-4 h-4" />
+                    </button>
+                  )}
+                  {onOpenNotifications && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenNotifications();
+                      }}
+                      className="relative w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
+                      aria-label="Notifications"
+                    >
+                      <Bell className="w-4 h-4" />
+                      {unreadNotifsCount > 0 && (
+                        <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[9px] font-black flex items-center justify-center">
+                          {unreadNotifsCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenSearch();
-                    }}
+                    onClick={() => setSubView('edit')}
                     className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
-                    aria-label="Search"
+                    aria-label="Edit Profile"
                   >
-                    <Search className="w-4 h-4" />
+                    <Settings className="w-4 h-4" />
                   </button>
-                )}
-                {onOpenNotifications && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenNotifications();
-                    }}
-                    className="relative w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
-                    aria-label="Notifications"
+                    onClick={onClose}
+                    className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:bg-[#e50914] cursor-pointer"
+                    aria-label="Close Profile"
                   >
-                    <Bell className="w-4 h-4" />
-                    {unreadNotifsCount > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[9px] font-black flex items-center justify-center">
-                        {unreadNotifsCount}
-                      </span>
-                    )}
+                    <X className="w-4 h-4" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setSubView('edit')}
-                  className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:border-[#ff1e56]/60 cursor-pointer"
-                  aria-label="Edit Profile"
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:bg-[#e50914] cursor-pointer"
-                  aria-label="Close Profile"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                </div>
               </div>
-            </div>
 
-            {/* Bottom-Right Change Cover Button */}
-            {subView === 'main' && (
+              {/* Bottom-Right Change Cover Button */}
               <button
                 type="button"
                 onClick={() => coverInputRef.current?.click()}
@@ -1772,8 +1761,36 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <Camera className="w-3.5 h-3.5 text-[#ff1e56]" />
                 <span>Change Cover</span>
               </button>
-            )}
+            </div>
           </div>
+        ) : (
+          <div className="sticky top-0 z-30 w-full bg-[#07070c]/95 backdrop-blur-xl border-b border-white/10 px-4 sm:px-6 py-3 flex items-center justify-between gap-2 mb-3">
+            <button
+              type="button"
+              onClick={() => setSubView('main')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-white text-xs font-bold cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Profile</span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              {savedNotice && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-black">
+                  <Check className="w-3 h-3" /> Saved
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-9 h-9 rounded-full bg-white/[0.07] border border-white/15 text-white flex items-center justify-center hover:bg-[#e50914] cursor-pointer"
+                aria-label="Close Profile"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
           {/* Side-by-Side Avatar & Member Identity Row */}
           {subView === 'main' && (
@@ -1820,7 +1837,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
             </div>
           )}
-        </div>
 
         {/* Sub-Views or 4-Section Main Hub Content */}
         <div className="px-4 sm:px-6 space-y-5 flex-1">

@@ -35,7 +35,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     return (
       <nav
         aria-label="App Navigation Bar"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#07080e]/95 backdrop-blur-2xl border-t border-white/10 px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),8px)] grid grid-cols-5 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.75)]"
+        className="fixed bottom-0 left-0 right-0 z-[250] bg-[#07080e]/95 backdrop-blur-2xl border-t border-white/10 px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),8px)] grid grid-cols-5 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.85)]"
       >
         <button
           type="button"

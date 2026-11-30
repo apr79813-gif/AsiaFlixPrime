@@ -3436,6 +3436,421 @@ export function setAutoSkipIntroPref(enabled: boolean): void {
   }
 }
 
+// ============================================================
+// 4. OFFICIAL SERIES POSTER LOGO TYPOGRAPHY ENGINE
+// ============================================================
+export function getPosterTitleStyleClass(drama?: Partial<DramaItem> | { category?: string; subCategory?: string; title?: string; tags?: string[] } | null): string {
+  const haystack = `${drama?.category || ''} ${drama?.subCategory || ''} ${(drama?.tags || []).join(' ')} ${drama?.title || ''}`.toLowerCase();
 
+  // 1) Royal / Historical / Fantasy / Wuxia / Xianxia / Costume
+  if (/(historical|palace|royal|sageuk|wuxia|xianxia|fantasy|dynasty|king|queen|emperor|crown|sword|magic|demon|immortal|period)/i.test(haystack)) {
+    return "font-['Cinzel_Decorative','Playfair_Display',serif] uppercase tracking-[0.07em] font-black text-transparent bg-clip-text bg-gradient-to-b from-[#fff8dc] via-[#fbd36b] to-[#c98a1c] drop-shadow-[0_4px_18px_rgba(245,158,11,0.58)]";
+  }
 
+  // 2) Romance / Melodrama / Musical / Emotional Love Story
+  if (/(romance|melodrama|love|heart|wedding|kiss|first\s+love|bride|affair|sweet|flower|ost|music)/i.test(haystack)) {
+    return "font-['Playfair_Display',Georgia,serif] italic font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-white via-[#ffe4ec] to-[#ffb3c6] drop-shadow-[0_4px_18px_rgba(255,30,86,0.55)]";
+  }
 
+  // 3) Action / Thriller / Crime / Mystery / Sci-Fi / Revenge / Noir
+  if (/(action|thriller|crime|mystery|revenge|killer|detective|cop|mafia|gang|war|dark|horror|zombie|spy|sci-fi|noir|blood|shadow)/i.test(haystack)) {
+    return "font-['Outfit','Plus_Jakarta_Sans',sans-serif] uppercase font-black tracking-[0.1em] text-transparent bg-clip-text bg-gradient-to-b from-white via-zinc-100 to-zinc-400 drop-shadow-[0_4px_20px_rgba(229,9,20,0.72)]";
+  }
+
+  // 4) Modern Youth / Comedy / Office / Family / Default Pop Poster
+  return "font-['Outfit','Plus_Jakarta_Sans',sans-serif] font-black tracking-tight text-white drop-shadow-[0_4px_18px_rgba(255,30,86,0.55)]";
+}
+
+// ============================================================
+// 5. YOUTUBE-STYLE VIRAL ENGAGEMENT ENGINE (TIME + RATING CAPPED)
+// ============================================================
+export function formatCompactMetric(count: number): string {
+  const n = Math.max(0, Math.round(count));
+  if (n >= 1_000_000) {
+    const val = n / 1_000_000;
+    return `${val >= 10 ? val.toFixed(1) : val.toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (n >= 1_000) {
+    const val = n / 1_000;
+    return `${val >= 100 ? Math.round(val) : val.toFixed(1).replace(/\.0$/, '')}K`;
+  }
+  return String(n);
+}
+
+function hashMetricSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export interface VideoEngagementMetrics {
+  likes: number;
+  commentsCount: number;
+  sharesCount: number;
+  savesCount: number;
+  downloadsCount: number;
+  viewsCount: number;
+}
+
+const ENGAGEMENT_EPOCH_KEY = 'asiaflix_engagement_first_seen_v1';
+
+function resolveReleaseAgeHours(itemId: string, releasedAtMs?: number, seedHash = 0): number {
+  if (releasedAtMs && Number.isFinite(releasedAtMs) && releasedAtMs > 0) {
+    return Math.max(0.15, (Date.now() - releasedAtMs) / 3600000);
+  }
+  // Stable realistic age between 36h and 420h (~1.5 to 17.5 days) seeded by itemId if no explicit release timestamp exists
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(ENGAGEMENT_EPOCH_KEY);
+      const map: Record<string, number> = raw ? JSON.parse(raw) : {};
+      if (map[itemId]) {
+        return Math.max(0.25, (Date.now() - map[itemId]) / 3600000);
+      }
+      // Seed most catalog titles as realistic 3 to 24 day old streaming items
+      const seededAgeHours = 48 + (seedHash % 520);
+      map[itemId] = Date.now() - seededAgeHours * 3600000;
+      localStorage.setItem(ENGAGEMENT_EPOCH_KEY, JSON.stringify(map));
+      return seededAgeHours;
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return 72 + (seedHash % 360);
+}
+
+export function getDynamicVideoEngagement(params: {
+  itemId: string;
+  rating?: number;
+  releasedAtMs?: number;
+  titleSeed?: string;
+  isShortClip?: boolean;
+}): VideoEngagementMetrics {
+  const seed = hashMetricSeed(`${params.itemId}|${params.titleSeed || ''}`);
+  const jitter = (offset: number) => ((seed >> offset) % 1000) / 1000;
+  const ageHours = resolveReleaseAgeHours(params.itemId, params.releasedAtMs, seed);
+  const rating = typeof params.rating === 'number' && Number.isFinite(params.rating) ? params.rating : 8.8;
+
+  // Timeline curve along real elapsed hours:
+  // 0-0.5h: 50-200
+  // 0.5-2h: 2,000-3,200
+  // 2-6h: 40,000-50,000
+  // 6-12h: 100,000-200,000
+  // 12-36h: 200,000-599,000
+  // 36h - 1 week (168h): 600K - 2.4M (super-hit >=9.6 reaches 1M+ in 3-5 days)
+  // 1 - 3+ weeks (168h - 720h): scales into Millions up to strict 30M - 40M ceiling
+  let rawLikes = 120;
+  if (ageHours <= 0.5) {
+    rawLikes = 55 + jitter(2) * 145;
+  } else if (ageHours <= 2) {
+    const p = (ageHours - 0.5) / 1.5;
+    rawLikes = 2000 + p * 1200 * (0.85 + jitter(4) * 0.15);
+  } else if (ageHours <= 6) {
+    const p = (ageHours - 2) / 4;
+    rawLikes = 40000 + p * 10000 * (0.65 + jitter(6) * 0.35);
+  } else if (ageHours <= 12) {
+    const p = (ageHours - 6) / 6;
+    rawLikes = 100000 + p * 100000 * (0.7 + jitter(8) * 0.3);
+  } else if (ageHours <= 36) {
+    const p = (ageHours - 12) / 24;
+    rawLikes = 200000 + p * 399000 * (0.75 + jitter(10) * 0.25);
+  } else if (ageHours <= 168) {
+    // 1.5 days to 7 days
+    const p = (ageHours - 36) / 132;
+    const superHitBoost = rating >= 9.6 ? 1.85 : 1.0;
+    rawLikes = (600000 + p * 1_450_000 * superHitBoost) * (0.8 + jitter(12) * 0.25);
+  } else {
+    // 1 week to 4+ weeks (max 30M - 40M cap)
+    const weeks = (ageHours - 168) / 168;
+    const curve = Math.min(1, weeks / 3.2);
+    const maxMegaCap = 30_000_000 + jitter(14) * 10_000_000; // 30M - 40M strict ceiling
+    const baseAtOneWeek = rating >= 9.6 ? 2_200_000 : 880_000;
+    rawLikes = baseAtOneWeek + Math.pow(curve, 1.15) * (maxMegaCap - baseAtOneWeek);
+  }
+
+  // Strict Rating Caps for Full Episodes, Movies & Music Videos (Exempt for Short Clips)
+  if (!params.isShortClip) {
+    if (rating < 6.0) {
+      // Strictly NEVER exceeds 38,000 regardless of age
+      const lowCap = 12_000 + jitter(5) * 23_000; // 12K - 35K max
+      rawLikes = Math.min(rawLikes, lowCap, 38_000);
+      if (ageHours > 2) rawLikes = Math.max(1100, Math.min(rawLikes, lowCap));
+    } else if (rating < 8.0) {
+      // Strictly capped between 450K and 1,000,000 max
+      const midCap = 499_000 + jitter(7) * 501_000;
+      rawLikes = Math.min(rawLikes, midCap, 1_000_000);
+    } else if (rating < 9.6) {
+      // 8.0 - 9.59: stays under ~950K during week 1, crosses 1M+ after 2-3 weeks up to 30M-40M
+      if (ageHours < 260) {
+        rawLikes = Math.min(rawLikes, 940_000);
+      }
+      rawLikes = Math.min(rawLikes, 38_500_000);
+    } else {
+      // 9.6+: crosses 1M+ easily within 3-5 days (72h+) up to 30M-40M max
+      if (ageHours >= 72 && rawLikes < 1_050_000) {
+        rawLikes = 1_050_000 + jitter(9) * 350_000;
+      }
+      rawLikes = Math.min(rawLikes, 40_000_000);
+    }
+  } else {
+    rawLikes = Math.min(rawLikes, 40_000_000);
+  }
+
+  const likes = Math.max(50, Math.round(rawLikes));
+  // Realistic 20%-30% engagement ratios
+  const cRatio = 0.21 + jitter(3) * 0.08;
+  const sRatio = 0.22 + jitter(9) * 0.07;
+  const svRatio = 0.24 + jitter(11) * 0.06;
+  const dlRatio = 0.20 + jitter(15) * 0.08;
+
+  return {
+    likes,
+    commentsCount: Math.max(12, Math.round(likes * cRatio)),
+    sharesCount: Math.max(10, Math.round(likes * sRatio)),
+    savesCount: Math.max(14, Math.round(likes * svRatio)),
+    downloadsCount: Math.max(11, Math.round(likes * dlRatio)),
+    viewsCount: Math.round(likes * (3.2 + jitter(1) * 1.4)),
+  };
+}
+
+export interface VideoCommentEntry {
+  id: string;
+  author: string;
+  avatarColor: string;
+  text: string;
+  timeAgo: string;
+  likes: number;
+  likedByMe?: boolean;
+  replies?: Array<{
+    id: string;
+    author: string;
+    text: string;
+    timeAgo: string;
+  }>;
+}
+
+const USER_VIDEO_LIKES_KEY = 'asiaflix_user_video_likes_v1';
+const USER_VIDEO_COMMENTS_KEY = 'asiaflix_user_video_comments_v1';
+const USER_COMMENT_LIKES_KEY = 'asiaflix_user_comment_likes_v1';
+const USER_VIDEO_DOWNLOADS_KEY = 'asiaflix_user_video_downloads_v1';
+
+export function isVideoLikedByMe(itemId: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const map: Record<string, boolean> = JSON.parse(localStorage.getItem(USER_VIDEO_LIKES_KEY) || '{}');
+    return Boolean(map[itemId]);
+  } catch {
+    return false;
+  }
+}
+
+export function toggleVideoLikeByMe(itemId: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const map: Record<string, boolean> = JSON.parse(localStorage.getItem(USER_VIDEO_LIKES_KEY) || '{}');
+    const next = !map[itemId];
+    map[itemId] = next;
+    localStorage.setItem(USER_VIDEO_LIKES_KEY, JSON.stringify(map));
+    return next;
+  } catch {
+    return true;
+  }
+}
+
+export function isVideoDownloadedStatByMe(itemId: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const map: Record<string, boolean> = JSON.parse(localStorage.getItem(USER_VIDEO_DOWNLOADS_KEY) || '{}');
+    return Boolean(map[itemId]);
+  } catch {
+    return false;
+  }
+}
+
+export function markVideoDownloadedStatByMe(itemId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map: Record<string, boolean> = JSON.parse(localStorage.getItem(USER_VIDEO_DOWNLOADS_KEY) || '{}');
+    map[itemId] = true;
+    localStorage.setItem(USER_VIDEO_DOWNLOADS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function getSeededVideoComments(params: {
+  itemId: string;
+  title: string;
+  baseLikes: number;
+  isMusic?: boolean;
+}): VideoCommentEntry[] {
+  const seed = hashMetricSeed(params.itemId);
+  const ratioCap = Math.max(18, Math.round(params.baseLikes * 0.26));
+  const scaleLike = (preferred: number, fallbackRatio: number) =>
+    params.baseLikes >= preferred * 2 ? preferred : Math.max(4, Math.round(ratioCap * fallbackRatio));
+
+  const dramaSamples = [
+    {
+      author: '@ananya_kdrama',
+      color: 'from-[#e50914] to-[#ff1e56]',
+      text: `The cinematography and BGM in ${params.title} gave me literal chills! AsiaFlix Prime 1080p stream is crystal clear 🔥`,
+      timeAgo: '2 hours ago',
+      likes: scaleLike(300_000, 0.35),
+    },
+    {
+      author: '@rohan_seoul_vibes',
+      color: 'from-[#ff1e56] to-[#ff7a00]',
+      text: `That plot twist at the climax had me speechless 😭 Best Hindi dubbed audio clarity anywhere!`,
+      timeAgo: '5 hours ago',
+      likes: scaleLike(111_000, 0.22),
+    },
+    {
+      author: '@meera_bingewatch',
+      color: 'from-amber-500 to-orange-600',
+      text: `Rewatching this for the third time and the lead chemistry still hits so hard ❤️`,
+      timeAgo: '1 day ago',
+      likes: scaleLike(20_000, 0.14),
+    },
+    {
+      author: '@kabir_cinema99',
+      color: 'from-emerald-500 to-teal-600',
+      text: `Zero buffering on India Server 1 + Dolby intro feels straight like a theatre experience 🎬✨`,
+      timeAgo: '2 days ago',
+      likes: scaleLike(10_000, 0.08),
+    },
+  ];
+
+  const musicSamples = [
+    {
+      author: '@aanya_ost_lover',
+      color: 'from-[#e50914] to-[#ff1e56]',
+      text: `Listening to ${params.title} on repeat at 2 AM hits completely different 🎧✨`,
+      timeAgo: '1 hour ago',
+      likes: scaleLike(300_000, 0.34),
+    },
+    {
+      author: '@arjun_melodies',
+      color: 'from-[#ff1e56] to-[#ff7a00]',
+      text: `Cleanest lyrics sync & goosebump vocals ever. Saved straight to my late-night playlist!`,
+      timeAgo: '4 hours ago',
+      likes: scaleLike(111_000, 0.21),
+    },
+    {
+      author: '@zoya_kdrama_ost',
+      color: 'from-amber-500 to-rose-500',
+      text: `Every single frame matches the emotion of the soundtrack 😭🔥`,
+      timeAgo: '1 day ago',
+      likes: scaleLike(20_000, 0.12),
+    },
+    {
+      author: '@dev_prime_vip',
+      color: 'from-sky-500 to-indigo-600',
+      text: `Who else came here right after finishing the episode? Pure masterpiece 🎶`,
+      timeAgo: '3 days ago',
+      likes: scaleLike(10_000, 0.07),
+    },
+  ];
+
+  const templates = params.isMusic ? musicSamples : dramaSamples;
+  const seeded: VideoCommentEntry[] = templates.map((item, idx) => ({
+    id: `seed-${params.itemId}-${idx}`,
+    author: item.author,
+    avatarColor: item.color,
+    text: item.text,
+    timeAgo: item.timeAgo,
+    likes: Math.max(2, item.likes + ((seed + idx * 71) % 9)),
+    replies:
+      idx === 0
+        ? [
+            {
+              id: `seed-reply-${params.itemId}`,
+              author: 'AsiaFlix Prime Official',
+              text: 'Glad you are loving the stream! ❤️ Keep sharing your favorite moments.',
+              timeAgo: '1 hour ago',
+            },
+          ]
+        : [],
+  }));
+
+  let userComments: VideoCommentEntry[] = [];
+  let likedMap: Record<string, boolean> = {};
+  if (typeof window !== 'undefined') {
+    try {
+      const allComments = JSON.parse(localStorage.getItem(USER_VIDEO_COMMENTS_KEY) || '{}');
+      if (Array.isArray(allComments[params.itemId])) {
+        userComments = allComments[params.itemId];
+      }
+      likedMap = JSON.parse(localStorage.getItem(USER_COMMENT_LIKES_KEY) || '{}');
+    } catch {}
+  }
+
+  return [...userComments, ...seeded].map((c) => ({
+    ...c,
+    likedByMe: Boolean(likedMap[c.id]),
+  }));
+}
+
+export function addUserVideoComment(
+  itemId: string,
+  author: string,
+  text: string
+): VideoCommentEntry[] {
+  const cleanText = text.trim();
+  if (!cleanText || typeof window === 'undefined') return [];
+  const entry: VideoCommentEntry = {
+    id: `uc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    author: author.trim() || 'VIP Member',
+    avatarColor: 'from-[#e50914] to-[#ff7a00]',
+    text: cleanText,
+    timeAgo: 'Just now',
+    likes: 1,
+    likedByMe: true,
+    replies: [],
+  };
+  try {
+    const all = JSON.parse(localStorage.getItem(USER_VIDEO_COMMENTS_KEY) || '{}');
+    const prev: VideoCommentEntry[] = Array.isArray(all[itemId]) ? all[itemId] : [];
+    all[itemId] = [entry, ...prev];
+    localStorage.setItem(USER_VIDEO_COMMENTS_KEY, JSON.stringify(all));
+    return all[itemId];
+  } catch {
+    return [entry];
+  }
+}
+
+export function addUserCommentReply(
+  itemId: string,
+  commentId: string,
+  author: string,
+  replyText: string
+): void {
+  const clean = replyText.trim();
+  if (!clean || typeof window === 'undefined') return;
+  try {
+    const all = JSON.parse(localStorage.getItem(USER_VIDEO_COMMENTS_KEY) || '{}');
+    const list: VideoCommentEntry[] = Array.isArray(all[itemId]) ? all[itemId] : [];
+    const idx = list.findIndex((c) => c.id === commentId);
+    if (idx >= 0) {
+      const prevReplies = list[idx].replies || [];
+      list[idx].replies = [
+        ...prevReplies,
+        { id: `rep-${Date.now()}`, author: author.trim() || 'VIP Member', text: clean, timeAgo: 'Just now' },
+      ];
+      all[itemId] = list;
+      localStorage.setItem(USER_VIDEO_COMMENTS_KEY, JSON.stringify(all));
+    }
+  } catch {}
+}
+
+export function toggleCommentLikeByMe(commentId: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const map: Record<string, boolean> = JSON.parse(localStorage.getItem(USER_COMMENT_LIKES_KEY) || '{}');
+    const next = !map[commentId];
+    map[commentId] = next;
+    localStorage.setItem(USER_COMMENT_LIKES_KEY, JSON.stringify(map));
+    return next;
+  } catch {
+    return true;
+  }
+}

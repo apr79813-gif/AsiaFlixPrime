@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
-import { getWatchTimestampForDrama } from '../services/vipPlayerHelper';
+import { getWatchTimestampForDrama, getPosterTitleStyleClass } from '../services/vipPlayerHelper';
 import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
@@ -823,7 +823,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       )}
                     </div>
 
-                  <h1 className="font-['Outfit','Plus_Jakarta_Sans',sans-serif] text-xl sm:text-4xl font-black tracking-tight leading-tight line-clamp-1 mt-1 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)]">
+                  <h1
+                    className={`${getPosterTitleStyleClass(heroDrama)} text-xl sm:text-4xl leading-tight line-clamp-1 mt-1`}
+                  >
                     {heroDrama.title}
                   </h1>
 

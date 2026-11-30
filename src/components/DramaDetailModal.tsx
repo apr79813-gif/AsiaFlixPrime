@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import Hls from 'hls.js';
-import { DramaItem, EpisodeItem, AudioType, WatchlistStatus, SubtitleTrackItem } from '../types/drama';
+import { DramaItem, EpisodeItem, AudioType, WatchlistStatus, SubtitleTrackItem, MusicVideoItem } from '../types/drama';
 import {
   X,
   Play,
@@ -57,6 +57,7 @@ import {
   ChevronUp,
   Clapperboard,
   User,
+  Music,
 } from 'lucide-react';
 import {
   isAiringToday,
@@ -68,7 +69,12 @@ import {
 } from '../services/scheduleHelper';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { createDramaSlug, getDramaWatchPath, isMovieContent } from '../services/urlHelper';
-import { SubtitleVoiceEngine, AI_DUB_AUDIO_TRACKS } from '../services/subtitleVoiceEngine';
+import {
+  SubtitleVoiceEngine,
+  AI_DUB_AUDIO_TRACKS,
+  VoicePersonaMode,
+  cleanSpokenTextForDub,
+} from '../services/subtitleVoiceEngine';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import {
   AnimatedChannelLogo,
@@ -175,6 +181,7 @@ interface DramaDetailModalProps {
     autoSkipIntro?: boolean;
   };
   onToggleDataSaver?: (enabled: boolean) => void;
+  onPlayMusicVideo?: (mv: MusicVideoItem) => void;
 }
 
 export interface VideoMirrorOption {
@@ -294,6 +301,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   onReportIssue,
   vipProfileDefaults,
   onToggleDataSaver,
+  onPlayMusicVideo,
 }) => {
   const { t } = useAppTranslation();
   const playerContainerRef = useRef<HTMLDivElement>(null);
@@ -616,6 +624,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [activeAiDubTrack, setActiveAiDubTrack] = useState<string | null>(null);
   const [aiDubCues, setAiDubCues] = useState<SubtitleCue[]>([]);
   const [isAiDubLoading, setIsAiDubLoading] = useState<boolean>(false);
+  const [voicePersona, setVoicePersona] = useState<VoicePersonaMode>('auto');
   const aiDubBaseCuesCacheRef = useRef<Record<string, SubtitleCue[]>>({});
   const transparentLogoUrl = useTransparentLogo(customLogoUrl || OFFICIAL_LOGO_URL);
   const [mediaErrorState, setMediaErrorState] = useState<{ source: 'video'; reason: string } | null>(null);
@@ -2465,14 +2474,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         baseLang = 'en';
       }
 
+      const cleanedBaseCues = baseCues
+        .map((c) => ({ ...c, text: cleanSpokenTextForDub(c.text) }))
+        .filter((c) => Boolean(c.text.trim()));
+      const cuesToTranslate = cleanedBaseCues.length > 0 ? cleanedBaseCues : baseCues;
+
       const finalCues =
-        baseLang.toLowerCase() === option.gtxCode.toLowerCase()
-          ? baseCues
-          : await translateSubtitleCues(
-              baseCues,
-              option.gtxCode,
-              `aidub:${drama?.id || 'ep'}:${activeStreamEp || 1}:${option.code}`
-            );
+        baseLang.toLowerCase() === option.gtxCode.toLowerCase() && option.code !== 'hinglish'
+          ? cuesToTranslate
+          : (
+              await translateSubtitleCues(
+                cuesToTranslate,
+                option.gtxCode,
+                `aidub:${drama?.id || 'ep'}:${activeStreamEp || 1}:${option.code}`
+              )
+            ).map((c) => ({ ...c, text: cleanSpokenTextForDub(c.text) || c.text }));
 
       setAiDubCues(finalCues);
       setIsAiDubLoading(false);
@@ -2484,6 +2500,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       const curTime = vid?.currentTime ?? 0;
       const isPaused = vid ? vid.paused : true;
       engine.setLanguage(option.code, option.langTag);
+      engine.setVoicePersona(voicePersona);
       engine.attachVideo(vid);
       engine.setExternalAudioMode(false);
       engine.setPlaybackRate(playbackSpeed);
@@ -2531,6 +2548,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (selectedTrack) {
       engine.setLanguage(selectedTrack.code, selectedTrack.langTag);
     }
+    engine.setVoicePersona(voicePersona);
     engine.attachVideo(vid);
     engine.setExternalAudioMode(shouldMuteVideoForExternalAudio);
     engine.setPlaybackRate(playbackSpeed);
@@ -3828,7 +3846,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }`}
                 >
                   {captionShowBrandPrefix && (
-                    <span className="text-white/75 font-bold text-[0.72em] tracking-wide mr-1.5">
+                    <span className="text-[9px] text-white/45 font-semibold tracking-wider opacity-60 mr-1.5">
                       AsiaFlix Prime •
                     </span>
                   )}
@@ -5203,6 +5221,35 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <p className="text-[10px] text-zinc-400 leading-snug">
                   Attenuates original vocals while preserving OST &amp; sound effects (60% idle / 24% ducking) + Neural AI Voice.
                 </p>
+                <div className="flex items-center justify-between gap-1.5 py-1">
+                  <span className="text-[10px] font-bold text-zinc-400">Dub Voice:</span>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'auto' as VoicePersonaMode, label: '🎭 Auto' },
+                        { id: 'male' as VoicePersonaMode, label: '👨 Male' },
+                        { id: 'female' as VoicePersonaMode, label: '👩 Female' },
+                      ] as const
+                    ).map((vp) => (
+                      <button
+                        key={`aud-vp-${vp.id}`}
+                        type="button"
+                        onClick={() => {
+                          setVoicePersona(vp.id);
+                          voiceEngineRef.current?.setVoicePersona(vp.id);
+                          showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
+                        }}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black border cursor-pointer transition-all ${
+                          voicePersona === vp.id
+                            ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
+                            : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        {vp.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {AI_DUB_AUDIO_TRACKS.map((aiTrack) => {
                     const isActiveAi = activeAiDubTrack === aiTrack.code;
@@ -5564,19 +5611,50 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
               {/* Caption Voice Dub Toggle (Only shown when real captions exist for this episode) */}
               {(availableSubLanguages.length > 0 || (isAdmin && uploadedSubCues)) && (
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
-                  <span className="text-[11px] font-bold text-zinc-200">🔊 Caption Voice Dub</span>
-                  <button
-                    type="button"
-                    onClick={handleToggleSubtitleAudio}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition-all ${
-                      isSubtitleAudioOn
-                        ? 'bg-emerald-500 text-black border-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
-                        : 'bg-white/[0.06] text-zinc-300 border-white/15 hover:text-white'
-                    }`}
-                  >
-                    {isSubtitleAudioOn ? 'ON' : 'OFF'}
-                  </button>
+                <div className="pt-2 border-t border-white/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-zinc-200">🔊 Caption Voice Dub</span>
+                    <button
+                      type="button"
+                      onClick={handleToggleSubtitleAudio}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition-all ${
+                        isSubtitleAudioOn
+                          ? 'bg-emerald-500 text-black border-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
+                          : 'bg-white/[0.06] text-zinc-300 border-white/15 hover:text-white'
+                      }`}
+                    >
+                      {isSubtitleAudioOn ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[10px] font-bold text-zinc-400">Dub Voice:</span>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'auto' as VoicePersonaMode, label: '🎭 Auto' },
+                          { id: 'male' as VoicePersonaMode, label: '👨 Male' },
+                          { id: 'female' as VoicePersonaMode, label: '👩 Female' },
+                        ] as const
+                      ).map((vp) => (
+                        <button
+                          key={`cap-vp-${vp.id}`}
+                          type="button"
+                          onClick={() => {
+                            setVoicePersona(vp.id);
+                            voiceEngineRef.current?.setVoicePersona(vp.id);
+                            showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
+                          }}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-black border cursor-pointer transition-all ${
+                            voicePersona === vp.id
+                              ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
+                              : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
+                          }`}
+                        >
+                          {vp.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -7161,6 +7239,55 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
         </section>
+
+        {/* Official OST & Music Videos (AFM) */}
+        {drama.musicVideos && drama.musicVideos.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                <Music className="w-4 h-4 text-[#ff1e56]" />
+                <span>🎵 Music Videos &amp; Official OST</span>
+              </h3>
+              <span className="text-[10.5px] font-bold text-zinc-400">
+                {drama.musicVideos.length} {drama.musicVideos.length === 1 ? 'Track' : 'Tracks'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {drama.musicVideos.map((mv) => (
+                <button
+                  key={mv.id}
+                  type="button"
+                  onClick={() => onPlayMusicVideo?.(mv)}
+                  className="group rounded-2xl bg-[#0f1019] hover:bg-[#171926] border border-white/10 hover:border-[#ff1e56]/55 overflow-hidden text-left transition-all cursor-pointer shadow-lg"
+                >
+                  <div className="relative aspect-video w-full overflow-hidden bg-black">
+                    <img
+                      src={mv.thumbnailUrl || drama.thumbnailUrl || drama.heroBanner2 || drama.heroBanner || drama.poster}
+                      alt={mv.songTitle}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[9.5px] font-black tracking-wide shadow">
+                      🎵 OST #{mv.index}
+                    </span>
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="w-11 h-11 rounded-full bg-[#e50914]/90 group-hover:bg-[#ff1e56] text-white flex items-center justify-center shadow-[0_0_20px_rgba(229,9,20,0.65)] group-hover:scale-110 transition-transform">
+                        <Play className="w-5 h-5 fill-white ml-0.5" />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="p-3 space-y-1">
+                    <p className="text-xs sm:text-sm font-black text-white truncate">{mv.songTitle}</p>
+                    <p className="text-[10.5px] text-zinc-400 font-semibold truncate">
+                      {drama.title} • Kinetic Lyric Video
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Audience Hype Vibe Meter */}
         <div className="p-4 rounded-2xl bg-[#0d0f17] border border-white/[0.08] space-y-3">

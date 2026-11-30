@@ -366,6 +366,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const adminTapTrackerRef = useRef<{ count: number; lastTapMs: number }>({ count: 0, lastTapMs: 0 });
 
   // Screen A state
@@ -398,7 +399,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   // Hub Subview & About accordion
   const [subView, setSubView] = useState<HubSubView>('main');
   const [historyCarouselIdx, setHistoryCarouselIdx] = useState<number>(0);
-  const [aboutAccordion, setAboutAccordion] = useState<'none' | 'terms' | 'privacy' | 'dmca'>('none');
+  const [aboutAccordion, setAboutAccordion] = useState<'none' | 'terms' | 'privacy' | 'dmca' | 'guidelines'>('none');
 
   // Auth / Edit Form states
   const [nameInput, setNameInput] = useState(profile?.name || '');
@@ -480,6 +481,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setReminders(getEpisodeReminders());
     void getOfflineDownloads().then(setOfflineItems);
   }, [isOpen, profile]);
+
+  useEffect(() => {
+    if (isOpen && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [isOpen, subView, profile?.id]);
 
   // 5-second auto-rotating backdrop slide on Desktop Split-Screen Login
   useEffect(() => {
@@ -1630,6 +1637,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   return (
     <div
+      ref={scrollContainerRef}
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Prime Profile Hub"
@@ -1823,12 +1831,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSubView('history')}
-                  className="py-3.5 px-2.5 sm:px-3.5 hover:bg-white/[0.04] flex items-center justify-center gap-2 sm:gap-2.5 text-left cursor-pointer transition-colors"
+                  className="py-3.5 px-1.5 sm:px-3.5 hover:bg-white/[0.04] flex items-center justify-center gap-1.5 sm:gap-2.5 text-left cursor-pointer transition-colors"
                 >
-                  <Play className="w-5 h-5 text-[#ff1e56] fill-[#ff1e56] shrink-0" />
+                  <Play className="w-4 h-4 sm:w-5 sm:h-5 text-[#ff1e56] fill-[#ff1e56] shrink-0" />
                   <div className="min-w-0 leading-tight">
-                    <div className="text-base sm:text-lg font-black text-white">{watchedCount}</div>
-                    <p className="text-[10.5px] font-semibold text-zinc-400 truncate">{t('watched')}</p>
+                    <div className="text-sm sm:text-lg font-black text-white">{watchedCount}</div>
+                    <p className="text-[10px] sm:text-[10.5px] font-semibold text-zinc-400 whitespace-nowrap">{t('watched')}</p>
                   </div>
                 </button>
 
@@ -1838,20 +1846,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onClose();
                     onOpenWatchlist();
                   }}
-                  className="py-3.5 px-2.5 sm:px-3.5 hover:bg-white/[0.04] flex items-center justify-center gap-2 sm:gap-2.5 text-left cursor-pointer transition-colors"
+                  className="py-3.5 px-1.5 sm:px-3.5 hover:bg-white/[0.04] flex items-center justify-center gap-1.5 sm:gap-2.5 text-left cursor-pointer transition-colors"
                 >
-                  <Bookmark className="w-5 h-5 text-[#ff7a00] fill-[#ff7a00] shrink-0" />
+                  <Bookmark className="w-4 h-4 sm:w-5 sm:h-5 text-[#ff7a00] fill-[#ff7a00] shrink-0" />
                   <div className="min-w-0 leading-tight">
-                    <div className="text-base sm:text-lg font-black text-white">{watchlistCount}</div>
-                    <p className="text-[10.5px] font-semibold text-zinc-400 truncate">{t('inWatchlist')}</p>
+                    <div className="text-sm sm:text-lg font-black text-white">{watchlistCount}</div>
+                    <p className="text-[10px] sm:text-[10.5px] font-semibold text-zinc-400 whitespace-nowrap">{t('inWatchlist')}</p>
                   </div>
                 </button>
 
-                <div className="py-3.5 px-2.5 sm:px-3.5 flex items-center justify-center gap-2 sm:gap-2.5 text-left">
-                  <Clock className="w-5 h-5 text-[#ff1e56] shrink-0" />
+                <div className="py-3.5 px-1.5 sm:px-3.5 flex items-center justify-center gap-1.5 sm:gap-2.5 text-left">
+                  <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-[#ff1e56] shrink-0" />
                   <div className="min-w-0 leading-tight">
-                    <div className="text-base sm:text-lg font-black text-white">{watchTimeLabel}</div>
-                    <p className="text-[10.5px] font-semibold text-zinc-400 truncate">{t('watchTime')}</p>
+                    <div className="text-sm sm:text-lg font-black text-white">{watchTimeLabel}</div>
+                    <p className="text-[10px] sm:text-[10.5px] font-semibold text-zinc-400 whitespace-nowrap">{t('watchTime')}</p>
                   </div>
                 </div>
               </div>
@@ -1873,15 +1881,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     >
                       <img
                         src={
-                          featuredHistoryItem.drama.backdrop ||
                           featuredHistoryItem.drama.thumbnailUrl ||
+                          featuredHistoryItem.drama.episodeThumbnails?.[featuredHistoryItem.entry.ep || 1] ||
+                          featuredHistoryItem.drama.heroBanner2 ||
+                          featuredHistoryItem.drama.heroBanner ||
                           featuredHistoryItem.drama.poster
                         }
                         alt={featuredHistoryItem.drama.title}
                         referrerPolicy="no-referrer"
-                        className="absolute right-0 inset-y-0 w-[68%] h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                        className="absolute right-0 inset-y-0 w-[68%] h-full object-cover object-[center_18%] group-hover:scale-105 transition-transform duration-500"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-r from-[#10111a] via-[#10111a]/90 to-transparent" />
+                      <div className="absolute inset-0 bg-gradient-to-r from-[#10111a] via-[#10111a]/88 to-transparent" />
 
                       <div className="relative z-10 h-full px-4 py-3 flex items-center justify-between gap-3">
                         <div className="min-w-0 flex-1 flex flex-col justify-between h-full">
@@ -1892,11 +1902,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                             <p className="text-[11px] text-zinc-300 font-semibold truncate">
                               {t('continueWhereLeftOff')} • {featuredHistoryItem.drama.title}
                             </p>
-                            <p className="text-[10px] font-bold text-[#ff1e56] truncate">
-                              {isMovieContent(featuredHistoryItem.drama)
-                                ? `Full Movie • ${featuredRemainingMins} ${t('minRemaining')}`
-                                : `EP ${featuredHistoryItem.entry.ep || 1} • ${featuredRemainingMins} ${t('minRemaining')}`}
-                            </p>
                           </div>
 
                           <div className="pt-1">
@@ -1906,7 +1911,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                                 e.stopPropagation();
                                 setSubView('history');
                               }}
-                              className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-white/10 hover:bg-[#ff1e56]/30 border border-white/15 text-[10.5px] font-black text-[#ff7a00] cursor-pointer"
+                              className="inline-flex items-center gap-0.5 px-3 py-1 rounded-full bg-white/10 hover:bg-[#ff1e56]/30 border border-white/15 text-[10.5px] font-black text-[#ff7a00] cursor-pointer"
                             >
                               <span>{t('viewAll')}</span>
                               <ChevronRight className="w-3 h-3" />
@@ -1958,12 +1963,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     className="relative h-32 sm:h-36 rounded-2xl overflow-hidden border border-[#ff1e56]/30 bg-[#10111a] cursor-pointer group"
                   >
                     <img
-                      src={featuredFallbackDrama.backdrop || featuredFallbackDrama.poster}
+                      src={
+                        featuredFallbackDrama.thumbnailUrl ||
+                        featuredFallbackDrama.heroBanner2 ||
+                        featuredFallbackDrama.heroBanner ||
+                        featuredFallbackDrama.poster
+                      }
                       alt={featuredFallbackDrama.title}
                       referrerPolicy="no-referrer"
-                      className="absolute right-0 inset-y-0 w-[68%] h-full object-cover opacity-75 group-hover:scale-105 transition-transform"
+                      className="absolute right-0 inset-y-0 w-[68%] h-full object-cover object-[center_18%] opacity-80 group-hover:scale-105 transition-transform"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#10111a] via-[#10111a]/90 to-transparent px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#10111a] via-[#10111a]/88 to-transparent px-4 py-3 flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1 flex flex-col justify-between h-full">
                         <div className="space-y-0.5 min-w-0">
                           <h3 className="text-sm sm:text-base font-black text-white truncate">
@@ -1980,7 +1990,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                               e.stopPropagation();
                               setSubView('history');
                             }}
-                            className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10.5px] font-black text-[#ff7a00] cursor-pointer"
+                            className="inline-flex items-center gap-0.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[10.5px] font-black text-[#ff7a00] cursor-pointer"
                           >
                             <span>{t('viewAll')}</span>
                             <ChevronRight className="w-3 h-3" />
@@ -2020,8 +2030,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   className="p-2.5 sm:p-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
                 >
                   <History className="w-5 h-5 text-[#ff1e56]" />
-                  <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
-                    {t('continueLabel')}
+                  <span className="text-[10px] sm:text-xs font-bold text-white leading-tight">
+                    {t('continueWatching')}
                   </span>
                 </button>
 
@@ -2759,21 +2769,29 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   }}
                   className="w-16 h-16 object-contain mx-auto"
                 />
-                <div className="space-y-1.5">
+                <div className="space-y-2.5">
                   <h3 className="text-xl font-black text-white">AsiaFlix Prime</h3>
                   <button
                     type="button"
                     onClick={handleSecretAdminTripleTap}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/12 text-[11px] font-mono font-bold text-zinc-300 select-none cursor-default"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-white/5 border border-white/12 text-[11px] font-mono font-bold text-zinc-300 whitespace-nowrap select-none cursor-default"
                   >
-                    <span>Version {appVersion.replace(/^v/i, '')} (Production Build 2026.11)</span>
+                    <span>Version {appVersion.replace(/^v/i, '')} • Build 2026.11</span>
                   </button>
-                  <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed pt-1">
-                    AsiaFlix Prime is an ultra-clear Asian cinema and drama streaming destination built for seamless Hindi dubbed, fan-dubbed, and multi-language subtitled binge-watching across web and mobile apps.
-                  </p>
+                  <div className="text-xs text-zinc-400 max-w-lg mx-auto leading-relaxed pt-1 space-y-2.5 text-left sm:text-center">
+                    <p>
+                      AsiaFlix Prime is a next-generation Asian cinema, series, and OST streaming platform crafted for instant 1080p playback across K-Dramas, C-Dramas, Asian Movies, and Hindi Dubbed releases.
+                    </p>
+                    <p>
+                      Powered by our Neural AI Voice Dubbing Engine (BGM-Preserved across Hindi, Hinglish, English, Tamil, Telugu, Bengali, Urdu, Marathi, Bhojpuri &amp; Korean) with Male/Female voice personas, multi-language subtitles, and full Wikipedia cast encyclopedias.
+                    </p>
+                    <p>
+                      Enjoy Kinetic Lyric Music Studios (🎵 AsiaFlix Music), Offline Vault caching, Cross-Device Resume Progress, Live Schedule Countdowns, and 1-Tap OTA updates — with zero ads or interruptions.
+                    </p>
+                  </div>
                 </div>
 
-                {/* Official Specs Grid */}
+                {/* Official 6-Card Specs Grid */}
                 <div className="grid grid-cols-2 gap-2.5 text-left pt-1">
                   <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
                     <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Launch Edition</p>
@@ -2781,15 +2799,23 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </div>
                   <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
                     <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Stream Engine</p>
-                    <p className="text-xs font-black text-white">1080p Ultra-Clear</p>
+                    <p className="text-xs font-black text-white">1080p Ultra-Clear HLS/MP4</p>
                   </div>
                   <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
-                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Audio Tracks</p>
-                    <p className="text-xs font-black text-white">Hindi • FanDub • Orig</p>
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Audio Architecture</p>
+                    <p className="text-xs font-black text-white">Hindi • FanDub • AI Dub</p>
                   </div>
                   <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
-                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Offline &amp; Sync</p>
-                    <p className="text-xs font-black text-white">Vault + Cloud Resume</p>
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Subtitle Engine</p>
+                    <p className="text-xs font-black text-white">15+ Auto-Translated CC</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Music Studio</p>
+                    <p className="text-xs font-black text-white">Synced OST &amp; Kinetic Lyrics</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#050509] border border-white/10 space-y-0.5">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Privacy &amp; Security</p>
+                    <p className="text-xs font-black text-white">Device Vault • Zero Tracking</p>
                   </div>
                 </div>
 
@@ -2812,9 +2838,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       )}
                     </button>
                     {aboutAccordion === 'terms' && (
-                      <p className="px-3.5 pb-3 text-[11px] text-zinc-400 leading-relaxed">
-                        AsiaFlix Prime provides a curated catalog interface for personal, non-commercial viewing. Availability of titles, audio tracks, and subtitles may vary by region and third-party host uptime.
-                      </p>
+                      <div className="px-3.5 pb-3.5 text-[11px] text-zinc-400 leading-relaxed space-y-1.5">
+                        <p>
+                          1. Personal Streaming Only: AsiaFlix Prime provides a curated catalog interface strictly for personal, non-commercial home viewing.
+                        </p>
+                        <p>
+                          2. Catalog &amp; Track Availability: Episode schedules, Hindi Dubbed / Fan Dubbed tracks, and third-party media mirrors depend on upstream host availability and may update dynamically.
+                        </p>
+                        <p>
+                          3. Responsible Usage: Users agree not to redistribute, scrape, or bypass stream integrity protections across linked external endpoints.
+                        </p>
+                      </div>
                     )}
                   </div>
 
@@ -2835,9 +2869,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       )}
                     </button>
                     {aboutAccordion === 'privacy' && (
-                      <p className="px-3.5 pb-3 text-[11px] text-zinc-400 leading-relaxed">
-                        Your profile details, cover banner, watchlist, and playback progress stay under your control on your device and synced session without selling personal data to third parties.
-                      </p>
+                      <div className="px-3.5 pb-3.5 text-[11px] text-zinc-400 leading-relaxed space-y-1.5">
+                        <p>
+                          1. On-Device Data Ownership: Your profile photo, cover banner, watchlist, scene bookmarks, and resume history remain stored securely in local browser/app storage on your device.
+                        </p>
+                        <p>
+                          2. Zero Ad Tracking or Selling: AsiaFlix Prime does not sell, rent, or broker user viewing activity or email data to third-party ad networks.
+                        </p>
+                        <p>
+                          3. Full Control: Signing out or clearing app data immediately erases local preferences without server lock-in.
+                        </p>
+                      </div>
                     )}
                   </div>
 
@@ -2858,9 +2900,45 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       )}
                     </button>
                     {aboutAccordion === 'dmca' && (
-                      <p className="px-3.5 pb-3 text-[11px] text-zinc-400 leading-relaxed">
-                        AsiaFlix Prime acts solely as a media indexing client and does not host or store video files on its servers. All media streams are served directly from independent third-party cloud hosts.
-                      </p>
+                      <div className="px-3.5 pb-3.5 text-[11px] text-zinc-400 leading-relaxed space-y-1.5">
+                        <p>
+                          1. Media Indexing Client: AsiaFlix Prime acts strictly as a visual discovery and player interface and does not upload, transcode, or host copyright video binaries on its servers.
+                        </p>
+                        <p>
+                          2. Third-Party Hosts: All linked streams, audio files, and subtitles resolve directly from independent external CDN/cloud storage providers.
+                        </p>
+                        <p>
+                          3. Rapid Takedown Compliance: Valid rights-holder notices submitted through our Support Center or Telegram Help Desk are processed promptly.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setAboutAccordion((v) => (v === 'guidelines' ? 'none' : 'guidelines'))}
+                      className="w-full px-3.5 py-3 flex items-center justify-between text-xs font-bold text-white cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Community &amp; Content Safety Guidelines</span>
+                      </span>
+                      {aboutAccordion === 'guidelines' ? (
+                        <ChevronUp className="w-4 h-4 text-zinc-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-zinc-400" />
+                      )}
+                    </button>
+                    {aboutAccordion === 'guidelines' && (
+                      <div className="px-3.5 pb-3.5 text-[11px] text-zinc-400 leading-relaxed space-y-1.5">
+                        <p>
+                          • Respectful Requests &amp; Support: Keep drama requests, support tickets, and Hype Vibe votes courteous so everyone enjoys timely replies.
+                        </p>
+                        <p>
+                          • Age Ratings &amp; Spoiler Protection: Titles carry clear UA/18+ tags and built-in Anti-Spoiler blur toggles inside episode lists.
+                        </p>
+                      </div>
                     )}
                   </div>
                 </div>

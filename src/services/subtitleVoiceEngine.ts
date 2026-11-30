@@ -161,6 +161,8 @@ const LANGUAGE_VOICE_BANKS: Record<
   },
 };
 
+export type VoicePersonaMode = 'auto' | 'male' | 'female';
+
 export interface AiDubAudioTrackOption {
   code: string;
   langTag: string;
@@ -171,6 +173,7 @@ export interface AiDubAudioTrackOption {
 
 export const AI_DUB_AUDIO_TRACKS: AiDubAudioTrackOption[] = [
   { code: 'hi', langTag: 'hi-IN', gtxCode: 'hi', label: '🇮🇳 Hindi (AI Voice + Original BGM)', shortLabel: '🇮🇳 Hindi AI Dub' },
+  { code: 'hinglish', langTag: 'hi-IN', gtxCode: 'hi', label: '🇮🇳 Hinglish (Natural Hindi + English)', shortLabel: '🇮🇳 Hinglish AI Dub' },
   { code: 'en', langTag: 'en-US', gtxCode: 'en', label: '🇬🇧 English (AI Voice + Original BGM)', shortLabel: '🇬🇧 English AI Dub' },
   { code: 'ta', langTag: 'ta-IN', gtxCode: 'ta', label: '🇮🇳 Tamil (AI Voice + Original BGM)', shortLabel: '🇮🇳 Tamil AI Dub' },
   { code: 'te', langTag: 'te-IN', gtxCode: 'te', label: '🇮🇳 Telugu (AI Voice + Original BGM)', shortLabel: '🇮🇳 Telugu AI Dub' },
@@ -292,14 +295,84 @@ function detectEmotionModifiers(text: string): {
   return { pitchMult, volumeMult, rateMult };
 }
 
+const SFX_LINE_PATTERN =
+  /(?:darwaza\s+band\s+(?:karne|krne)\s+ki\s+(?:aawaz|awaz|awaaz)|chalne\s+ki\s+(?:aawaz|awaz|awaaz)|kadmo[n]?\s+ki\s+(?:aawaz|awaz|awaaz)|darwaza\s+khulne\s+ki\s+(?:aawaz|awaz)|ghanti\s+bajne\s+ki\s+(?:aawaz|awaz)|दरवाजा\s*बंद(?:\s*करने\s*की\s*आवाज)?|कदमों\s*की\s*आवाज|चलने\s*की\s*आवाज|संगीत(?:\s*बज\s*रहा\s*है)?|फ़ोन\s*की\s*घंटी|गहरी\s*सांस|हँसी|footsteps|door\s*(?:closes|slams|creaks|opens|knocks)|music\s*(?:playing|fades|stops)|background\s+music|sighs|laughs|panting|groans|thunder|rain\s+falling|phone\s+rings|indistinct\s+chatter|applause)/gi;
+
+export function cleanSpokenTextForDub(raw: string): string {
+  if (!raw) return '';
+  let text = raw
+    // Strip bracketed stage directions / SFX before translating/speaking
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\{[^}]*\}/g, ' ')
+    .replace(/[♪♫]+[^♪♫\n]*[♪♫]+/g, ' ')
+    .replace(/[♪♫]+/g, ' ')
+    // Strip common stage speaker cues like "Man:", "Woman:", "Guard 1:"
+    .replace(/\b(?:man|woman|boy|girl|person|voice|guard|narrator|announcer|tv|radio)\s*\d*\s*:\s*/gi, '')
+    // Strip Hindi/Hinglish/English SFX descriptions even outside brackets
+    .replace(SFX_LINE_PATTERN, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Remove dangling punctuation if everything else was SFX
+  text = text.replace(/^[-:–—.,!?~\s]+|[-:–—.,!?~\s]+$/g, '').trim();
+  return text;
+}
+
 function isNonSpeechCaption(text: string): boolean {
-  const clean = text.trim();
-  if (!clean) return true;
-  if (/^\[(?:music|sfx|sigh|laugh|applause|birds|wind|door|phone)[^\]]*\]$/i.test(clean)) {
-    return true;
+  const cleaned = cleanSpokenTextForDub(text);
+  if (!cleaned) return true;
+  if (/^[♪♫\s.,!?~-]+$/.test(cleaned)) return true;
+  return cleaned.length < 2;
+}
+
+// IndexedDB persistent TTS audio buffer cache so repeated/rewound dialogue cues play in 0ms
+const TTS_IDB_NAME = 'afp_tts_blob_cache_v1';
+const TTS_IDB_STORE = 'clips';
+
+function openTtsIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(TTS_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(TTS_IDB_STORE)) {
+          db.createObjectStore(TTS_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function readTtsBytesFromIdb(key: string): Promise<ArrayBuffer | null> {
+  const db = await openTtsIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(TTS_IDB_STORE, 'readonly');
+      const req = tx.objectStore(TTS_IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result instanceof ArrayBuffer ? req.result : null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeTtsBytesToIdb(key: string, buf: ArrayBuffer): Promise<void> {
+  const db = await openTtsIdb();
+  if (!db || buf.byteLength === 0) return;
+  try {
+    const tx = db.transaction(TTS_IDB_STORE, 'readwrite');
+    tx.objectStore(TTS_IDB_STORE).put(buf.slice(0), key);
+  } catch {
+    // ignore storage quota errors
   }
-  if (/^[♪♫\s.,!?-]+$/.test(clean)) return true;
-  return false;
 }
 
 // Lightweight time-domain autocorrelation F0 pitch detector (80Hz - 320Hz)
@@ -388,13 +461,37 @@ export class SubtitleVoiceEngine {
   private duckHoldTimer: ReturnType<typeof setTimeout> | null = null;
   private activeLangCode = 'hi';
   private activeLangTag = 'hi-IN';
+  private voicePersona: VoicePersonaMode = 'auto';
+  private lastSpokenCueIndex = -1;
+  private lastSpokenNormText = '';
+  private lastSpokenWallMs = 0;
 
   public isEnabled(): boolean {
     return this.enabled;
   }
 
+  public getVoicePersona(): VoicePersonaMode {
+    return this.voicePersona;
+  }
+
+  public setVoicePersona(mode: VoicePersonaMode): void {
+    const next: VoicePersonaMode = mode === 'male' || mode === 'female' ? mode : 'auto';
+    if (this.voicePersona !== next) {
+      this.voicePersona = next;
+      this.cache.clear();
+      this.queuedCueKeys.clear();
+      this.turnQueue = [];
+      if (this.enabled) {
+        const curTime = this.attachedVideo?.currentTime ?? 0;
+        const idx = this.cues.findIndex((c) => curTime >= c.start && curTime <= c.end);
+        this.prefetchAround(Math.max(0, idx));
+      }
+    }
+  }
+
   public setLanguage(langCode: string, langTag?: string): void {
-    const cleanCode = (langCode || 'hi').toLowerCase().split('-')[0];
+    const rawCode = (langCode || 'hi').toLowerCase().split('-')[0];
+    const cleanCode = rawCode === 'hinglish' ? 'hi' : rawCode;
     const bank = LANGUAGE_VOICE_BANKS[cleanCode] || LANGUAGE_VOICE_BANKS.hi;
     const nextTag = langTag || bank.langTag || 'hi-IN';
     if (this.activeLangCode !== cleanCode || this.activeLangTag !== nextTag) {
@@ -408,6 +505,15 @@ export class SubtitleVoiceEngine {
 
   private getVoiceForProfile(profileId: ProfileId): string {
     const bank = LANGUAGE_VOICE_BANKS[this.activeLangCode] || LANGUAGE_VOICE_BANKS.hi;
+    if (this.voicePersona === 'male') {
+      if (profileId === 'Female_Lead_1') return bank.male[0];
+      if (profileId === 'Female_Char_2') return bank.male[1];
+      if (profileId === 'Female_Char_3') return bank.male[2];
+    } else if (this.voicePersona === 'female') {
+      if (profileId === 'Male_Lead_1') return bank.female[0];
+      if (profileId === 'Male_Char_2') return bank.female[1];
+      if (profileId === 'Male_Char_3') return bank.female[2];
+    }
     if (profileId === 'Male_Lead_1') return bank.male[0];
     if (profileId === 'Male_Char_2') return bank.male[1];
     if (profileId === 'Male_Char_3') return bank.male[2];
@@ -867,8 +973,20 @@ export class SubtitleVoiceEngine {
         }
       }
 
-      // Gender-matched selection across Layer 1 Acoustic F0 & Layer 2 Grammar cues
-      if (!profileId) {
+      // Gender-matched selection across persona override, Layer 1 Acoustic F0 & Layer 2 Grammar cues
+      if (this.voicePersona === 'male') {
+        explicitGender = 'M';
+        profileId = MALE_PROFILES[this.nextMaleIdx % MALE_PROFILES.length];
+        if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
+          this.nextMaleIdx++;
+        }
+      } else if (this.voicePersona === 'female') {
+        explicitGender = 'F';
+        profileId = FEMALE_PROFILES[this.nextFemaleIdx % FEMALE_PROFILES.length];
+        if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
+          this.nextFemaleIdx++;
+        }
+      } else if (!profileId) {
         const chosenGender = explicitGender || (idx === 0 ? liveAcousticGender : null);
         if (chosenGender === 'M') {
           profileId = MALE_PROFILES[this.nextMaleIdx % MALE_PROFILES.length];
@@ -890,6 +1008,8 @@ export class SubtitleVoiceEngine {
         }
       }
 
+      // Clean all bracketed SFX, Hindi/Hinglish/English noise cues, and speaker labels before speaking
+      text = cleanSpokenTextForDub(text);
       if (!text || isNonSpeechCaption(text)) return;
       const emo = detectEmotionModifiers(text);
       turns.push({
@@ -906,13 +1026,13 @@ export class SubtitleVoiceEngine {
   }
 
   private getCacheKey(cueIndex: number, turnIdx: number, turn: DialogueTurn): string {
-    return `${this.activeLangCode}:${cueIndex}:${turnIdx}:${turn.profileId}:${turn.text}`;
+    return `${this.activeLangCode}:${this.voicePersona}:${cueIndex}:${turnIdx}:${turn.profileId}:${turn.text}`;
   }
 
-  // Pre-fetch & decode next 8 cues ahead smoothly so every line starts at 0ms delay
+  // Pre-fetch & decode next 15 cues ahead smoothly so every line starts at 0ms delay
   private prefetchAround(cueIndex: number): void {
     const start = Math.max(0, cueIndex);
-    const end = Math.min(this.cues.length - 1, start + 7);
+    const end = Math.min(this.cues.length - 1, start + 14);
     for (let i = start; i <= end; i++) {
       const turns = this.parseCueDialogueTurns(i);
       turns.forEach((turn, tIdx) => {
@@ -928,8 +1048,24 @@ export class SubtitleVoiceEngine {
     const profile = CHARACTER_PROFILES[turn.profileId];
     const effectivePitch = profile.basePitch * turn.pitchMult;
     const selectedVoice = this.getVoiceForProfile(turn.profileId);
-    const genderParam = profile.gender === 'M' ? 'male' : 'female';
+    const forcedGender =
+      this.voicePersona === 'male'
+        ? 'male'
+        : this.voicePersona === 'female'
+        ? 'female'
+        : profile.gender === 'M'
+        ? 'male'
+        : 'female';
+    const idbKey = `${this.activeLangCode}:${selectedVoice}:${turn.text.toLowerCase()}`;
+
     try {
+      const ctx = this.ensureAudioContext();
+      const cachedBytes = await readTtsBytesFromIdb(idbKey);
+      if (cachedBytes && cachedBytes.byteLength > 0 && ctx) {
+        const decodedCached = await ctx.decodeAudioData(cachedBytes.slice(0));
+        return { buffer: decodedCached, failed: false, usedGtxFallback: false };
+      }
+
       let resp = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -944,7 +1080,7 @@ export class SubtitleVoiceEngine {
       if (!resp.ok) {
         const qs = new URLSearchParams({
           text: turn.text,
-          gender: genderParam,
+          gender: forcedGender,
           lang: this.activeLangCode || 'hi',
           rate: String(profile.baseRate * turn.rateMult),
           pitch: String(effectivePitch),
@@ -957,10 +1093,10 @@ export class SubtitleVoiceEngine {
       const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
       const usedGtxFallback = providerHeader === 'gtx';
       const arr = await resp.arrayBuffer();
-      const ctx = this.ensureAudioContext();
       if (!ctx || arr.byteLength === 0) {
         return { buffer: null, failed: true, usedGtxFallback };
       }
+      void writeTtsBytesToIdb(idbKey, arr);
       const decoded = await ctx.decodeAudioData(arr.slice(0));
       return { buffer: decoded, failed: false, usedGtxFallback };
     } catch {
@@ -988,6 +1124,21 @@ export class SubtitleVoiceEngine {
     ) {
       return;
     }
+
+    // Anti-repetition lock: prevent same cue or identical line within 3.2s from repeating
+    const nowMs = Date.now();
+    const normCueText = cleanSpokenTextForDub(stripSrtMarkup(cue.text)).toLowerCase();
+    if (!normCueText) return;
+    if (
+      cueIndex === this.lastSpokenCueIndex ||
+      (normCueText === this.lastSpokenNormText && nowMs - this.lastSpokenWallMs < 3200)
+    ) {
+      return;
+    }
+    this.lastSpokenCueIndex = cueIndex;
+    this.lastSpokenNormText = normCueText;
+    this.lastSpokenWallMs = nowMs;
+
     const cueDuration = this.getCueWindowSeconds(cueIndex);
 
     // Sample acoustic pitch before vocal muting if no grammatical/speaker gender locked

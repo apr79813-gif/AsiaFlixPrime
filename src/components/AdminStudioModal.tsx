@@ -162,6 +162,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       botUsername: 'asiaflix_request_bot',
       botToken: '',
       channelId: '@asiaflixprime',
+      streamReleaseChatId: '@asiaflixprime',
+      adminSupportChatId: '',
       isEnabled: true,
     };
   });
@@ -638,24 +640,33 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setBatchUrlsText('');
 
     let tgFeedback = '';
+    const streamTargetChannel = botDraft.streamReleaseChatId?.trim() || botDraft.channelId?.trim();
     if (
       batchAutoPostTelegram &&
       batchField === 'video' &&
       botDraft.botToken?.trim() &&
-      botDraft.channelId?.trim()
+      streamTargetChannel
     ) {
       const latestEpNum = Math.max(...parsedEntries.map((item) => item.epNum));
       const slug = createDramaSlug(targetDrama);
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}/ep-${latestEpNum}`;
-      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, botDraft.channelId, {
+      const isFilm = targetDrama.isMovie || targetDrama.category === 'Asian Movies';
+      const totalEpsNum = targetDrama.totalEpisodes || nextEpisodes.length;
+      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, streamTargetChannel, {
         title: targetDrama.title,
         episodeNumber: latestEpNum,
+        totalEpisodesCount: totalEpsNum,
+        isMovie: isFilm,
+        isFinalEpisode: !isFilm && totalEpsNum > 0 && latestEpNum >= totalEpsNum,
         audioLabel: batchTrack,
         totalEpisodesText: targetDrama.details || `${nextEpisodes.length} Episodes`,
         genres: targetDrama.subCategory || targetDrama.category,
         ageRating: targetDrama.ageRating || 'UA 13+',
-        statusText: `Now Streaming Ep ${latestEpNum}`,
-        imageUrl: targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.thumbnailUrl || targetDrama.poster,
+        statusText: isFilm ? 'Full Movie Now Streaming' : `Now Streaming Ep ${latestEpNum}`,
+        storyline: targetDrama.synopsis,
+        rating: targetDrama.rating,
+        releaseYear: targetDrama.releaseYear,
+        imageUrl: targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.thumbnailUrl || targetDrama.heroBanner2 || targetDrama.heroBanner || targetDrama.poster,
         watchUrl,
       });
       tgFeedback = tgRes.success ? ' + Branded 16:9 Telegram Post Sent!' : ` (Telegram: ${tgRes.error})`;
@@ -1427,17 +1438,24 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     let tgPosted = false;
     let tgErrMsg = '';
-    if (autoPostNewDramaTelegram && botDraft.botToken?.trim() && botDraft.channelId?.trim()) {
+    const releaseTargetChannel = botDraft.streamReleaseChatId?.trim() || botDraft.channelId?.trim();
+    if (autoPostNewDramaTelegram && botDraft.botToken?.trim() && releaseTargetChannel) {
       const slug = createDramaSlug({ title: title.trim(), id: newDrama.id });
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}`;
-      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, botDraft.channelId, {
+      const isFilm = newDrama.isMovie || newDrama.category === 'Asian Movies';
+      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, releaseTargetChannel, {
         title: newDrama.title,
         audioLabel: audio,
-        totalEpisodesText: `${episodesCount} Episodes`,
+        totalEpisodesCount: parseInt(String(episodesCount), 10) || (isFilm ? 1 : 16),
+        isMovie: isFilm,
+        totalEpisodesText: isFilm ? 'Full Movie' : `${episodesCount} Episodes`,
         genres: category,
         ageRating: 'UA 13+',
         statusText: 'Now Streaming',
-        imageUrl: newDrama.thumbnailUrl || newDrama.poster,
+        storyline: newDrama.synopsis,
+        rating: newDrama.rating,
+        releaseYear: newDrama.releaseYear,
+        imageUrl: newDrama.thumbnailUrl || newDrama.heroBanner2 || newDrama.heroBanner || newDrama.poster,
         watchUrl,
       });
       if (tgRes.success) tgPosted = true;
@@ -1528,18 +1546,27 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     onUpdateDramasCuration(nextDramas);
 
     let tgFeedback = '';
-    if (quickEpAutoPostTelegram && botDraft.botToken?.trim() && botDraft.channelId?.trim()) {
+    const quickReleaseTarget = botDraft.streamReleaseChatId?.trim() || botDraft.channelId?.trim();
+    if (quickEpAutoPostTelegram && botDraft.botToken?.trim() && quickReleaseTarget) {
       const slug = createDramaSlug(updatedDrama);
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}/ep-${epNum}`;
-      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, botDraft.channelId, {
+      const isFilm = updatedDrama.isMovie || updatedDrama.category === 'Asian Movies';
+      const totalEpsNum = updatedDrama.totalEpisodes || updatedDrama.episodes.length;
+      const tgRes = await sendBrandedTelegramEpisodePost(botDraft.botToken, quickReleaseTarget, {
         title: updatedDrama.title,
         episodeNumber: epNum,
+        totalEpisodesCount: totalEpsNum,
+        isMovie: isFilm,
+        isFinalEpisode: !isFilm && totalEpsNum > 0 && epNum >= totalEpsNum,
         audioLabel: quickEpAudio,
         totalEpisodesText: updatedDrama.details || `${updatedDrama.episodes.length} Episodes`,
         genres: updatedDrama.subCategory || updatedDrama.category,
         ageRating: updatedDrama.ageRating || 'UA 13+',
-        statusText: `Now Streaming Ep ${epNum}`,
-        imageUrl: updatedDrama.episodeThumbnails?.[epNum] || updatedDrama.thumbnailUrl || updatedDrama.poster,
+        statusText: isFilm ? 'Full Movie Now Streaming' : `Now Streaming Ep ${epNum}`,
+        storyline: updatedDrama.synopsis,
+        rating: updatedDrama.rating,
+        releaseYear: updatedDrama.releaseYear,
+        imageUrl: updatedDrama.episodeThumbnails?.[epNum] || updatedDrama.thumbnailUrl || updatedDrama.heroBanner2 || updatedDrama.heroBanner || updatedDrama.poster,
         watchUrl,
       });
       tgFeedback = tgRes.success ? ' + Branded 16:9 Telegram Post Sent! 📣' : ` (Telegram: ${tgRes.error})`;
@@ -1601,17 +1628,18 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   const handleTestBotPing = async () => {
-    if (!botDraft.botToken || !botDraft.channelId) {
+    const targetChat = botDraft.adminSupportChatId?.trim() || botDraft.channelId?.trim();
+    if (!botDraft.botToken || !targetChat) {
       setBotTestFeedback({ type: 'error', message: 'Please enter Bot Token and Channel/Chat ID first.' });
       return;
     }
     setIsTestingBot(true);
     setBotTestFeedback(null);
     const text = `🌸 <b>AsiaFlix VIP Bot Connected!</b>\n\nNotification broadcast channel is active and verified. Audience will receive all new episode drops here! 🔥`;
-    const res = await sendTelegramBroadcast(botDraft.botToken, botDraft.channelId, text);
+    const res = await sendTelegramBroadcast(botDraft.botToken, targetChat, text);
     setIsTestingBot(false);
     if (res.success) {
-      setBotTestFeedback({ type: 'success', message: `✅ Test ping delivered to ${botDraft.channelId} (Msg ID #${res.messageId})!` });
+      setBotTestFeedback({ type: 'success', message: `✅ Test ping delivered to ${targetChat} (Msg ID #${res.messageId})!` });
     } else {
       setBotTestFeedback({ type: 'error', message: `❌ Failed: ${res.error}` });
     }
@@ -3204,7 +3232,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
                     <div>
                       <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Channel / Chat ID
+                        Default Channel / Chat ID
                       </label>
                       <input
                         type="text"
@@ -3212,6 +3240,34 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         onChange={(e) => setBotDraft({ ...botDraft, channelId: e.target.value })}
                         placeholder="@asiaflixprime or -100..."
                         className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-white text-xs outline-none focus:border-sky-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[10px] font-bold text-emerald-300 uppercase tracking-wider mb-1">
+                        📣 Stream Release Channel ID (New Ep/Movie Posters Only)
+                      </label>
+                      <input
+                        type="text"
+                        value={botDraft.streamReleaseChatId ?? botDraft.channelId ?? ''}
+                        onChange={(e) => setBotDraft({ ...botDraft, streamReleaseChatId: e.target.value })}
+                        placeholder="@asiaflixprime or -100..."
+                        className="w-full px-3 py-2 rounded-lg bg-black/40 border border-emerald-500/30 text-white text-xs outline-none focus:border-emerald-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-amber-300 uppercase tracking-wider mb-1">
+                        🛡️ Admin Support &amp; Requests Chat ID (Private Tickets)
+                      </label>
+                      <input
+                        type="text"
+                        value={botDraft.adminSupportChatId ?? ''}
+                        onChange={(e) => setBotDraft({ ...botDraft, adminSupportChatId: e.target.value })}
+                        placeholder="Admin Chat ID or private group -100..."
+                        className="w-full px-3 py-2 rounded-lg bg-black/40 border border-amber-500/30 text-white text-xs outline-none focus:border-amber-400"
                       />
                     </div>
                   </div>

@@ -238,8 +238,8 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             {currentSlide.rating && (
               <>
                 <span className="text-zinc-400 text-[10px] sm:text-xs">·</span>
-                <div className="flex items-center text-amber-400 text-[10px] sm:text-xs font-bold gap-0.5 sm:gap-1">
-                  <Star className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-amber-400 text-amber-400" />
+                <div className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/70 text-amber-300 text-[10px] sm:text-xs font-extrabold gap-0.5 sm:gap-1 shadow-[0_0_12px_rgba(251,191,36,0.35)]">
+                  <Star className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-amber-300 text-amber-300" />
                   <span>{currentSlide.rating}</span>
                 </div>
               </>
@@ -260,7 +260,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           </div>
 
           {/* Main Title */}
-          <h1 className="font-cinema-display text-xl sm:text-4xl lg:text-5xl font-black tracking-wide leading-tight mb-1 sm:mb-3 line-clamp-1 sm:line-clamp-2 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)] text-balance">
+          <h1 className="font-['Outfit','Plus_Jakarta_Sans',sans-serif] text-xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight mb-1 sm:mb-3 line-clamp-1 sm:line-clamp-2 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)] text-balance">
             {currentSlide.title}
           </h1>
 

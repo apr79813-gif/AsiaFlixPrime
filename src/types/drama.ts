@@ -47,6 +47,24 @@ export interface EpisodeItem {
   format?: 'single' | 'batch' | 'merged' | 'movie';
 }
 
+export interface MusicVideoItem {
+  id: string;
+  index: number;
+  dramaId: string;
+  dramaTitle: string;
+  songTitle: string;
+  streamUrl: string;
+  audioUrl?: string;
+  thumbnailUrl?: string;
+  subtitleUrl?: string;
+  subtitleText?: string;
+  cast?: string[];
+  director?: string;
+  category?: DramaCategory | string;
+  subCategory?: string;
+  releaseYear?: number;
+}
+
 export interface ClipItem {
   id: string;
   dramaId: string;
@@ -121,6 +139,7 @@ export interface DramaItem {
   totalEpisodes?: number;
   episodes: EpisodeItem[];
   clips?: ClipItem[];
+  musicVideos?: MusicVideoItem[];
   telegramUrl: string; // Direct Telegram post URL (primary)
   movieStreamLink?: string;
   movieFanDubStreamLink?: string;
@@ -228,6 +247,8 @@ export interface TelegramBotSettings {
   botUsername: string; // e.g. "asiaflix_request_bot"
   botToken: string; // e.g. "123456:ABC-DEF..."
   channelId: string; // e.g. "@asiaflixprime" or "-100123456789"
+  streamReleaseChatId?: string; // Public channel exclusively for automated episode/movie stream drops
+  adminSupportChatId?: string; // Private admin group/chat for test pings, support & drama requests
   isEnabled: boolean;
 }
 

@@ -293,6 +293,7 @@ interface AppHomeFeedProps {
   onOpenNotifications?: () => void;
   onOpenProfile?: () => void;
   onOpenWatchlist?: () => void;
+  onOpenMusic?: () => void;
   onOpenAppMenu?: () => void;
   onOpenAdmin?: () => void;
   onOpenAppUpdate?: () => void;
@@ -348,6 +349,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   onOpenNotifications,
   onOpenProfile,
   onOpenWatchlist,
+  onOpenMusic,
   onOpenAppMenu,
   onOpenAdmin,
   onOpenAppUpdate,
@@ -485,7 +487,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
   // Reusable Transparent Header Right Controls
   const renderHeaderActions = () => (
-    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+    <div className="flex items-center gap-1 sm:gap-2 shrink-0">
       {onOpenSearch && (
         <button
           type="button"
@@ -500,7 +502,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppUpdate}
-          className={`relative h-8 sm:h-9 px-2.5 sm:px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+          className={`relative h-8 sm:h-9 px-2 sm:px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
             hasAppUpdate
               ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
               : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
@@ -511,7 +513,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-amber-300' : 'text-emerald-400'}`} />
           <span className="hidden sm:inline">{t('appUpdate')}</span>
           <span
-            className={`w-2 h-2 rounded-full ${
+            className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
               hasAppUpdate ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'
             }`}
           />
@@ -521,7 +523,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenNotifications}
-          className="relative w-9 h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
           aria-label="Notifications"
         >
           <Bell className="w-4 h-4" />
@@ -555,7 +557,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppMenu}
-          className="w-9 h-9 rounded-full bg-black/45 hover:bg-[#e50914] backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-[#e50914] backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           aria-label="Open Categories & Tools Menu"
           title="Categories & Guide Menu"
         >
@@ -602,6 +604,16 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           </button>
         );
       })}
+      {onOpenMusic && (
+        <button
+          type="button"
+          onClick={onOpenMusic}
+          className="px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#ff1e56]/20 to-[#ff7a00]/20 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_12px_rgba(255,30,86,0.28)] transition-all cursor-pointer"
+          title="Open AsiaFlix Music OST Studio"
+        >
+          🎵 {t('asiaflixMusic')}
+        </button>
+      )}
       {onOpenWatchlist && (
         <button
           type="button"
@@ -631,7 +643,6 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     if (heroDrama.category) parts.push(heroDrama.category);
     if (heroDrama.subCategory) parts.push(heroDrama.subCategory);
     else if (heroDrama.tags && heroDrama.tags.length > 0) parts.push(heroDrama.tags[0]);
-    if (heroDrama.rating) parts.push(`★ ${heroDrama.rating}`);
     return parts.join(' • ');
   }, [heroDrama]);
 
@@ -639,11 +650,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-[#07070c]">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
       <div className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/95 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
-        <header className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-3">
+        <header className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3">
           <button
             type="button"
             onClick={handleLogoTap}
-            className="flex items-center gap-2 min-w-0 cursor-pointer"
+            className="flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap cursor-pointer"
           >
             <img
               src={transparentLogoSrc}
@@ -654,11 +665,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 mixBlendMode: 'screen',
                 background: 'transparent',
               }}
-              className="w-8 h-8 object-contain shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
             />
-            <div className="flex items-baseline gap-1">
-              <span className="text-base sm:text-lg font-black text-white tracking-tight">AsiaFlix</span>
-              <span className="text-base sm:text-lg font-black bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
+            <div className="flex items-baseline gap-1 shrink-0 whitespace-nowrap">
+              <span className="text-[15px] sm:text-lg font-black text-white tracking-tight whitespace-nowrap">AsiaFlix</span>
+              <span className="text-[15px] sm:text-lg font-black bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent whitespace-nowrap">
                 Prime
               </span>
             </div>
@@ -793,16 +804,26 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
 
                   {/* Left-Side Overlay Content */}
-                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[75%] sm:max-w-[58%]">
-                    <span className="text-[10px] sm:text-xs font-black tracking-[0.2em] text-red-500 uppercase">
-                      {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22
-                        ? `🔥 ${activeSlide.badge.replace(/^🔥\s*/i, '')}`
-                        : isMovieContent(heroDrama)
-                        ? '🎬 FULL MOVIE'
-                        : '🅰️ SERIES'}
-                    </span>
+                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[78%] sm:max-w-[58%]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] sm:text-xs font-black tracking-[0.18em] text-[#ff1e56] uppercase">
+                        {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22
+                          ? `🔥 ${activeSlide.badge.replace(/^🔥\s*/i, '')}`
+                          : isMovieContent(heroDrama)
+                          ? '🎥 FULL MOVIE'
+                          : heroDrama.category
+                          ? `🎬 ${heroDrama.category.toUpperCase()}`
+                          : '🎬 SERIES'}
+                      </span>
+                      {heroDrama.rating && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/70 text-amber-300 text-[10px] font-extrabold shadow-[0_0_12px_rgba(251,191,36,0.35)]">
+                          <span>★</span>
+                          <span>{heroDrama.rating}</span>
+                        </span>
+                      )}
+                    </div>
 
-                  <h1 className="font-cinema-display text-xl sm:text-4xl font-black tracking-wide leading-tight line-clamp-1 mt-0.5 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)]">
+                  <h1 className="font-['Outfit','Plus_Jakarta_Sans',sans-serif] text-xl sm:text-4xl font-black tracking-tight leading-tight line-clamp-1 mt-1 text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff5f7] to-[#ffd6e0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.65)]">
                     {heroDrama.title}
                   </h1>
 
@@ -887,13 +908,17 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 <div className="relative w-32 sm:w-44 aspect-video rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
                   <img
                     src={
-                      primaryContinueDrama.backdrop ||
                       primaryContinueDrama.thumbnailUrl ||
+                      (primaryContinueTs?.ep
+                        ? primaryContinueDrama.episodeThumbnails?.[primaryContinueTs.ep]
+                        : undefined) ||
+                      primaryContinueDrama.heroBanner2 ||
+                      primaryContinueDrama.heroBanner ||
                       primaryContinueDrama.poster
                     }
                     alt={primaryContinueDrama.title}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    className="w-full h-full object-cover object-[center_18%] group-hover:scale-105 transition-transform duration-300"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
                 </div>

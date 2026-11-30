@@ -45,8 +45,10 @@ interface AppNavigationDrawerProps {
   onOpenAdmin: () => void;
   onOpenAppDownloadModal?: () => void;
   onOpenAsiaFlixUse?: () => void;
+  onOpenMusic?: () => void;
   onOpenAppUpdate?: () => void;
   hasAppUpdate?: boolean;
+  isAppInstalled?: boolean;
   appVersion?: string;
 }
 
@@ -75,9 +77,11 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
   onOpenAdmin,
   onOpenAppDownloadModal,
   onOpenAsiaFlixUse,
+  onOpenMusic,
   onOpenAppUpdate,
   hasAppUpdate = false,
-  appVersion = 'v2.4.0',
+  isAppInstalled = false,
+  appVersion = 'v2.6.0',
 }) => {
   const transparentLogoSrc = useTransparentLogo(logoUrl);
   if (!isOpen) return null;
@@ -191,6 +195,17 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <Calendar className="w-4 h-4 text-rose-400 shrink-0" />
             <span>📅 Weekly Airing Lineup</span>
           </button>
+
+          {onOpenMusic && (
+            <button
+              type="button"
+              onClick={() => runAction(onOpenMusic)}
+              className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#ff1e56]/15 to-[#ff7a00]/15 hover:from-[#e50914]/30 hover:to-[#ff1e56]/30 border border-[#ff1e56]/35 text-white text-sm font-bold flex items-center gap-3 transition-colors cursor-pointer text-left"
+            >
+              <span className="text-base leading-none">🎵</span>
+              <span>AsiaFlix Music (OST &amp; Lyrics)</span>
+            </button>
+          )}
         </div>
 
         {/* Section 2: Browse Categories (1-Tap Filter) */}
@@ -343,19 +358,29 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <button
               type="button"
               onClick={() => runAction(onOpenAppUpdate)}
-              className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff4d88] hover:from-red-700 hover:to-pink-600 text-white border border-pink-400/50 text-sm font-black flex items-center justify-between gap-2 shadow-[0_0_20px_rgba(255,30,86,0.45)] transition-all cursor-pointer text-left"
+              className={`w-full px-3 py-2.5 rounded-xl text-sm font-black flex items-center justify-between gap-2 transition-all cursor-pointer text-left border ${
+                hasAppUpdate
+                  ? 'bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff4d88] hover:from-red-700 hover:to-pink-600 text-white border-pink-400/50 shadow-[0_0_20px_rgba(255,30,86,0.45)]'
+                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-100 border-emerald-400/45 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+              }`}
             >
               <span className="flex items-center gap-3 min-w-0">
-                <RefreshCw className="w-4 h-4 text-white shrink-0" />
-                <span className="truncate">🔄 Update App (v2.5.0)</span>
+                <RefreshCw className={`w-4 h-4 shrink-0 ${hasAppUpdate ? 'text-white' : 'text-emerald-400'}`} />
+                <span className="truncate">
+                  {hasAppUpdate ? `🔄 Update App (${appVersion})` : `✅ App Updated (${appVersion})`}
+                </span>
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-black shrink-0">
-                {appVersion === 'v2.5.0' && !hasAppUpdate ? 'LIVE' : 'NEW'}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                  hasAppUpdate ? 'bg-white/20 text-white' : 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                }`}
+              >
+                {hasAppUpdate ? 'UPDATE' : 'UPDATED'}
               </span>
             </button>
           )}
 
-          {onOpenAppDownloadModal && (
+          {!isAppInstalled && onOpenAppDownloadModal && (
             <button
               type="button"
               onClick={() => runAction(onOpenAppDownloadModal)}

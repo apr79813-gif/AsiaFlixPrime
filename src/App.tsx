@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { DramaItem, EpisodeItem, ClipItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
+import { DramaItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
 import { INITIAL_DRAMAS, INITIAL_NOTIFICATIONS, INITIAL_TICKETS, INITIAL_HERO_BANNERS } from './data/initialCatalog';
 import { SakuraCanvas, ParticleMode } from './components/SakuraCanvas';
 import { MarqueeNotice } from './components/MarqueeNotice';
@@ -31,6 +31,7 @@ import { FloatingPopupAd } from './components/FloatingPopupAd';
 import { AppNavigationDrawer } from './components/AppNavigationDrawer';
 import { AppHomeFeed } from './components/AppHomeFeed';
 import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
+import { AsiaFlixMusicModal } from './components/AsiaFlixMusicModal';
 import { AppLaunchSplash, getTransparentLogoUrl, useTransparentLogo } from './components/AnimatedChannelLogo';
 import {
   sendNativeBrowserNotification,
@@ -44,6 +45,7 @@ import {
   fetchLiveDeploymentMeta,
   subscribeServiceWorkerUpdate,
   activateWaitingServiceWorkerAndClearUiCache,
+  sendBrandedTelegramEpisodePost,
 } from './services/notificationService';
 import { getTrackEpisodeCounts, formatPermanentTimestamp } from './services/scheduleHelper';
 import { createDramaSlug, getDramaWatchPath, isMovieContent, parseDeepLinkFromLocation } from './services/urlHelper';
@@ -57,6 +59,7 @@ import {
   parseSheetSubtitleCell,
   parseSheetAudioCell,
   parseSheetClipsCell,
+  parseSheetMusicVideosCell,
   resolveSubtitleLangMeta,
   isExternalAudioFileUrl,
 } from './services/vipPlayerHelper';
@@ -181,7 +184,15 @@ export default function App() {
     const saved = localStorage.getItem('asiaflix_telegram_bot_settings_v1');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        return {
+          botUsername: 'asiaflix_request_bot',
+          botToken: '',
+          channelId: '@asiaflixprime',
+          streamReleaseChatId: '@asiaflixprime',
+          adminSupportChatId: '',
+          isEnabled: true,
+          ...JSON.parse(saved),
+        };
       } catch (e) {
         console.error(e);
       }
@@ -190,6 +201,8 @@ export default function App() {
       botUsername: 'asiaflix_request_bot',
       botToken: '',
       channelId: '@asiaflixprime',
+      streamReleaseChatId: '@asiaflixprime',
+      adminSupportChatId: '',
       isEnabled: true,
     };
   });
@@ -607,6 +620,8 @@ export default function App() {
   const [isClipsOpen, setIsClipsOpen] = useState<boolean>(false);
   const [initialClipId, setInitialClipId] = useState<string | null>(null);
   const [isAsiaFlixUseOpen, setIsAsiaFlixUseOpen] = useState<boolean>(false);
+  const [isMusicOpen, setIsMusicOpen] = useState<boolean>(false);
+  const [initialMusicVideo, setInitialMusicVideo] = useState<MusicVideoItem | null>(null);
   const [asiaFlixUseVideos, setAsiaFlixUseVideos] = useState<AsiaFlixUseVideoItem[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
@@ -977,14 +992,16 @@ export default function App() {
         if (choice?.outcome === 'accepted') {
           deferredInstallPromptRef.current = null;
           winWithPrompt.__deferredInstallPrompt = null;
+          setIsAppDownloadModalOpen(false);
           setInstallGuideToast('📲 Installing AsiaFlix Prime fullscreen app on your device...');
           window.setTimeout(() => setInstallGuideToast(null), 4000);
           return;
         }
       } catch {
-        // fallback to toast guide below
+        // fallback to install modal + toast guide below
       }
     }
+    setIsAppDownloadModalOpen(true);
     const ua = navigator.userAgent || '';
     const isIos = /iPhone|iPad|iPod/i.test(ua);
     const isAndroid = /Android/i.test(ua);
@@ -2698,6 +2715,27 @@ export default function App() {
           telegramUrl: primaryLink,
         }));
 
+        const parsedSheetMusicVideos: MusicVideoItem[] = parseSheetMusicVideosCell(
+          rawClipsCell,
+          rawAudioCell,
+          rawThumbnailCell,
+          rawSubtitleCell,
+          {
+            dramaId,
+            dramaTitle: cleanTitle,
+            cast: parsedCast.length > 0 ? parsedCast : undefined,
+            director: directorVal || undefined,
+            category: dramaCategory,
+            subCategory: effectiveSubCategory || undefined,
+            releaseYear,
+            fallbackThumbnail:
+              parsedDefaultThumbnail ||
+              rawHeroBanner2Url ||
+              rawHeroBannerUrl ||
+              (poster && poster.startsWith('http') ? poster : undefined),
+          }
+        );
+
         // If title already seen in another row
         if (parsedDramasMap.has(dramaId)) {
           const prev = parsedDramasMap.get(dramaId)!;
@@ -2848,6 +2886,16 @@ export default function App() {
             });
             prev.clips = mergedClips;
           }
+          if (parsedSheetMusicVideos.length > 0) {
+            const existingMvs = prev.musicVideos || [];
+            const mergedMvs = [...existingMvs];
+            parsedSheetMusicVideos.forEach((mv) => {
+              if (!mergedMvs.some((x) => x.id === mv.id || x.streamUrl === mv.streamUrl)) {
+                mergedMvs.push(mv);
+              }
+            });
+            prev.musicVideos = mergedMvs;
+          }
           if (prev.episodes.length > (prev.totalEpisodes || 0)) {
             prev.totalEpisodes = prev.episodes.length;
           }
@@ -2951,6 +2999,7 @@ export default function App() {
           subtitleTracks: parsedSubtitleTracks.length > 0 ? parsedSubtitleTracks : undefined,
           episodes: dramaEpisodes,
           clips: parsedSheetClips.length > 0 ? parsedSheetClips : undefined,
+          musicVideos: parsedSheetMusicVideos.length > 0 ? parsedSheetMusicVideos : undefined,
           
           // Google Sheet Fields
           telegramHindi: hasHindiHttp ? tHindi : undefined,
@@ -3268,8 +3317,17 @@ export default function App() {
           // Refresh notifications from Supabase so every browser gets live cloud updates (preserving seen/read state)
           const cloudNotifs = await fetchNotificationsFromSupabase();
 
-          // Save newly detected local episode drops to Supabase if not already present
+          // Save newly detected local episode drops to Supabase & auto-post branded Telegram updates
           if (localEpNotifs.length > 0 && localEpNotifs.length <= 5) {
+            const streamTargetChannel =
+              telegramBotSettings.streamReleaseChatId?.trim() || telegramBotSettings.channelId?.trim();
+            const canAutoPostTelegram =
+              Boolean(prevLocalEpSnap) &&
+              localEpNotifs.length <= 3 &&
+              telegramBotSettings.isEnabled &&
+              Boolean(telegramBotSettings.botToken?.trim()) &&
+              Boolean(streamTargetChannel);
+
             for (const epNotif of localEpNotifs) {
               const alreadyInCloud = (cloudNotifs || []).some(
                 (c) =>
@@ -3278,6 +3336,49 @@ export default function App() {
               );
               if (!alreadyInCloud) {
                 await createNotificationInSupabase(epNotif.title, epNotif.message);
+                if (canAutoPostTelegram) {
+                  const matchedDrama = uniqueParsed.find((d) => d.id === epNotif.dramaId);
+                  if (matchedDrama) {
+                    const epMatch = epNotif.message.match(/Ep\s+(\d+)/i);
+                    const epNum = epMatch ? parseInt(epMatch[1], 10) : undefined;
+                    const isFilmPost = isMovieContent(matchedDrama);
+                    const totalEpsCount = matchedDrama.totalEpisodes || matchedDrama.episodes.length || 1;
+                    const watchPath = getDramaWatchPath(matchedDrama, isFilmPost ? null : epNum ?? null);
+                    const watchUrl = `${OFFICIAL_SITE_URL}${watchPath}`;
+                    const bestPosterImg =
+                      (epNum && matchedDrama.episodeThumbnails?.[epNum]) ||
+                      matchedDrama.thumbnailUrl ||
+                      matchedDrama.heroBanner2 ||
+                      matchedDrama.heroBanner ||
+                      matchedDrama.poster;
+                    void sendBrandedTelegramEpisodePost(
+                      telegramBotSettings.botToken,
+                      streamTargetChannel,
+                      {
+                        title: matchedDrama.title,
+                        episodeNumber: isFilmPost ? undefined : epNum,
+                        totalEpisodesCount: totalEpsCount,
+                        isMovie: isFilmPost,
+                        isFinalEpisode: !isFilmPost && Boolean(epNum && totalEpsCount > 1 && epNum >= totalEpsCount),
+                        audioLabel: epNotif.audioType || matchedDrama.defaultAudio,
+                        totalEpisodesText:
+                          matchedDrama.details || (isFilmPost ? 'Full Movie' : `${totalEpsCount} Episodes`),
+                        genres: matchedDrama.subCategory || matchedDrama.category,
+                        ageRating: matchedDrama.ageRating || 'UA 13+',
+                        statusText: isFilmPost
+                          ? 'Full Movie Now Streaming'
+                          : epNum
+                          ? `Now Streaming Ep ${epNum}`
+                          : 'Now Streaming',
+                        storyline: matchedDrama.synopsis,
+                        rating: matchedDrama.rating,
+                        releaseYear: matchedDrama.releaseYear,
+                        imageUrl: bestPosterImg,
+                        watchUrl,
+                      }
+                    );
+                  }
+                }
               }
             }
           }
@@ -4109,6 +4210,10 @@ export default function App() {
               handleCloseDrama();
               setIsSupportOpen(true);
             }}
+            onPlayMusicVideo={(mv) => {
+              setInitialMusicVideo(mv);
+              setIsMusicOpen(true);
+            }}
             onToggleDataSaver={(enabled) => {
               if (!vipProfile) return;
               const nextProfile: VipProfile = {
@@ -4166,6 +4271,10 @@ export default function App() {
               isInstalledApp={isInstalledApp}
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
               onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
+              onOpenMusic={() => {
+                setInitialMusicVideo(null);
+                setIsMusicOpen(true);
+              }}
               onOpenAppUpdate={handleOpenAppUpdateModal}
               hasAppUpdate={hasAppUpdate}
               activeAppQuickChip={activeAppQuickChip}
@@ -4238,6 +4347,10 @@ export default function App() {
                 onOpenProfile={() => setIsProfileModalOpen(true)}
                 onOpenWatchlist={() => setIsWatchlistOpen(true)}
                 onOpenAppMenu={() => setIsAppDrawerOpen(true)}
+                onOpenMusic={() => {
+                  setInitialMusicVideo(null);
+                  setIsMusicOpen(true);
+                }}
                 onOpenAdmin={handleAdminEntryTrigger}
                 onOpenAppUpdate={handleOpenAppUpdateModal}
                 hasAppUpdate={hasAppUpdate}
@@ -4375,7 +4488,12 @@ export default function App() {
                 onOpenNotifications={() => setIsNotificationsOpen(true)}
                 onOpenAdmin={handleAdminEntryTrigger}
                 onOpenAppDownloadModal={() => setIsAppDownloadModalOpen(true)}
+                isAppInstalled={isAppInstalled}
                 onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
+                onOpenMusic={() => {
+                  setInitialMusicVideo(null);
+                  setIsMusicOpen(true);
+                }}
                 onOpenAppUpdate={handleOpenAppUpdateModal}
                 hasAppUpdate={hasAppUpdate}
                 appVersion={installedAppVersion}
@@ -5464,6 +5582,23 @@ export default function App() {
         onClose={() => setIsAsiaFlixUseOpen(false)}
         videos={asiaFlixUseVideos}
         onOpenInstallModal={() => setIsAppDownloadModalOpen(true)}
+        customLogoUrl={customLogoUrl}
+      />
+
+      {/* 17B. ASIAFLIX MUSIC — DEDICATED OST & KINETIC LYRIC VIDEO STUDIO */}
+      <AsiaFlixMusicModal
+        isOpen={isMusicOpen}
+        onClose={() => {
+          setIsMusicOpen(false);
+          setInitialMusicVideo(null);
+        }}
+        dramas={dramas}
+        initialMusicVideo={initialMusicVideo}
+        onOpenDrama={(d) => {
+          setIsMusicOpen(false);
+          setInitialMusicVideo(null);
+          handleOpenDrama(d);
+        }}
         customLogoUrl={customLogoUrl}
       />
 

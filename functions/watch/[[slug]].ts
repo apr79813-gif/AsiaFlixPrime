@@ -131,13 +131,19 @@ async function resolveDramaMeta(slug: string, sheetUrl: string): Promise<DramaPr
           const thumb = normalizePreviewImageUrl(firstThumbUrl);
           const poster = normalizePreviewImageUrl(idxPoster >= 0 ? (cols[idxPoster] || '').trim() : '');
           const audio = idxAudio >= 0 ? (cols[idxAudio] || '').trim() : 'Hindi Dubbed';
-          const desc = idxDesc >= 0 ? (cols[idxDesc] || '').trim() : '';
+          const rawDesc = idxDesc >= 0 ? (cols[idxDesc] || '').trim() : '';
+          const cleanDesc = rawDesc
+            .replace(/https?:\/\/[^\s"'<>]+/gi, ' ')
+            .replace(/\b(?:huggingface\.co|hf\.co|ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru|archive\.org|catbox\.moe|streamtape\.|dood\.|filemoon\.)[^\s"'<>]*/gi, ' ')
+            .replace(/\b(?:HD|FD|OS|OD|ES|CS|AFM)\s*\d*\s*[:=\-]\s*/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
           const image = thumb || poster || DEFAULT_LOGO;
           parsed.push({
             slug: createSlug(title),
             title,
             description:
-              desc.slice(0, 175) ||
+              (cleanDesc.length > 165 ? `${cleanDesc.slice(0, 162).trim()}...` : cleanDesc) ||
               `Watch ${title} in ${audio || 'Clean Hindi Audio'} & 1080p HD on AsiaFlix Prime.`,
             image,
             audio: audio || 'Hindi Dubbed',

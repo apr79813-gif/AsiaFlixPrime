@@ -1,4 +1,4 @@
-import { AudioType, DramaItem } from '../types/drama';
+import { AudioType, DramaItem, MusicVideoItem } from '../types/drama';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -1519,6 +1519,12 @@ export function parseSheetSubtitleCell(
 ): ParsedSheetSubtitleEntry[] {
   if (!sourceText || !sourceText.trim()) return [];
 
+  // Exclude AFM{N} Music Video lyric/subtitle directives from episode subtitle maps
+  const cleanedSource = sourceText
+    .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]+\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
+    .replace(/^\s*afm\s*[-_#]?\s*\d+\b[^\n]*$/gim, ' ');
+  if (!cleanedSource.trim()) return [];
+
   const isDedicated = Boolean(options.isDedicatedSubtitleCol);
   const results: ParsedSheetSubtitleEntry[] = [];
   const seenKeys = new Set<string>();
@@ -1549,6 +1555,7 @@ export function parseSheetSubtitleCell(
     'fd',
     'os',
     'od',
+    'afm',
     'http',
     'https',
     't1',
@@ -1561,14 +1568,14 @@ export function parseSheetSubtitleCell(
   const subEpRegex =
     /\b(?:sub|subtitle|subtitles|srt)\s*[-_#\s]*(?:ep(?:isode)?)?\s*[-_#]?\s*(\d+)\s*(?:[:=\-|]+\s*|\s+)(https?:\/\/[^\s,\n|"'<>]+)/gi;
   let m: RegExpExecArray | null;
-  while ((m = subEpRegex.exec(sourceText)) !== null) {
+  while ((m = subEpRegex.exec(cleanedSource)) !== null) {
     pushEntry('hi', parseInt(m[1], 10), m[2]);
   }
 
   // 2. Language + optional "Ep" + Episode Number ("Hin1 = ...", "English 2 = ...", "Maithili Ep 1: ...")
   const langNumRegex =
     /\b([a-zA-Z]{2,20})\s*(?:ep(?:isode)?\s*)?[-_#]?\s*(\d+)\s*(?:[:=\-|]+\s*|\s+)(https?:\/\/[^\s,\n|"'<>]+)/gi;
-  while ((m = langNumRegex.exec(sourceText)) !== null) {
+  while ((m = langNumRegex.exec(cleanedSource)) !== null) {
     const token = m[1].toLowerCase();
     if (token === 'sub' || token === 'subtitle' || token === 'subtitles' || token === 'srt') {
       pushEntry('hi', parseInt(m[2], 10), m[3]);
@@ -1583,7 +1590,7 @@ export function parseSheetSubtitleCell(
   }
 
   // 3. Unnumbered language tags ("Hin = https://...", "Maithili = https://...", "English: https://...")
-  const strippedNumbered = sourceText
+  const strippedNumbered = cleanedSource
     .replace(
       /\b(?:sub|subtitle|subtitles|srt)\s*[-_#\s]*(?:ep(?:isode)?)?\s*[-_#]?\s*\d+\s*(?:[:=\-|]+\s*|\s+)https?:\/\/[^\s,\n|"'<>]+/gi,
       ' '
@@ -1605,7 +1612,7 @@ export function parseSheetSubtitleCell(
   const barePattern = isDedicated
     ? /https?:\/\/[^\s,\n|"'<>]+/gi
     : /https?:\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi;
-  const bareMatches = sourceText.match(barePattern) || [];
+  const bareMatches = cleanedSource.match(barePattern) || [];
   bareMatches.forEach((rawUrl) => {
     const norm = normalizeUniversalAssetUrl(rawUrl);
     if (!norm) return;
@@ -1635,7 +1642,10 @@ export function parseSheetAudioCell(rawAudioCell: string): {
   }
 
   // Normalize wrapped lines where URL appears on the line after = or :
-  const normalizedAudio = rawAudioCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
+  const normalizedAudio = rawAudioCell
+    .replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2')
+    // Exclude AFM{N} Music Video audio URLs so they stay dedicated to AsiaFlix Music
+    .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]+\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ');
 
   // Strip subtitle tags & .srt/.vtt links before audio extraction (preserve Hin/FD/ED/HD/H/D/F/O/OD/OS/Ep/Es/A/Audio audio links)
   const cellWithoutSubtitles = normalizedAudio
@@ -1901,7 +1911,14 @@ export interface ParsedSheetClipEntry {
 
 export function parseSheetClipsCell(rawClipsCell: string): ParsedSheetClipEntry[] {
   if (!rawClipsCell || !rawClipsCell.trim()) return [];
-  const normalized = rawClipsCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
+  // Strictly strip AFM{N} Music Video lines/entries so they NEVER appear in regular Clips/Reels
+  const withoutAfm = rawClipsCell
+    .replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2')
+    .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
+    .replace(/^\s*afm\s*[-_#]?\s*\d+\b[^\n]*$/gim, ' ');
+  if (!withoutAfm.trim()) return [];
+
+  const normalized = withoutAfm;
   const results: ParsedSheetClipEntry[] = [];
   const seenUrls = new Set<string>();
 
@@ -1933,6 +1950,116 @@ export function parseSheetClipsCell(rawClipsCell: string): ParsedSheetClipEntry[
   });
 
   return results.sort((a, b) => a.index - b.index);
+}
+
+export function parseSheetMusicVideosCell(
+  rawClipsCell: string,
+  rawAudioCell: string,
+  rawThumbnailCell: string,
+  rawSubtitleCell: string,
+  dramaMeta: {
+    dramaId: string;
+    dramaTitle: string;
+    cast?: string[];
+    director?: string;
+    category?: string;
+    subCategory?: string;
+    releaseYear?: number;
+    fallbackThumbnail?: string;
+  }
+): MusicVideoItem[] {
+  if (!rawClipsCell || !rawClipsCell.trim()) return [];
+  const normClips = rawClipsCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
+
+  const afmVideoRegex =
+    /\bafm\s*[-_#]?\s*(\d+)\s*(?:\(([^)]+)\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+  const videoMatches: Array<{ index: number; songTitle: string; streamUrl: string }> = [];
+  let vm: RegExpExecArray | null;
+  while ((vm = afmVideoRegex.exec(normClips)) !== null) {
+    const index = parseInt(vm[1], 10);
+    if (Number.isNaN(index)) continue;
+    const rawTitle = (vm[2] || '').trim();
+    const cleanUrl = normalizeUniversalAssetUrl(vm[3]);
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) continue;
+    videoMatches.push({
+      index,
+      songTitle: rawTitle || `${dramaMeta.dramaTitle} — OST #${index}`,
+      streamUrl: cleanUrl,
+    });
+  }
+
+  if (videoMatches.length === 0) return [];
+
+  const afmAudioMap = new Map<number, string>();
+  if (rawAudioCell && rawAudioCell.trim()) {
+    const normAud = rawAudioCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
+    const afmAudioRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    let am: RegExpExecArray | null;
+    while ((am = afmAudioRe.exec(normAud)) !== null) {
+      const idx = parseInt(am[1], 10);
+      const u = isExtractorAudioUrl(am[2]) ? am[2].trim() : normalizeUniversalAssetUrl(am[2]);
+      if (!Number.isNaN(idx) && u && !afmAudioMap.has(idx)) afmAudioMap.set(idx, u);
+    }
+  }
+
+  const afmThumbMap = new Map<number, string>();
+  if (rawThumbnailCell && rawThumbnailCell.trim()) {
+    const normTh = rawThumbnailCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
+    const afmThumbRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    let tm: RegExpExecArray | null;
+    while ((tm = afmThumbRe.exec(normTh)) !== null) {
+      const idx = parseInt(tm[1], 10);
+      const u = normalizeUniversalAssetUrl(tm[2]);
+      if (!Number.isNaN(idx) && u && !afmThumbMap.has(idx)) afmThumbMap.set(idx, u);
+    }
+  }
+
+  const afmSubUrlMap = new Map<number, string>();
+  const afmSubTextMap = new Map<number, string>();
+  if (rawSubtitleCell && rawSubtitleCell.trim()) {
+    const normSub = rawSubtitleCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
+    const afmSubUrlRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    let sm: RegExpExecArray | null;
+    while ((sm = afmSubUrlRe.exec(normSub)) !== null) {
+      const idx = parseInt(sm[1], 10);
+      const u = normalizeUniversalAssetUrl(sm[2]);
+      if (!Number.isNaN(idx) && u && !afmSubUrlMap.has(idx)) afmSubUrlMap.set(idx, u);
+    }
+    // Also capture inline multi-line lyrics tagged with `AFM1 = ...` (without URL)
+    const afmInlineRe = /(?:^|\n)\s*afm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*([\s\S]+?)(?=(?:\n\s*(?:afm\s*[-_#]?\s*\d+|hin|eng|sub|ep)\b|$))/gi;
+    let im: RegExpExecArray | null;
+    while ((im = afmInlineRe.exec(rawSubtitleCell)) !== null) {
+      const idx = parseInt(im[1], 10);
+      const body = (im[2] || '').trim();
+      if (!Number.isNaN(idx) && body && !/^https?:\/\//i.test(body) && !afmSubTextMap.has(idx)) {
+        afmSubTextMap.set(idx, body);
+      }
+    }
+  }
+
+  const deduped = new Map<number, MusicVideoItem>();
+  videoMatches.forEach((entry) => {
+    if (deduped.has(entry.index)) return;
+    deduped.set(entry.index, {
+      id: `afm-${dramaMeta.dramaId}-${entry.index}`,
+      index: entry.index,
+      dramaId: dramaMeta.dramaId,
+      dramaTitle: dramaMeta.dramaTitle,
+      songTitle: entry.songTitle,
+      streamUrl: entry.streamUrl,
+      audioUrl: afmAudioMap.get(entry.index),
+      thumbnailUrl: afmThumbMap.get(entry.index) || dramaMeta.fallbackThumbnail,
+      subtitleUrl: afmSubUrlMap.get(entry.index),
+      subtitleText: afmSubTextMap.get(entry.index),
+      cast: dramaMeta.cast,
+      director: dramaMeta.director,
+      category: dramaMeta.category,
+      subCategory: dramaMeta.subCategory,
+      releaseYear: dramaMeta.releaseYear,
+    });
+  });
+
+  return Array.from(deduped.values()).sort((a, b) => a.index - b.index);
 }
 
 // ============================================================

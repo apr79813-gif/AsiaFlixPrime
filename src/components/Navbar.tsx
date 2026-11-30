@@ -50,6 +50,7 @@ interface NavbarProps {
   vipProfile?: VipProfile | null;
   onOpenProfile?: () => void;
   onOpenClips?: () => void;
+  onOpenMusic?: () => void;
   onSurpriseMe?: () => void;
   onInstallApp?: () => void;
   onOpenAppDownloadModal?: () => void;
@@ -87,6 +88,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   vipProfile,
   onOpenProfile,
   onOpenClips,
+  onOpenMusic,
   onSurpriseMe,
   onInstallApp,
   onOpenAppDownloadModal,
@@ -192,8 +194,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               }}
               className="w-9 h-9 object-contain shrink-0"
             />
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-base sm:text-lg font-black tracking-tight text-white truncate group-hover:text-red-400 transition-colors">
+            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+              <span className="text-base sm:text-lg font-black tracking-tight text-white whitespace-nowrap group-hover:text-red-400 transition-colors">
                 AsiaFlix
               </span>
               <span className="bg-[#e50914] text-white text-[9px] font-black tracking-wider px-1.5 py-0.5 rounded shrink-0">
@@ -312,12 +314,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
               <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 md:w-3 md:h-3 bg-emerald-500 rounded-full border-2 border-[#08080c]" title="Network Active" />
             </div>
-            <div className="shrink-0 flex flex-col justify-center">
-              <div className="flex items-center gap-1.5 leading-none">
-                <span className="text-base md:text-xl font-black tracking-tight text-white group-hover:text-red-500 transition-colors">
+            <div className="shrink-0 whitespace-nowrap flex flex-col justify-center">
+              <div className="flex items-center gap-1.5 leading-none whitespace-nowrap">
+                <span className="text-base md:text-xl font-black tracking-tight text-white whitespace-nowrap group-hover:text-red-500 transition-colors">
                   AsiaFlix
                 </span>
-                <span className="bg-[#e50914] text-white text-[9px] md:text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded shadow-sm">
+                <span className="bg-[#e50914] text-white text-[9px] md:text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded shadow-sm shrink-0">
                   PRIME
                 </span>
               </div>
@@ -402,14 +404,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* 1-Click Install App / Download APK Modal Trigger */}
-          {(onOpenAppDownloadModal || onInstallApp) && !isAppInstalled && (
+          {(onInstallApp || onOpenAppDownloadModal) && !isAppInstalled && (
             <button
-              onClick={onOpenAppDownloadModal || onInstallApp}
+              onClick={onInstallApp || onOpenAppDownloadModal}
               className="px-2.5 py-1.5 md:px-3 md:py-2 text-xs md:text-[13px] font-extrabold rounded-xl bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.2)]"
-              title="Install AsiaFlix Prime App or Download APK"
+              title="Install AsiaFlix Prime App to Home Screen"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>📲 Install App / Download APK</span>
+              <span>📲 Install App</span>
             </button>
           )}
 
@@ -648,6 +650,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             );
           })}
+          {onOpenMusic && (
+            <button
+              type="button"
+              onClick={onOpenMusic}
+              className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#ff1e56]/20 to-[#ff7a00]/20 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_12px_rgba(255,30,86,0.25)] transition-all cursor-pointer"
+              title="Open AsiaFlix Music OST Studio"
+            >
+              🎵 {t('asiaflixMusic')}
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenWatchlist}

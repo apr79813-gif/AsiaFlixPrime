@@ -8,7 +8,6 @@ export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v2';
 
 const transparentLogoCache = new Map<string, string>();
 const transparentLogoInflight = new Map<string, Promise<string>>();
-let dynamicManifestBlobUrl: string | null = null;
 let hasSyncedDynamicIcons = false;
 
 function syncHeadIconsAndManifest(pngDataUrl: string) {
@@ -29,36 +28,8 @@ function syncHeadIconsAndManifest(pngDataUrl: string) {
     if (appleIcon) {
       appleIcon.href = pngDataUrl;
     }
-
-    const manifestLink = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
-    if (manifestLink) {
-      const origin = window.location.origin;
-      const manifestPayload = {
-        id: '/',
-        name: 'AsiaFlix Prime',
-        short_name: 'AsiaFlix',
-        description: 'Stream Asian Dramas & Movies in Clean Hindi Audio & 1080p HD.',
-        start_url: `${origin}/`,
-        scope: `${origin}/`,
-        display: 'standalone',
-        orientation: 'portrait',
-        background_color: '#000000',
-        theme_color: '#000000',
-        icons: [
-          { src: pngDataUrl, sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: pngDataUrl, sizes: '512x512', type: 'image/png', purpose: 'any' },
-          { src: pngDataUrl, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-        ],
-      };
-      if (dynamicManifestBlobUrl) {
-        try {
-          URL.revokeObjectURL(dynamicManifestBlobUrl);
-        } catch {}
-      }
-      const blob = new Blob([JSON.stringify(manifestPayload)], { type: 'application/manifest+json' });
-      dynamicManifestBlobUrl = URL.createObjectURL(blob);
-      manifestLink.href = dynamicManifestBlobUrl;
-    }
+    // Keep <link rel="manifest" href="/manifest.json" /> real on disk (never overwrite with blob: URL)
+    // so Android Chrome WebAPK launches in strict standalone mode without a Custom Tab URL bar.
   } catch {
     // Ignore head update errors in restricted environments
   }
@@ -417,27 +388,27 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       oscSubBody.stop(start + 0.3);
     };
 
-    // Two punchy theater sub-bass drum impacts at 0.1s and 0.38s
-    triggerSubImpact(0.1, 0.85, 0.44);
-    triggerSubImpact(0.38, 1.05, 1.35);
+    // Two punchy theater sub-bass drum impacts at 0.1s and 0.42s
+    triggerSubImpact(0.1, 0.88, 0.48);
+    triggerSubImpact(0.42, 1.1, 1.55);
 
-    // Lush shimmering cinematic harmonic chord (D3, A3, F#4, A4, D5) from 0.7s to 5.5s
-    const chordStart = t0 + 0.7;
-    const chordEnd = t0 + 6.9;
+    // Lush shimmering cinematic harmonic chord (D3, A3, F#4, A4, D5) spanning 0.75s to 9.6s (11s Intro Score)
+    const chordStart = t0 + 0.75;
+    const chordEnd = t0 + 9.6;
 
     const padBus = ctx.createGain();
     padBus.gain.setValueAtTime(0.0001, chordStart);
-    padBus.gain.linearRampToValueAtTime(0.07, chordStart + 0.7);
-    padBus.gain.linearRampToValueAtTime(0.24, t0 + 3.4);
-    padBus.gain.linearRampToValueAtTime(0.16, t0 + 5.5);
+    padBus.gain.linearRampToValueAtTime(0.08, chordStart + 0.85);
+    padBus.gain.linearRampToValueAtTime(0.25, t0 + 4.4);
+    padBus.gain.linearRampToValueAtTime(0.18, t0 + 7.8);
     padBus.gain.exponentialRampToValueAtTime(0.0001, chordEnd);
 
     const padFilter = ctx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.Q.value = 1.6;
     padFilter.frequency.setValueAtTime(260, chordStart);
-    padFilter.frequency.exponentialRampToValueAtTime(3200, t0 + 3.6);
-    padFilter.frequency.exponentialRampToValueAtTime(1100, t0 + 6.5);
+    padFilter.frequency.exponentialRampToValueAtTime(3400, t0 + 4.6);
+    padFilter.frequency.exponentialRampToValueAtTime(1150, t0 + 9.1);
 
     // Stereo reverb delay network
     const delayL = ctx.createDelay(1.0);
@@ -445,12 +416,12 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     const delayR = ctx.createDelay(1.0);
     delayR.delayTime.value = 0.37;
     const fbL = ctx.createGain();
-    fbL.gain.value = 0.36;
+    fbL.gain.value = 0.38;
     const fbR = ctx.createGain();
-    fbR.gain.value = 0.34;
+    fbR.gain.value = 0.36;
     const verbDamp = ctx.createBiquadFilter();
     verbDamp.type = 'lowpass';
-    verbDamp.frequency.value = 2100;
+    verbDamp.frequency.value = 2200;
 
     padBus.connect(padFilter);
     padFilter.connect(masterGain);
@@ -509,10 +480,10 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       sawB.stop(chordEnd + 0.05);
     });
 
-    // Crisp crystalline whoosh & harmonic chime at 7.2s
-    const whooshStart = t0 + 6.95;
-    const whooshEnd = t0 + 7.98;
-    const noiseLen = Math.floor(ctx.sampleRate * 1.1);
+    // Crisp crystalline whoosh & harmonic chime finale at 9.7s
+    const whooshStart = t0 + 9.55;
+    const whooshEnd = t0 + 10.95;
+    const noiseLen = Math.floor(ctx.sampleRate * 1.45);
     const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
     const noiseData = noiseBuf.getChannelData(0);
     for (let i = 0; i < noiseLen; i++) {
@@ -526,12 +497,12 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     whooshFilter.type = 'bandpass';
     whooshFilter.Q.value = 2.4;
     whooshFilter.frequency.setValueAtTime(420, whooshStart);
-    whooshFilter.frequency.exponentialRampToValueAtTime(5600, t0 + 7.35);
+    whooshFilter.frequency.exponentialRampToValueAtTime(5600, t0 + 10.1);
     whooshFilter.frequency.exponentialRampToValueAtTime(1600, whooshEnd);
 
     const whooshGain = ctx.createGain();
     whooshGain.gain.setValueAtTime(0.0001, whooshStart);
-    whooshGain.gain.linearRampToValueAtTime(0.32, t0 + 7.26);
+    whooshGain.gain.linearRampToValueAtTime(0.32, t0 + 10.0);
     whooshGain.gain.exponentialRampToValueAtTime(0.0001, whooshEnd);
 
     noiseSrc.connect(whooshFilter);
@@ -540,27 +511,27 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     noiseSrc.start(whooshStart);
     noiseSrc.stop(whooshEnd);
 
-    // High crystalline chime at 7.2s
+    // High crystalline chime at 9.95s
     [880.0, 1174.66].forEach((freq) => {
       if (!ctx || !masterGain) return;
       const bell = ctx.createOscillator();
       bell.type = 'sine';
-      bell.frequency.setValueAtTime(freq, t0 + 7.18);
+      bell.frequency.setValueAtTime(freq, t0 + 9.95);
       const bellGain = ctx.createGain();
-      bellGain.gain.setValueAtTime(0.0001, t0 + 7.18);
-      bellGain.gain.linearRampToValueAtTime(0.08, t0 + 7.24);
-      bellGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 7.98);
+      bellGain.gain.setValueAtTime(0.0001, t0 + 9.95);
+      bellGain.gain.linearRampToValueAtTime(0.085, t0 + 10.05);
+      bellGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 10.95);
       bell.connect(bellGain);
       bellGain.connect(masterGain);
-      bell.start(t0 + 7.18);
-      bell.stop(t0 + 8.0);
+      bell.start(t0 + 9.95);
+      bell.stop(t0 + 11.0);
     });
 
     const autoCloseId = window.setTimeout(() => {
       if (!stopped && ctx && ctx.state !== 'closed') {
         ctx.close().catch(() => {});
       }
-    }, 8400);
+    }, 11400);
     activeTimers.push(autoCloseId);
   } catch {
     // WebAudio blocked or unsupported — fail silently
@@ -645,10 +616,10 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       onCompleteRef.current();
     };
 
-    const hardTimeoutId = window.setTimeout(finish, 8000);
+    const hardTimeoutId = window.setTimeout(finish, 11000);
 
     const renderFrame = (now: number) => {
-      const t = Math.min(8.0, (now - startMs) / 1000);
+      const t = Math.min(11.0, (now - startMs) / 1000);
       setElapsedSec(t);
 
       const canvas = canvasRef.current;
@@ -678,20 +649,20 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
           // Additive cinema light blending
           ctx.globalCompositeOperation = 'lighter';
 
-          // PHASE 1 (0.0s - 2.0s, tail to 2.5s): Horizontal Crimson-Cyan Anamorphic Lens Flare & Ignition
-          if (t < 2.55) {
-            const p1 = Math.min(1, t / 2.0);
-            const fade1 = t > 1.8 ? Math.max(0, 1 - (t - 1.8) / 0.75) : 1;
-            const flareSweepX = cx + (p1 - 0.45) * w * 0.65;
+          // PHASE 1 (0.0s - 2.6s): Horizontal Crimson-Cyan Anamorphic Lens Flare & Ignition
+          if (t < 3.0) {
+            const p1 = Math.min(1, t / 2.4);
+            const fade1 = t > 2.1 ? Math.max(0, 1 - (t - 2.1) / 0.9) : 1;
+            const flareSweepX = cx + (p1 - 0.45) * w * 0.7;
 
             const coreR = Math.max(2, minDim * (0.08 + Math.sin(p1 * Math.PI * 0.65) * 0.36));
             const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
             coreGrad.addColorStop(
               0,
-              `rgba(255, 255, 255, ${0.76 * fade1 * Math.sin(Math.min(1, p1 * 1.15) * Math.PI)})`
+              `rgba(255, 255, 255, ${0.78 * fade1 * Math.sin(Math.min(1, p1 * 1.15) * Math.PI)})`
             );
-            coreGrad.addColorStop(0.24, `rgba(0, 242, 254, ${0.46 * fade1})`);
-            coreGrad.addColorStop(0.55, `rgba(229, 9, 20, ${0.42 * fade1})`);
+            coreGrad.addColorStop(0.24, `rgba(255, 184, 0, ${0.42 * fade1})`);
+            coreGrad.addColorStop(0.55, `rgba(229, 9, 20, ${0.46 * fade1})`);
             coreGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
             ctx.fillStyle = coreGrad;
             ctx.fillRect(0, 0, w, h);
@@ -704,10 +675,10 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
               flareSweepX + cyanW * 0.5,
               cy
             );
-            cyanGrad.addColorStop(0, 'rgba(0, 242, 254, 0)');
-            cyanGrad.addColorStop(0.35, `rgba(0, 242, 254, ${0.44 * fade1})`);
+            cyanGrad.addColorStop(0, 'rgba(255, 184, 0, 0)');
+            cyanGrad.addColorStop(0.35, `rgba(255, 122, 0, ${0.45 * fade1})`);
             cyanGrad.addColorStop(0.5, `rgba(255, 255, 255, ${0.9 * fade1})`);
-            cyanGrad.addColorStop(0.65, `rgba(255, 42, 133, ${0.46 * fade1})`);
+            cyanGrad.addColorStop(0.65, `rgba(255, 30, 86, ${0.48 * fade1})`);
             cyanGrad.addColorStop(1, 'rgba(229, 9, 20, 0)');
 
             ctx.save();
@@ -716,12 +687,12 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
             ctx.ellipse(flareSweepX, cy, cyanW * 0.5, cyanH, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.fillStyle = `rgba(225, 252, 255, ${0.88 * fade1})`;
+            ctx.fillStyle = `rgba(255, 240, 235, ${0.88 * fade1})`;
             ctx.fillRect(cx - w * 0.48, cy - 1.2 * dpr, w * 0.96, 2.4 * dpr);
 
             const crimGrad = ctx.createLinearGradient(cx - w * 0.46, cy, cx + w * 0.46, cy);
             crimGrad.addColorStop(0, 'rgba(229, 9, 20, 0)');
-            crimGrad.addColorStop(0.5, `rgba(255, 42, 133, ${0.56 * fade1})`);
+            crimGrad.addColorStop(0.5, `rgba(255, 42, 133, ${0.58 * fade1})`);
             crimGrad.addColorStop(1, 'rgba(229, 9, 20, 0)');
             ctx.fillStyle = crimGrad;
             ctx.beginPath();
@@ -730,19 +701,19 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
             ctx.restore();
           }
 
-          // PHASE 2 (1.8s - 6.6s): Rotating Volumetric Crimson/Magenta Aurora God-Rays Behind Emblem (Zero Vertical/Pencil Stripes)
-          if (t >= 1.7 && t < 7.2) {
-            const enter2 = Math.min(1, (t - 1.7) / 0.65);
-            const exit2 = t > 6.1 ? Math.max(0, 1 - (t - 6.1) / 1.1) : 1;
+          // PHASE 2 (2.0s - 9.4s): Rotating Volumetric Crimson/Magenta/Gold Aurora God-Rays + Golden Particle Burst
+          if (t >= 2.0 && t < 9.8) {
+            const enter2 = Math.min(1, (t - 2.0) / 0.8);
+            const exit2 = t > 8.6 ? Math.max(0, 1 - (t - 8.6) / 1.2) : 1;
             const alpha2 = enter2 * exit2;
             const pulse = 0.84 + 0.16 * Math.sin(t * 2.2);
 
             const innerAuraR = Math.max(0, minDim * 0.02);
-            const outerAuraR = Math.max(innerAuraR + 2, minDim * 0.6);
+            const outerAuraR = Math.max(innerAuraR + 2, minDim * 0.62);
             const auraGrad = ctx.createRadialGradient(cx, cy, innerAuraR, cx, cy, outerAuraR);
             auraGrad.addColorStop(0, `rgba(255, 42, 133, ${0.38 * alpha2 * pulse})`);
-            auraGrad.addColorStop(0.38, `rgba(229, 9, 20, ${0.28 * alpha2 * pulse})`);
-            auraGrad.addColorStop(0.7, `rgba(121, 40, 202, ${0.14 * alpha2})`);
+            auraGrad.addColorStop(0.4, `rgba(229, 9, 20, ${0.3 * alpha2 * pulse})`);
+            auraGrad.addColorStop(0.72, `rgba(255, 122, 0, ${0.15 * alpha2})`);
             auraGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
             ctx.fillStyle = auraGrad;
             ctx.fillRect(0, 0, w, h);
@@ -750,7 +721,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
             ctx.save();
             ctx.translate(cx, cy);
             for (let b = 0; b < 14; b++) {
-              const angle = (b / 14) * Math.PI * 2 + t * 0.12;
+              const angle = (b / 14) * Math.PI * 2 + t * 0.11;
               const rayLen = minDim * (0.58 + (b % 3) * 0.12);
               const raySpread = minDim * (0.048 + (b % 2) * 0.024);
               ctx.save();
@@ -764,7 +735,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
               );
               rayGrad.addColorStop(
                 0.5,
-                b % 3 === 0 ? `rgba(121, 40, 202, ${0.09 * alpha2})` : `rgba(255, 184, 0, ${0.06 * alpha2})`
+                b % 3 === 0 ? `rgba(255, 122, 0, ${0.11 * alpha2})` : `rgba(255, 184, 0, ${0.08 * alpha2})`
               );
               rayGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
               ctx.fillStyle = rayGrad;
@@ -776,6 +747,22 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
               ctx.fill();
               ctx.restore();
             }
+
+            // Golden-crimson orbital ember sparks
+            for (let s = 0; s < 24; s++) {
+              const orbitT = t * 0.55 + s * 0.72;
+              const radius = minDim * (0.18 + ((s * 37) % 100) * 0.0042);
+              const sx = Math.cos(orbitT + s) * radius * 1.35;
+              const sy = Math.sin(orbitT * 0.85 + s * 1.4) * radius * 0.72;
+              const sparkR = Math.max(1.2, (1.5 + (s % 3) * 0.9) * dpr);
+              ctx.fillStyle =
+                s % 3 === 0
+                  ? `rgba(251, 191, 36, ${0.72 * alpha2})`
+                  : `rgba(255, 30, 86, ${0.65 * alpha2})`;
+              ctx.beginPath();
+              ctx.arc(sx, sy, sparkR, 0, Math.PI * 2);
+              ctx.fill();
+            }
             ctx.restore();
           }
 
@@ -783,7 +770,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         }
       }
 
-      if (t < 8.0) {
+      if (t < 11.0) {
         rafId = window.requestAnimationFrame(renderFrame);
       } else {
         finish();
@@ -800,33 +787,33 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
     };
   }, []);
 
-  // Smooth 3-Phase Timeline (No stripes — Zoom forward & seamless cross-fade at 6.2s -> 8.0s)
+  // Smooth 3-Phase 11.0s Flagship Cinema Timeline (Zoom forward & seamless cross-fade at 8.8s -> 11.0s)
   let logoOpacity = 0;
   let logoScale = 0.84;
   let logoTiltY = 0;
   let overlayOpacity = 1;
 
-  if (elapsedSec < 2.0) {
-    // Phase 1 (0.0s - 2.0s): Lens flare ignition -> logo begins visible emergence immediately from 0.12s
-    const emerge = Math.max(0, Math.min(1, (elapsedSec - 0.12) / 1.1));
+  if (elapsedSec < 2.6) {
+    // Phase 1 (0.0s - 2.6s): Lens flare ignition -> emblem emergence
+    const emerge = Math.max(0, Math.min(1, (elapsedSec - 0.15) / 1.4));
     const eased = 1 - Math.pow(1 - emerge, 3);
-    logoOpacity = 0.18 + eased * 0.82;
-    logoScale = 0.84 + eased * 0.08;
+    logoOpacity = 0.16 + eased * 0.84;
+    logoScale = 0.82 + eased * 0.1;
     logoTiltY = (1 - eased) * -9;
-  } else if (elapsedSec < 6.2) {
-    // Phase 2 (2.0s - 6.2s): 3D Official Logo Emergence with Warm Crimson Aurora & Metallic Sweep
-    const p2 = (elapsedSec - 2.0) / 4.2;
+  } else if (elapsedSec < 8.8) {
+    // Phase 2 (2.6s - 8.8s): 3D Official Emblem floating showcase + Original Presentation caption
+    const p2 = (elapsedSec - 2.6) / 6.2;
     const smooth2 = 1 - Math.pow(1 - p2, 2);
     logoOpacity = 1;
     logoScale = 0.92 + smooth2 * 0.14;
-    logoTiltY = Math.sin(p2 * Math.PI * 1.35) * 4.5;
+    logoTiltY = Math.sin(p2 * Math.PI * 1.5) * 4.5;
   } else {
-    // Phase 3 (6.2s - 8.0s): Logo zooms forward toward camera & cross-fades cleanly into video/thumbnail
-    const p3 = Math.min(1, (elapsedSec - 6.2) / 1.8);
+    // Phase 3 (8.8s - 11.0s): Emblem zooms forward toward camera & cross-fades cleanly into video
+    const p3 = Math.min(1, (elapsedSec - 8.8) / 2.2);
     const easedZoom = 1 - Math.pow(1 - p3, 2);
-    logoScale = 1.06 + easedZoom * 2.1;
-    logoOpacity = Math.max(0, 1 - p3 * 1.05);
-    const fadeP = Math.max(0, Math.min(1, (elapsedSec - 6.6) / 1.4));
+    logoScale = 1.06 + easedZoom * 2.2;
+    logoOpacity = Math.max(0, 1 - p3 * 1.06);
+    const fadeP = Math.max(0, Math.min(1, (elapsedSec - 9.2) / 1.8));
     overlayOpacity = 1 - fadeP;
   }
 
@@ -894,7 +881,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
           border: 'none',
           boxShadow: 'none',
         }}
-        className="flex items-center justify-center pointer-events-none"
+        className="flex flex-col items-center justify-center pointer-events-none"
       >
         <div className="relative flex items-center justify-center">
           <img
@@ -921,7 +908,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
             }}
             className="object-contain block"
           />
-          {elapsedSec >= 2.0 && elapsedSec < 6.2 && (
+          {elapsedSec >= 2.4 && elapsedSec < 8.8 && (
             <div
               aria-hidden="true"
               style={{
@@ -947,6 +934,16 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
             </div>
           )}
         </div>
+        {elapsedSec >= 3.2 && elapsedSec < 8.9 && (
+          <p
+            style={{
+              opacity: Math.min(1, (elapsedSec - 3.2) / 0.8),
+            }}
+            className="mt-4 text-[9.5px] sm:text-[11px] font-black uppercase tracking-[0.38em] text-amber-200/85 drop-shadow-[0_2px_10px_rgba(229,9,20,0.65)] text-center"
+          >
+            ASIAFLIX PRIME ORIGINAL PRESENTATION
+          </p>
+        )}
       </div>
         );
       })()}
@@ -1039,14 +1036,23 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
         }
       `}</style>
 
-      {/* Deep ambient crimson-magenta radial aura (seamless on #000000, zero square box) */}
+      {/* Deep ambient crimson-gold radial aura + 3D light ribbon sweep (seamless on #000000) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute w-[360px] h-[360px] sm:w-[460px] sm:h-[460px] rounded-full blur-3xl opacity-80"
+        className="pointer-events-none absolute w-[360px] h-[360px] sm:w-[460px] sm:h-[460px] rounded-full blur-3xl opacity-85"
         style={{
           background:
-            'radial-gradient(circle, rgba(229,9,20,0.42) 0%, rgba(255,0,128,0.22) 45%, rgba(0,0,0,0) 74%)',
+            'radial-gradient(circle, rgba(229,9,20,0.46) 0%, rgba(255,30,86,0.24) 45%, rgba(255,122,0,0.12) 65%, rgba(0,0,0,0) 76%)',
         }}
+      />
+      <div
+        aria-hidden="true"
+        style={{
+          background:
+            'linear-gradient(112deg, transparent 32%, rgba(229,9,20,0.22) 48%, rgba(251,191,36,0.28) 52%, transparent 68%)',
+          animation: 'afpAppSplashLightSweep 1.6s ease-in-out infinite',
+        }}
+        className="pointer-events-none fixed inset-y-0 -left-1/2 w-[90%] blur-xl"
       />
 
       {/* Single Centered 100% Transparent Animated Emblem + Neon-Crimson Aura Ring + Light Sweep */}

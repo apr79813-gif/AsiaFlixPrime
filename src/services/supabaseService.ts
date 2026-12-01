@@ -288,7 +288,7 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
       if (t.status === 'Completed' || t.status === 'Released') status = 'Completed (Full Series)';
       else if (t.status === 'Coming Soon') status = 'Coming Soon';
 
-      const mainTelegram = uploads[0]?.telegram_url || 'https://t.me/+yJH68LvfrT9hZDVl';
+      const mainTelegram = uploads[0]?.telegram_url || 'https://t.me/+kdsMdfdfnSA1Zjll';
 
       return {
         id: t.slug || t.id,
@@ -1228,7 +1228,7 @@ export async function seedCatalogToSupabase(
             audio_version_id: audioData ? audioData.id : null,
             upload_format: d.episodes.length > 1 ? 'single_episode' : 'complete_series',
             display_label: `${d.title} (${aud})`,
-            telegram_url: d.telegramUrl || 'https://t.me/+yJH68LvfrT9hZDVl',
+            telegram_url: d.telegramUrl || 'https://t.me/+kdsMdfdfnSA1Zjll',
             sort_order: 1,
           });
       }

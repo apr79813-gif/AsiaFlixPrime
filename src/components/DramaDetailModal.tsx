@@ -467,6 +467,55 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       });
     }
 
+    // Auto-enable Hindi Fan Dubbed streams using original/dubbed video tracks whenever captions exist
+    const hasCaptionsOnDrama = Boolean(
+      (drama.subtitleTracks && drama.subtitleTracks.length > 0) ||
+        (drama.subtitles && Object.keys(drama.subtitles).length > 0) ||
+        drama.episodes.some(
+          (ep) =>
+            (ep.subtitleTracks && ep.subtitleTracks.length > 0) ||
+            (ep.subtitles && Object.keys(ep.subtitles).length > 0)
+        )
+    );
+
+    if (list.length === 0 && (track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed') && hasCaptionsOnDrama) {
+      const sourcePool = drama.episodes;
+      sourcePool.forEach((ep) => {
+        const sUrl =
+          getStreamLinkForTrack(ep, ep.audio, drama) ||
+          getStreamLinkForTrack(ep, 'Original / Eng Sub', drama) ||
+          getStreamLinkForTrack(ep, 'Hindi Dubbed', drama);
+        if (sUrl && /^https?:\/\//i.test(sUrl)) {
+          const epNum = extractNumericEp(ep.episodeNumber);
+          if (!seenEpNums.has(epNum)) {
+            seenEpNums.add(epNum);
+            list.push({
+              epNum,
+              label:
+                typeof ep.episodeNumber === 'number' || /^\d+/.test(String(ep.episodeNumber))
+                  ? `Ep ${ep.episodeNumber}`
+                  : String(ep.episodeNumber),
+              streamUrl: sUrl,
+              telegramUrl: ep.telegramUrl && ep.telegramUrl.startsWith('http') ? ep.telegramUrl : undefined,
+              episodeKey: ep.episodeNumber,
+            });
+          }
+        }
+      });
+      if (list.length === 0) {
+        const fallbackMovieUrl = drama.movieEngSubStreamLink || drama.movieStreamLink;
+        if (fallbackMovieUrl && /^https?:\/\//i.test(fallbackMovieUrl)) {
+          list.push({
+            epNum: 1,
+            label: 'Full Movie',
+            streamUrl: fallbackMovieUrl,
+            telegramUrl: drama.telegramUrl,
+            episodeKey: 'Full Movie',
+          });
+        }
+      }
+    }
+
     return list.sort((a, b) => a.epNum - b.epNum);
   };
 
@@ -478,12 +527,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     'Original / Eng Sub': extractCleanTrackTelegram('Original / Eng Sub'),
   };
 
-  // List only audio tracks that actually have an http link (Telegram OR Online Stream) or are present in availableAudios
+  const hasAnyCaptionForFanDub = Boolean(
+    (drama?.subtitleTracks && drama.subtitleTracks.length > 0) ||
+      (drama?.subtitles && Object.keys(drama.subtitles).length > 0) ||
+      drama?.episodes?.some(
+        (ep) =>
+          (ep.subtitleTracks && ep.subtitleTracks.length > 0) ||
+          (ep.subtitles && Object.keys(ep.subtitles).length > 0)
+      )
+  );
+
+  // List only audio tracks that actually have an http link, online stream, or captions enabling Hindi Fan Dubbed Vault
   const availableTrackList = (['Hindi Dubbed', 'Hindi Fan Dubbed', 'Original / Eng Sub'] as AudioType[]).filter(
     (audio) => {
       const link = audioLinkMap[audio];
       if (link && link.startsWith('http')) return true;
       if (getStreamableEpisodesForTrack(audio).length > 0) return true;
+      if (audio === 'Hindi Fan Dubbed' && hasAnyCaptionForFanDub) return true;
       if (audio === 'Hindi Fan Dubbed' && drama?.availableAudios.some((a) => a.includes('Fan'))) return true;
       if (drama?.availableAudios.includes(audio)) return true;
       return false;
@@ -535,6 +595,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isVideoFrameReady, setIsVideoFrameReady] = useState<boolean>(false);
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState<boolean>(false);
   const [isMidStreamBuffering, setIsMidStreamBuffering] = useState<boolean>(false);
+  const [loadPercent, setLoadPercent] = useState<number>(1);
+  const lastTimeCommitMsRef = useRef<number>(0);
+  const [fanDubVaultProgress, setFanDubVaultProgress] = useState<{ storedCount: number; totalCues: number }>({
+    storedCount: 0,
+    totalCues: 0,
+  });
   const [isCinematicIntroPlaying, setIsCinematicIntroPlaying] = useState<boolean>(false);
   const isCinematicIntroPlayingRef = useRef<boolean>(false);
   const introAudioRef = useRef<IntroAudioHandle | null>(null);
@@ -939,13 +1005,42 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setActiveCue(null);
     }
     if (!engine) return;
+    if (drama?.id) {
+      engine.setEpisodeVaultContext(drama.id, activeStreamEp || 1);
+    }
     engine.setCues(activeVoiceCues);
     if (isSubtitleAudioOn && activeVoiceCues.length > 0 && (Boolean(activeAiDubTrack) || activeSubLang !== 'off')) {
       const idx = activeVoiceCues.findIndex((c) => tNow >= c.start && tNow <= c.end);
       const upcoming = idx >= 0 ? idx : activeVoiceCues.findIndex((c) => c.start > tNow);
       engine.enable(idx, upcoming, videoRef.current ? videoRef.current.paused : true);
     }
-  }, [parsedSubCues, aiDubCues, activeSubLang, activeAiDubTrack, isSubtitleAudioOn]);
+  }, [parsedSubCues, aiDubCues, activeSubLang, activeAiDubTrack, isSubtitleAudioOn, drama?.id, activeStreamEp]);
+
+  useEffect(() => {
+    const engine = voiceEngineRef.current;
+    if (!engine) return;
+    return engine.onVaultProgress(setFanDubVaultProgress);
+  }, []);
+
+  // Network-adaptive Loading 1%..100% progress sweep while main stream loads or buffers
+  useEffect(() => {
+    if (!isVideoLoading && !isMidStreamBuffering) {
+      setLoadPercent(100);
+      return;
+    }
+    setLoadPercent((p) => (p >= 98 ? 1 : Math.max(1, p)));
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (navigator as unknown as { connection?: { downlink?: number } }).connection
+        : undefined;
+    const downlink = Number(conn?.downlink) || 5;
+    const stepMs = downlink >= 10 ? 90 : downlink >= 4 ? 140 : 220;
+    const stepSize = downlink >= 10 ? 6 : downlink >= 4 ? 4 : 2;
+    const timer = window.setInterval(() => {
+      setLoadPercent((prev) => (prev >= 94 ? 94 : Math.min(94, prev + stepSize)));
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [isVideoLoading, isMidStreamBuffering, activeStreamEp, drama?.id]);
 
   useEffect(() => {
     voiceEngineRef.current?.setPlaybackRate(playbackSpeed);
@@ -1907,7 +2002,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
     const drift = Math.abs(aud.currentTime - targetTime);
-    if (Number.isFinite(targetTime) && (immediateSeek ? drift > 0.08 : drift > 0.35)) {
+    if (Number.isFinite(targetTime) && (immediateSeek ? drift > 0.08 : drift > 0.25)) {
       try {
         aud.currentTime = targetTime;
       } catch {
@@ -1926,7 +2021,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     }
 
-    if (forcePlay || !vid.paused) {
+    // Strict lockstep: NEVER call externalAudio.play() until video is ready & playing (readyState >= 3 && !paused)
+    const videoReadyAndPlaying = vid.readyState >= 3 && !vid.paused;
+    if (videoReadyAndPlaying) {
       if (aud.paused) {
         aud
           .play()
@@ -2236,24 +2333,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         aud.muted = isAudioMuted;
         aud.playbackRate = vid.playbackRate || playbackSpeed;
         const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
-        if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.35) {
+        if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.25) {
           try {
             aud.currentTime = targetTime;
           } catch {
             // Audio not loaded yet
           }
         }
-        if (!vid.paused && aud.paused) {
-          aud
-            .play()
-            .then(() => {
-              setIsExternalAudioConfirmedPlaying(true);
-              if (videoRef.current) {
-                videoRef.current.muted = true;
-                videoRef.current.volume = 0;
-              }
-            })
-            .catch(() => {});
+        if (vid.readyState >= 3 && !vid.paused) {
+          if (aud.paused) {
+            aud
+              .play()
+              .then(() => {
+                setIsExternalAudioConfirmedPlaying(true);
+                if (videoRef.current) {
+                  videoRef.current.muted = true;
+                  videoRef.current.volume = 0;
+                }
+              })
+              .catch(() => {});
+          }
+        } else if (!aud.paused) {
+          aud.pause();
         }
       }
     } else {
@@ -2482,7 +2583,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           : (
               await translateSubtitleCues(
                 cuesToTranslate,
-                option.gtxCode,
+                option.code === 'hinglish' ? 'hinglish' : option.gtxCode,
                 `aidub:${drama?.id || 'ep'}:${activeStreamEp || 1}:${option.code}`
               )
             ).map((c) => ({ ...c, text: cleanSpokenTextForDub(c.text) || c.text }));
@@ -2492,6 +2593,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
       const curTime = vid?.currentTime ?? 0;
       const isPaused = vid ? vid.paused : true;
+      if (drama?.id) {
+        engine.setEpisodeVaultContext(drama.id, activeStreamEp || 1);
+      }
       engine.setLanguage(option.code, option.langTag);
       engine.setVoicePersona(voicePersona);
       engine.attachVideo(vid);
@@ -2641,6 +2745,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setIsSubLoading(false);
     }
   }, [activeSubLang, availableSubLanguages, currentEpObj, uploadedSubCues]);
+
+  // Auto-start Hinglish Fan Dub voice vault when Hindi Fan Dubbed is unlocked via captions (without custom FD audio URL)
+  const autoFanDubKeyRef = useRef<string>('');
+  useEffect(() => {
+    const isFanDubMode = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
+    if (!isStreamUnlocked || activeStreamEp === null) return;
+    if (isFanDubMode && !trackCustomAudio && availableSubLanguages.length > 0) {
+      const targetKey = `${drama?.id || 'd'}:${activeStreamEp}:hinglish`;
+      if (autoFanDubKeyRef.current !== targetKey) {
+        autoFanDubKeyRef.current = targetKey;
+        if (activeSubLang === 'off') {
+          setActiveSubLang('hinglish');
+        }
+        void handleSelectAiDubTrack('hinglish');
+      }
+    } else if (!isFanDubMode && autoFanDubKeyRef.current) {
+      autoFanDubKeyRef.current = '';
+      if (activeAiDubTrack === 'hinglish') {
+        void handleSelectAiDubTrack(null);
+      }
+    }
+  }, [activeAudio, isStreamUnlocked, activeStreamEp, trackCustomAudio, availableSubLanguages.length, drama?.id]);
 
   // Auto-Next 5-Second Countdown interval
   useEffect(() => {
@@ -4122,10 +4248,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 onLoadStart={() => {
                   setIsVideoFrameReady(false);
                   setIsVideoLoading(true);
+                  setLoadPercent(1);
+                  if (audioRef.current && !audioRef.current.paused) {
+                    audioRef.current.pause();
+                  }
+                }}
+                onProgress={(e) => {
+                  const vid = e.currentTarget;
+                  if (Number.isFinite(vid.duration) && vid.duration > 0 && vid.buffered.length > 0) {
+                    try {
+                      const pct = Math.min(
+                        96,
+                        Math.round((vid.buffered.end(vid.buffered.length - 1) / vid.duration) * 100)
+                      );
+                      setLoadPercent((p) => Math.max(p, pct));
+                    } catch {}
+                  }
                 }}
                 onLoadedMetadata={(e) => {
                   const vid = e.currentTarget;
                   vid.playbackRate = playbackSpeed;
+                  setLoadPercent((p) => Math.max(p, 42));
                   if (Number.isFinite(vid.duration) && vid.duration > 0) {
                     setVideoDuration(vid.duration);
                   }
@@ -4208,6 +4351,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 }}
                 onCanPlay={(e) => {
                   const vid = e.currentTarget;
+                  setLoadPercent(100);
                   setIsVideoLoading(false);
                   setIsMidStreamBuffering(false);
                   setIsVideoFrameReady(true);
@@ -4247,7 +4391,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
                   voiceEngineRef.current?.attachVideo(vid);
-                  syncAudioToVideo(true);
+                  syncAudioToVideo(false);
                   if (vid) {
                     if (vid.readyState >= 3) setIsVideoFrameReady(true);
                     const { matchedCue } = getSubtitleIndicesAtTime(vid.currentTime);
@@ -4265,6 +4409,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                   setHasPlaybackStarted(true);
                   setIsVideoPlaying(true);
+                  setLoadPercent(100);
                   setIsVideoLoading(false);
                   setIsMidStreamBuffering(false);
                   setIsVideoFrameReady(true);
@@ -4313,11 +4458,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     audioRef.current.pause();
                   }
                 }}
+                onStalled={() => {
+                  if (!isCinematicIntroPlayingRef.current) {
+                    setIsMidStreamBuffering(true);
+                  }
+                  lastPlaybackTickMsRef.current = null;
+                  voiceEngineRef.current?.onPausedOrEnded();
+                  if (audioRef.current && !audioRef.current.paused) {
+                    audioRef.current.pause();
+                  }
+                }}
                 onSeeking={() => {
                   setIsVideoFrameReady(false);
                   voiceEngineRef.current?.onSeekingStop();
+                  if (audioRef.current && !audioRef.current.paused) {
+                    audioRef.current.pause();
+                  }
                   const vid = videoRef.current;
-                  syncAudioToVideo(!vid?.paused, true);
+                  syncAudioToVideo(false, true);
                   if (vid) {
                     const { matchedCue } = getSubtitleIndicesAtTime(vid.currentTime);
                     activeCueRef.current = matchedCue;
@@ -4382,21 +4540,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                     return;
                   }
-                  setCurrentVideoTime(vid.currentTime || 0);
-                  if (Number.isFinite(vid.duration) && vid.duration > 0) {
-                    setVideoDuration(vid.duration);
-                    if (vid.buffered && vid.buffered.length > 0) {
-                      try {
-                        setBufferedEnd(vid.buffered.end(vid.buffered.length - 1));
-                      } catch {}
+                  const nowTimeTick = Date.now();
+                  if (nowTimeTick - lastTimeCommitMsRef.current >= 250 || vid.paused) {
+                    lastTimeCommitMsRef.current = nowTimeTick;
+                    setCurrentVideoTime(vid.currentTime || 0);
+                    if (Number.isFinite(vid.duration) && vid.duration > 0) {
+                      setVideoDuration(vid.duration);
+                      if (vid.buffered && vid.buffered.length > 0) {
+                        try {
+                          setBufferedEnd(vid.buffered.end(vid.buffered.length - 1));
+                        } catch {}
+                      }
                     }
                   }
                   if (vid.currentTime > 0 && vid.readyState >= 3) {
+                    setLoadPercent(100);
                     setIsVideoFrameReady(true);
                     setIsVideoLoading(false);
                     setIsMidStreamBuffering(false);
                   }
-                  if (vid.currentTime > 0.1) {
+                  if (vid.currentTime > 0.1 && !vid.paused) {
                     setHasPlaybackStarted(true);
                     setIsVideoPlaying(true);
                   }
@@ -4521,14 +4684,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
 
-                  // 7. External Audio Sync (> 0.35s drift auto-resync + strict main video mute guard)
+                  // 7. Strict Lockstep External Audio Sync (plays ONLY when vid.readyState >= 3 && !vid.paused)
                   if (isExternalAudioActive && audioRef.current) {
                     const aud = audioRef.current;
                     vid.muted = true;
                     vid.volume = 0;
-                    if (!vid.paused) {
+                    if (vid.readyState >= 3 && !vid.paused) {
                       const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
-                      if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.35) {
+                      if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.25) {
                         try {
                           aud.currentTime = targetTime;
                         } catch {
@@ -4559,8 +4722,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                 }}
                 {...({ referrerPolicy: 'origin' } as Record<string, string>)}
-                style={{ filter: combinedVideoFilter }}
-                className={`w-full h-full ${videoFitClass} bg-black transition-[filter] duration-300`}
+                style={{ filter: combinedVideoFilter, transform: 'translateZ(0)' }}
+                className={`w-full h-full ${videoFitClass} bg-black transition-[filter] duration-300 transform-gpu`}
               />
 
               {/* External Audio moved just below video/iframe branch so both native <video> and OK.ru/VK iframe fallback share it cleanly */}
@@ -4599,9 +4762,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Single Transparent Neon Loading Ring (Zero Dual Stacked Spinners, Zero Black Boxes) */}
+              {/* Network-Adaptive Center Neon Loading Counter Ring (1%..100%) */}
               {(isVideoLoading || isMidStreamBuffering) && !isCinematicIntroPlaying && !mediaErrorState && (
-                <div className="pointer-events-none absolute inset-0 z-[25] flex items-center justify-center bg-transparent">
+                <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center gap-2 bg-black/25">
                   <div className="w-12 h-12 bg-transparent relative flex items-center justify-center">
                     <div
                       style={{
@@ -4616,14 +4779,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       className="absolute inset-0"
                     />
                   </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-black/70 border border-white/15 text-[11px] font-black text-white tabular-nums tracking-wide">
+                    Loading {Math.min(100, Math.max(1, loadPercent))}%
+                  </span>
                 </div>
               )}
 
-              {/* Clean Single Center Play/Pause Feedback (Shown Only When Paused or Briefly on Tap) */}
+              {/* Clean Single Center Pause Feedback (Shown Only When Paused or Briefly on Tap) */}
               {!isCinematicIntroPlaying &&
                 !mediaErrorState &&
                 !isTouchLocked &&
                 !isMiniPlayer &&
+                !isVideoLoading &&
+                !isMidStreamBuffering &&
                 (!isVideoPlaying || centerTapFlash !== null) && (
                   <div className="pointer-events-none absolute inset-0 z-[26] flex items-center justify-center bg-transparent">
                     <button
@@ -4632,7 +4800,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         e.stopPropagation();
                         handleTogglePlayPause();
                       }}
-                      aria-label={isVideoPlaying ? 'Pause video' : 'Play video'}
+                      aria-label={isVideoPlaying ? 'Pause video' : 'Paused — Tap to Play'}
                       className="pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 bg-transparent flex items-center justify-center relative cursor-pointer group active:scale-95 transition-transform"
                     >
                       {!isVideoPlaying ? (
@@ -4653,23 +4821,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             style={{ animation: 'spin 5s linear infinite reverse' }}
                             className="absolute inset-2 rounded-full border border-dashed border-white/30 border-t-[#00f2fe]/80 border-b-[#ff2a85]/80 group-hover:scale-110 transition-transform duration-300 pointer-events-none"
                           />
-                          <svg
-                            viewBox="0 0 24 24"
-                            className="w-8 h-8 sm:w-10 sm:h-10 ml-1 drop-shadow-[0_0_16px_rgba(255,42,133,0.95)] group-hover:scale-115 transition-all duration-300"
-                            aria-hidden="true"
-                          >
-                            <defs>
-                              <linearGradient id="asiaflixHoloPlayGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                                <stop offset="0%" stopColor="#ffffff" />
-                                <stop offset="55%" stopColor="#ff9ec7" />
-                                <stop offset="100%" stopColor="#ff2a85" />
-                              </linearGradient>
-                            </defs>
-                            <path
-                              d="M7.5 5.25C7.5 4.35 8.48 3.79 9.26 4.25L19.12 10.0C19.89 10.45 19.89 11.55 19.12 12.0L9.26 17.75C8.48 18.21 7.5 17.65 7.5 16.75V5.25Z"
-                              fill="url(#asiaflixHoloPlayGrad)"
-                            />
-                          </svg>
+                          <Pause className="w-7 h-7 sm:w-9 sm:h-9 text-white fill-white drop-shadow-[0_0_16px_rgba(255,42,133,0.95)] group-hover:scale-110 transition-all duration-300" />
                         </>
                       ) : (
                         <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/60 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
@@ -5207,6 +5359,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <p className="text-[10px] text-zinc-400 leading-snug">
                   Silences original vocal dialogue while preserving soft OST/BGM (18% idle / 8% ducking) + Studio AI Voices.
                 </p>
+                {fanDubVaultProgress.totalCues > 0 && (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-[10px] font-bold text-emerald-300 flex items-center justify-between gap-2">
+                    <span>
+                      💾 Fan Dub Audio Vault: Stored ({fanDubVaultProgress.storedCount}/{fanDubVaultProgress.totalCues} Dialogues Ready)
+                    </span>
+                  </div>
+                )}
                 <div className="space-y-1.5 py-1">
                   <span className="text-[10px] font-bold text-zinc-400 block">Character Voice Persona (Zero Reload):</span>
                   <div className="grid grid-cols-3 gap-1">
@@ -7803,6 +7962,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
                   rating={drama.rating}
                   releasedAtMs={drama.releaseYear ? Date.UTC(Number(drama.releaseYear) || 2026, 0, 1) : undefined}
+                  dramaMeta={{
+                    releaseYear: drama.releaseYear,
+                    cast: resolvedCastAndDirector.cast.map((c) => c.name).slice(0, 4),
+                    director: resolvedCastAndDirector.director?.name || drama.director,
+                    genre: drama.tags?.join(', ') || drama.subCategory || drama.category,
+                    synopsis: wikiDetails?.storyParagraphs?.[0] || drama.synopsis,
+                  }}
                   isSaved={isWatchlisted}
                   onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                   onShare={handleShare}
@@ -8563,6 +8729,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
                   rating={drama.rating}
                   releasedAtMs={drama.releaseYear ? Date.UTC(Number(drama.releaseYear) || 2026, 0, 1) : undefined}
+                  dramaMeta={{
+                    releaseYear: drama.releaseYear,
+                    cast: resolvedCastAndDirector.cast.map((c) => c.name).slice(0, 4),
+                    director: resolvedCastAndDirector.director?.name || drama.director,
+                    genre: drama.tags?.join(', ') || drama.subCategory || drama.category,
+                    synopsis: wikiDetails?.storyParagraphs?.[0] || drama.synopsis,
+                  }}
                   isSaved={isWatchlisted}
                   onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                   onShare={handleShare}

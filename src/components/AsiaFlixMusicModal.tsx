@@ -181,6 +181,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   const [resolvedAudioSrc, setResolvedAudioSrc] = useState<string>('');
   const [isIframeMode, setIsIframeMode] = useState<boolean>(false);
   const [isLoadingStream, setIsLoadingStream] = useState<boolean>(false);
+  const [isBuffering, setIsBuffering] = useState<boolean>(false);
+  const [loadPercent, setLoadPercent] = useState<number>(1);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -188,6 +190,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [rawSrtCues, setRawSrtCues] = useState<SubtitleCue[]>([]);
   const [lyricsEnabled, setLyricsEnabled] = useState<boolean>(true);
+  const lastTimeCommitMsRef = useRef<number>(0);
 
   const activeTrack = selectedEntry?.track || null;
   const activeDrama = selectedEntry?.drama || null;
@@ -289,6 +292,29 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     };
   }, [resolvedVideoSrc, isIframeMode]);
 
+  // Network-adaptive Loading 1%..100% progress sweep while stream initializes or buffers
+  useEffect(() => {
+    if (!isLoadingStream && !isBuffering) {
+      setLoadPercent(100);
+      return;
+    }
+    setLoadPercent((p) => (p >= 98 ? 1 : Math.max(1, p)));
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (navigator as unknown as { connection?: { downlink?: number } }).connection
+        : undefined;
+    const downlink = Number(conn?.downlink) || 5;
+    const stepMs = downlink >= 10 ? 90 : downlink >= 4 ? 140 : 220;
+    const stepSize = downlink >= 10 ? 6 : downlink >= 4 ? 4 : 2;
+    const timer = window.setInterval(() => {
+      setLoadPercent((prev) => {
+        if (prev >= 94) return 94;
+        return Math.min(94, prev + stepSize);
+      });
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [isLoadingStream, isBuffering, activeTrack?.id]);
+
   // Keep native video muted whenever external AFM audio track is active
   useEffect(() => {
     const vid = videoRef.current;
@@ -307,13 +333,47 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   );
 
   const activeKineticCue = useMemo(() => {
-    if (!lyricsEnabled || currentTime < 7.8) return null;
+    if (!lyricsEnabled || currentTime <= 0.05) return null;
     return kineticCues.find((c) => currentTime >= c.start && currentTime <= c.end) || null;
   }, [kineticCues, currentTime, lyricsEnabled]);
 
-  const showOpeningTitleCard = Boolean(activeTrack && currentTime >= 0 && currentTime <= 8.0);
+  // Rule A: Display opening poster metadata card ONLY while paused at 0:00, hiding completely once playback starts
+  const showOpeningTitleCard = Boolean(activeTrack && !isPlaying && currentTime <= 0.05);
 
-  const syncAudioWithVideo = (forcePlay?: boolean) => {
+  // Rule B: Per-track editorial font family & 7 face-safe artistic lyric zones (zero glow / thin weight 300-400)
+  const trackLyricFont = useMemo(() => {
+    const fonts = [
+      '"Cormorant Garamond", Georgia, serif',
+      '"Montserrat", "Plus Jakarta Sans", sans-serif',
+      '"Playfair Display", Georgia, serif',
+      '"Plus Jakarta Sans", sans-serif',
+      '"Cinzel", Georgia, serif',
+      '"Outfit", sans-serif',
+    ];
+    const seed = (activeTrack?.index || 0) + (activeTrack?.id?.charCodeAt(0) || 0);
+    return fonts[Math.abs(seed) % fonts.length];
+  }, [activeTrack?.id, activeTrack?.index]);
+
+  const activeLyricPlacement = useMemo(() => {
+    if (!activeKineticCue) return null;
+    const zones = [
+      'top-[14%] left-[7%] text-left items-start max-w-[46%]',
+      'top-[14%] right-[7%] text-right items-end max-w-[46%]',
+      'top-[42%] left-[6%] text-left items-start max-w-[42%]',
+      'top-[42%] right-[6%] text-right items-end max-w-[42%]',
+      'bottom-[16%] left-[7%] text-left items-start max-w-[48%]',
+      'bottom-[16%] right-[7%] text-right items-end max-w-[48%]',
+      'top-[12%] left-1/2 -translate-x-1/2 text-center items-center max-w-[78%]',
+    ];
+    const idx = Math.abs((activeKineticCue.id || 0) + (activeTrack?.index || 0)) % zones.length;
+    const len = activeKineticCue.text.length;
+    const sizeClass =
+      len <= 24 ? 'text-lg sm:text-2xl' : len <= 46 ? 'text-base sm:text-xl' : 'text-sm sm:text-lg';
+    return { zoneClass: zones[idx], sizeClass };
+  }, [activeKineticCue, activeTrack?.index]);
+
+  // Strict audio-video lockstep: NEVER call audio.play() unless video.readyState >= 3 && !video.paused
+  const syncAudioWithVideo = () => {
     const vid = videoRef.current;
     const aud = audioRef.current;
     if (!vid || !aud || !resolvedAudioSrc) return;
@@ -322,9 +382,11 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
         aud.currentTime = vid.currentTime;
       } catch {}
     }
-    if (forcePlay || !vid.paused) {
-      aud.play().catch(() => {});
-    } else {
+    if (vid.readyState >= 3 && !vid.paused) {
+      if (aud.paused) {
+        aud.play().catch(() => {});
+      }
+    } else if (!aud.paused) {
       aud.pause();
     }
   };
@@ -334,7 +396,6 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     if (!vid) return;
     if (vid.paused) {
       vid.play().catch(() => {});
-      syncAudioWithVideo(true);
     } else {
       vid.pause();
       audioRef.current?.pause();
@@ -483,23 +544,72 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       poster={activeTrack.thumbnailUrl}
                       playsInline
                       preload="metadata"
+                      style={{ transform: 'translateZ(0)' }}
                       onClick={handleTogglePlay}
-                      onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-                      onTimeUpdate={(e) => {
-                        const ct = e.currentTarget.currentTime || 0;
-                        setCurrentTime(ct);
+                      onLoadStart={() => {
+                        setIsLoadingStream(true);
+                        setLoadPercent(1);
+                        audioRef.current?.pause();
+                      }}
+                      onLoadedMetadata={(e) => {
+                        setDuration(e.currentTarget.duration || 0);
+                        setLoadPercent((p) => Math.max(p, 48));
+                      }}
+                      onProgress={(e) => {
+                        const vid = e.currentTarget;
+                        if (vid.duration > 0 && vid.buffered.length > 0) {
+                          const end = vid.buffered.end(vid.buffered.length - 1);
+                          const pct = Math.min(95, Math.round((end / vid.duration) * 100));
+                          setLoadPercent((p) => Math.max(p, pct));
+                        }
+                      }}
+                      onCanPlay={() => {
+                        setLoadPercent(100);
+                        setIsLoadingStream(false);
+                        setIsBuffering(false);
+                        syncAudioWithVideo();
+                      }}
+                      onWaiting={() => {
+                        setIsBuffering(true);
+                        audioRef.current?.pause();
+                      }}
+                      onStalled={() => {
+                        setIsBuffering(true);
+                        audioRef.current?.pause();
+                      }}
+                      onSeeking={() => {
+                        audioRef.current?.pause();
+                      }}
+                      onSeeked={() => {
+                        syncAudioWithVideo();
+                      }}
+                      onPlaying={() => {
+                        setIsPlaying(true);
+                        setLoadPercent(100);
+                        setIsLoadingStream(false);
+                        setIsBuffering(false);
                         syncAudioWithVideo();
                       }}
                       onPlay={() => {
                         setIsPlaying(true);
-                        syncAudioWithVideo(true);
+                        syncAudioWithVideo();
                       }}
                       onPause={() => {
                         setIsPlaying(false);
                         audioRef.current?.pause();
                       }}
+                      onTimeUpdate={(e) => {
+                        const vid = e.currentTarget;
+                        const ct = vid.currentTime || 0;
+                        syncAudioWithVideo();
+                        const nowMs = Date.now();
+                        if (nowMs - lastTimeCommitMsRef.current >= 250 || vid.paused) {
+                          lastTimeCommitMsRef.current = nowMs;
+                          setCurrentTime(ct);
+                        }
+                      }}
                       onEnded={() => handleNextPrevTrack(1)}
-                      className="w-full h-full object-cover cursor-pointer"
+                      className="w-full h-full object-cover cursor-pointer transform-gpu"
                     />
                   )}
 
@@ -509,6 +619,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       ref={audioRef}
                       src={resolvedAudioSrc}
                       preload="auto"
+                      onCanPlay={() => syncAudioWithVideo()}
                       onError={() => setResolvedAudioSrc('')}
                       className="hidden"
                     />
@@ -520,47 +631,78 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                   {/* Official Watermark Logo Top-Right */}
                   <AnimatedChannelLogo src={transparentLogo} alt="AsiaFlix Music" />
 
-                  {isLoadingStream && (
-                    <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-                      <Loader2 className="w-8 h-8 animate-spin text-[#ff1e56]" />
+                  {/* Center Network-Adaptive Loading 1%..100% Spinner */}
+                  {(isLoadingStream || isBuffering) && !isIframeMode && (
+                    <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/45 backdrop-blur-[2px]">
+                      <div className="w-12 h-12 rounded-full border-2 border-white/15 border-t-[#ff1e56] border-r-[#ff7a00] animate-spin" />
+                      <span className="px-2.5 py-0.5 rounded-full bg-black/70 border border-white/15 text-[11px] font-black tracking-wide text-white tabular-nums">
+                        Loading {Math.min(100, Math.max(1, loadPercent))}%
+                      </span>
                     </div>
                   )}
 
-                  {/* 00:00 - 00:08 INTRO ANIMATED TITLE CARD (Inspired by Haunted Reference MP4) */}
+                  {/* Center Pause Icon When Paused */}
+                  {!isPlaying && !isLoadingStream && !isBuffering && !isIframeMode && (
+                    <div className="pointer-events-none absolute inset-0 z-25 flex items-center justify-center">
+                      <button
+                        type="button"
+                        onClick={handleTogglePlay}
+                        aria-label="Paused"
+                        className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/60 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shadow-xl cursor-pointer hover:scale-105 transition-transform"
+                      >
+                        <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-white" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Opening Poster Metadata Card ONLY while paused at 0:00 (suppressed duplicate title if custom artwork set) */}
                   {showOpeningTitleCard && !isIframeMode && (
-                    <div className="pointer-events-none absolute inset-0 z-20 p-4 sm:p-8 flex flex-col justify-between bg-gradient-to-tr from-black/85 via-[#2a060f]/25 to-transparent animate-fade-in">
-                      {/* Top-Left Bordered Series Header */}
-                      <div className="self-start border-y border-white/65 px-2.5 py-1 backdrop-blur-[2px]">
+                    <div className="pointer-events-none absolute inset-0 z-20 p-4 sm:p-8 flex flex-col justify-between bg-gradient-to-tr from-black/70 via-transparent to-transparent">
+                      <div className="self-start border-y border-white/55 px-2.5 py-1 backdrop-blur-[2px]">
                         <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-[0.28em] text-amber-100">
                           {activeTrack.dramaTitle} • ORIGINAL SOUNDTRACK
                         </span>
                       </div>
 
-                      {/* Bottom-Left Giant Split Typography Song Card */}
-                      <div className="space-y-1.5 max-w-xl pb-8">
-                        <h2
-                          style={{
-                            fontFamily: '"Outfit", "Plus Jakarta Sans", sans-serif',
-                            textShadow: '0 4px 24px rgba(0,0,0,0.95)',
-                          }}
-                          className="text-2xl sm:text-4xl md:text-5xl font-black uppercase tracking-tight leading-[0.98] text-white"
-                        >
-                          {activeTrack.songTitle}
-                        </h2>
-                        <div className="flex flex-wrap items-center gap-2 text-[10px] sm:text-xs font-semibold text-amber-200/90 tracking-wide">
-                          {activeCast.length > 0 && <span>{activeCast.slice(0, 3).join(' • ')}</span>}
-                          {activeTrack.releaseYear && <span>• {activeTrack.releaseYear}</span>}
+                      {!activeTrack.thumbnailUrl ? (
+                        <div className="space-y-1.5 max-w-xl pb-8">
+                          <h2
+                            style={{ fontFamily: trackLyricFont }}
+                            className="text-2xl sm:text-4xl md:text-5xl font-semibold tracking-tight leading-[1.02] text-white"
+                          >
+                            {activeTrack.songTitle}
+                          </h2>
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] sm:text-xs font-semibold text-amber-200/90 tracking-wide">
+                            {activeCast.length > 0 && <span>{activeCast.slice(0, 3).join(' • ')}</span>}
+                            {activeTrack.releaseYear && <span>• {activeTrack.releaseYear}</span>}
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <div className="pb-10 self-start">
+                          {activeCast.length > 0 && (
+                            <p className="text-[10px] sm:text-xs font-medium text-white/80 tracking-wide">
+                              {activeCast.slice(0, 3).join(' • ')}
+                              {activeTrack.releaseYear ? ` • ${activeTrack.releaseYear}` : ''}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {/* CLEAN SINGLE-TEXT SEMI-BOLD TRANSPARENT LYRIC DISPLAY */}
-                  {activeKineticCue && !isIframeMode && (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-16 sm:bottom-20 z-25 px-6 sm:px-10 flex justify-center text-center">
+                  {/* T-SERIES STYLE MULTI-POSITION THIN UN-GLOW LYRIC DISPLAY */}
+                  {activeKineticCue && activeLyricPlacement && !isIframeMode && (
+                    <div
+                      className={`pointer-events-none absolute z-25 flex flex-col transition-all duration-500 ${activeLyricPlacement.zoneClass}`}
+                    >
                       <p
                         key={`lyric-${activeKineticCue.id}`}
-                        className="font-['Outfit','Plus_Jakarta_Sans',sans-serif] font-medium sm:font-semibold text-lg sm:text-2xl tracking-wide text-white/75 drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] transition-all duration-500 max-w-2xl leading-snug"
+                        style={{
+                          fontFamily: trackLyricFont,
+                          fontWeight: 300,
+                          textShadow: 'none',
+                        }}
+                        className={`${activeLyricPlacement.sizeClass} font-light tracking-wide text-white/80 leading-snug`}
                       >
                         {activeKineticCue.text}
                       </p>
@@ -653,6 +795,18 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                   itemId={`music:${activeTrack.id}`}
                   title={`${activeTrack.songTitle} • ${activeTrack.dramaTitle}`}
                   rating={activeDrama?.rating ?? 9.2}
+                  releasedAtMs={
+                    activeTrack.releaseYear || activeDrama?.releaseYear
+                      ? Date.UTC(Number(activeTrack.releaseYear || activeDrama?.releaseYear) || 2025, 0, 1)
+                      : undefined
+                  }
+                  dramaMeta={{
+                    releaseYear: activeTrack.releaseYear || activeDrama?.releaseYear,
+                    cast: activeTrack.cast?.length ? activeTrack.cast : activeDrama?.cast,
+                    director: activeTrack.director || activeDrama?.director,
+                    genre: activeDrama?.tags?.join(', ') || activeDrama?.subCategory || activeDrama?.category,
+                    synopsis: activeDrama?.synopsis,
+                  }}
                   isMusic={true}
                   onShare={() => {
                     navigator.clipboard?.writeText(window.location.href).catch(() => {});

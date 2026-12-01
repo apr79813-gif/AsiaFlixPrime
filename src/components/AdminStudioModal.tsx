@@ -1066,7 +1066,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         rating: parseFloat(bannerRating) || 9.8,
         scheduleInfo: bannerScheduleInfo.trim() || '1080p FHD · Zero Ads',
         synopsis: bannerSynopsis.trim() || 'AsiaFlix Prime VIP Exclusive Stream.',
-        telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+yJH68LvfrT9hZDVl',
+        telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
         badge: bannerSetAsFront ? '👑 TOP 1' : bannerBadge,
         isActive: true,
       };
@@ -1093,7 +1093,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
           rating: parseFloat(bannerRating) || 9.8,
           scheduleInfo: bannerScheduleInfo.trim(),
           synopsis: bannerSynopsis.trim(),
-          telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+yJH68LvfrT9hZDVl',
+          telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
           badge: bannerBadge,
         };
       });
@@ -1380,14 +1380,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       isTrending: true,
       isWeekendLineup: makeWeekend,
       weekendSlot: makeWeekend ? 'Saturday Drop - 7:00 PM' : undefined,
-      telegramUrl: telegramUrl.trim() || 'https://t.me/+yJH68LvfrT9hZDVl',
+      telegramUrl: telegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
       episodes: [
         {
           id: `ep-full-${Date.now()}`,
           episodeNumber: 'Full Pack',
           title: `${title} 1080p FHD Pack`,
           audio,
-          telegramUrl: telegramUrl.trim() || 'https://t.me/+yJH68LvfrT9hZDVl',
+          telegramUrl: telegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
           duration: `${episodesCount} Episodes`,
           quality: '1080p FHD',
           isMerged: true,
@@ -1403,7 +1403,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       posterUrl: poster.trim() || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700',
       status: 'Ongoing',
       audio,
-      telegramUrl: telegramUrl.trim() || 'https://t.me/+yJH68LvfrT9hZDVl',
+      telegramUrl: telegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
       episodesCount,
     });
 
@@ -1501,7 +1501,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     const epNum = Math.max(1, parseInt(quickEpNumber, 10) || 1);
     const cleanStream = quickEpStreamUrl.trim();
     const cleanAudio = quickEpCustomAudioUrl.trim();
-    const cleanTg = quickEpTelegramUrl.trim() || targetDrama.telegramUrl || 'https://t.me/+yJH68LvfrT9hZDVl';
+    const cleanTg = quickEpTelegramUrl.trim() || targetDrama.telegramUrl || 'https://t.me/+kdsMdfdfnSA1Zjll';
     if (!cleanStream && !cleanAudio && !quickEpTelegramUrl.trim()) {
       setSuccessMessage('❌ Kam se kam Stream Link, Audio Track URL, ya Telegram Link enter karein.');
       setTimeout(() => setSuccessMessage(null), 3000);

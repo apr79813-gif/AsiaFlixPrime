@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ThumbsUp,
   MessageSquare,
@@ -11,14 +11,18 @@ import {
   ChevronDown,
   ChevronUp,
   CornerDownRight,
+  Pin,
+  Loader2,
 } from 'lucide-react';
 import {
+  VideoCommentDramaMeta,
   VideoCommentEntry,
   addUserCommentReply,
   addUserVideoComment,
   formatCompactMetric,
   getDynamicVideoEngagement,
   getSeededVideoComments,
+  getVideoCommentsHasMore,
   isVideoDownloadedStatByMe,
   isVideoLikedByMe,
   markVideoDownloadedStatByMe,
@@ -35,6 +39,7 @@ interface VideoEngagementBarProps {
   isMusic?: boolean;
   isSaved?: boolean;
   isDownloadedOffline?: boolean;
+  dramaMeta?: VideoCommentDramaMeta;
   onToggleSave?: () => void;
   onShare?: () => void;
   onDownload?: () => void;
@@ -48,6 +53,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   isMusic = false,
   isSaved = false,
   isDownloadedOffline = false,
+  dramaMeta,
   onToggleSave,
   onShare,
   onDownload,
@@ -71,8 +77,19 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   const [sharedPulse, setSharedPulse] = useState<boolean>(false);
   const [commentsOpen, setCommentsOpen] = useState<boolean>(true);
   const [commentText, setCommentText] = useState<string>('');
+  const [commentLimit, setCommentLimit] = useState<number>(15);
+  const [isLoadingMoreComments, setIsLoadingMoreComments] = useState<boolean>(false);
+  const loadMoreTimerRef = useRef<number | null>(null);
+
   const [comments, setComments] = useState<VideoCommentEntry[]>(() =>
-    getSeededVideoComments({ itemId, title, baseLikes: baseMetrics.likes, isMusic })
+    getSeededVideoComments({
+      itemId,
+      title,
+      baseLikes: baseMetrics.likes,
+      isMusic,
+      dramaMeta,
+      limit: 15,
+    })
   );
   const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState<string>('');
@@ -80,10 +97,69 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   useEffect(() => {
     setLiked(isVideoLikedByMe(itemId));
     setDownloadedStat(isDownloadedOffline || isVideoDownloadedStatByMe(itemId));
-    setComments(getSeededVideoComments({ itemId, title, baseLikes: baseMetrics.likes, isMusic }));
+    setCommentLimit(15);
+    setComments(
+      getSeededVideoComments({
+        itemId,
+        title,
+        baseLikes: baseMetrics.likes,
+        isMusic,
+        dramaMeta,
+        limit: 15,
+      })
+    );
     setReplyTargetId(null);
     setReplyText('');
-  }, [itemId, title, baseMetrics.likes, isMusic, isDownloadedOffline]);
+  }, [
+    itemId,
+    title,
+    baseMetrics.likes,
+    isMusic,
+    isDownloadedOffline,
+    dramaMeta?.releaseYear,
+    dramaMeta?.director,
+    dramaMeta?.genre,
+  ]);
+
+  useEffect(() => {
+    setComments(
+      getSeededVideoComments({
+        itemId,
+        title,
+        baseLikes: baseMetrics.likes,
+        isMusic,
+        dramaMeta,
+        limit: commentLimit,
+      })
+    );
+  }, [commentLimit]);
+
+  useEffect(() => {
+    return () => {
+      if (loadMoreTimerRef.current) window.clearTimeout(loadMoreTimerRef.current);
+    };
+  }, []);
+
+  const hasMoreComments = useMemo(
+    () => getVideoCommentsHasMore({ itemId, loadedRegularCount: commentLimit }),
+    [itemId, commentLimit]
+  );
+
+  const triggerLoadMoreComments = () => {
+    if (!hasMoreComments || isLoadingMoreComments) return;
+    setIsLoadingMoreComments(true);
+    loadMoreTimerRef.current = window.setTimeout(() => {
+      setCommentLimit((prev) => prev + 15);
+      setIsLoadingMoreComments(false);
+    }, 220);
+  };
+
+  const handleCommentsScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 90) {
+      triggerLoadMoreComments();
+    }
+  };
 
   const userAddedCount = useMemo(
     () => comments.filter((c) => c.id.startsWith('uc-')).length,
@@ -96,12 +172,15 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   const displayedSaves = baseMetrics.savesCount + (isSaved ? 1 : 0);
   const displayedDownloads = baseMetrics.downloadsCount + (downloadedStat || isDownloadedOffline ? 1 : 0);
 
-  const activeAuthor = useMemo(() => {
+  const activeProfileMeta = useMemo(() => {
     const prof = loadVipProfile();
-    if (prof?.username) return `@${prof.username.replace(/^@/, '')}`;
-    if (prof?.name) return prof.name;
-    return '@vip_member';
-  }, []);
+    const displayName = prof?.name?.trim() || 'VIP Member';
+    const rawHandle = prof?.username?.trim() || prof?.name?.trim() || 'vip_member';
+    const username = `@${rawHandle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '') || 'vip_member'}`;
+    const avatarUrl =
+      prof?.avatar && /^(data:image\/|https?:\/\/|\/)/i.test(prof.avatar) ? prof.avatar : '';
+    return { displayName, username, avatarUrl };
+  }, [comments.length]);
 
   const handleLikeToggle = () => {
     const next = toggleVideoLikeByMe(itemId);
@@ -124,9 +203,21 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
     e.preventDefault();
     const clean = commentText.trim();
     if (!clean) return;
-    addUserVideoComment(itemId, activeAuthor, clean);
+    addUserVideoComment(itemId, activeProfileMeta.displayName, clean, {
+      username: activeProfileMeta.username,
+      avatarUrl: activeProfileMeta.avatarUrl || undefined,
+    });
     setCommentText('');
-    setComments(getSeededVideoComments({ itemId, title, baseLikes: baseMetrics.likes, isMusic }));
+    setComments(
+      getSeededVideoComments({
+        itemId,
+        title,
+        baseLikes: baseMetrics.likes,
+        isMusic,
+        dramaMeta,
+        limit: commentLimit,
+      })
+    );
   };
 
   const handleToggleCommentLike = (commentId: string) => {
@@ -144,7 +235,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
     const clean = replyText.trim();
     if (!clean) return;
     if (commentId.startsWith('uc-')) {
-      addUserCommentReply(itemId, commentId, activeAuthor, clean);
+      addUserCommentReply(itemId, commentId, activeProfileMeta.username, clean);
     }
     setComments((prev) =>
       prev.map((c) =>
@@ -155,7 +246,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
                 ...(c.replies || []),
                 {
                   id: `rep-${Date.now()}`,
-                  author: activeAuthor,
+                  author: activeProfileMeta.username,
                   text: clean,
                   timeAgo: 'Just now',
                 },
@@ -266,19 +357,29 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
               <span>Comments</span>
               <span className="text-[#ff7a00]">{formatCompactMetric(displayedComments)}</span>
             </h4>
-            <span className="text-[10.5px] font-semibold text-zinc-400">Top fan reactions</span>
+            <span className="text-[10.5px] font-semibold text-zinc-400">
+              {comments.length} loaded · Scroll for more
+            </span>
           </div>
 
           {/* Add a Comment Input */}
           <form onSubmit={handlePostComment} className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] text-white text-[11px] font-black flex items-center justify-center shrink-0">
-              {activeAuthor.replace('@', '').charAt(0).toUpperCase() || 'V'}
-            </div>
+            {activeProfileMeta.avatarUrl ? (
+              <img
+                src={activeProfileMeta.avatarUrl}
+                alt={activeProfileMeta.displayName}
+                className="w-7 h-7 rounded-full object-cover border border-[#ff1e56]/60 shrink-0"
+              />
+            ) : (
+              <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                {activeProfileMeta.displayName.charAt(0).toUpperCase() || 'V'}
+              </div>
+            )}
             <input
               type="text"
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
-              placeholder="Add a comment..."
+              placeholder={`Comment as ${activeProfileMeta.username}...`}
               maxLength={240}
               className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-black/50 border border-white/10 focus:border-[#ff1e56] text-xs text-white placeholder-zinc-500 outline-none"
             />
@@ -292,20 +393,46 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
             </button>
           </form>
 
-          {/* Comments Feed */}
-          <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+          {/* Infinite Scroll Comments Feed */}
+          <div
+            onScroll={handleCommentsScroll}
+            className="space-y-3 max-h-72 overflow-y-auto pr-1"
+          >
             {comments.map((c) => (
-              <div key={c.id} className="space-y-1.5">
-                <div className="flex items-start gap-2.5">
-                  <div
-                    className={`w-7 h-7 rounded-full bg-gradient-to-br ${c.avatarColor} text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5`}
-                  >
-                    {c.author.replace('@', '').charAt(0).toUpperCase()}
+              <div
+                key={c.id}
+                className={`space-y-1.5 ${
+                  c.pinned ? 'p-2.5 rounded-xl bg-white/[0.04] border border-amber-400/25' : ''
+                }`}
+              >
+                {c.pinned && (
+                  <div className="flex items-center gap-1 text-[10px] font-bold text-amber-300 mb-1">
+                    <Pin className="w-3 h-3" />
+                    <span>Pinned by AsiaFlix Prime</span>
                   </div>
+                )}
+                <div className="flex items-start gap-2.5">
+                  {c.avatarUrl ? (
+                    <img
+                      src={c.avatarUrl}
+                      alt={c.author}
+                      loading="lazy"
+                      className="w-7 h-7 rounded-full object-cover border border-white/20 shrink-0 mt-0.5 bg-zinc-800"
+                    />
+                  ) : (
+                    <div
+                      className={`w-7 h-7 rounded-full bg-gradient-to-br ${c.avatarColor} text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5`}
+                    >
+                      {c.author.replace('@', '').charAt(0).toUpperCase()}
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[11px] font-black text-zinc-200">{c.author}</span>
-                      <span className="text-[10px] text-zinc-500">{c.timeAgo}</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-black text-zinc-100">{c.author}</span>
+                      {c.username && (
+                        <span className="text-[10px] text-zinc-400 font-semibold">{c.username}</span>
+                      )}
+                      <span className="text-[10px] text-zinc-500">• {c.timeAgo}</span>
                     </div>
                     <p className="text-xs text-zinc-200 leading-relaxed">{c.text}</p>
                     <div className="flex items-center gap-3 pt-0.5">
@@ -334,7 +461,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
                           type="text"
                           value={replyText}
                           onChange={(e) => setReplyText(e.target.value)}
-                          placeholder={`Reply to ${c.author}...`}
+                          placeholder={`Reply to ${c.username || c.author}...`}
                           className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-black/50 border border-white/10 text-[11px] text-white outline-none focus:border-[#ff1e56]"
                         />
                         <button
@@ -364,6 +491,19 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
                 </div>
               </div>
             ))}
+
+            {hasMoreComments && (
+              <div className="pt-1 flex justify-center">
+                <button
+                  type="button"
+                  onClick={triggerLoadMoreComments}
+                  className="px-3 py-1 rounded-lg bg-white/[0.06] hover:bg-white/10 text-[11px] font-bold text-zinc-300 flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isLoadingMoreComments && <Loader2 className="w-3 h-3 animate-spin text-[#ff1e56]" />}
+                  <span>{isLoadingMoreComments ? 'Loading more...' : 'Load 15 more comments'}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

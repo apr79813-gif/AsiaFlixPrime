@@ -45,7 +45,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest, on
             <span>Request Drama</span>
           </button>
           <a
-            href="https://t.me/+yJH68LvfrT9hZDVl"
+            href="https://t.me/+kdsMdfdfnSA1Zjll"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-[#e50914] transition-colors flex items-center gap-1.5"

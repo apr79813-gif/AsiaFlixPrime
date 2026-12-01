@@ -182,7 +182,7 @@ export const DramaCard: React.FC<DramaCardProps> = ({
     extractCleanTelegram(drama.telegramFanDub, 'fandub') ||
     extractCleanTelegram(drama.telegramOrig, 'orig') ||
     extractCleanTelegram(drama.telegramUrl) ||
-    (!hasOnlineStream ? 'https://t.me/+yJH68LvfrT9hZDVl' : '');
+    (!hasOnlineStream ? 'https://t.me/+kdsMdfdfnSA1Zjll' : '');
 
   // Top-left audio badge determination
   let displayAudio: 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' = 'Hindi Dubbed';

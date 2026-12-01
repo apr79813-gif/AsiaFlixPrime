@@ -279,6 +279,9 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 export const DEFAULT_STREAM_RELEASE_ID = '9127939787';
 export const DEFAULT_CHAT_SUPPORT_ID = '7817480736';
 export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
+export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@aisaflixprime';
+export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/aisaflixprime';
+export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
 
 export function getResolvedStreamReleaseDestination(settings?: {
   botToken?: string;
@@ -288,7 +291,7 @@ export function getResolvedStreamReleaseDestination(settings?: {
 }): { token: string; chatId: string } {
   const token = (settings?.streamBotToken || settings?.botToken || '').trim();
   const rawChat = (settings?.streamReleaseChatId || settings?.channelId || '').trim();
-  const chatId = rawChat || DEFAULT_STREAM_RELEASE_ID;
+  const chatId = rawChat || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
   return { token, chatId };
 }
 
@@ -312,13 +315,29 @@ export async function sendSupportOrRequestTelegramMessage(
   text: string
 ): Promise<TelegramBroadcastResult> {
   const { token, chatId } = getResolvedChatSupportDestination(settings);
-  if (!token) {
+  if (token) {
+    return sendTelegramBroadcast(token, chatId, text);
+  }
+  try {
+    const resp = await fetch('/api/telegram/support', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatId, text }),
+    });
+    const data = await resp.json();
+    if (data.ok) {
+      return { success: true, messageId: data.messageId };
+    }
+    return {
+      success: false,
+      error: data.error || `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+    };
+  } catch {
     return {
       success: false,
       error: `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
     };
   }
-  return sendTelegramBroadcast(token, chatId, text);
 }
 
 /**
@@ -336,7 +355,7 @@ export async function sendTelegramBroadcast(
     return { success: false, error: 'Telegram Bot Token is missing. Please set it in Admin Studio.' };
   }
   if (!channelId || !channelId.trim()) {
-    return { success: false, error: 'Target Telegram Channel/Group ID is missing (e.g. @asiaflixprime).' };
+    return { success: false, error: 'Target Telegram Channel/Group ID is missing (e.g. @aisaflixprime).' };
   }
 
   try {
@@ -678,15 +697,9 @@ export async function sendBrandedTelegramEpisodePost(
   channelId: string,
   payload: BrandedEpisodePostPayload
 ): Promise<TelegramBroadcastResult> {
-  if (!botToken || !botToken.trim()) {
-    return { success: false, error: 'Telegram Bot Token is missing. Please configure it in Admin Studio.' };
-  }
-  if (!channelId || !channelId.trim()) {
-    return { success: false, error: 'Target Stream Channel ID is missing (e.g. @asiaflixprime).' };
-  }
+  const cleanToken = (botToken || '').trim();
+  const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
 
-  const cleanToken = botToken.trim();
-  const cleanChannel = channelId.trim();
   const safeTitle = stripRawMediaUrls(payload.title) || payload.title;
   const safeGenres = stripRawMediaUrls(payload.genres) || 'Asian Drama • 1080p FHD';
   const safeRating = stripRawMediaUrls(payload.ageRating) || 'UA 13+';
@@ -710,6 +723,14 @@ export async function sendBrandedTelegramEpisodePost(
     ? `—— ✨ Ep ${escapeTelegramHtml(String(payload.episodeNumber))} Added ✨ ——`
     : '—— ✨ New Release Added ✨ ——';
 
+  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
+  const channelUrl =
+    payload.channelLink ||
+    (cleanChannel.startsWith('@')
+      ? `https://t.me/${cleanChannel.slice(1)}`
+      : OFFICIAL_TELEGRAM_CHANNEL_URL);
+  const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
+
   const metaTag = payload.releaseYear ? ` (${escapeTelegramHtml(String(payload.releaseYear))})` : '';
   const captionLines = [
     `<b>🎬 ${escapeTelegramHtml(safeTitle)}${metaTag}</b>`,
@@ -729,29 +750,56 @@ export async function sendBrandedTelegramEpisodePost(
     '',
     `<b>${epMarker}</b>`,
     '',
-    `<a href="${escapeTelegramHtml(payload.watchUrl)}">▶️ Watch Online in 1080p HD</a>`
+    `<a href="${escapeTelegramHtml(payload.watchUrl)}">▶️ Watch Online in 1080p HD</a>`,
+    `✈️ Join VIP Group: <a href="${vipGroupUrl}">${vipGroupUrl}</a>`,
+    `📢 Official Channel: <a href="${channelUrl}">${channelUrl}</a>`
   );
 
   const caption = captionLines.join('\n');
-  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
-  const channelUrl =
-    payload.channelLink ||
-    (cleanChannel.startsWith('@')
-      ? `https://t.me/${cleanChannel.slice(1)}`
-      : 'https://t.me/+yJH68LvfrT9hZDVl');
 
-  const replyMarkup = JSON.stringify({
+  const replyMarkupObj = {
     inline_keyboard: [
       [{ text: '▶️ Watch Now in HD', url: payload.watchUrl }],
       [
         { text: '📲 Install App', url: installUrl },
-        { text: '✈️ Join Channel', url: channelUrl },
+        { text: '✈️ Join VIP Group', url: vipGroupUrl },
       ],
+      [{ text: '📢 Official Channel', url: channelUrl }],
     ],
-  });
+  };
+  const replyMarkup = JSON.stringify(replyMarkupObj);
 
   try {
     const bannerBlob = await renderBrandedEpisodeBannerBlob(payload);
+
+    if (!cleanToken) {
+      let imageBase64 = '';
+      if (bannerBlob) {
+        imageBase64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(bannerBlob);
+        });
+      }
+      const proxyRes = await fetch('/api/telegram/release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chatId: cleanChannel,
+          caption,
+          imageBase64,
+          imageUrl: payload.imageUrl,
+          replyMarkup: replyMarkupObj,
+        }),
+      });
+      const proxyData = await proxyRes.json();
+      if (proxyData.ok) {
+        return { success: true, messageId: proxyData.messageId };
+      }
+      return { success: false, error: proxyData.error || 'Telegram bot token is missing.' };
+    }
+
     if (bannerBlob) {
       const formData = new FormData();
       formData.append('chat_id', cleanChannel);
@@ -781,7 +829,7 @@ export async function sendBrandedTelegramEpisodePost(
           photo: payload.imageUrl,
           caption,
           parse_mode: 'HTML',
-          reply_markup: JSON.parse(replyMarkup),
+          reply_markup: replyMarkupObj,
         }),
       });
       const data = await res.json();

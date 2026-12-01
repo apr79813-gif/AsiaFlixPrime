@@ -657,6 +657,14 @@ export default function App() {
   const [directAppLinkCopied, setDirectAppLinkCopied] = useState<boolean>(false);
   const [apkDownloadProgress, setApkDownloadProgress] = useState<number | null>(null);
   const [apkDownloadStatusText, setApkDownloadStatusText] = useState<string>('');
+  const [hasDownloadedApkSession, setHasDownloadedApkSession] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return sessionStorage.getItem('asiaflix_apk_downloaded') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [liveInstallProgress, setLiveInstallProgress] = useState<number | null>(null);
   const [liveInstallStepText, setLiveInstallStepText] = useState<string>('');
   const [customApkUrl, setCustomApkUrl] = useState<string>(() => {
@@ -747,11 +755,11 @@ export default function App() {
 
     if (!finalDownloadUrl) {
       setApkDownloadProgress(100);
-      setApkDownloadStatusText('⚡ Instant WebAPK mode ready — launching 1-Tap App Install...');
+      setApkDownloadStatusText('⚡ Launching Direct Standalone App Installer...');
       window.setTimeout(() => {
         setApkDownloadProgress(null);
-      }, 4200);
-      await handleInstallApp();
+      }, 3200);
+      await handleStartLiveInstallProgress();
       return;
     }
 
@@ -777,7 +785,13 @@ export default function App() {
     await new Promise((resolve) => window.setTimeout(resolve, 1100));
     window.clearInterval(progTimer);
     setApkDownloadProgress(100);
-    setApkDownloadStatusText('✅ AsiaFlix-Prime-Latest.apk download started! Tap Open when complete.');
+    setApkDownloadStatusText('✅ APK Downloaded — Tap Browser Downloads / Notification to Install');
+    try {
+      sessionStorage.setItem('asiaflix_apk_downloaded', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setHasDownloadedApkSession(true);
     window.setTimeout(() => {
       setApkDownloadProgress(null);
     }, 6500);
@@ -1037,22 +1051,10 @@ export default function App() {
           return;
         }
       } catch {
-        // fallback to install modal + toast guide below
+        // open direct installer modal below
       }
     }
     setIsAppDownloadModalOpen(true);
-    const ua = navigator.userAgent || '';
-    const isIos = /iPhone|iPad|iPod/i.test(ua);
-    const isAndroid = /Android/i.test(ua);
-    const isInAppBrowser = /Telegram|FBAN|FBAV|Instagram|Line|MicroMessenger/i.test(ua);
-    setInstallGuideToast(
-      isIos
-        ? '📲 Tap Share ⬆️ at bottom of Safari → "Add to Home Screen"'
-        : isAndroid && isInAppBrowser
-        ? '🌐 Tap "Open in Chrome" below, then tap Chrome Menu (⋮) → "Install app"'
-        : '📲 Tap your browser menu (⋮) → "Install App" or "Add to Home Screen"'
-    );
-    window.setTimeout(() => setInstallGuideToast(null), 5000);
   };
 
   // --- DRAMA ROULETTE (SURPRISE ME) STATE ---
@@ -2360,7 +2362,7 @@ export default function App() {
           ? extractFirstUrl(tFanDub)
           : hasOrigHttp
           ? extractFirstUrl(tOrig)
-          : 'https://t.me/+yJH68LvfrT9hZDVl';
+          : 'https://t.me/+kdsMdfdfnSA1Zjll';
 
         const yearMatch = cleanTitle.match(/\b(20\d\d)\b/);
         const releaseYear = yearMatch ? parseInt(yearMatch[1], 10) : 2026;
@@ -5506,13 +5508,28 @@ export default function App() {
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleStartOfficialApkDownload()}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
-                >
-                  <span>📦 Download Official Android APK (14.8 MB)</span>
-                </button>
+                {hasDownloadedApkSession ? (
+                  <div className="space-y-1.5">
+                    <div className="w-full py-3 px-4 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-100 text-xs sm:text-sm font-black flex items-center justify-center gap-2 text-center">
+                      <span>✅ APK Downloaded — Tap Browser Downloads / Notification to Install</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleStartOfficialApkDownload()}
+                      className="w-full py-1.5 text-center text-[11px] font-bold text-emerald-300 hover:text-white underline cursor-pointer"
+                    >
+                      Re-download APK
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleStartOfficialApkDownload()}
+                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
+                  >
+                    <span>📦 Download Official Android APK (14.8 MB)</span>
+                  </button>
+                )}
 
                 {apkDownloadProgress !== null && (
                   <div className="space-y-1.5 pt-0.5">

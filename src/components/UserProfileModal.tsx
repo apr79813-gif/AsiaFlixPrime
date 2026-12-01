@@ -90,11 +90,184 @@ import {
 
 export const VIP_PROFILE_STORAGE_KEY = 'asiaflix_vip_profile';
 export const VIP_ACCOUNTS_REGISTRY_KEY = 'asiaflix_vip_accounts_v1';
+export const REGISTERED_USERS_STORAGE_KEY = 'asiaflix_registered_users';
 export const VIP_NOTIFS_PREF_KEY = 'asiaflix_vip_notifs_enabled';
 export const VIP_APP_LANG_KEY = 'asiaflix_vip_app_lang';
 export const VIP_PROFILE_UPDATED_EVENT = 'asiaflix-vip-profile-updated';
 
 export const VIP_GOOGLE_ACCOUNTS_KEY = 'asiaflix_google_accounts_v1';
+
+export interface RegisteredUserRecord {
+  id: string;
+  firstName: string;
+  lastName: string;
+  name: string;
+  username: string;
+  dob: string;
+  email: string;
+  passwordSalt: string;
+  passwordHash: string;
+  avatar?: string;
+  coverBannerUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function generateSaltHex(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPasswordSalted(password: string, salt: string): Promise<string> {
+  const payload = `${salt}:${password}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < payload.length; i += 1) {
+    h1 ^= payload.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return `h_${(h1 >>> 0).toString(16)}`;
+}
+
+export function loadRegisteredUsers(): RegisteredUserRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(REGISTERED_USERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (u): u is RegisteredUserRecord =>
+        Boolean(u && typeof u.email === 'string' && typeof u.username === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveRegisteredUsers(users: RegisteredUserRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(REGISTERED_USERS_STORAGE_KEY, JSON.stringify(users));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function upsertRegisteredUser(record: RegisteredUserRecord): void {
+  const existing = loadRegisteredUsers();
+  const next = [
+    record,
+    ...existing.filter(
+      (u) =>
+        u.id !== record.id &&
+        u.email.toLowerCase() !== record.email.toLowerCase()
+    ),
+  ];
+  saveRegisteredUsers(next);
+}
+
+function generateCaptchaCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 5; i += 1) {
+    out += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+  }
+  return out;
+}
+
+const VisualCaptchaBox: React.FC<{
+  code: string;
+  onRefresh: () => void;
+}> = ({ code, onRefresh }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+    bgGrad.addColorStop(0, '#07070c');
+    bgGrad.addColorStop(1, '#140812');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const colors = ['#ff1e56', '#ff7a00', '#ffffff', '#ff4d6d', '#ffb347'];
+    for (let i = 0; i < 5; i += 1) {
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,30,86,0.35)' : 'rgba(255,122,0,0.32)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(Math.random() * 20, Math.random() * h);
+      ctx.bezierCurveTo(
+        w * 0.35,
+        Math.random() * h,
+        w * 0.65,
+        Math.random() * h,
+        w - Math.random() * 15,
+        Math.random() * h
+      );
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < 24; i += 1) {
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5);
+    }
+
+    const chars = code.split('');
+    chars.forEach((ch, idx) => {
+      ctx.save();
+      const x = 22 + idx * 28;
+      const y = h / 2 + (idx % 2 === 0 ? -2 : 3);
+      const angle = ((idx % 2 === 0 ? 1 : -1) * (8 + ((ch.charCodeAt(0) + idx) % 10)) * Math.PI) / 180;
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = colors[(idx + ch.charCodeAt(0)) % colors.length];
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+    });
+  }, [code]);
+
+  return (
+    <div className="flex items-center gap-2">
+      <canvas
+        ref={canvasRef}
+        width={160}
+        height={44}
+        className="rounded-xl border border-[#ff1e56]/40 bg-[#07070c] shrink-0 select-none"
+        aria-label="Security captcha image"
+      />
+      <button
+        type="button"
+        onClick={onRefresh}
+        className="w-10 h-11 rounded-xl bg-[#10111a] hover:bg-[#1a1018] border border-white/15 hover:border-[#ff1e56]/60 text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+        title="Refresh Captcha"
+        aria-label="Refresh Captcha"
+      >
+        <RefreshCw className="w-4 h-4 text-[#ff7a00]" />
+      </button>
+    </div>
+  );
+};
 
 export function loadVipProfile(): VipProfile | null {
   if (typeof window === 'undefined') return null;
@@ -146,17 +319,21 @@ export function loadVipProfile(): VipProfile | null {
 export function saveVipProfile(profile: VipProfile): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(VIP_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-    if (profile.contact) {
+    const safeProfile: VipProfile = {
+      ...profile,
+      pinOrPassword: '',
+    };
+    localStorage.setItem(VIP_PROFILE_STORAGE_KEY, JSON.stringify(safeProfile));
+    if (safeProfile.contact) {
       const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
       const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
-      reg[profile.contact.trim().toLowerCase()] = profile;
+      reg[safeProfile.contact.trim().toLowerCase()] = safeProfile;
       localStorage.setItem(VIP_ACCOUNTS_REGISTRY_KEY, JSON.stringify(reg));
     }
-    if (typeof profile.autoSkipIntro === 'boolean') {
-      setAutoSkipIntroPref(profile.autoSkipIntro);
+    if (typeof safeProfile.autoSkipIntro === 'boolean') {
+      setAutoSkipIntroPref(safeProfile.autoSkipIntro);
     }
-    window.dispatchEvent(new CustomEvent(VIP_PROFILE_UPDATED_EVENT, { detail: profile }));
+    window.dispatchEvent(new CustomEvent(VIP_PROFILE_UPDATED_EVENT, { detail: safeProfile }));
   } catch {
     // ignore storage errors
   }
@@ -402,10 +579,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [aboutAccordion, setAboutAccordion] = useState<'none' | 'terms' | 'privacy' | 'dmca' | 'guidelines'>('none');
 
   // Auth / Edit Form states
+  const [firstNameInput, setFirstNameInput] = useState('');
+  const [lastNameInput, setLastNameInput] = useState('');
+  const [dobInput, setDobInput] = useState('');
+  const [captchaCode, setCaptchaCode] = useState<string>(() => generateCaptchaCode());
+  const [captchaInput, setCaptchaInput] = useState('');
   const [nameInput, setNameInput] = useState(profile?.name || '');
   const [usernameInput, setUsernameInput] = useState(profile?.username || '');
   const [contactInput, setContactInput] = useState(profile?.contact || '');
-  const [pinInput, setPinInput] = useState(profile?.pinOrPassword || '');
+  const [pinInput, setPinInput] = useState('');
   const [avatarPhotoInput, setAvatarPhotoInput] = useState(profile?.avatar || '');
   const [coverBannerInput, setCoverBannerInput] = useState(profile?.coverBannerUrl || '');
   const [audioInput, setAudioInput] = useState<AudioType>(profile?.defaultAudio || 'Hindi Dubbed');
@@ -417,6 +599,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [dataSaverInput, setDataSaverInput] = useState<boolean>(Boolean(profile?.dataSaverDefault));
   const [savedNotice, setSavedNotice] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+
+  // Delete Account Security Verification Modal State
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deleteEmailInput, setDeleteEmailInput] = useState('');
+  const [deletePasswordInput, setDeletePasswordInput] = useState('');
+  const [showDeletePassword, setShowDeletePassword] = useState(false);
+  const [deleteConfirmChecked, setDeleteConfirmChecked] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteCountdownStep, setDeleteCountdownStep] = useState<number | null>(null);
+  const [deleteSuccessDone, setDeleteSuccessDone] = useState(false);
 
   // Live synced sections
   const [vipStats, setVipStats] = useState<VipStats>(() => getVipStats());
@@ -454,11 +646,23 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setGoogleSheetError(null);
     setAboutAccordion('none');
     setSavedGoogleAccounts(loadSavedGoogleAccounts());
+    setIsDeleteModalOpen(false);
+    setDeleteEmailInput('');
+    setDeletePasswordInput('');
+    setDeleteConfirmChecked(false);
+    setDeleteError(null);
+    setDeleteCountdownStep(null);
+    setDeleteSuccessDone(false);
+    setCaptchaCode(generateCaptchaCode());
+    setCaptchaInput('');
     if (profile) {
+      const parts = profile.name.trim().split(/\s+/);
+      setFirstNameInput(parts[0] || '');
+      setLastNameInput(parts.slice(1).join(' ') || '');
       setNameInput(profile.name);
       setUsernameInput(profile.username || '');
       setContactInput(profile.contact);
-      setPinInput(profile.pinOrPassword || '');
+      setPinInput('');
       setAvatarPhotoInput(profile.avatar || '');
       setCoverBannerInput(profile.coverBannerUrl || '');
       setAudioInput(profile.defaultAudio);
@@ -467,6 +671,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setAutoSkipIntroInput(getAutoSkipIntroPref(profile.autoSkipIntro));
       setDataSaverInput(Boolean(profile.dataSaverDefault));
     } else {
+      setFirstNameInput('');
+      setLastNameInput('');
+      setDobInput('');
       setNameInput('');
       setUsernameInput('');
       setContactInput('');
@@ -640,26 +847,82 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
   };
 
-  const handleAuthSubmit = (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    const cleanEmail = contactInput.trim();
-    if (!cleanEmail) {
-      setAuthError('Please enter your email address or mobile number.');
-      return;
-    }
+    const identifier = contactInput.trim();
+    const identLower = identifier.toLowerCase();
+    const identUsername = identLower.replace(/^@+/, '');
 
     if (authMode === 'signin') {
-      try {
-        const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
-        const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
-        const existing = reg[cleanEmail.toLowerCase()];
-        if (existing) {
-          if (existing.pinOrPassword && pinInput && existing.pinOrPassword !== pinInput) {
+      if (!identifier) {
+        setAuthError('Please enter your Username or Email Address.');
+        return;
+      }
+      if (!pinInput) {
+        setAuthError('Please enter your Password.');
+        return;
+      }
+
+      const registeredUsers = loadRegisteredUsers();
+      const matchedRegistered = registeredUsers.find(
+        (u) =>
+          u.email.toLowerCase() === identLower ||
+          u.username.toLowerCase() === identUsername
+      );
+
+      if (matchedRegistered) {
+        if (matchedRegistered.passwordHash) {
+          const computedHash = await hashPasswordSalted(pinInput, matchedRegistered.passwordSalt);
+          if (computedHash !== matchedRegistered.passwordHash) {
             setAuthError('Incorrect password. Tap "Forgot Password?" or try again.');
             return;
           }
-          const updatedExisting = { ...existing, updatedAt: Date.now() };
+        }
+        let existingMeta: VipProfile | undefined;
+        try {
+          const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
+          const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
+          existingMeta = reg[matchedRegistered.email.toLowerCase()];
+        } catch {
+          existingMeta = undefined;
+        }
+        const signedProfile: VipProfile = {
+          id: matchedRegistered.id,
+          name: matchedRegistered.name,
+          username: matchedRegistered.username,
+          contact: matchedRegistered.email,
+          pinOrPassword: '',
+          avatar: existingMeta?.avatar || matchedRegistered.avatar || avatarPhotoInput || '',
+          coverBannerUrl:
+            existingMeta?.coverBannerUrl || matchedRegistered.coverBannerUrl || coverBannerInput || '',
+          defaultAudio: existingMeta?.defaultAudio || audioInput,
+          preferredSubLang: existingMeta?.preferredSubLang || subLangInput,
+          autoPlayNext: existingMeta?.autoPlayNext ?? autoPlayNextInput,
+          autoSkipIntro: existingMeta?.autoSkipIntro ?? autoSkipIntroInput,
+          dataSaverDefault: existingMeta?.dataSaverDefault ?? dataSaverInput,
+          createdAt: matchedRegistered.createdAt,
+          updatedAt: Date.now(),
+        };
+        saveVipProfile(signedProfile);
+        onSaveProfile(signedProfile);
+        if (forceGate) onClose();
+        return;
+      }
+
+      // Legacy fallback lookup in VIP_ACCOUNTS_REGISTRY_KEY
+      try {
+        const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
+        const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
+        const existing =
+          reg[identLower] ||
+          Object.values(reg).find((p) => (p.username || '').toLowerCase() === identUsername);
+        if (existing) {
+          if (existing.pinOrPassword && existing.pinOrPassword !== pinInput) {
+            setAuthError('Incorrect password. Tap "Forgot Password?" or try again.');
+            return;
+          }
+          const updatedExisting = { ...existing, pinOrPassword: '', updatedAt: Date.now() };
           saveVipProfile(updatedExisting);
           onSaveProfile(updatedExisting);
           if (forceGate) onClose();
@@ -668,23 +931,84 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       } catch {
         // ignore registry lookup failure
       }
+
+      setAuthError('No account found with that Username or Email. Please Sign Up first.');
+      return;
     }
 
-    const derivedName =
-      authMode === 'signup' && nameInput.trim()
-        ? nameInput.trim()
-        : nameInput.trim() || cleanEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'AsiaFlix VIP';
-    const derivedHandle =
-      usernameInput.trim().replace(/^@+/, '') ||
-      derivedName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') ||
-      'member';
+    // SIGN UP FLOW (Full 7-Field Validation + Salted SHA-256 + Captcha)
+    const cleanFirst = firstNameInput.trim();
+    const cleanLast = lastNameInput.trim();
+    const cleanHandle = usernameInput.trim().replace(/^@+/, '').replace(/\s+/g, '');
+    const cleanDob = dobInput.trim();
+    const cleanEmail = identifier.toLowerCase();
+    const cleanPassword = pinInput;
+
+    if (cleanFirst.length < 1 || cleanLast.length < 1) {
+      setAuthError('Please enter both your First Name and Last Name.');
+      return;
+    }
+    if (!/^[a-zA-Z0-9._-]{3,24}$/.test(cleanHandle)) {
+      setAuthError('Username must be 3–24 characters (letters, numbers, dot, underscore, or dash).');
+      return;
+    }
+    if (!cleanDob) {
+      setAuthError('Please select your Date of Birth.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setAuthError('Please enter a valid Email (Gmail) address.');
+      return;
+    }
+    if (cleanPassword.length < 6) {
+      setAuthError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (captchaInput.trim().toUpperCase() !== captchaCode.toUpperCase()) {
+      setAuthError('Captcha code did not match. Please enter the new verification code.');
+      setCaptchaCode(generateCaptchaCode());
+      setCaptchaInput('');
+      return;
+    }
+
+    const existingUsers = loadRegisteredUsers();
+    if (existingUsers.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      setAuthError('An account with this Email already exists. Please Sign In.');
+      return;
+    }
+    if (existingUsers.some((u) => u.username.toLowerCase() === cleanHandle.toLowerCase())) {
+      setAuthError(`Username "@${cleanHandle}" is already taken. Please choose another.`);
+      return;
+    }
+
+    const fullName = `${cleanFirst} ${cleanLast}`.trim();
+    const salt = generateSaltHex();
+    const passwordHash = await hashPasswordSalted(cleanPassword, salt);
+    const now = Date.now();
+    const newId = `AFP-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    upsertRegisteredUser({
+      id: newId,
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      name: fullName,
+      username: cleanHandle,
+      dob: cleanDob,
+      email: cleanEmail,
+      passwordSalt: salt,
+      passwordHash,
+      avatar: avatarPhotoInput,
+      coverBannerUrl: coverBannerInput,
+      createdAt: now,
+      updatedAt: now,
+    });
 
     const nextProfile: VipProfile = {
-      id: `AFP-${Math.floor(100000 + Math.random() * 900000)}`,
-      name: derivedName,
-      username: derivedHandle,
+      id: newId,
+      name: fullName,
+      username: cleanHandle,
       contact: cleanEmail,
-      pinOrPassword: pinInput.trim(),
+      pinOrPassword: '',
       avatar: avatarPhotoInput,
       coverBannerUrl: coverBannerInput,
       defaultAudio: audioInput,
@@ -692,8 +1016,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       autoPlayNext: autoPlayNextInput,
       autoSkipIntro: autoSkipIntroInput,
       dataSaverDefault: dataSaverInput,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
     };
     saveVipProfile(nextProfile);
     onSaveProfile(nextProfile);
@@ -708,6 +1032,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '.') ||
       'member';
 
+    const registeredUsers = loadRegisteredUsers();
+    const matchedRegistered = registeredUsers.find((u) => u.email.toLowerCase() === cleanEmail);
+
     let existing: VipProfile | undefined;
     try {
       const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
@@ -717,24 +1044,50 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       existing = undefined;
     }
 
+    const now = Date.now();
+    const resolvedId = matchedRegistered?.id || existing?.id || `AFP-${Math.floor(100000 + Math.random() * 900000)}`;
+    const resolvedName = matchedRegistered?.name || existing?.name || cleanName;
+    const resolvedUsername = matchedRegistered?.username || existing?.username || cleanHandle;
+    const resolvedAvatar = avatar || existing?.avatar || matchedRegistered?.avatar || avatarPhotoInput || '';
+    const resolvedCover = existing?.coverBannerUrl || matchedRegistered?.coverBannerUrl || coverBannerInput || '';
+
+    if (!matchedRegistered) {
+      const parts = resolvedName.split(/\s+/);
+      upsertRegisteredUser({
+        id: resolvedId,
+        firstName: parts[0] || resolvedName,
+        lastName: parts.slice(1).join(' ') || 'Member',
+        name: resolvedName,
+        username: resolvedUsername,
+        dob: '',
+        email: cleanEmail,
+        passwordSalt: '',
+        passwordHash: '',
+        avatar: resolvedAvatar,
+        coverBannerUrl: resolvedCover,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      });
+    }
+
     const nextProfile: VipProfile = {
       ...(existing || {}),
-      id: existing?.id || `AFP-${Math.floor(100000 + Math.random() * 900000)}`,
-      name: cleanName,
-      username: existing?.username || cleanHandle,
+      id: resolvedId,
+      name: resolvedName,
+      username: resolvedUsername,
       contact: cleanEmail,
-      pinOrPassword: existing?.pinOrPassword || '',
-      avatar: avatar || existing?.avatar || avatarPhotoInput || '',
-      coverBannerUrl: existing?.coverBannerUrl || coverBannerInput || '',
+      pinOrPassword: '',
+      avatar: resolvedAvatar,
+      coverBannerUrl: resolvedCover,
       defaultAudio: existing?.defaultAudio || 'Hindi Dubbed',
       preferredSubLang: existing?.preferredSubLang || 'off',
       autoPlayNext: existing?.autoPlayNext !== false,
       autoSkipIntro: existing?.autoSkipIntro ?? getAutoSkipIntroPref(false),
       dataSaverDefault: Boolean(existing?.dataSaverDefault),
-      createdAt: existing?.createdAt || Date.now(),
-      updatedAt: Date.now(),
+      createdAt: matchedRegistered?.createdAt || existing?.createdAt || now,
+      updatedAt: now,
     };
-    saveGoogleAccountToDevice({ email: cleanEmail, name: cleanName, avatar: nextProfile.avatar });
+    saveGoogleAccountToDevice({ email: cleanEmail, name: resolvedName, avatar: nextProfile.avatar });
     saveVipProfile(nextProfile);
     onSaveProfile(nextProfile);
     setIsGoogleSheetOpen(false);
@@ -772,7 +1125,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     completeGoogleSignIn(cleanName, cleanEmail, avatarPhotoInput);
   };
 
-  const handleSaveHubSettings = (e?: React.FormEvent) => {
+  const handleSaveHubSettings = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!profile) return;
     const cleanName = nameInput.trim() || profile.name;
@@ -781,12 +1134,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       profile.username ||
       cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') ||
       'member';
+    const cleanEmail = contactInput.trim().toLowerCase();
     const nextProfile: VipProfile = {
       ...profile,
       name: cleanName,
       username: cleanHandle,
-      contact: contactInput.trim(),
-      pinOrPassword: pinInput.trim(),
+      contact: cleanEmail,
+      pinOrPassword: '',
       avatar: avatarPhotoInput || profile.avatar,
       coverBannerUrl: coverBannerInput || profile.coverBannerUrl,
       defaultAudio: audioInput,
@@ -796,8 +1150,40 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       dataSaverDefault: dataSaverInput,
       updatedAt: Date.now(),
     };
+
+    // Sync edits & optional new password hash into asiaflix_registered_users
+    const registered = loadRegisteredUsers();
+    const existingRec = registered.find(
+      (u) =>
+        u.id === profile.id ||
+        u.email.toLowerCase() === (profile.contact || '').toLowerCase()
+    );
+    let nextSalt = existingRec?.passwordSalt || '';
+    let nextHash = existingRec?.passwordHash || '';
+    if (pinInput.trim()) {
+      nextSalt = generateSaltHex();
+      nextHash = await hashPasswordSalted(pinInput.trim(), nextSalt);
+    }
+    const nameParts = cleanName.split(/\s+/);
+    upsertRegisteredUser({
+      id: existingRec?.id || profile.id,
+      firstName: nameParts[0] || cleanName,
+      lastName: nameParts.slice(1).join(' ') || existingRec?.lastName || 'Member',
+      name: cleanName,
+      username: cleanHandle,
+      dob: existingRec?.dob || '',
+      email: cleanEmail || existingRec?.email || `${cleanHandle}@asiaflix.local`,
+      passwordSalt: nextSalt,
+      passwordHash: nextHash,
+      avatar: nextProfile.avatar,
+      coverBannerUrl: nextProfile.coverBannerUrl,
+      createdAt: existingRec?.createdAt || profile.createdAt,
+      updatedAt: Date.now(),
+    });
+
     saveVipProfile(nextProfile);
     onSaveProfile(nextProfile);
+    setPinInput('');
     setSubView('main');
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2200);
@@ -834,6 +1220,118 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const handleSignOutClick = () => {
     clearVipProfile();
     onSignOut?.();
+    setSubView('main');
+  };
+
+  const handleStartDeleteAccountFlow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile || deleteCountdownStep !== null) return;
+    setDeleteError(null);
+
+    const enteredEmail = deleteEmailInput.trim().toLowerCase();
+    if (!enteredEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(enteredEmail)) {
+      setDeleteError('Please enter your registered Gmail / Email address.');
+      return;
+    }
+
+    const activeEmail = (profile.contact || '').trim().toLowerCase();
+    if (activeEmail && enteredEmail !== activeEmail) {
+      setDeleteError('Entered email does not match your signed-in account email.');
+      return;
+    }
+
+    const registered = loadRegisteredUsers();
+    const matchedReg = registered.find(
+      (u) => u.id === profile.id || u.email.toLowerCase() === enteredEmail
+    );
+
+    if (matchedReg?.passwordHash) {
+      if (!deletePasswordInput) {
+        setDeleteError('Please enter your account password to confirm deletion.');
+        return;
+      }
+      const computed = await hashPasswordSalted(deletePasswordInput, matchedReg.passwordSalt);
+      if (computed !== matchedReg.passwordHash) {
+        setDeleteError('Incorrect password. Please verify your password and try again.');
+        return;
+      }
+    } else {
+      try {
+        const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
+        const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
+        const legacyRec = reg[enteredEmail];
+        if (legacyRec?.pinOrPassword && legacyRec.pinOrPassword !== deletePasswordInput) {
+          setDeleteError('Incorrect password. Please verify your password and try again.');
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (!deleteConfirmChecked) {
+      setDeleteError('Please check "Confirm you want to permanently delete your account".');
+      return;
+    }
+
+    // 1 to 10 Countdown Progress Ring over 3.5 seconds (350ms per step)
+    setDeleteSuccessDone(false);
+    setDeleteCountdownStep(1);
+    for (let step = 2; step <= 10; step += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+      setDeleteCountdownStep(step);
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+
+    // Delete account records from localStorage
+    const remaining = loadRegisteredUsers().filter(
+      (u) => u.id !== profile.id && u.email.toLowerCase() !== enteredEmail
+    );
+    saveRegisteredUsers(remaining);
+
+    try {
+      const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
+      if (regRaw) {
+        const reg = JSON.parse(regRaw) as Record<string, VipProfile>;
+        delete reg[enteredEmail];
+        if (activeEmail) delete reg[activeEmail];
+        localStorage.setItem(VIP_ACCOUNTS_REGISTRY_KEY, JSON.stringify(reg));
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const remainingGoogle = loadSavedGoogleAccounts().filter(
+        (g) => g.email.toLowerCase() !== enteredEmail
+      );
+      localStorage.setItem(VIP_GOOGLE_ACCOUNTS_KEY, JSON.stringify(remainingGoogle));
+    } catch {
+      // ignore
+    }
+
+    setDeleteSuccessDone(true);
+    await new Promise((resolve) => window.setTimeout(resolve, 1100));
+
+    clearVipProfile();
+    onSignOut?.();
+    setIsDeleteModalOpen(false);
+    setDeleteCountdownStep(null);
+    setDeleteSuccessDone(false);
+    setDeleteEmailInput('');
+    setDeletePasswordInput('');
+    setDeleteConfirmChecked(false);
+    setFirstNameInput('');
+    setLastNameInput('');
+    setUsernameInput('');
+    setDobInput('');
+    setContactInput('');
+    setPinInput('');
+    setCaptchaCode(generateCaptchaCode());
+    setCaptchaInput('');
+    setAuthError(null);
+    setAuthMode('signup');
+    setDesktopShowSignInForm(true);
     setSubView('main');
   };
 
@@ -1175,14 +1673,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+                  <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-3">
                     {authMode === 'signup' && (
                       <>
-                        <div className="flex items-center gap-3 py-1">
+                        <div className="flex items-center gap-3 py-0.5">
                           <button
                             type="button"
                             onClick={() => photoInputRef.current?.click()}
-                            className="relative w-16 h-16 rounded-full bg-[#0b0c14] border-2 border-dashed border-[#ff1e56]/60 hover:border-[#ff1e56] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer"
+                            className="relative w-14 h-14 rounded-full bg-[#0b0c14] border-2 border-dashed border-[#ff1e56]/60 hover:border-[#ff1e56] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer"
                           >
                             {isValidPhoto(avatarPhotoInput) ? (
                               <img src={avatarPhotoInput} alt="Avatar" className="w-full h-full object-cover" />
@@ -1191,7 +1689,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                             )}
                           </button>
                           <div className="text-xs">
-                            <p className="font-bold text-white">Profile Photo</p>
+                            <p className="font-bold text-white">Profile Photo (Optional)</p>
                             <button
                               type="button"
                               onClick={() => photoInputRef.current?.click()}
@@ -1202,17 +1700,57 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           </div>
                         </div>
 
-                        <div className="relative">
-                          <User className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            required
-                            maxLength={40}
-                            value={nameInput}
-                            onChange={(e) => setNameInput(e.target.value)}
-                            placeholder="Full Name"
-                            className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
-                          />
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="relative">
+                            <User className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              required
+                              maxLength={25}
+                              value={firstNameInput}
+                              onChange={(e) => setFirstNameInput(e.target.value)}
+                              placeholder="First Name"
+                              className="w-full pl-9 pr-3 py-3 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white placeholder:text-zinc-500"
+                            />
+                          </div>
+                          <div className="relative">
+                            <User className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              required
+                              maxLength={25}
+                              value={lastNameInput}
+                              onChange={(e) => setLastNameInput(e.target.value)}
+                              placeholder="Last Name"
+                              className="w-full pl-9 pr-3 py-3 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white placeholder:text-zinc-500"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="relative">
+                            <AtSign className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              required
+                              maxLength={24}
+                              value={usernameInput}
+                              onChange={(e) => setUsernameInput(e.target.value.replace(/\s+/g, ''))}
+                              placeholder="Username"
+                              className="w-full pl-9 pr-3 py-3 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white placeholder:text-zinc-500"
+                            />
+                          </div>
+                          <div>
+                            <input
+                              type="date"
+                              required
+                              max={new Date().toISOString().split('T')[0]}
+                              value={dobInput}
+                              onChange={(e) => setDobInput(e.target.value)}
+                              aria-label="Date of Birth"
+                              className="w-full px-3 py-3 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white [color-scheme:dark]"
+                            />
+                          </div>
                         </div>
                       </>
                     )}
@@ -1220,13 +1758,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <div className="relative">
                       <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
-                        type="text"
+                        type={authMode === 'signup' ? 'email' : 'text'}
                         required
                         maxLength={64}
                         value={contactInput}
                         onChange={(e) => setContactInput(e.target.value)}
-                        placeholder="Email Address"
-                        className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                        placeholder={authMode === 'signup' ? 'Email (Gmail)' : 'Username or Email Address'}
+                        className="w-full pl-10 pr-4 py-3 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
                       />
                     </div>
 
@@ -1235,11 +1773,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <Lock className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           type={showPassword ? 'text' : 'password'}
+                          required
                           maxLength={32}
                           value={pinInput}
                           onChange={(e) => setPinInput(e.target.value)}
-                          placeholder="Password"
-                          className="w-full pl-10 pr-11 py-3.5 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                          placeholder={authMode === 'signup' ? 'Password (min 6 chars)' : 'Password'}
+                          className="w-full pl-10 pr-11 py-3 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
                         />
                         <button
                           type="button"
@@ -1249,7 +1788,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
                       </div>
-                      <div className="flex items-center justify-between">
+
+                      {authMode === 'signup' && (
+                        <div className="p-3 rounded-2xl bg-[#0b0c14] border border-white/12 space-y-2">
+                          <span className="block text-[11px] font-bold text-zinc-400">
+                            Security Captcha Verification
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <VisualCaptchaBox
+                              code={captchaCode}
+                              onRefresh={() => {
+                                setCaptchaCode(generateCaptchaCode());
+                                setCaptchaInput('');
+                              }}
+                            />
+                            <input
+                              type="text"
+                              required
+                              maxLength={5}
+                              value={captchaInput}
+                              onChange={(e) => setCaptchaInput(e.target.value.toUpperCase())}
+                              placeholder="Enter 5-char code"
+                              className="flex-1 min-w-[120px] px-3 py-2.5 rounded-xl bg-[#050509] border border-white/15 focus:border-[#ff1e56] outline-none text-sm font-mono font-black tracking-widest text-white uppercase placeholder:text-zinc-500 placeholder:font-sans placeholder:tracking-normal"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between pt-0.5">
                         <button
                           type="button"
                           onClick={() => setDesktopShowSignInForm(false)}
@@ -1293,7 +1859,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <div className="flex items-center justify-between pt-1 text-xs text-zinc-400">
                       <button
                         type="button"
-                        onClick={() => setAuthMode(authMode === 'signin' ? 'signup' : 'signin')}
+                        onClick={() => {
+                          setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                          setAuthError(null);
+                          setCaptchaCode(generateCaptchaCode());
+                          setCaptchaInput('');
+                        }}
                         className="font-bold text-[#ff1e56] hover:underline cursor-pointer"
                       >
                         {authMode === 'signin' ? '+ Create Account' : 'Already have an account? Sign In'}
@@ -1415,7 +1986,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </h1>
             </div>
 
-            <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+            <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-3">
               {authMode === 'signup' && (
                 <>
                   <div className="flex flex-col items-center gap-1.5 py-1">
@@ -1431,9 +2002,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           alt="Profile preview"
                           className="w-full h-full object-cover"
                         />
-                      ) : nameInput.trim() ? (
+                      ) : firstNameInput.trim() ? (
                         <span className="w-full h-full bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center text-2xl font-black text-white">
-                          {getInitialMonogram(nameInput)}
+                          {getInitialMonogram(firstNameInput)}
                         </span>
                       ) : (
                         <div className="flex flex-col items-center gap-0.5 text-zinc-400 group-hover:text-white">
@@ -1446,22 +2017,62 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       </span>
                     </button>
                     <span className="text-[11px] font-semibold text-zinc-400">
-                      📷 Upload Your Profile Photo (from Gallery)
+                      📷 Upload Your Profile Photo (Optional)
                     </span>
                     {photoError && <p className="text-[11px] text-[#ff4d6d] font-bold">{photoError}</p>}
                   </div>
 
-                  <div className="relative">
-                    <User className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      required
-                      maxLength={40}
-                      value={nameInput}
-                      onChange={(e) => setNameInput(e.target.value)}
-                      placeholder={appLang === 'hi' ? 'पूरा नाम' : 'Full Name'}
-                      className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
-                    />
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="relative">
+                      <User className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        maxLength={25}
+                        value={firstNameInput}
+                        onChange={(e) => setFirstNameInput(e.target.value)}
+                        placeholder="First Name"
+                        className="w-full pl-9 pr-3 py-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
+                      />
+                    </div>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        maxLength={25}
+                        value={lastNameInput}
+                        onChange={(e) => setLastNameInput(e.target.value)}
+                        placeholder="Last Name"
+                        className="w-full pl-9 pr-3 py-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="relative">
+                      <AtSign className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        maxLength={24}
+                        value={usernameInput}
+                        onChange={(e) => setUsernameInput(e.target.value.replace(/\s+/g, ''))}
+                        placeholder="Username"
+                        className="w-full pl-9 pr-3 py-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
+                      />
+                    </div>
+                    <div>
+                      <input
+                        type="date"
+                        required
+                        max={new Date().toISOString().split('T')[0]}
+                        value={dobInput}
+                        onChange={(e) => setDobInput(e.target.value)}
+                        aria-label="Date of Birth"
+                        className="w-full px-3 py-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white [color-scheme:dark] transition-colors"
+                      />
+                    </div>
                   </div>
                 </>
               )}
@@ -1469,12 +2080,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <div className="relative">
                 <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
+                  type={authMode === 'signup' ? 'email' : 'text'}
                   required
                   maxLength={64}
                   value={contactInput}
                   onChange={(e) => setContactInput(e.target.value)}
-                  placeholder={appLang === 'hi' ? 'ईमेल एड्रेस या मोबाइल' : 'Email Address'}
+                  placeholder={
+                    authMode === 'signup'
+                      ? 'Email (Gmail)'
+                      : appLang === 'hi'
+                      ? 'यूज़रनेम या ईमेल एड्रेस'
+                      : 'Username or Email Address'
+                  }
                   className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
                 />
               </div>
@@ -1484,10 +2101,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <Lock className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    required
                     maxLength={32}
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value)}
-                    placeholder={appLang === 'hi' ? 'पासवर्ड' : 'Password'}
+                    placeholder={
+                      authMode === 'signup'
+                        ? 'Password (min 6 chars)'
+                        : appLang === 'hi'
+                        ? 'पासवर्ड'
+                        : 'Password'
+                    }
                     className="w-full pl-10 pr-11 py-3.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500 transition-colors"
                   />
                   <button
@@ -1499,6 +2123,32 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+
+                {authMode === 'signup' && (
+                  <div className="p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-2">
+                    <span className="block text-[11px] font-bold text-zinc-400">
+                      Security Captcha Verification
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <VisualCaptchaBox
+                        code={captchaCode}
+                        onRefresh={() => {
+                          setCaptchaCode(generateCaptchaCode());
+                          setCaptchaInput('');
+                        }}
+                      />
+                      <input
+                        type="text"
+                        required
+                        maxLength={5}
+                        value={captchaInput}
+                        onChange={(e) => setCaptchaInput(e.target.value.toUpperCase())}
+                        placeholder="Enter 5-char code"
+                        className="flex-1 min-w-[120px] px-3 py-2.5 rounded-xl bg-[#050509] border border-white/15 focus:border-[#ff1e56] outline-none text-sm font-mono font-black tracking-widest text-white uppercase placeholder:text-zinc-500 placeholder:font-sans placeholder:tracking-normal"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-end">
                   <button
@@ -1518,12 +2168,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       onClick={() => {
                         setAuthMode('signup');
                         setShowForgotHint(false);
+                        setCaptchaCode(generateCaptchaCode());
+                        setCaptchaInput('');
                       }}
                       className="text-[#ff1e56] font-bold underline cursor-pointer"
                     >
                       Sign Up
                     </button>{' '}
-                    or enter your email and create a fresh account.
+                    or create a fresh account.
                   </div>
                 )}
               </div>
@@ -1641,7 +2293,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Prime Profile Hub"
-      className="fixed inset-0 z-[100] bg-[#07070c] overflow-y-auto flex flex-col items-center"
+      className="fixed inset-0 z-[100] bg-[#07070c] overflow-y-auto pt-0 pb-32"
     >
       <input
         ref={photoInputRef}
@@ -1658,11 +2310,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         className="hidden"
       />
 
-      <div className="relative w-full max-w-2xl min-h-full pb-28 flex flex-col">
+      <div className="relative w-full max-w-2xl mx-auto pb-32 flex flex-col justify-start items-stretch">
         {/* SECTION 1: CUSTOM COVER BANNER STRICTLY ON MAIN PROFILE PAGE */}
         {subView === 'main' ? (
-          <div className="relative w-full overflow-hidden">
-            <div className="relative h-52 w-full overflow-hidden rounded-b-3xl bg-[#10111a]">
+          <div className="relative w-full shrink-0">
+            <div className="relative h-56 min-h-[224px] shrink-0 w-full overflow-hidden rounded-b-3xl bg-[#10111a]">
               {activeCoverBanner && (
                 <img
                   src={activeCoverBanner}
@@ -1675,8 +2327,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-black/25 to-[#07070c]" />
 
               {/* Top Bar Inside Cover Banner */}
-              <div className="relative z-20 px-4 sm:px-6 pt-4 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+              <div className="relative z-20 px-3.5 sm:px-6 pt-4 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <img
                     src={transparentLogoSrc}
                     alt="AsiaFlix Prime"
@@ -1686,9 +2338,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       mixBlendMode: 'screen',
                       background: 'transparent',
                     }}
-                    className="w-8 h-8 object-contain"
+                    className="w-8 h-8 object-contain shrink-0"
                   />
-                  <div className="flex items-baseline gap-1 text-base font-black tracking-tight">
+                  <div className="flex items-baseline gap-1 text-base font-black tracking-tight whitespace-nowrap">
                     <span className="text-white">AsiaFlix</span>
                     <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
                       Prime
@@ -1696,12 +2348,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {savedNotice && (
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-black">
                       <Check className="w-3 h-3" /> Saved
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => coverInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-full bg-black/65 hover:bg-black/90 backdrop-blur-md border border-[#ff1e56]/45 text-white text-[11px] font-bold cursor-pointer transition-all"
+                    aria-label="Add or Change Cover Photo"
+                    title="Add / Change Cover Photo"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#ff1e56]" />
+                    <span className="hidden sm:inline">
+                      {coverBannerInput || profile.coverBannerUrl ? 'Change Cover' : 'Add Cover'}
+                    </span>
+                    <span className="sm:hidden">Cover</span>
+                  </button>
                   {onOpenSearch && (
                     <button
                       type="button"
@@ -1751,16 +2416,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </button>
                 </div>
               </div>
-
-              {/* Bottom-Right Change Cover Button */}
-              <button
-                type="button"
-                onClick={() => coverInputRef.current?.click()}
-                className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white text-[11px] font-bold cursor-pointer transition-all"
-              >
-                <Camera className="w-3.5 h-3.5 text-[#ff1e56]" />
-                <span>Change Cover</span>
-              </button>
             </div>
           </div>
         ) : (
@@ -1825,7 +2480,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <Crown className="w-4 h-4 text-[#ff7a00] fill-[#ff7a00] shrink-0" />
                 </h2>
                 <p className="text-xs text-zinc-400 font-medium truncate">
-                  {profile.contact || `@${profile.username || 'member'}`}
+                  @{profile.username || 'member'}
+                  {profile.contact ? ` • ${profile.contact}` : ''}
                 </p>
                 <div className="pt-0.5">
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 border border-[#ff1e56]/45 text-pink-100 text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.3)]">
@@ -2283,17 +2939,203 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               </div>
 
-              {/* Centered Bottom Outlined Crimson Log Out Pill */}
-              <div className="flex justify-center pt-1">
+              {/* Centered Bottom Outlined Sign Out & Delete My Account Controls */}
+              <div className="flex flex-col items-center gap-2.5 pt-2 pb-4">
                 <button
                   type="button"
                   onClick={handleSignOutClick}
-                  className="w-60 mx-auto mt-4 py-3 rounded-full border border-[#e50914]/60 bg-[#18070d]/80 hover:bg-[#e50914]/25 text-[#ff1e56] text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(229,9,20,0.22)] transition-all cursor-pointer"
+                  className="w-64 mx-auto py-3 rounded-full border border-[#e50914]/60 bg-[#18070d]/80 hover:bg-[#e50914]/25 text-[#ff1e56] text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(229,9,20,0.22)] transition-all cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
                   <span>{t('logOut')}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteEmailInput(profile.contact || '');
+                    setDeletePasswordInput('');
+                    setDeleteConfirmChecked(false);
+                    setDeleteError(null);
+                    setDeleteCountdownStep(null);
+                    setDeleteSuccessDone(false);
+                    setIsDeleteModalOpen(true);
+                  }}
+                  className="w-64 mx-auto py-2.5 rounded-full border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-black inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete My Account</span>
+                </button>
               </div>
+
+              {/* Delete Account Security Verification & 1-10 Countdown Modal */}
+              {isDeleteModalOpen && (
+                <div
+                  onClick={() => {
+                    if (deleteCountdownStep === null) setIsDeleteModalOpen(false);
+                  }}
+                  className="fixed inset-0 z-[150] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-md rounded-3xl bg-[#10111a] border border-red-500/40 shadow-[0_25px_80px_rgba(229,9,20,0.35)] p-6 space-y-4"
+                  >
+                    {deleteCountdownStep !== null ? (
+                      <div className="py-6 flex flex-col items-center text-center space-y-4">
+                        <div className="relative w-28 h-28 flex items-center justify-center">
+                          <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
+                            <circle
+                              cx="60"
+                              cy="60"
+                              r="48"
+                              fill="none"
+                              stroke="rgba(255,255,255,0.1)"
+                              strokeWidth="8"
+                            />
+                            <circle
+                              cx="60"
+                              cy="60"
+                              r="48"
+                              fill="none"
+                              stroke={deleteSuccessDone ? '#10b981' : 'url(#afpDeleteGrad)'}
+                              strokeWidth="8"
+                              strokeLinecap="round"
+                              strokeDasharray={2 * Math.PI * 48}
+                              strokeDashoffset={
+                                2 * Math.PI * 48 * (1 - Math.min(10, deleteCountdownStep) / 10)
+                              }
+                              className="transition-all duration-300 ease-linear"
+                            />
+                            <defs>
+                              <linearGradient id="afpDeleteGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stopColor="#e50914" />
+                                <stop offset="50%" stopColor="#ff1e56" />
+                                <stop offset="100%" stopColor="#ff7a00" />
+                              </linearGradient>
+                            </defs>
+                          </svg>
+                          <span className="absolute text-2xl font-black text-white font-mono">
+                            {deleteSuccessDone ? '✓' : deleteCountdownStep}
+                          </span>
+                        </div>
+
+                        {deleteSuccessDone ? (
+                          <div className="space-y-1">
+                            <h4 className="text-base font-black text-emerald-400">
+                              ✅ Account Deleted Successfully
+                            </h4>
+                            <p className="text-xs text-zinc-400">
+                              Redirecting to Sign Up...
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            <h4 className="text-base font-black text-white">
+                              Verifying &amp; Deleting Account ({deleteCountdownStep}/10)
+                            </h4>
+                            <p className="text-xs text-zinc-400">
+                              Permanently removing your account credentials from this device...
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-9 h-9 rounded-xl bg-red-500/15 border border-red-500/40 text-red-400 flex items-center justify-center">
+                              <Trash2 className="w-4 h-4" />
+                            </span>
+                            <div>
+                              <h4 className="text-base font-black text-white">
+                                Delete My Account
+                              </h4>
+                              <p className="text-[11px] text-zinc-400">
+                                Security verification required
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setIsDeleteModalOpen(false)}
+                            className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <form onSubmit={(e) => void handleStartDeleteAccountFlow(e)} className="space-y-3">
+                          <div className="relative">
+                            <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="email"
+                              required
+                              maxLength={64}
+                              value={deleteEmailInput}
+                              onChange={(e) => setDeleteEmailInput(e.target.value)}
+                              placeholder="Registered Gmail / Email"
+                              className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#07070c] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                            />
+                          </div>
+
+                          <div className="relative">
+                            <Lock className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type={showDeletePassword ? 'text' : 'password'}
+                              maxLength={32}
+                              value={deletePasswordInput}
+                              onChange={(e) => setDeletePasswordInput(e.target.value)}
+                              placeholder="Account Password"
+                              className="w-full pl-10 pr-11 py-3 rounded-xl bg-[#07070c] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowDeletePassword((v) => !v)}
+                              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                            >
+                              {showDeletePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+
+                          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-red-500/10 border border-red-500/30 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={deleteConfirmChecked}
+                              onChange={(e) => setDeleteConfirmChecked(e.target.checked)}
+                              className="w-4 h-4 mt-0.5 accent-[#e50914] shrink-0"
+                            />
+                            <span className="text-xs font-bold text-red-200 leading-snug">
+                              Confirm you want to permanently delete your account
+                            </span>
+                          </label>
+
+                          {deleteError && (
+                            <p className="text-xs font-bold text-[#ff4d6d] bg-[#1a070d] border border-[#e50914]/40 rounded-xl px-3 py-2">
+                              {deleteError}
+                            </p>
+                          )}
+
+                          <div className="flex items-center gap-2.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setIsDeleteModalOpen(false)}
+                              className="flex-1 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              className="flex-1 py-3 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-xs font-black text-white shadow-[0_0_20px_rgba(229,9,20,0.45)] cursor-pointer"
+                            >
+                              Delete Account
+                            </button>
+                          </div>
+                        </form>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* 8-Language Selector Sheet */}
               {isLangPickerOpen && (
@@ -2497,37 +3339,58 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
           {/* SUBVIEW: EDIT PROFILE & PLAYBACK PREFERENCES */}
           {subView === 'edit' && (
-            <form onSubmit={handleSaveHubSettings} className="space-y-4">
+            <form onSubmit={(e) => void handleSaveHubSettings(e)} className="space-y-4">
               <div className="p-4 rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-black text-white">Edit Profile</h3>
-                  <button
-                    type="button"
-                    onClick={() => photoInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#ff1e56] cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" /> Change Photo
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => coverInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#ff7a00] cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" /> Cover Photo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => photoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#ff1e56] cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" /> Avatar Photo
+                    </button>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={40}
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] text-sm font-bold text-white outline-none"
-                  />
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">Full Name</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={40}
+                      value={nameInput}
+                      onChange={(e) => setNameInput(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] text-sm font-bold text-white outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">Username</label>
+                    <input
+                      type="text"
+                      maxLength={24}
+                      value={usernameInput}
+                      onChange={(e) => setUsernameInput(e.target.value.replace(/\s+/g, ''))}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] text-sm font-bold text-white outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-400 mb-1">
-                    Email Address / Mobile
+                    Email Address / Gmail
                   </label>
                   <input
-                    type="text"
+                    type="email"
                     maxLength={64}
                     value={contactInput}
                     onChange={(e) => setContactInput(e.target.value)}
@@ -2562,6 +3425,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     >
                       <option value="off">Off</option>
                       <option value="hi">Hindi</option>
+                      <option value="hinglish">Hinglish</option>
                       <option value="en">English</option>
                       <option value="ur">Urdu</option>
                       <option value="bn">Bengali</option>
@@ -2619,7 +3483,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
           {/* SUBVIEW: ACCOUNT SECURITY */}
           {subView === 'security' && (
-            <form onSubmit={handleSaveHubSettings} className="space-y-4">
+            <form onSubmit={(e) => void handleSaveHubSettings(e)} className="space-y-4">
               <div className="p-4 rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-3">
                 <h3 className="text-sm font-black text-white">Account Security</h3>
                 <p className="text-xs text-zinc-400">
@@ -2648,7 +3512,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 type="submit"
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-sm font-black shadow-[0_0_25px_rgba(229,9,20,0.45)] cursor-pointer"
               >
-                Update Security PIN
+                Update Security Password
               </button>
             </form>
           )}
@@ -3005,13 +3869,23 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
 
                   <a
-                    href="https://t.me/+yJH68LvfrT9hZDVl"
+                    href="https://t.me/aisaflixprime"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full p-3 rounded-xl bg-[#07070c] border border-white/12 text-pink-200 text-xs font-bold flex items-center justify-center gap-2"
                   >
                     <Send className="w-4 h-4 text-[#ff1e56]" />
                     <span>Official Telegram Channel</span>
+                  </a>
+
+                  <a
+                    href="https://t.me/+kdsMdfdfnSA1Zjll"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full p-3 rounded-xl bg-[#07070c] border border-amber-400/30 text-amber-200 text-xs font-bold flex items-center justify-center gap-2"
+                  >
+                    <Send className="w-4 h-4 text-[#ff7a00]" />
+                    <span>Join Telegram VIP Group</span>
                   </a>
                 </div>
               </div>

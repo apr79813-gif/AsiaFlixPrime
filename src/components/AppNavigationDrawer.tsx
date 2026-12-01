@@ -328,7 +328,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           </button>
 
           <a
-            href="https://t.me/+yJH68LvfrT9hZDVl"
+            href="https://t.me/aisaflixprime"
             target="_blank"
             rel="noopener noreferrer"
             onClick={onClose}
@@ -336,6 +336,17 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           >
             <Send className="w-4 h-4 text-red-400 shrink-0" />
             <span>✈️ Join Official Telegram Channel</span>
+          </a>
+
+          <a
+            href="https://t.me/+kdsMdfdfnSA1Zjll"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={onClose}
+            className="w-full px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-amber-400/30 text-amber-100 text-sm font-semibold flex items-center gap-3 transition-colors text-left"
+          >
+            <Send className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>👑 Join Telegram VIP Group</span>
           </a>
 
           <button

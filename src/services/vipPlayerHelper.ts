@@ -1427,7 +1427,8 @@ export interface SubtitleLanguageDefinition {
 }
 
 export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageDefinition[] = [
-  { code: 'hi', shortPrefix: 'Hin', label: '🇮🇳 Hindi', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['hin', 'hi', 'hindi', 'sub', 'srt', 'cc'] },
+  { code: 'hi', shortPrefix: 'Hin', label: '🇮🇳 Hindi (Pure Translated)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['hin', 'hi', 'hindi', 'sub', 'srt', 'cc'] },
+  { code: 'hinglish', shortPrefix: 'Hng', label: '🇮🇳 Hinglish (Hindi + Natural English Mix)', langTag: 'hi-IN', gtxCode: 'hinglish', aliases: ['hinglish', 'hng'] },
   { code: 'en', shortPrefix: 'Eng', label: '🇬🇧 English', langTag: 'en-US', gtxCode: 'en', aliases: ['eng', 'en', 'english'] },
   { code: 'ko', shortPrefix: 'Kor', label: '🇰🇷 Korean', langTag: 'ko-KR', gtxCode: 'ko', aliases: ['kor', 'ko', 'korean'] },
   { code: 'ur', shortPrefix: 'Urd', label: '🇵🇰 Urdu (اردو)', langTag: 'ur-PK', gtxCode: 'ur', aliases: ['urd', 'ur', 'urdu'] },
@@ -1807,18 +1808,47 @@ async function translateTextChunkGtx(text: string, targetLang: string): Promise<
   return sentences.map((s) => (typeof s?.[0] === 'string' ? s[0] : '')).join('');
 }
 
+export function convertToNaturalHinglish(text: string): string {
+  if (!text) return '';
+  const replacements: Array<[RegExp, string]> = [
+    [/धन्यवाद|शुक्रिया/gi, 'Thank you'],
+    [/माफ़\s*करना|माफ\s*करना|क्षमा\s*करें|क्षमा\s*कीजिए|माफ़\s*कीजिए|माफ\s*कीजिए/gi, "I'm sorry"],
+    [/कृपया/gi, 'Please'],
+    [/स्वागत\s*है/gi, 'Welcome'],
+    [/बधाई\s*हो|मुबारक\s*हो/gi, 'Congratulations'],
+    [/चिंता\s*मत\s*करो|चिंता\s*न\s*करें|फिक्र\s*मत\s*करो|फ़िक्र\s*मत\s*करो/gi, "Don't worry"],
+    [/सच\s*में|वाकई/gi, 'Seriously'],
+    [/विश्वास|भरोसा/gi, 'Trust'],
+    [/वादा/gi, 'Promise'],
+    [/प्यार|मोहब्बत/gi, 'Love'],
+    [/दोस्त/gi, 'Friend'],
+    [/परिवार/gi, 'Family'],
+    [/समस्या|मुसीबत|परेशानी/gi, 'Problem'],
+    [/फैसला|फ़ैसला|निर्णय/gi, 'Decision'],
+    [/मौका|अवसर/gi, 'Chance'],
+    [/पागल/gi, 'Crazy'],
+  ];
+  let out = text;
+  for (const [pattern, replacement] of replacements) {
+    out = out.replace(pattern, replacement);
+  }
+  return out.replace(/\s{2,}/g, ' ').trim();
+}
+
 export async function translateSubtitleCues(
   sourceCues: SubtitleCue[],
   targetGtxCode: string,
   cacheKey?: string
 ): Promise<SubtitleCue[]> {
   if (!sourceCues || sourceCues.length === 0) return [];
-  const cleanTarget = (targetGtxCode || '').trim();
-  if (!cleanTarget) return sourceCues;
+  const rawTarget = (targetGtxCode || '').trim();
+  if (!rawTarget) return sourceCues;
+  const isHinglishMode = rawTarget.toLowerCase() === 'hinglish';
+  const cleanTarget = isHinglishMode ? 'hi' : rawTarget;
 
   const fullCacheKey = cacheKey
-    ? `${cacheKey}::${cleanTarget}`
-    : `${cleanTarget}:${sourceCues.length}:${sourceCues[0]?.text.slice(0, 32)}`;
+    ? `${cacheKey}::${rawTarget}`
+    : `${rawTarget}:${sourceCues.length}:${sourceCues[0]?.text.slice(0, 32)}`;
 
   const memHit = translatedCueMemCache.get(fullCacheKey);
   if (memHit && memHit.length === sourceCues.length) return memHit;
@@ -1896,11 +1926,15 @@ export async function translateSubtitleCues(
     );
   }
 
-  if (anyBatchSucceeded) {
-    translatedCueMemCache.set(fullCacheKey, resultCues);
-    writeSessionCacheEntry(TRANSLATED_SUBS_SESSION_KEY, fullCacheKey, resultCues, 60 * 60 * 1000);
+  const finalCues = isHinglishMode
+    ? resultCues.map((c) => ({ ...c, text: convertToNaturalHinglish(c.text) }))
+    : resultCues;
+
+  if (anyBatchSucceeded || isHinglishMode) {
+    translatedCueMemCache.set(fullCacheKey, finalCues);
+    writeSessionCacheEntry(TRANSLATED_SUBS_SESSION_KEY, fullCacheKey, finalCues, 60 * 60 * 1000);
   }
-  return resultCues;
+  return finalCues;
 }
 
 export interface ParsedSheetClipEntry {
@@ -3618,10 +3652,13 @@ export function getDynamicVideoEngagement(params: {
 export interface VideoCommentEntry {
   id: string;
   author: string;
+  username?: string;
+  avatarUrl?: string;
   avatarColor: string;
   text: string;
   timeAgo: string;
   likes: number;
+  pinned?: boolean;
   likedByMe?: boolean;
   replies?: Array<{
     id: string;
@@ -3629,6 +3666,14 @@ export interface VideoCommentEntry {
     text: string;
     timeAgo: string;
   }>;
+}
+
+export interface VideoCommentDramaMeta {
+  releaseYear?: number | string;
+  cast?: string[];
+  director?: string;
+  genre?: string;
+  synopsis?: string;
 }
 
 const USER_VIDEO_LIKES_KEY = 'asiaflix_user_video_likes_v1';
@@ -3678,99 +3723,176 @@ export function markVideoDownloadedStatByMe(itemId: string): void {
   } catch {}
 }
 
+const COMMENT_FIRST_NAMES = [
+  'ananya', 'rohan', 'meera', 'kabir', 'zoya', 'arjun', 'priya', 'vihaan',
+  'ishita', 'aditya', 'tara', 'dev', 'naina', 'siddharth', 'kavya', 'aryan',
+  'diya', 'neel', 'saanvi', 'reyansh', 'aisha', 'kiran', 'pranav', 'shreya',
+  'yash', 'riya', 'manav', 'pooja', 'nikhil', 'trisha', 'harsh', 'sneha',
+  'varun', 'simran', 'omkar', 'tanvi', 'gaurav', 'pallavi', 'rohit', 'muskan',
+  'rahul', 'khushi', 'akash', 'divya', 'samar', 'kriti', 'aman', 'shravani',
+  'kartik', 'nisha', 'tushar', 'anushka', 'vikram', 'bhavna', 'sumit', 'monika',
+  'deepak', 'komal', 'rishi', 'payal',
+];
+
+const COMMENT_SECOND_TOKENS = [
+  'kdrama', 'seoul', 'bingewatch', 'cinema', 'prime', 'ost', 'vibes', 'studio',
+  'reels', 'dramafan', 'hdstream', 'midnight', 'movielover', 'kworld', 'cflix',
+];
+
+const COMMENT_AVATAR_COLORS = [
+  'from-[#e50914] to-[#ff1e56]',
+  'from-[#ff1e56] to-[#ff7a00]',
+  'from-amber-500 to-orange-600',
+  'from-rose-500 to-red-600',
+  'from-emerald-500 to-teal-600',
+  'from-sky-500 to-blue-600',
+];
+
+function buildAllSeededVideoComments(params: {
+  itemId: string;
+  title: string;
+  baseLikes: number;
+  isMusic?: boolean;
+  dramaMeta?: VideoCommentDramaMeta;
+}): { pinnedComment: VideoCommentEntry | null; regularComments: VideoCommentEntry[] } {
+  const seed = hashMetricSeed(params.itemId);
+  const ratioCap = Math.max(18, Math.round(params.baseLikes * 0.26));
+  const scaleLike = (preferred: number, fallbackRatio: number) =>
+    params.baseLikes >= preferred * 2 ? preferred : Math.max(6, Math.round(ratioCap * fallbackRatio));
+
+  const parsedYear = Number(params.dramaMeta?.releaseYear) || 2025;
+  const isOlderRelease = parsedYear > 1980 && parsedYear <= 2024;
+  const primaryCast = params.dramaMeta?.cast?.[0]?.trim() || 'the lead actor';
+  const secondaryCast = params.dramaMeta?.cast?.[1]?.trim() || 'the supporting cast';
+  const directorName = params.dramaMeta?.director?.trim() || 'the director';
+  const genreLabel = (params.dramaMeta?.genre || 'Asian Cinema').split(',')[0].trim() || 'Drama';
+  const cleanSynopsisHint = (params.dramaMeta?.synopsis || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/[.!?]/)[0]
+    ?.slice(0, 72);
+
+  const olderPinnedDates = ['8 months ago', '11 months ago', '6 months ago', '1 year ago'];
+  const recentPinnedDates = ['2 months ago', '6 weeks ago', '3 weeks ago'];
+  const pinnedDate = isOlderRelease
+    ? olderPinnedDates[seed % olderPinnedDates.length]
+    : recentPinnedDates[seed % recentPinnedDates.length];
+
+  const olderHighLikeDates = ['2 years ago', '1 year ago', '11 months ago', '8 months ago', '5 months ago'];
+  const recentHighLikeDates = ['3 months ago', '2 months ago', '5 weeks ago', '3 weeks ago'];
+  const olderMixDates = ['2 years ago', '1 year ago', '10 months ago', '7 months ago', '4 months ago', '2 months ago', '3 weeks ago', '6 days ago', '2 days ago'];
+  const recentMixDates = ['3 months ago', '6 weeks ago', '3 weeks ago', '2 weeks ago', '5 days ago', '3 days ago', '1 day ago', '8 hours ago', '3 hours ago'];
+
+  const pinnedComment: VideoCommentEntry = {
+    id: `seed-pinned-${params.itemId}`,
+    author: 'AsiaFlix Prime Official',
+    username: '@aisaflixprime',
+    avatarUrl: `https://i.pravatar.cc/100?img=${(seed % 65) + 1}`,
+    avatarColor: 'from-[#e50914] to-[#ff7a00]',
+    pinned: true,
+    text: params.isMusic
+      ? `Welcome to the official ${params.title} Music Studio premiere! Toggle crisp synced lyrics, 60fps theater mode & crystal clear audio right here. ❤️🎧`
+      : `Welcome to ${params.title} (${parsedYear}) in 1080p Ultra HD! ${primaryCast} & ${directorName}'s ${genreLabel} masterpiece is streaming smoothly with Hinglish & Hindi AI Voice Dubbing. 🎬🔥`,
+    timeAgo: pinnedDate,
+    likes: scaleLike(185_000, 0.34),
+    replies: [
+      {
+        id: `seed-pinned-reply-${params.itemId}`,
+        author: `@${COMMENT_FIRST_NAMES[seed % COMMENT_FIRST_NAMES.length]}_vip`,
+        text: `Thank you AsiaFlix team! Best streaming quality without any buffering.`,
+        timeAgo: isOlderRelease ? '4 months ago' : '2 weeks ago',
+      },
+    ],
+  };
+
+  const totalPoolSize = 48;
+  const usedHandles = new Set<string>(['@aisaflixprime']);
+  const regularComments: VideoCommentEntry[] = [];
+
+  for (let i = 0; i < totalPoolSize; i++) {
+    const first = COMMENT_FIRST_NAMES[(seed + i * 7) % COMMENT_FIRST_NAMES.length];
+    const token = COMMENT_SECOND_TOKENS[(seed + i * 11) % COMMENT_SECOND_TOKENS.length];
+    const suffixNum = ((seed + i * 19) % 89) + 10;
+    let handle = `@${first}_${token}${i > 0 ? `_${suffixNum}` : ''}`;
+    while (usedHandles.has(handle)) {
+      handle = `${handle}_${i}`;
+    }
+    usedHandles.add(handle);
+
+    const likesFloor =
+      i === 0
+        ? scaleLike(88_000, 0.22)
+        : i === 1
+        ? scaleLike(34_000, 0.15)
+        : i < 5
+        ? scaleLike(9_500, 0.09)
+        : Math.max(4, Math.round((420 / (i + 1)) * (1 + ((seed + i) % 5) * 0.35)));
+
+    let timeAgo: string;
+    if (likesFloor >= 5000) {
+      timeAgo = isOlderRelease
+        ? olderHighLikeDates[(seed + i) % olderHighLikeDates.length]
+        : recentHighLikeDates[(seed + i) % recentHighLikeDates.length];
+    } else {
+      const bank = isOlderRelease ? olderMixDates : recentMixDates;
+      timeAgo = bank[(seed + i * 3) % bank.length];
+    }
+
+    const displayName = `${first.charAt(0).toUpperCase()}${first.slice(1)} ${
+      ['Sharma', 'Kapoor', 'Verma', 'Nair', 'Patel', 'Mehta', 'Iyer', 'Rao', 'Gupta', 'Singh'][(seed + i) % 10]
+    }`;
+
+    const musicTemplates = [
+      `Listening to ${params.title} on repeat at midnight hits completely different 🎧✨`,
+      `Cleanest lyrics animation and vocal clarity I have ever seen on a streaming app!`,
+      `The emotional melody of ${params.title} brings back every single scene immediately 😭🎶`,
+      `Who else added ${params.title} straight to their late-night drive playlist? 🔥`,
+      `Pure goosebumps when the chorus drops — zero compression, crystal clear studio sound.`,
+      `Came back in ${parsedYear <= 2024 ? '2026' : 'this week'} just to hear this soundtrack again ❤️`,
+    ];
+
+    const dramaTemplates = [
+      `${primaryCast}'s screen presence in ${params.title} (${parsedYear}) is next level 🔥 ${directorName} nailed every frame!`,
+      `Still thinking about this ${genreLabel} classic from ${parsedYear}. Watching with Hindi Fan Dub + Hinglish captions feels effortless!`,
+      `${secondaryCast} and ${primaryCast} had incredible tension in this episode — zero buffering on 1080p HD!`,
+      cleanSynopsisHint
+        ? `"${cleanSynopsisHint}..." — that premise hooked me in the first 5 minutes and never let go 👏`
+        : `The pacing, camera angles, and BGM in ${params.title} make it an instant top-10 favorite 🎬`,
+      `Rewatching ${params.title} (${parsedYear}) again — honestly one of the best ${genreLabel} stories ever filmed.`,
+      `Director ${directorName} balanced emotion and suspense so cleanly in ${params.title} 😭✨`,
+      `The Hinglish subtitles make the dialogue sound so natural and relatable compared to stiff translations!`,
+      `1080p clarity + full IndexedDB fan-dub voice caching makes binging this feel like cinema night 🍿`,
+    ];
+
+    const pool = params.isMusic ? musicTemplates : dramaTemplates;
+    const text = pool[(seed + i) % pool.length];
+
+    regularComments.push({
+      id: `seed-${params.itemId}-${i}`,
+      author: displayName,
+      username: handle,
+      avatarUrl: `https://i.pravatar.cc/100?img=${((seed + i * 7) % 66) + 2}`,
+      avatarColor: COMMENT_AVATAR_COLORS[(seed + i) % COMMENT_AVATAR_COLORS.length],
+      pinned: false,
+      text,
+      timeAgo,
+      likes: likesFloor,
+      replies: [],
+    });
+  }
+
+  return { pinnedComment, regularComments };
+}
+
 export function getSeededVideoComments(params: {
   itemId: string;
   title: string;
   baseLikes: number;
   isMusic?: boolean;
+  dramaMeta?: VideoCommentDramaMeta;
+  limit?: number;
 }): VideoCommentEntry[] {
-  const seed = hashMetricSeed(params.itemId);
-  const ratioCap = Math.max(18, Math.round(params.baseLikes * 0.26));
-  const scaleLike = (preferred: number, fallbackRatio: number) =>
-    params.baseLikes >= preferred * 2 ? preferred : Math.max(4, Math.round(ratioCap * fallbackRatio));
-
-  const dramaSamples = [
-    {
-      author: '@ananya_kdrama',
-      color: 'from-[#e50914] to-[#ff1e56]',
-      text: `The cinematography and BGM in ${params.title} gave me literal chills! AsiaFlix Prime 1080p stream is crystal clear 🔥`,
-      timeAgo: '2 hours ago',
-      likes: scaleLike(300_000, 0.35),
-    },
-    {
-      author: '@rohan_seoul_vibes',
-      color: 'from-[#ff1e56] to-[#ff7a00]',
-      text: `That plot twist at the climax had me speechless 😭 Best Hindi dubbed audio clarity anywhere!`,
-      timeAgo: '5 hours ago',
-      likes: scaleLike(111_000, 0.22),
-    },
-    {
-      author: '@meera_bingewatch',
-      color: 'from-amber-500 to-orange-600',
-      text: `Rewatching this for the third time and the lead chemistry still hits so hard ❤️`,
-      timeAgo: '1 day ago',
-      likes: scaleLike(20_000, 0.14),
-    },
-    {
-      author: '@kabir_cinema99',
-      color: 'from-emerald-500 to-teal-600',
-      text: `Zero buffering on India Server 1 + Dolby intro feels straight like a theatre experience 🎬✨`,
-      timeAgo: '2 days ago',
-      likes: scaleLike(10_000, 0.08),
-    },
-  ];
-
-  const musicSamples = [
-    {
-      author: '@aanya_ost_lover',
-      color: 'from-[#e50914] to-[#ff1e56]',
-      text: `Listening to ${params.title} on repeat at 2 AM hits completely different 🎧✨`,
-      timeAgo: '1 hour ago',
-      likes: scaleLike(300_000, 0.34),
-    },
-    {
-      author: '@arjun_melodies',
-      color: 'from-[#ff1e56] to-[#ff7a00]',
-      text: `Cleanest lyrics sync & goosebump vocals ever. Saved straight to my late-night playlist!`,
-      timeAgo: '4 hours ago',
-      likes: scaleLike(111_000, 0.21),
-    },
-    {
-      author: '@zoya_kdrama_ost',
-      color: 'from-amber-500 to-rose-500',
-      text: `Every single frame matches the emotion of the soundtrack 😭🔥`,
-      timeAgo: '1 day ago',
-      likes: scaleLike(20_000, 0.12),
-    },
-    {
-      author: '@dev_prime_vip',
-      color: 'from-sky-500 to-indigo-600',
-      text: `Who else came here right after finishing the episode? Pure masterpiece 🎶`,
-      timeAgo: '3 days ago',
-      likes: scaleLike(10_000, 0.07),
-    },
-  ];
-
-  const templates = params.isMusic ? musicSamples : dramaSamples;
-  const seeded: VideoCommentEntry[] = templates.map((item, idx) => ({
-    id: `seed-${params.itemId}-${idx}`,
-    author: item.author,
-    avatarColor: item.color,
-    text: item.text,
-    timeAgo: item.timeAgo,
-    likes: Math.max(2, item.likes + ((seed + idx * 71) % 9)),
-    replies:
-      idx === 0
-        ? [
-            {
-              id: `seed-reply-${params.itemId}`,
-              author: 'AsiaFlix Prime Official',
-              text: 'Glad you are loving the stream! ❤️ Keep sharing your favorite moments.',
-              timeAgo: '1 hour ago',
-            },
-          ]
-        : [],
-  }));
+  const { pinnedComment, regularComments } = buildAllSeededVideoComments(params);
 
   let userComments: VideoCommentEntry[] = [];
   let likedMap: Record<string, boolean> = {};
@@ -3784,23 +3906,42 @@ export function getSeededVideoComments(params: {
     } catch {}
   }
 
-  return [...userComments, ...seeded].map((c) => ({
+  const maxRegular = Math.max(15, params.limit || 15);
+  const combined: VideoCommentEntry[] = [
+    ...(pinnedComment ? [pinnedComment] : []),
+    ...userComments,
+    ...regularComments.slice(0, maxRegular),
+  ];
+
+  return combined.map((c) => ({
     ...c,
     likedByMe: Boolean(likedMap[c.id]),
   }));
 }
 
+export function getVideoCommentsHasMore(params: {
+  itemId: string;
+  loadedRegularCount: number;
+}): boolean {
+  return params.loadedRegularCount < 48;
+}
+
 export function addUserVideoComment(
   itemId: string,
   author: string,
-  text: string
+  text: string,
+  options?: { username?: string; avatarUrl?: string }
 ): VideoCommentEntry[] {
   const cleanText = text.trim();
   if (!cleanText || typeof window === 'undefined') return [];
+  const fallbackAvatarSeed = (hashMetricSeed(author || itemId) % 64) + 3;
   const entry: VideoCommentEntry = {
     id: `uc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     author: author.trim() || 'VIP Member',
+    username: options?.username?.trim() || `@${(author.trim() || 'vipmember').toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
+    avatarUrl: options?.avatarUrl || `https://i.pravatar.cc/100?img=${fallbackAvatarSeed}`,
     avatarColor: 'from-[#e50914] to-[#ff7a00]',
+    pinned: false,
     text: cleanText,
     timeAgo: 'Just now',
     likes: 1,

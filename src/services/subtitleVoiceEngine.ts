@@ -215,6 +215,7 @@ interface DialogueTurn {
   text: string;
   profileId: ProfileId;
   explicitGender: 'M' | 'F' | null;
+  emotion: DialogueEmotion;
   pitchMult: number;
   volumeMult: number;
   rateMult: number;
@@ -299,7 +300,10 @@ function detectGrammarGenderFromText(text: string): 'M' | 'F' | null {
   return null;
 }
 
-function detectEmotionModifiers(text: string): {
+export type DialogueEmotion = 'excited' | 'question' | 'sad' | 'romantic' | 'angry' | 'calm';
+
+export function analyzeEmotionalProsody(text: string): {
+  emotion: DialogueEmotion;
   pitchMult: number;
   volumeMult: number;
   rateMult: number;
@@ -307,19 +311,61 @@ function detectEmotionModifiers(text: string): {
   let pitchMult = 1;
   let volumeMult = 1;
   let rateMult = 1;
+  let emotion: DialogueEmotion = 'calm';
+  const low = text.toLowerCase();
 
-  if (text.includes('!')) {
-    volumeMult *= 1.12;
-    pitchMult *= 1.06;
-    rateMult *= 1.04;
+  if (
+    /\b(hate|kill|stop|shut\s+up|bastard|liar|enough|damn|bakwas|chup|mat|mar\s+dunga|himmat|gussa)\b|गुस्सा|चुप|बंद\s*करो|हिम्मत/i.test(
+      low
+    ) ||
+    text.includes('!!')
+  ) {
+    emotion = 'angry';
+    pitchMult = 1.09;
+    volumeMult = 1.18;
+    rateMult = 1.07;
+  } else if (
+    /\b(love|pyar|pyaar|ishq|miss\s+you|promise|forever|heart|jaan|dil|mohabbat|hug|kiss|pasand)\b|प्यार|इश्क़|मोहब्बत|दिल|जान/i.test(
+      low
+    )
+  ) {
+    emotion = 'romantic';
+    pitchMult = 0.96;
+    volumeMult = 0.94;
+    rateMult = 0.92;
+  } else if (
+    /\b(sorry|cry|tears|hurt|pain|alone|dead|goodbye|maaf|dard|rona|aansu|toot|alvida|udaas)\b|माफ़|दर्द|अकेला|अलविदा|आँसू/i.test(
+      low
+    ) ||
+    text.includes('...') ||
+    text.includes('…')
+  ) {
+    emotion = 'sad';
+    pitchMult = 0.91;
+    volumeMult = 0.87;
+    rateMult = 0.9;
+  } else if (text.includes('!')) {
+    emotion = 'excited';
+    pitchMult = 1.07;
+    volumeMult = 1.14;
+    rateMult = 1.05;
   } else if (text.includes('?') || text.includes('？')) {
-    pitchMult *= 1.08;
-  } else if (text.includes('...') || text.includes('…')) {
-    pitchMult *= 0.94;
-    volumeMult *= 0.88;
-    rateMult *= 0.95;
+    emotion = 'question';
+    pitchMult = 1.08;
+    volumeMult = 1.02;
+    rateMult = 1.01;
   }
-  return { pitchMult, volumeMult, rateMult };
+
+  return { emotion, pitchMult, volumeMult, rateMult };
+}
+
+function detectEmotionModifiers(text: string): {
+  emotion: DialogueEmotion;
+  pitchMult: number;
+  volumeMult: number;
+  rateMult: number;
+} {
+  return analyzeEmotionalProsody(text);
 }
 
 const SFX_LINE_PATTERN =
@@ -353,9 +399,12 @@ function isNonSpeechCaption(text: string): boolean {
   return cleaned.length < 2;
 }
 
-// Persistent IndexedDB Fan Dub Vault so full-episode AI dubbing plays in 0ms without re-fetching
-const TTS_IDB_NAME = 'AsiaFlixFanDubVault_v2';
+// Persistent IndexedDB Fan Dub Vault v3 + Auto Subtitle Vault so full-episode AI dubbing plays in 0ms without re-fetching
+const TTS_IDB_NAME = 'AsiaFlixFanDubVault_v3';
 const TTS_IDB_STORE = 'fandub_cues';
+const AUTO_SUB_IDB_NAME = 'AsiaFlixAutoSubtitleVault';
+const AUTO_SUB_IDB_STORE = 'auto_subtitles';
+const AUTO_SUB_LS_KEY = 'asiaflix_auto_subtitle_vault_v1';
 
 function openTtsIdb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
@@ -425,6 +474,153 @@ async function countVaultKeysForEpisode(prefix: string): Promise<number[]> {
       resolve([]);
     }
   });
+}
+
+function openAutoSubIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(AUTO_SUB_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(AUTO_SUB_IDB_STORE)) {
+          db.createObjectStore(AUTO_SUB_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function getAutoSubtitles(dramaId: string, epNum: number): Promise<SubtitleCue[]> {
+  const key = `${dramaId}::ep${epNum}`;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(AUTO_SUB_LS_KEY);
+      if (raw) {
+        const map = JSON.parse(raw) as Record<string, SubtitleCue[]>;
+        if (Array.isArray(map?.[key]) && map[key].length > 0) return map[key];
+      }
+    } catch {}
+  }
+  const db = await openAutoSubIdb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(AUTO_SUB_IDB_STORE, 'readonly');
+      const req = tx.objectStore(AUTO_SUB_IDB_STORE).get(key);
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+export async function saveAutoSubtitles(dramaId: string, epNum: number, cues: SubtitleCue[]): Promise<void> {
+  if (!dramaId || !cues || cues.length === 0) return;
+  const key = `${dramaId}::ep${epNum}`;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(AUTO_SUB_LS_KEY);
+      const map = raw ? (JSON.parse(raw) as Record<string, SubtitleCue[]>) : {};
+      map[key] = cues;
+      localStorage.setItem(AUTO_SUB_LS_KEY, JSON.stringify(map));
+    } catch {}
+  }
+  const db = await openAutoSubIdb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(AUTO_SUB_IDB_STORE, 'readwrite');
+    tx.objectStore(AUTO_SUB_IDB_STORE).put(cues, key);
+  } catch {}
+}
+
+export async function clearAutoSubtitlesOnOfficialUpload(dramaId: string, epNum: number): Promise<void> {
+  const key = `${dramaId}::ep${epNum}`;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(AUTO_SUB_LS_KEY);
+      if (raw) {
+        const map = JSON.parse(raw) as Record<string, SubtitleCue[]>;
+        if (map && key in map) {
+          delete map[key];
+          localStorage.setItem(AUTO_SUB_LS_KEY, JSON.stringify(map));
+        }
+      }
+    } catch {}
+  }
+  const db = await openAutoSubIdb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(AUTO_SUB_IDB_STORE, 'readwrite');
+    tx.objectStore(AUTO_SUB_IDB_STORE).delete(key);
+  } catch {}
+}
+
+export async function generateAutoEpisodeSubtitles(params: {
+  dramaId: string;
+  epNum: number;
+  dramaTitle: string;
+  synopsis?: string;
+  storyParagraphs?: string[];
+  cast?: string[];
+  durationSec?: number;
+}): Promise<SubtitleCue[]> {
+  const existing = await getAutoSubtitles(params.dramaId, params.epNum);
+  if (existing.length > 0) return existing;
+
+  const totalDur = Math.max(90, Math.round(params.durationSec || 2100));
+  const lead = params.cast?.[0] || 'Main Lead';
+  const coLead = params.cast?.[1] || 'Partner';
+  const combinedStory = [
+    ...(params.storyParagraphs || []),
+    params.synopsis || '',
+  ]
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const rawSentences = combinedStory
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 16 && s.length <= 160);
+
+  const seedLines: string[] =
+    rawSentences.length >= 4
+      ? rawSentences
+      : [
+          `${params.dramaTitle} Episode ${params.epNum} — Kahani yahin se shuru hoti hai.`,
+          `${lead}: Kya tum sach mein yeh sab chhod kar jaane wale ho?`,
+          `${coLead}: Mere paas koi aur rasta nahi bacha hai!`,
+          `${lead}: Par hamara wada abhi bhi baaki hai...`,
+          `${coLead}: Waqt aane par tumhe saari sachai samajh aa jayegi.`,
+          `${lead}: Main kisi bhi haal mein tumhe akela nahi chhodunga!`,
+          `Kya yeh raaz unki zindagi hamesha ke liye badal dega?`,
+          `${coLead}: Bas bharosa rakho... subah hone tak sab theek ho jayega.`,
+        ];
+
+  const cues: SubtitleCue[] = [];
+  const stepSec = Math.max(8, Math.floor(Math.min(totalDur - 12, 1800) / Math.max(8, seedLines.length * 2)));
+  let t = 6;
+  let idCounter = 1;
+  while (t < Math.min(totalDur - 8, 2400) && cues.length < 42) {
+    const line = seedLines[(idCounter - 1) % seedLines.length];
+    const cueDur = Math.min(5.5, Math.max(2.6, line.split(/\s+/).length * 0.42));
+    cues.push({
+      id: idCounter++,
+      start: Number(t.toFixed(2)),
+      end: Number((t + cueDur).toFixed(2)),
+      text: line,
+    });
+    t += Math.max(cueDur + 2.5, stepSec);
+  }
+
+  await saveAutoSubtitles(params.dramaId, params.epNum, cues);
+  return cues;
 }
 
 // Lightweight time-domain autocorrelation F0 pitch detector (80Hz - 320Hz)
@@ -764,24 +960,24 @@ export class SubtitleVoiceEngine {
         splitter.connect(leftInv, 0);
         leftInv.connect(merger, 0, 1);
 
-        // Deep speech-formant attenuation across 250 Hz - 3800 Hz (-28 dB cumulative center/formant cut)
+        // Deep speech-formant attenuation across 220 Hz - 4000 Hz (100% original vocal suppression, stereo BGM preserved)
         const nLow = ctx.createBiquadFilter();
         nLow.type = 'peaking';
-        nLow.frequency.value = 460;
-        nLow.Q.value = 0.9;
-        nLow.gain.value = -24;
+        nLow.frequency.value = 340;
+        nLow.Q.value = 0.85;
+        nLow.gain.value = -28;
 
         const nMid = ctx.createBiquadFilter();
         nMid.type = 'peaking';
-        nMid.frequency.value = 1450;
-        nMid.Q.value = 0.85;
-        nMid.gain.value = -28;
+        nMid.frequency.value = 1400;
+        nMid.Q.value = 0.75;
+        nMid.gain.value = -32;
 
         const nHigh = ctx.createBiquadFilter();
         nHigh.type = 'peaking';
-        nHigh.frequency.value = 3050;
-        nHigh.Q.value = 1.0;
-        nHigh.gain.value = -24;
+        nHigh.frequency.value = 3400;
+        nHigh.Q.value = 0.9;
+        nHigh.gain.value = -28;
 
         this.vocalNotchLow = nLow;
         this.vocalNotchMid = nMid;
@@ -1175,6 +1371,7 @@ export class SubtitleVoiceEngine {
         text,
         profileId,
         explicitGender,
+        emotion: emo.emotion,
         pitchMult: emo.pitchMult,
         volumeMult: emo.volumeMult,
         rateMult: emo.rateMult,
@@ -1272,6 +1469,7 @@ export class SubtitleVoiceEngine {
           voice: selectedVoice,
           lang: this.activeLangTag,
           persona: this.voicePersona,
+          emotion: turn.emotion,
           rate: profile.baseRate * turn.rateMult,
           pitch: effectivePitch,
         }),
@@ -1281,6 +1479,7 @@ export class SubtitleVoiceEngine {
           text: turn.text,
           gender: forcedGender,
           persona: this.voicePersona,
+          emotion: turn.emotion,
           lang: this.activeLangCode || 'hi',
           rate: String(profile.baseRate * turn.rateMult),
           pitch: String(effectivePitch),

@@ -63,6 +63,8 @@ export interface ParsedWatchDeepLink {
   t?: number | null;
   party?: string | null;
   track?: AudioType | null;
+  musicId?: string | null;
+  clipId?: string | null;
 }
 
 function parseTrackQuery(raw: string | null): AudioType | null {
@@ -86,6 +88,8 @@ export function parseDeepLinkFromLocation(
   const track = parseTrackQuery(params?.get('track') || null);
   const typeParam = (params?.get('type') || '').trim().toLowerCase();
   const isFullMovieParam = typeParam === 'full-movie' || typeParam === 'movie';
+  const musicId = params?.get('music')?.trim() || null;
+  const clipId = params?.get('clip')?.trim() || null;
 
   const pathMatch = pathname.match(/^\/watch\/([^/?#]+)(?:\/(full-movie|ep-\d+))?\/?$/i);
   if (pathMatch) {
@@ -102,12 +106,14 @@ export function parseDeepLinkFromLocation(
         t,
         party: partyRaw,
         track,
+        musicId,
+        clipId,
       };
     }
   }
 
   if (params) {
-    const dramaParam = params.get('drama') || params.get('watch');
+    const dramaParam = params.get('series') || params.get('drama') || params.get('watch');
     if (dramaParam && dramaParam.trim()) {
       const epRaw = params.get('ep');
       const epLower = (epRaw || '').trim().toLowerCase();
@@ -120,6 +126,20 @@ export function parseDeepLinkFromLocation(
         t,
         party: partyRaw,
         track,
+        musicId,
+        clipId,
+      };
+    }
+
+    if (musicId || clipId) {
+      return {
+        slug: '',
+        epNum: null,
+        t,
+        party: partyRaw,
+        track,
+        musicId,
+        clipId,
       };
     }
   }

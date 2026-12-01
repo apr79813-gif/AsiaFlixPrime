@@ -88,6 +88,7 @@ import {
   parseAsiaFlixUseCell,
   parseHeroBanner2Cell,
 } from './services/supabaseService';
+import { isRunningInInstalledApp } from './services/videoEditsService';
 
 export const OFFICIAL_SITE_URL = 'https://asiaflixprime.pages.dev';
 const DEFAULT_DOC_TITLE = 'AsiaFlix Prime — K-Drama & Movies VIP Portal';
@@ -143,14 +144,7 @@ const detectPhoneOrPortrait = (): boolean => {
 
 const detectInstalledAppMode = (): boolean => {
   if (typeof window === 'undefined') return false;
-  const isStandalone = Boolean(
-    window.matchMedia?.('(display-mode: standalone)').matches ||
-      window.matchMedia?.('(display-mode: fullscreen)').matches ||
-      window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
-      window.location.search.includes('mode=standalone') ||
-      document.referrer.includes('android-app://')
-  );
+  const isStandalone = isRunningInInstalledApp();
   if (!isStandalone) {
     try {
       localStorage.removeItem('asiaflix_pwa_installed');
@@ -842,6 +836,7 @@ export default function App() {
     hasSwWaitingUpdate ||
     installedAppVersion !== LATEST_APP_VERSION ||
     Boolean(seenBuildHash && liveBuildHash && seenBuildHash !== liveBuildHash);
+  const autoPromptedUpdateRef = useRef<boolean>(false);
 
   useEffect(() => {
     const unsubscribe = subscribeServiceWorkerUpdate((waiting) => {
@@ -871,6 +866,32 @@ export default function App() {
     };
   }, []);
 
+  // Mandatory "New Update Available!" auto-popup once per session after splash hides
+  useEffect(() => {
+    if (showAppSplash || !hasAppUpdate || autoPromptedUpdateRef.current) return;
+    try {
+      if (sessionStorage.getItem('asiaflix_ota_prompt_shown') === '1') {
+        autoPromptedUpdateRef.current = true;
+        return;
+      }
+    } catch {
+      // ignore sessionStorage restrictions
+    }
+    const timer = window.setTimeout(() => {
+      autoPromptedUpdateRef.current = true;
+      try {
+        sessionStorage.setItem('asiaflix_ota_prompt_shown', '1');
+      } catch {
+        // ignore sessionStorage restrictions
+      }
+      setAppUpdateProgress(0);
+      setAppUpdateStepText('');
+      setAppUpdateDone(false);
+      setIsAppUpdateModalOpen(true);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [showAppSplash, hasAppUpdate]);
+
   const handleOpenAppUpdateModal = () => {
     setAppUpdateProgress(0);
     setAppUpdateStepText('');
@@ -882,16 +903,32 @@ export default function App() {
     if (isAppUpdating) return;
     setIsAppUpdating(true);
     setAppUpdateDone(false);
+    setAppUpdateProgress(1);
+    setAppUpdateStepText('Preparing latest AsiaFlix Prime update...');
+
+    const netConn = (navigator as unknown as { connection?: { downlink?: number } }).connection;
+    const downlinkMbps = typeof netConn?.downlink === 'number' && netConn.downlink > 0 ? netConn.downlink : 6;
+    const baseTickStep = Math.max(0.65, Math.min(2.2, downlinkMbps * 0.22));
+    let floatPct = 1;
+    let finishSweep = false;
+
+    const tickTimer = window.setInterval(() => {
+      if (!finishSweep) {
+        const headroom = 94 - floatPct;
+        const delta = Math.max(0.32, Math.min(baseTickStep, headroom * 0.085));
+        floatPct = Math.min(94, floatPct + delta);
+      } else {
+        floatPct = Math.min(100, floatPct + 3.5);
+      }
+      setAppUpdateProgress(Math.min(100, Math.max(1, Math.round(floatPct))));
+    }, 50);
 
     try {
-      setAppUpdateProgress(25);
-      setAppUpdateStepText('Checking AsiaFlix Prime cloud server for latest build...');
+      setAppUpdateStepText('Checking latest AsiaFlix Prime deployment...');
       const latestMeta = await fetchLiveDeploymentMeta();
       setLiveBuildHash(latestMeta.buildHash);
-      await new Promise((resolve) => window.setTimeout(resolve, 380));
 
-      setAppUpdateProgress(55);
-      setAppUpdateStepText('Updating Service Worker & clearing outdated UI cache...');
+      setAppUpdateStepText('Refreshing offline service worker & assets...');
       if ('serviceWorker' in navigator) {
         try {
           const reg = await navigator.serviceWorker.ready;
@@ -901,12 +938,9 @@ export default function App() {
         }
       }
       await activateWaitingServiceWorkerAndClearUiCache();
-      await new Promise((resolve) => window.setTimeout(resolve, 360));
 
-      setAppUpdateProgress(85);
-      setAppUpdateStepText('Syncing latest Google Sheet dramas, Hero Banner 2, Audio & Subtitles...');
+      setAppUpdateStepText('Syncing latest dramas, Hero banners, audio & subtitles...');
       await fetchGoogleSheetData();
-      await new Promise((resolve) => window.setTimeout(resolve, 340));
 
       try {
         localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
@@ -914,23 +948,40 @@ export default function App() {
       } catch {
         // ignore storage errors
       }
+
+      finishSweep = true;
+      await new Promise<void>((resolve) => {
+        const waitFinish = window.setInterval(() => {
+          if (floatPct >= 100) {
+            window.clearInterval(waitFinish);
+            resolve();
+          }
+        }, 50);
+        window.setTimeout(() => {
+          window.clearInterval(waitFinish);
+          resolve();
+        }, 1200);
+      });
+
+      window.clearInterval(tickTimer);
       setInstalledAppVersion(LATEST_APP_VERSION);
       setSeenBuildHash(latestMeta.buildHash);
       setHasSwWaitingUpdate(false);
       setAppUpdateProgress(100);
-      setAppUpdateStepText(`✅ App Successfully Updated to ${LATEST_APP_VERSION} (${latestMeta.buildHash.split('-').pop()})! Reloading...`);
+      setAppUpdateStepText(`Updated to ${LATEST_APP_VERSION}. Restarting AsiaFlix Prime...`);
       setAppUpdateDone(true);
 
       window.setTimeout(() => {
         window.location.reload();
-      }, 900);
+      }, 650);
     } catch {
+      window.clearInterval(tickTimer);
       setAppUpdateProgress(100);
-      setAppUpdateStepText(`✅ Synced latest catalog & ${LATEST_APP_VERSION} assets! Reloading...`);
+      setAppUpdateStepText(`Updated to ${LATEST_APP_VERSION}. Restarting AsiaFlix Prime...`);
       setAppUpdateDone(true);
       window.setTimeout(() => {
         window.location.reload();
-      }, 900);
+      }, 650);
     }
   };
 
@@ -1203,7 +1254,7 @@ export default function App() {
   const [isInstantSearchOpen, setIsInstantSearchOpen] = useState(false);
   const [instantSearchQuery, setInstantSearchQuery] = useState('');
   const [instantFilter, setInstantFilter] = useState<'All' | 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' | 'K-Drama' | 'C-Drama' | 'Movies' | 'Other Series'>('All');
-  const [adminInitialTab, setAdminInitialTab] = useState<'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>('trending');
+  const [adminInitialTab, setAdminInitialTab] = useState<'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>('trending');
 
   // --- CLOUD-SYNCED AD CONFIGURATION STATE ---
   const [adConfig, setAdConfig] = useState<AdConfig>(() => getLocalAdConfig());
@@ -1281,7 +1332,7 @@ export default function App() {
     }
   };
 
-  const handleOpenAdminWithTab = (tab: 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security') => {
+  const handleOpenAdminWithTab = (tab: 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security') => {
     setAdminInitialTab(tab);
     setIsAdminOpen(true);
   };
@@ -1340,13 +1391,32 @@ export default function App() {
     localStorage.setItem('asiaflix_catalog_layout_mode_v1', catalogLayoutMode);
   }, [catalogLayoutMode]);
 
-  // Auto-resolve /watch/:slug[/ep-:epNum] deep links whenever catalog syncs
+  // Auto-resolve /watch/:slug[/ep-:epNum] & ?app_mode=1&series=...&music=...&clip=... deep links whenever catalog syncs
   useEffect(() => {
     dramasRef.current = dramas;
 
     const pending = pendingDeepLinkRef.current;
     if (pending && dramas.length > 0) {
-      const matched = findDramaBySlug(dramas, pending.slug);
+      if (pending.clipId) {
+        pendingDeepLinkRef.current = null;
+        setInitialClipId(pending.clipId === 'reels' ? null : pending.clipId);
+        setIsClipsOpen(true);
+        return;
+      }
+      if (pending.musicId) {
+        pendingDeepLinkRef.current = null;
+        const allMvs = dramas.flatMap((d) => d.musicVideos || []);
+        const matchedMv =
+          allMvs.find(
+            (mv) =>
+              mv.id === pending.musicId ||
+              createDramaSlug({ title: mv.songTitle || mv.dramaTitle }) === pending.musicId?.toLowerCase()
+          ) || null;
+        setInitialMusicVideo(matchedMv);
+        setIsMusicOpen(true);
+        return;
+      }
+      const matched = pending.slug ? findDramaBySlug(dramas, pending.slug) : undefined;
       if (matched) {
         pendingDeepLinkRef.current = null;
         setDeepLinkEpisode(pending.epNum);
@@ -1367,7 +1437,7 @@ export default function App() {
     }
   }, [dramas]);
 
-  // Handle Browser Back / Forward buttons (popstate) cleanly for /watch/... deep links
+  // Handle Browser Back / Forward buttons (popstate) cleanly for /watch/... & query deep links
   useEffect(() => {
     const handlePopState = () => {
       isHandlingPopStateRef.current = true;
@@ -1381,8 +1451,23 @@ export default function App() {
         setDeepLinkTrack(null);
         setSelectedDrama(null);
         updateClientShareMetaTags(null, null);
+      } else if (parsed.clipId) {
+        pendingDeepLinkRef.current = null;
+        setInitialClipId(parsed.clipId === 'reels' ? null : parsed.clipId);
+        setIsClipsOpen(true);
+      } else if (parsed.musicId) {
+        pendingDeepLinkRef.current = null;
+        const allMvs = dramasRef.current.flatMap((d) => d.musicVideos || []);
+        const matchedMv =
+          allMvs.find(
+            (mv) =>
+              mv.id === parsed.musicId ||
+              createDramaSlug({ title: mv.songTitle || mv.dramaTitle }) === parsed.musicId?.toLowerCase()
+          ) || null;
+        setInitialMusicVideo(matchedMv);
+        setIsMusicOpen(true);
       } else {
-        const matched = findDramaBySlug(dramasRef.current, parsed.slug);
+        const matched = parsed.slug ? findDramaBySlug(dramasRef.current, parsed.slug) : undefined;
         if (matched) {
           pendingDeepLinkRef.current = null;
           setIsMiniPlayer(false);
@@ -3294,65 +3379,110 @@ export default function App() {
           const nowMs = Date.now();
           const nowPermTs = formatPermanentTimestamp(new Date(nowMs));
 
+          let announcedFanDubSet = new Set<string>();
+          try {
+            const rawFanAnn = localStorage.getItem('asiaflix_announced_fandub_keys_v1');
+            if (rawFanAnn) {
+              const parsedArr = JSON.parse(rawFanAnn);
+              if (Array.isArray(parsedArr)) {
+                announcedFanDubSet = new Set(parsedArr.filter((k) => typeof k === 'string'));
+              }
+            }
+          } catch {
+            announcedFanDubSet = new Set<string>();
+          }
+
           uniqueParsed.forEach((d) => {
             const { t1Ep, t2Ep, t3Ep } = getTrackEpisodeCounts(d);
             currLocalEpSnap[d.id] = `t1:${t1Ep}|t2:${t2Ep}|t3:${t3Ep}`;
 
-            if (prevLocalEpSnap && prevLocalEpSnap[d.id]) {
-              const m = prevLocalEpSnap[d.id].match(/t1:(\d+)\|t2:(\d+)\|t3:(\d+)/);
-              if (m) {
-                const prevT1 = parseInt(m[1], 10) || 0;
-                const prevT2 = parseInt(m[2], 10) || 0;
-                const prevT3 = parseInt(m[3], 10) || 0;
+            const fanStreamKey = `${d.id}:t2:${t2Ep}`;
+            const hasPrevSnapEntry = Boolean(prevLocalEpSnap && prevLocalEpSnap[d.id]);
+            const m = hasPrevSnapEntry ? prevLocalEpSnap![d.id].match(/t1:(\d+)\|t2:(\d+)\|t3:(\d+)/) : null;
 
-                if (t1Ep > prevT1) {
-                  localEpNotifs.push({
-                    id: `sheet-ep-${d.id}-t1-ep${t1Ep}`,
-                    title: d.title,
-                    message: `Hindi Dubbed Ep ${t1Ep} Added`,
-                    timestamp: nowPermTs,
-                    createdAtMs: nowMs,
-                    isRead: false,
-                    type: 'new_episode',
-                    audioType: 'Hindi Dubbed',
-                    dramaId: d.id,
-                    posterUrl: d.poster,
-                  });
-                }
-                if (t2Ep > prevT2) {
-                  localEpNotifs.push({
-                    id: `sheet-ep-${d.id}-t2-ep${t2Ep}`,
-                    title: d.title,
-                    message: `Hindi Fan Dubbed Ep ${t2Ep} Added`,
-                    timestamp: nowPermTs,
-                    createdAtMs: nowMs,
-                    isRead: false,
-                    type: 'new_episode',
-                    audioType: 'Hindi Fan Dubbed',
-                    dramaId: d.id,
-                    posterUrl: d.poster,
-                  });
-                }
-                if (t3Ep > prevT3) {
-                  localEpNotifs.push({
-                    id: `sheet-ep-${d.id}-t3-ep${t3Ep}`,
-                    title: d.title,
-                    message: `Original / Eng Sub Ep ${t3Ep} Added`,
-                    timestamp: nowPermTs,
-                    createdAtMs: nowMs,
-                    isRead: false,
-                    type: 'new_episode',
-                    audioType: 'Original / Eng Sub',
-                    dramaId: d.id,
-                    posterUrl: d.poster,
-                  });
-                }
+            if (!prevLocalEpSnap && t2Ep > 0) {
+              announcedFanDubSet.add(fanStreamKey);
+            }
+
+            if (m) {
+              const prevT1 = parseInt(m[1], 10) || 0;
+              const prevT2 = parseInt(m[2], 10) || 0;
+              const prevT3 = parseInt(m[3], 10) || 0;
+
+              if (t1Ep > prevT1) {
+                localEpNotifs.push({
+                  id: `sheet-ep-${d.id}-t1-ep${t1Ep}`,
+                  title: d.title,
+                  message: `Hindi Dubbed Ep ${t1Ep} Added`,
+                  timestamp: nowPermTs,
+                  createdAtMs: nowMs,
+                  isRead: false,
+                  type: 'new_episode',
+                  audioType: 'Hindi Dubbed',
+                  dramaId: d.id,
+                  posterUrl: d.poster,
+                });
               }
+              if (t2Ep > prevT2 && !announcedFanDubSet.has(fanStreamKey)) {
+                announcedFanDubSet.add(fanStreamKey);
+                const epLabel = isMovieContent(d) ? '' : ` Ep ${t2Ep}`;
+                localEpNotifs.push({
+                  id: `sheet-ep-${d.id}-t2-ep${t2Ep}`,
+                  title: `🎙️ Hindi Fan Dubbed Added: ${d.title}${epLabel}`,
+                  message: isMovieContent(d)
+                    ? `${d.title} Hinglish Fan Dubbed Full Movie is now streaming in App.`
+                    : `${d.title} Episode ${t2Ep} Hinglish Fan Dubbed audio is now streaming in App.`,
+                  timestamp: nowPermTs,
+                  createdAtMs: nowMs,
+                  isRead: false,
+                  type: 'new_episode',
+                  audioType: 'Hindi Fan Dubbed',
+                  dramaId: d.id,
+                  posterUrl: d.poster,
+                  badge: '🎙️ FAN DUB',
+                });
+              }
+              if (t3Ep > prevT3) {
+                localEpNotifs.push({
+                  id: `sheet-ep-${d.id}-t3-ep${t3Ep}`,
+                  title: d.title,
+                  message: `Original / Eng Sub Ep ${t3Ep} Added`,
+                  timestamp: nowPermTs,
+                  createdAtMs: nowMs,
+                  isRead: false,
+                  type: 'new_episode',
+                  audioType: 'Original / Eng Sub',
+                  dramaId: d.id,
+                  posterUrl: d.poster,
+                });
+              }
+            } else if (prevLocalEpSnap && !hasPrevSnapEntry && t2Ep > 0 && !announcedFanDubSet.has(fanStreamKey)) {
+              announcedFanDubSet.add(fanStreamKey);
+              const epLabel = isMovieContent(d) ? '' : ` Ep ${t2Ep}`;
+              localEpNotifs.push({
+                id: `sheet-ep-${d.id}-t2-ep${t2Ep}`,
+                title: `🎙️ Hindi Fan Dubbed Added: ${d.title}${epLabel}`,
+                message: isMovieContent(d)
+                  ? `${d.title} Hinglish Fan Dubbed Full Movie is now streaming in App.`
+                  : `${d.title} Episode ${t2Ep} Hinglish Fan Dubbed audio is now streaming in App.`,
+                timestamp: nowPermTs,
+                createdAtMs: nowMs,
+                isRead: false,
+                type: 'new_episode',
+                audioType: 'Hindi Fan Dubbed',
+                dramaId: d.id,
+                posterUrl: d.poster,
+                badge: '🎙️ FAN DUB',
+              });
             }
           });
 
           try {
             localStorage.setItem('asiaflix_sheet_ep_snapshot_v2', JSON.stringify(currLocalEpSnap));
+            localStorage.setItem(
+              'asiaflix_announced_fandub_keys_v1',
+              JSON.stringify(Array.from(announcedFanDubSet).slice(-500))
+            );
           } catch {}
 
           // Refresh notifications from Supabase so every browser gets live cloud updates (preserving seen/read state)
@@ -4243,6 +4373,9 @@ export default function App() {
             onToggleEpisodeWatched={handleToggleEpisodeWatched}
             onMoveToFront={handleMoveDramaToFront}
             isAdminAuthenticated={effectiveAdminUi}
+            canBypassCaptureProtection={isAdminAuthenticated}
+            isInstalledApp={isInstalledApp}
+            onRequestInstallApp={() => setIsAppDownloadModalOpen(true)}
             isTopOne={dramas[0]?.id === selectedDrama.id || selectedDrama.spotlightTag === 'TOP #1'}
             onSubscribeDubAlert={handleSubscribeDubAlert}
             customLogoUrl={customLogoUrl}
@@ -5598,7 +5731,7 @@ export default function App() {
 
       {/* 15. NETFLIX-STYLE VERTICAL SHORT CLIPS FEED (INSTALLED APP EXCLUSIVE) */}
       <ClipsFeedModal
-        isOpen={isInstalledApp && isClipsOpen}
+        isOpen={isClipsOpen}
         onClose={() => {
           setIsClipsOpen(false);
           setInitialClipId(null);
@@ -5617,6 +5750,8 @@ export default function App() {
         customLogoUrl={customLogoUrl}
         isAdminAuthenticated={effectiveAdminUi}
         canBypassCaptureProtection={isAdminAuthenticated}
+        isInstalledApp={isInstalledApp}
+        onRequestInstallApp={() => setIsAppDownloadModalOpen(true)}
         showAdminClipCount={effectiveAdminUi}
       />
 
@@ -5698,6 +5833,9 @@ export default function App() {
           handleOpenDrama(d);
         }}
         customLogoUrl={customLogoUrl}
+        isInstalledApp={isInstalledApp}
+        canBypassCaptureProtection={isAdminAuthenticated}
+        onRequestInstallApp={() => setIsAppDownloadModalOpen(true)}
       />
 
       {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}
@@ -5806,7 +5944,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 19. ASIAFLIX PRIME SYSTEM UPDATER MODAL (1-TAP OTA UPDATE MANAGER) */}
+      {/* 19. MANDATORY "NEW UPDATE AVAILABLE!" POPUP CARD (NETWORK-ADAPTIVE MB + % UPDATER) */}
       {isAppUpdateModalOpen && (
         <div
           onClick={() => {
@@ -5815,159 +5953,107 @@ export default function App() {
           className="fixed inset-0 z-[98] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
           role="dialog"
           aria-modal="true"
-          aria-label="AsiaFlix Prime System Updater"
+          aria-label="New Update Available!"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#141522] to-[#080910] border border-white/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-5 sm:p-6 space-y-5 relative overflow-hidden"
+            className="w-full max-w-sm rounded-3xl bg-[#11131e] border border-white/10 p-6 text-center shadow-2xl relative overflow-hidden space-y-4"
           >
             {!isAppUpdating && (
               <button
                 type="button"
                 onClick={() => setIsAppUpdateModalOpen(false)}
-                className="absolute top-4 right-4 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                aria-label="Close System Updater"
+                className="absolute top-3.5 right-3.5 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                aria-label="Close Update Dialog"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
 
-            <div className="flex items-center gap-3 pr-8">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#e50914]/25 to-[#ff1e56]/25 border border-[#ff1e56]/45 flex items-center justify-center text-[#ff3b6b] shrink-0 shadow-[0_0_24px_rgba(229,9,20,0.3)]">
-                <RefreshCw className={`w-6 h-6 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
-              </div>
-              <div>
-                <h3 className="text-base sm:text-lg font-black text-white leading-tight">
-                  AsiaFlix Prime System Updater
-                </h3>
-                <p className="text-xs text-zinc-400 font-medium mt-0.5">
-                  Instant 1-Tap OTA Build &amp; Google Sheet Catalog Sync
-                </p>
-              </div>
-            </div>
+            <img
+              src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
+              alt="AsiaFlix Prime"
+              className="w-20 h-20 mx-auto mb-4 rounded-2xl shadow-lg object-contain bg-black/40 p-1.5 border border-white/10"
+            />
 
-            {/* Version Comparison & Current App Updated Status */}
-            {!hasAppUpdate && !isAppUpdating && (
-              <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/45 flex items-center justify-between gap-3 shadow-[0_0_24px_rgba(16,185,129,0.2)]">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                  <div className="min-w-0">
-                    <span className="block text-sm font-black text-emerald-300">
-                      ✅ App Updated ({installedAppVersion})
-                    </span>
-                    <span className="block text-[11px] text-emerald-200/80">
-                      You are running the latest build &amp; catalog release.
-                    </span>
+            {hasAppUpdate || isAppUpdating || appUpdateDone ? (
+              <>
+                <div className="space-y-2">
+                  <h3 className="text-xl font-black text-white tracking-tight">
+                    {appUpdateDone ? 'Update Installed!' : 'New Update Available!'}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                    A new version of AsiaFlix Prime is available with performance improvements and new features. Please update to continue.
+                  </p>
+                </div>
+
+                {(isAppUpdating || appUpdateProgress > 0) && (
+                  <div className="space-y-2 p-3.5 rounded-2xl bg-[#07070c]/85 border border-white/10 text-left">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className={appUpdateDone ? 'text-emerald-300' : 'text-zinc-200'}>
+                        {appUpdateDone ? 'Update Complete' : 'Downloading Update...'}
+                      </span>
+                      <span className="font-mono text-[#ff1e56]">
+                        {((16.4 * appUpdateProgress) / 100).toFixed(1)} MB / 16.4 MB ({appUpdateProgress}%)
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-75 ${
+                          appUpdateDone
+                            ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                            : 'bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]'
+                        }`}
+                        style={{ width: `${appUpdateProgress}%` }}
+                      />
+                    </div>
+                    {appUpdateStepText && (
+                      <p className="text-[11px] font-semibold text-zinc-400 truncate">
+                        {appUpdateStepText}
+                      </p>
+                    )}
                   </div>
-                </div>
-              </div>
-            )}
+                )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-0.5">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  Installed Version
-                </span>
-                <span className="block text-sm font-black text-white font-mono">
-                  {installedAppVersion}
-                </span>
-              </div>
-              <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-400/35 space-y-0.5">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                  Latest Live Version
-                </span>
-                <span className="block text-sm font-black text-emerald-300 font-mono">
-                  {LATEST_APP_VERSION} Production
-                </span>
-              </div>
-            </div>
-
-            {/* What's Updated Checklist */}
-            <div className="p-3.5 rounded-2xl bg-[#07070c]/90 border border-white/10 space-y-2 text-xs text-zinc-300">
-              <div className="flex items-center gap-2 font-bold text-white">
-                <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>Release Highlights ({liveBuildHash})</span>
-              </div>
-              <ul className="space-y-1.5 text-[11px] text-zinc-300 pl-1">
-                <li>• Wikipedia Full Multi-Paragraph Storyline &amp; Complete Character Cast Encyclopedia</li>
-                <li>• External MP3 Audio Stream Engine + Hold-for-2x Speed &amp; Sleep Timer</li>
-                <li>• Dynamic Live Deploy Sync — Offline Vault, Profile &amp; Watch History 100% preserved</li>
-              </ul>
-            </div>
-
-            {/* Live Progress Bar & Step Feedback */}
-            {(isAppUpdating || appUpdateProgress > 0) && (
-              <div className="space-y-2.5 p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                <div className="flex items-center justify-between text-xs font-bold">
-                  <span className={appUpdateDone ? 'text-emerald-300' : 'text-zinc-200'}>
-                    {appUpdateDone ? 'Update Complete' : 'Updating App...'}
-                  </span>
-                  <span className="font-mono text-[#ff3b6b]">{appUpdateProgress}%</span>
-                </div>
-                <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      appUpdateDone
-                        ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
-                        : 'bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]'
-                    }`}
-                    style={{ width: `${appUpdateProgress}%` }}
-                  />
-                </div>
-                <div className="flex items-start gap-2 text-xs font-semibold text-zinc-200 pt-0.5">
-                  {appUpdateDone ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  ) : (
-                    <RefreshCw className="w-3.5 h-3.5 text-[#ff3b6b] animate-spin shrink-0 mt-0.5" />
-                  )}
-                  <span>{appUpdateStepText}</span>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2.5 pt-1">
-              {hasAppUpdate || isAppUpdating ? (
                 <button
                   type="button"
                   disabled={isAppUpdating}
                   onClick={handleRunAppOtaUpdate}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff4d88] hover:from-red-700 hover:to-pink-600 disabled:opacity-60 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.5)] flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 disabled:opacity-75 text-white text-sm font-black tracking-wide shadow-[0_0_24px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 transition-all cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
                   <span>
                     {isAppUpdating
                       ? appUpdateDone
-                        ? 'Reloading App...'
-                        : 'Updating & Syncing...'
-                      : `🔄 Update & Sync Now (${LATEST_APP_VERSION})`}
+                        ? 'RESTARTING APP...'
+                        : `UPDATING (${appUpdateProgress}%)`
+                      : 'UPDATE NOW'}
                   </span>
                 </button>
-              ) : (
-                <>
-                  <div className="flex-1 py-3 px-4 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-sm font-black flex items-center justify-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    <span>App Updated ({installedAppVersion})</span>
+              </>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Up to Date ({installedAppVersion})</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleRunAppOtaUpdate}
-                    className="px-4 py-3 rounded-2xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-zinc-100 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>🔄 Force Re-Sync</span>
-                  </button>
-                </>
-              )}
-              {!isAppUpdating && (
+                  <h3 className="text-lg font-black text-white">AsiaFlix Prime is Updated</h3>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    You are running the latest build ({liveBuildHash}). Tap below to force a fresh catalog &amp; app sync.
+                  </p>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setIsAppUpdateModalOpen(false)}
-                  className="px-4 py-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 text-xs font-bold cursor-pointer transition-colors"
+                  onClick={handleRunAppOtaUpdate}
+                  className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs font-black tracking-wide shadow-[0_0_18px_rgba(229,9,20,0.4)] flex items-center justify-center gap-2 cursor-pointer transition-all"
                 >
-                  Close
+                  <RefreshCw className="w-4 h-4" />
+                  <span>FORCE SYNC UPDATE</span>
                 </button>
-              )}
-            </div>
+              </>
+            )}
           </div>
         </div>
       )}

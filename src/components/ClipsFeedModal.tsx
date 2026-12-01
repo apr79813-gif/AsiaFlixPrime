@@ -10,6 +10,7 @@ import {
   Play,
   Share2,
   ShieldAlert,
+  Smartphone,
   Sparkles,
   Volume2,
   VolumeX,
@@ -25,6 +26,16 @@ import {
   resolveOkRuOrVkNativeStream,
   resolveUniversalVideoSource,
 } from '../services/vipPlayerHelper';
+import {
+  VIDEO_EDITS_UPDATED_EVENT,
+  VideoEditProfile,
+  buildAppDeepLink,
+  buildVideoEditCssFilter,
+  buildVideoTransformStyle,
+  getVideoEditForItem,
+  isRunningInInstalledApp,
+  paintDelogoOverlay,
+} from '../services/videoEditsService';
 import { getDramaWatchPath, isMovieContent } from '../services/urlHelper';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 
@@ -344,6 +355,8 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLVideoElement | null>(null);
+  const delogoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageBoxRef = useRef<HTMLDivElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const audioHlsRef = useRef<Hls | null>(null);
   const lastTapRef = useRef<number>(0);
@@ -355,10 +368,77 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
   const [isHlsStream, setIsHlsStream] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [loadPercent, setLoadPercent] = useState(1);
   const [hasVideoFrame, setHasVideoFrame] = useState(false);
   const [autoplayMutedFallback, setAutoplayMutedFallback] = useState(false);
   const [currentTime, setCurrentTime] = useState(clip.startTime ?? 0);
   const [duration, setDuration] = useState(0);
+  const [editProfile, setEditProfile] = useState<VideoEditProfile | null>(() =>
+    getVideoEditForItem(`clip::${clip.id}`)
+  );
+
+  useEffect(() => {
+    const syncEdit = () => setEditProfile(getVideoEditForItem(`clip::${clip.id}`));
+    window.addEventListener(VIDEO_EDITS_UPDATED_EVENT, syncEdit);
+    return () => window.removeEventListener(VIDEO_EDITS_UPDATED_EVENT, syncEdit);
+  }, [clip.id]);
+
+  // Smooth network-adaptive Loading 1%..100% progress sweep while clip buffers
+  useEffect(() => {
+    if (!isNearActive || !isBuffering || hasVideoFrame) {
+      if (hasVideoFrame) setLoadPercent(100);
+      return;
+    }
+    setLoadPercent((p) => (p >= 96 ? 1 : Math.max(1, p)));
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (navigator as unknown as { connection?: { downlink?: number } }).connection
+        : undefined;
+    const downlink = Number(conn?.downlink) || 5;
+    const stepMs = downlink >= 10 ? 90 : downlink >= 4 ? 140 : 210;
+    const stepSize = downlink >= 10 ? 6 : downlink >= 4 ? 4 : 2;
+    const timer = window.setInterval(() => {
+      setLoadPercent((prev) => (prev >= 94 ? 94 : Math.min(94, prev + stepSize)));
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [isNearActive, isBuffering, hasVideoFrame, clip.id]);
+
+  // Background byte-range warm prefetch for near-active / upcoming next 2 Reels
+  useEffect(() => {
+    if (!isNearActive || resolvedType !== 'video' || !resolvedSrc || isHlsStream) return;
+    if (!/^https?:\/\//i.test(resolvedSrc) && !resolvedSrc.startsWith('/')) return;
+    const ctrl = new AbortController();
+    fetch(resolvedSrc, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-393216' },
+      signal: ctrl.signal,
+    }).catch(() => {});
+    return () => ctrl.abort();
+  }, [isNearActive, resolvedType, resolvedSrc, isHlsStream]);
+
+  // Live Canvas Delogo Inpaint Loop for Clip Edit Profile
+  useEffect(() => {
+    const masks = editProfile?.watermarkRemovalMasks;
+    if (!isActive || !masks || masks.length === 0) return;
+    let rafId = 0;
+    const renderMask = () => {
+      const vid = videoRef.current;
+      const canvas = delogoCanvasRef.current;
+      const box = stageBoxRef.current;
+      if (vid && canvas && box && vid.readyState >= 2) {
+        const w = box.clientWidth || 380;
+        const h = box.clientHeight || 680;
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        paintDelogoOverlay(canvas, vid, masks);
+      }
+      rafId = window.requestAnimationFrame(renderMask);
+    };
+    rafId = window.requestAnimationFrame(renderMask);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isActive, editProfile?.watermarkRemovalMasks, clip.id]);
 
   const [extAudioSrc, setExtAudioSrc] = useState<string>('');
   const [extAudioReady, setExtAudioReady] = useState(false);
@@ -845,26 +925,40 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-black/20 to-black/90 pointer-events-none" />
 
       {/* Full-Frame Mobile Video Stage */}
-      <div className="w-full h-full sm:max-w-[430px] sm:h-[92vh] sm:my-auto sm:rounded-3xl mx-auto relative overflow-hidden bg-black sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center">
+      <div
+        ref={stageBoxRef}
+        className="w-full h-full sm:max-w-[430px] sm:h-[92vh] sm:my-auto sm:rounded-3xl mx-auto relative overflow-hidden bg-black sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center"
+      >
         {isNearActive && resolvedType === 'video' ? (
           <>
             <video
               ref={videoRef}
               playsInline
               loop={!(endOffset > startOffset)}
-              preload={isActive ? 'auto' : 'metadata'}
+              preload="auto"
               crossOrigin={isSameOriginStream ? 'anonymous' : undefined}
               onLoadedMetadata={handleVideoLoadedMetadata}
+              onProgress={(e) => {
+                const vid = e.currentTarget;
+                if (vid.duration > 0 && vid.buffered.length > 0) {
+                  const end = vid.buffered.end(vid.buffered.length - 1);
+                  const pct = Math.min(96, Math.round((end / vid.duration) * 100));
+                  setLoadPercent((p) => Math.max(p, pct));
+                }
+              }}
               onLoadedData={() => {
+                setLoadPercent(100);
                 setHasVideoFrame(true);
                 setIsBuffering(false);
               }}
               onWaiting={() => setIsBuffering(true)}
               onCanPlay={() => {
+                setLoadPercent(100);
                 setHasVideoFrame(true);
                 setIsBuffering(false);
               }}
               onPlaying={() => {
+                setLoadPercent(100);
                 setHasVideoFrame(true);
                 setIsBuffering(false);
               }}
@@ -880,8 +974,19 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
                 }
                 setIsBuffering(false);
               }}
-              style={{ filter: 'contrast(1.06) saturate(1.08) brightness(1.02)' }}
+              style={{
+                filter: buildVideoEditCssFilter(
+                  editProfile,
+                  'contrast(1.06) saturate(1.08) brightness(1.02)'
+                ),
+                transform: buildVideoTransformStyle(editProfile).transform,
+                clipPath: buildVideoTransformStyle(editProfile).clipPath,
+              }}
               className="w-full h-full object-cover"
+            />
+            <canvas
+              ref={delogoCanvasRef}
+              className="pointer-events-none absolute inset-0 w-full h-full z-[6]"
             />
             {!hasVideoFrame && (
               <img
@@ -951,10 +1056,13 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
           </button>
         )}
 
-        {/* Buffering Spinner */}
+        {/* Buffering Spinner + Live 1%..100% Preload Progress */}
         {isActive && isBuffering && resolvedType === 'video' && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/25">
             <div className="w-11 h-11 rounded-full border-3 border-white/20 border-t-[#ff1e56] animate-spin" />
+            <span className="px-2.5 py-0.5 rounded-full bg-black/75 border border-white/15 text-[11px] font-black text-white tabular-nums tracking-wide">
+              Loading {Math.min(100, Math.max(1, loadPercent))}%
+            </span>
           </div>
         )}
 
@@ -1231,6 +1339,8 @@ interface ClipsFeedModalProps {
   isAdminAuthenticated?: boolean;
   canBypassCaptureProtection?: boolean;
   showAdminClipCount?: boolean;
+  isInstalledApp?: boolean;
+  onRequestInstallApp?: () => void;
 }
 
 export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
@@ -1246,7 +1356,10 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   isAdminAuthenticated = false,
   canBypassCaptureProtection = isAdminAuthenticated,
   showAdminClipCount = isAdminAuthenticated,
+  isInstalledApp,
+  onRequestInstallApp,
 }) => {
+  const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
@@ -1352,6 +1465,14 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
     const triggerShield = () => {
       clearResumeTimer();
       setCaptureShieldActive(true);
+      try {
+        document.querySelectorAll('video, audio').forEach((el) => {
+          const m = el as HTMLMediaElement;
+          m.muted = true;
+          m.volume = 0;
+          m.pause();
+        });
+      } catch {}
     };
 
     const scheduleRelease = () => {
@@ -1510,8 +1631,69 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         </button>
       </div>
 
-      {/* Vertical Snap-Scroll Feed */}
-      {visibleClips.length === 0 ? (
+      {/* Vertical Snap-Scroll Feed (App-Only Video Streaming Gate when on Website) */}
+      {!effectiveInstalledApp ? (
+        <div className="flex-1 overflow-y-auto pt-16 pb-10 px-4 max-w-2xl mx-auto w-full space-y-5">
+          <div className="p-6 rounded-3xl bg-[#10111a] border border-[#ff1e56]/40 text-center space-y-3 shadow-2xl">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_25px_rgba(229,9,20,0.65)]">
+              <Smartphone className="w-7 h-7 text-white" />
+            </div>
+            <h2 className="text-lg font-black text-white">AsiaFlix Reels Stream Exclusively in the App</h2>
+            <p className="text-xs text-zinc-300 leading-relaxed max-w-md mx-auto">
+              Browse reel highlights below and tap any scene to open it instantly in the installed <strong>AsiaFlix Prime App</strong> with HD playback &amp; zero buffering.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <a
+                href={buildAppDeepLink({ clipId: visibleClips[0]?.id || 'reels' })}
+                onClick={() => onRequestInstallApp?.()}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-xs font-black shadow-lg inline-flex items-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5 fill-white" />
+                <span>Open Reels in App</span>
+              </a>
+              {onRequestInstallApp && (
+                <button
+                  type="button"
+                  onClick={onRequestInstallApp}
+                  className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold cursor-pointer"
+                >
+                  📲 Install App
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {visibleClips.slice(0, 12).map((clip) => (
+              <a
+                key={`web-reel-${clip.id}`}
+                href={buildAppDeepLink({
+                  dramaId: clip.dramaId,
+                  epNum: clip.episodeNumber || 1,
+                  track: clip.audio || 'Hindi Dubbed',
+                  clipId: clip.id,
+                })}
+                className="group relative aspect-[9/16] rounded-2xl overflow-hidden bg-[#10111a] border border-white/10 hover:border-[#ff1e56]/60 transition-all"
+              >
+                <img
+                  src={clip.poster}
+                  alt={clip.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
+                <div className="absolute inset-x-2.5 bottom-2.5 space-y-1">
+                  <span className="inline-block px-2 py-0.5 rounded bg-[#e50914] text-white text-[9px] font-black">
+                    📲 App Stream
+                  </span>
+                  <p className="text-xs font-black text-white line-clamp-1">{clip.title}</p>
+                  <p className="text-[10px] text-zinc-300 truncate">{clip.label || 'Highlight Reel'}</p>
+                </div>
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : visibleClips.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-3">
           <Sparkles className="w-10 h-10 text-[#ff1e56]" />
           <h3 className="text-lg font-black text-white">No Playable Clips Ready Yet</h3>
@@ -1534,7 +1716,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         >
           {visibleClips.map((clip, idx) => {
             const drama = dramaById.get(clip.dramaId);
-            const isNear = Math.abs(idx - activeIndex) <= 1;
+            const isNear = idx >= activeIndex - 1 && idx <= activeIndex + 2;
             return (
               <ClipSlide
                 key={clip.id}

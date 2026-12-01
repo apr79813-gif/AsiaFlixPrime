@@ -652,8 +652,13 @@ async function startServer(): Promise<void> {
         process.env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() ||
         ''
       );
-      if (!text) {
-        res.status(400).json({ ok: false, error: 'Message text is required.' });
+      if (!text || /^request\s*sent!?$/i.test(text)) {
+        res.status(400).json({ ok: false, error: 'Meaningful message text is required.' });
+        return;
+      }
+      // Strictly never leak support/request messages into public @aisaflixprime or stream group
+      if (chatId.toLowerCase() === '@aisaflixprime' || chatId === '9127939787') {
+        res.status(403).json({ ok: false, error: 'Support messages cannot be posted to the public stream channel.' });
         return;
       }
       if (!isValidChatIdFormat(chatId)) {
@@ -687,6 +692,30 @@ async function startServer(): Promise<void> {
     } catch {
       res.status(500).json({ ok: false, error: 'Telegram support proxy error.' });
     }
+  });
+
+  // Telegram Bot Webhook Guard: silently return 200 OK on member join/leave, group creation, or empty text
+  app.post('/api/telegram/webhook', (req: Request, res: Response) => {
+    const update = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const msg = (update.message || update.edited_message || update.channel_post) as
+      | Record<string, unknown>
+      | undefined;
+
+    if (
+      !msg ||
+      msg.new_chat_members ||
+      msg.left_chat_member ||
+      msg.group_chat_created ||
+      msg.supergroup_chat_created ||
+      msg.channel_chat_created ||
+      typeof msg.text !== 'string' ||
+      !msg.text.trim()
+    ) {
+      res.status(200).json({ ok: true, ignored: true });
+      return;
+    }
+
+    res.status(200).json({ ok: true, received: true });
   });
 
   // Dual Bot Telegram Proxy: Stream Release 16:9 Branded Poster Bot (9127939787)

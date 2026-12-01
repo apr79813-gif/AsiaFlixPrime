@@ -302,7 +302,11 @@ export function getResolvedChatSupportDestination(settings?: {
 }): { token: string; chatId: string; botLabel: string } {
   const token = (settings?.supportBotToken || settings?.botToken || '').trim();
   const rawChat = (settings?.adminSupportChatId || '').trim();
-  const chatId = rawChat || DEFAULT_CHAT_SUPPORT_ID;
+  // Never route support/request messages into public stream channel @aisaflixprime or stream ID
+  const isBlockedPublicTarget =
+    rawChat.toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase() ||
+    rawChat === DEFAULT_STREAM_RELEASE_ID;
+  const chatId = !rawChat || isBlockedPublicTarget ? DEFAULT_CHAT_SUPPORT_ID : rawChat;
   return { token, chatId, botLabel: CHAT_SUPPORT_BOT_NAME };
 }
 
@@ -314,15 +318,19 @@ export async function sendSupportOrRequestTelegramMessage(
   } | undefined,
   text: string
 ): Promise<TelegramBroadcastResult> {
+  const cleanText = (text || '').trim();
+  if (!cleanText || /^request\s*sent!?$/i.test(cleanText)) {
+    return { success: false, error: 'Empty or invalid support request text blocked.' };
+  }
   const { token, chatId } = getResolvedChatSupportDestination(settings);
   if (token) {
-    return sendTelegramBroadcast(token, chatId, text);
+    return sendTelegramBroadcast(token, chatId, cleanText);
   }
   try {
     const resp = await fetch('/api/telegram/support', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chatId, text }),
+      body: JSON.stringify({ chatId, text: cleanText }),
     });
     const data = await resp.json();
     if (data.ok) {
@@ -356,6 +364,9 @@ export async function sendTelegramBroadcast(
   }
   if (!channelId || !channelId.trim()) {
     return { success: false, error: 'Target Telegram Channel/Group ID is missing (e.g. @aisaflixprime).' };
+  }
+  if (!text || !text.trim() || /^request\s*sent!?$/i.test(text.trim())) {
+    return { success: false, error: 'Broadcast text cannot be empty.' };
   }
 
   try {
@@ -841,6 +852,249 @@ export async function sendBrandedTelegramEpisodePost(
     return await sendTelegramBroadcast(cleanToken, cleanChannel, caption, '▶️ Watch Now in HD', payload.watchUrl);
   } catch (err: any) {
     return { success: false, error: err?.message || 'Network error posting branded Telegram update.' };
+  }
+}
+
+export const ANNOUNCED_STREAMS_STORAGE_KEY = 'asiaflix_announced_streams_v3';
+
+export interface UnannouncedStreamEntry {
+  streamKey: string;
+  dramaId: string;
+  title: string;
+  releaseYear: number;
+  isMovie: boolean;
+  epNum: number;
+  audioLabel: string;
+  genres: string;
+  ageRating: string;
+  rating: number;
+  statusText: string;
+  storyline: string;
+  imageUrl: string;
+  watchUrl: string;
+}
+
+export function getAnnouncedStreamMap(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(ANNOUNCED_STREAMS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function markStreamAnnounced(streamKey: string): void {
+  if (typeof window === 'undefined' || !streamKey) return;
+  try {
+    const map = getAnnouncedStreamMap();
+    map[streamKey] = Date.now();
+    localStorage.setItem(ANNOUNCED_STREAMS_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function detectUnannouncedSheetStreams(
+  dramas: Array<{
+    id: string;
+    title: string;
+    releaseYear?: number;
+    category?: string;
+    tags?: string[];
+    ageRating?: string;
+    rating?: number;
+    statusText?: string;
+    synopsis?: string;
+    heroBanner2?: string;
+    heroBanner?: string;
+    backdrop?: string;
+    poster?: string;
+    isMovie?: boolean;
+    movieStreamLink?: string;
+    movieFanDubStreamLink?: string;
+    movieEngSubStreamLink?: string;
+    episodes?: Array<{
+      episodeNumber: number | string;
+      audio: string;
+      streamLink?: string;
+      hindiFanDubStreamLink?: string;
+      engSubStreamLink?: string;
+    }>;
+  }>
+): UnannouncedStreamEntry[] {
+  const announced = getAnnouncedStreamMap();
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://asiaflixprime.pages.dev';
+  const unannounced: UnannouncedStreamEntry[] = [];
+
+  for (const d of dramas) {
+    if (!d?.id || !d?.title) continue;
+    const slug = (d.title || '')
+      .toLowerCase()
+      .replace(/['’`]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || d.id;
+    const poster16x9 = d.heroBanner2 || d.heroBanner || d.backdrop || d.poster || DEFAULT_LOGO_URL;
+    const genres = (d.tags && d.tags.length > 0 ? d.tags.slice(0, 3).join(', ') : d.category) || 'Asian Drama';
+
+    const eps = Array.isArray(d.episodes) ? d.episodes : [];
+    for (const ep of eps) {
+      const epMatch = String(ep.episodeNumber).match(/(\d+)/);
+      const epNum = epMatch ? parseInt(epMatch[1], 10) : 1;
+      const tracks: Array<{ url?: string; label: string }> = [
+        { url: ep.streamLink, label: 'Hindi Dubbed' },
+        { url: ep.hindiFanDubStreamLink, label: 'Hindi Fan Dubbed' },
+        { url: ep.engSubStreamLink, label: 'Original / Eng Sub' },
+      ];
+      for (const t of tracks) {
+        if (!t.url || !/^https?:\/\//i.test(t.url)) continue;
+        const streamKey = `${d.id}::ep${epNum}::${t.label}`;
+        if (!announced[streamKey]) {
+          unannounced.push({
+            streamKey,
+            dramaId: d.id,
+            title: d.title,
+            releaseYear: d.releaseYear || 2026,
+            isMovie: false,
+            epNum,
+            audioLabel: t.label,
+            genres,
+            ageRating: d.ageRating || 'UA 13+',
+            rating: d.rating || 9.0,
+            statusText: d.statusText || 'Now Streaming',
+            storyline: d.synopsis || '',
+            imageUrl: poster16x9,
+            watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum}&track=${encodeURIComponent(t.label)}`,
+          });
+        }
+      }
+    }
+
+    const movieTracks: Array<{ url?: string; label: string }> = [
+      { url: d.movieStreamLink, label: 'Hindi Dubbed' },
+      { url: d.movieFanDubStreamLink, label: 'Hindi Fan Dubbed' },
+      { url: d.movieEngSubStreamLink, label: 'Original / Eng Sub' },
+    ];
+    for (const mt of movieTracks) {
+      if (!mt.url || !/^https?:\/\//i.test(mt.url)) continue;
+      const streamKey = `${d.id}::movie::${mt.label}`;
+      if (!announced[streamKey]) {
+        unannounced.push({
+          streamKey,
+          dramaId: d.id,
+          title: d.title,
+          releaseYear: d.releaseYear || 2026,
+          isMovie: true,
+          epNum: 1,
+          audioLabel: mt.label,
+          genres,
+          ageRating: d.ageRating || 'UA 13+',
+          rating: d.rating || 9.0,
+          statusText: d.statusText || 'Full Movie 1080p HD',
+          storyline: d.synopsis || '',
+          imageUrl: poster16x9,
+          watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=1&track=${encodeURIComponent(mt.label)}`,
+        });
+      }
+    }
+  }
+
+  return unannounced;
+}
+
+export async function sendVegaStyleTelegramReleasePost(
+  botToken: string,
+  channelId: string,
+  payload: BrandedEpisodePostPayload
+): Promise<TelegramBroadcastResult> {
+  const cleanToken = (botToken || '').trim();
+  const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const safeTitle = stripRawMediaUrls(payload.title) || payload.title;
+  const safeGenres = stripRawMediaUrls(payload.genres) || 'Drama, Thriller, Romance';
+  const safeRating = stripRawMediaUrls(payload.ageRating) || 'UA 13+';
+  const yearTag = payload.releaseYear ? ` (${escapeTelegramHtml(String(payload.releaseYear))})` : '';
+  const epLabel = payload.isMovie
+    ? 'Full Movie'
+    : payload.episodeNumber
+    ? `Episode ${escapeTelegramHtml(String(payload.episodeNumber))}`
+    : 'Latest Episodes';
+  const audioLine = escapeTelegramHtml(payload.audioLabel || 'Hindi Dubbed');
+  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
+  const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
+  const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
+
+  const captionLines = [
+    `🔝 <b>${escapeTelegramHtml(safeTitle)}${yearTag}</b> [Dual Audio • 1080p FHD] | <b>${epLabel}</b> 🔥 <b>Update On AsiaFlix Prime !!</b>`,
+    '',
+    `🏡 <b>Series Details:</b> ${escapeTelegramHtml(safeGenres)} • ⭐ ${escapeTelegramHtml(String(payload.rating || '9.2'))} • 🛡 ${escapeTelegramHtml(safeRating)}`,
+    `🎧 <b>Audio Track:</b> ${audioLine} (1080p Ultra-Clear)`,
+    '',
+    `🔗 <b>Link :-</b> ⚡ <a href="${escapeTelegramHtml(payload.watchUrl)}">${escapeTelegramHtml(payload.watchUrl)}</a>`,
+    `📲 <b>Install Official App :-</b> <a href="${escapeTelegramHtml(installUrl)}">${escapeTelegramHtml(installUrl)}</a>`,
+    '',
+    `✔️ <b>Channel Name _</b> AsiaFlix Prime (<a href="${channelUrl}">${channelUrl}</a>)`,
+  ];
+
+  const caption = captionLines.join('\n');
+  const replyMarkupObj = {
+    inline_keyboard: [
+      [{ text: `▶️ Open ${epLabel} in App`, url: payload.watchUrl }],
+      [
+        { text: '📲 Install App', url: installUrl },
+        { text: '📢 AsiaFlix Channel', url: channelUrl },
+      ],
+      [{ text: '✈️ Join VIP Group', url: vipGroupUrl }],
+    ],
+  };
+
+  try {
+    const bannerBlob = await renderBrandedEpisodeBannerBlob(payload);
+
+    if (!cleanToken) {
+      let imageBase64 = '';
+      if (bannerBlob) {
+        imageBase64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(bannerBlob);
+        });
+      }
+      const proxyRes = await fetch('/api/telegram/release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chatId: cleanChannel,
+          caption,
+          imageBase64,
+          imageUrl: payload.imageUrl,
+          replyMarkup: replyMarkupObj,
+        }),
+      });
+      const proxyData = await proxyRes.json();
+      if (proxyData.ok) return { success: true, messageId: proxyData.messageId };
+      return { success: false, error: proxyData.error || 'Telegram release proxy failed.' };
+    }
+
+    if (bannerBlob) {
+      const formData = new FormData();
+      formData.append('chat_id', cleanChannel);
+      formData.append('photo', bannerBlob, 'asiaflix-vega-release.png');
+      formData.append('caption', caption);
+      formData.append('parse_mode', 'HTML');
+      formData.append('reply_markup', JSON.stringify(replyMarkupObj));
+      const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (data.ok) return { success: true, messageId: data.result?.message_id };
+      return { success: false, error: data.description || 'Telegram sendPhoto failed.' };
+    }
+
+    return await sendTelegramBroadcast(cleanToken, cleanChannel, caption, `▶️ Open ${epLabel} in App`, payload.watchUrl);
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed sending Vega-style Telegram release post.' };
   }
 }
 

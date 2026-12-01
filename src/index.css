@@ -188,3 +188,21 @@
   transform: translateZ(0);
 }
 
+.drm-protected-stage,
+.drm-protected-stage video,
+.drm-protected-stage canvas {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media print {
+  video,
+  iframe,
+  .drm-protected-stage {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+}
+

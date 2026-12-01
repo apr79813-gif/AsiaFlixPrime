@@ -37,12 +37,14 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userName.trim() || !issueDetails.trim() || isSending) return;
+    const cleanUser = userName.trim();
+    const cleanDetails = issueDetails.trim();
+    if (!cleanUser || !cleanDetails || cleanDetails.length < 4 || /^request\s*sent!?$/i.test(cleanDetails) || isSending) {
+      return;
+    }
 
     setIsSending(true);
-    const cleanUser = userName.trim();
     const cleanTitle = dramaTitle.trim() || 'General';
-    const cleanDetails = issueDetails.trim();
 
     const htmlText = [
       `🎧 <b>NEW SUPPORT TICKET (${CHAT_SUPPORT_BOT_NAME})</b> 🎧`,

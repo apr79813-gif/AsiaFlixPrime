@@ -475,13 +475,28 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
                     )}
 
                     {c.replies && c.replies.length > 0 && (
-                      <div className="pl-3 mt-1.5 border-l border-white/10 space-y-1">
+                      <div className="pl-3 mt-1.5 border-l border-white/10 space-y-1.5">
                         {c.replies.map((rep) => (
-                          <div key={rep.id} className="text-[11px] text-zinc-300 flex items-start gap-1.5">
-                            <CornerDownRight className="w-3 h-3 text-[#ff7a00] shrink-0 mt-0.5" />
-                            <div>
-                              <span className="font-black text-amber-300 mr-1.5">{rep.author}</span>
-                              <span>{rep.text}</span>
+                          <div key={rep.id} className="text-[11px] text-zinc-300 flex items-start gap-2">
+                            {rep.isOfficialReply ? (
+                              <img
+                                src={rep.avatarUrl || '/logo-watermark.png'}
+                                alt="AsiaFlix Prime"
+                                className="w-5 h-5 rounded-md object-contain bg-black border border-[#ff1e56]/40 shrink-0 mt-0.5 p-0.5"
+                              />
+                            ) : (
+                              <CornerDownRight className="w-3 h-3 text-[#ff7a00] shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              {rep.isOfficialReply ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/25 border border-[#ff1e56]/40 text-white font-black text-[10px] mr-1.5">
+                                  <span>{rep.author}</span>
+                                  <span className="text-[#ff7a00]">• Official</span>
+                                </span>
+                              ) : (
+                                <span className="font-black text-amber-300 mr-1.5">{rep.author}</span>
+                              )}
+                              <span className="leading-relaxed">{rep.text}</span>
                             </div>
                           </div>
                         ))}

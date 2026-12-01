@@ -35,11 +35,13 @@ export const RequestDramaModal: React.FC<RequestDramaModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!dramaName.trim() || !telegramUser.trim() || isSending) return;
-
-    setIsSending(true);
     const cleanTitle = dramaName.trim();
     const cleanUser = telegramUser.trim();
+    if (!cleanTitle || cleanTitle.length < 2 || !cleanUser || /^request\s*sent!?$/i.test(cleanTitle) || isSending) {
+      return;
+    }
+
+    setIsSending(true);
     const cleanYear = releaseYear.trim() || 'N/A';
     const cleanNote = customNote.trim() || 'Clean 1080p FHD';
 

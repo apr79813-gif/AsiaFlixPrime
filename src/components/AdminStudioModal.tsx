@@ -35,9 +35,11 @@ import {
   DollarSign,
   Captions,
   Upload,
-  Link2
+  Link2,
+  Film
 } from 'lucide-react';
 import { DramaItem, AudioType, DramaCategory, ReleaseNotification, WeekendSettings, HeroBannerSlide, TelegramBotSettings } from '../types/drama';
+import { AsiaFlixEditsStudio } from './AsiaFlixEditsStudio';
 import { 
   insertDramaIntoSupabase, 
   insertNotificationIntoSupabase, 
@@ -51,6 +53,10 @@ import {
 import {
   sendTelegramBroadcast,
   sendBrandedTelegramEpisodePost,
+  sendVegaStyleTelegramReleasePost,
+  detectUnannouncedSheetStreams,
+  markStreamAnnounced,
+  OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
   sendNativePushNotification,
   DEFAULT_STREAM_RELEASE_ID,
   DEFAULT_CHAT_SUPPORT_ID,
@@ -91,7 +97,7 @@ interface AdminStudioModalProps {
   onUpdateWeekendSettings: (settings: WeekendSettings) => void;
   heroBanners: HeroBannerSlide[];
   onUpdateHeroBanners: (banners: HeroBannerSlide[]) => void;
-  initialTab?: 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security';
+  initialTab?: 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security';
   onAuthSuccess?: () => void;
   onAuthLogout?: () => void;
   isAuthenticatedParent?: boolean;
@@ -140,7 +146,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>(initialTab);
+  const [isPostingVega, setIsPostingVega] = useState(false);
+  const [vegaPostLog, setVegaPostLog] = useState<string | null>(null);
 
   // Ads Manager Local Draft State
   const [adDraft, setAdDraft] = useState<AdConfig>(() => adConfig || { ...DEFAULT_AD_CONFIG });
@@ -1982,6 +1990,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </button>
 
               <button
+                onClick={() => setActiveTab('edits')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
+                  activeTab === 'edits' ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white shadow' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5 text-amber-300" />
+                <span>🎬 AsiaFlix Edits</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('migrator')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
                   activeTab === 'migrator' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
@@ -3365,6 +3383,87 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
                 </div>
 
+                {/* 1B. Auto-Post Unannounced Google Sheet Streams (VegaMovies Style) */}
+                <div className="p-4 rounded-xl bg-gradient-to-r from-[#e50914]/15 via-[#14151f] to-[#ff7a00]/10 border border-[#ff1e56]/30 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-white font-black text-xs">
+                      <Megaphone className="w-4 h-4 text-[#ff7a00]" />
+                      <span>📢 Auto-Post New Sheet Streams to Group (VegaMovies Style)</span>
+                    </div>
+                    <span className="text-[10px] text-amber-300 font-bold bg-[#ff7a00]/15 px-2 py-0.5 rounded border border-[#ff7a00]/30">
+                      {detectUnannouncedSheetStreams(localDramas).length} unannounced streams
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-300 leading-relaxed">
+                    Detects newly added Google Sheet episodes/movies not yet announced and publishes 16:9 poster release cards with Hindi/Eng audio details and direct App Watch links cleanly without spam.
+                  </p>
+                  {vegaPostLog && (
+                    <div className="p-2.5 rounded-lg bg-black/50 border border-white/10 text-[11px] font-semibold text-emerald-300">
+                      {vegaPostLog}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isPostingVega}
+                      onClick={async () => {
+                        const pending = detectUnannouncedSheetStreams(localDramas);
+                        if (pending.length === 0) {
+                          setVegaPostLog('✅ All current Google Sheet streams are already announced.');
+                          return;
+                        }
+                        setIsPostingVega(true);
+                        const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
+                        const targetChat = chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+                        let posted = 0;
+                        const batch = pending.slice(0, 10);
+                        for (const item of batch) {
+                          setVegaPostLog(`Posting (${posted + 1}/${batch.length}): ${item.title}${item.isMovie ? ' (Full Movie)' : ` Ep ${item.epNum}`}...`);
+                          const res = await sendVegaStyleTelegramReleasePost(token, targetChat, {
+                            title: item.title,
+                            releaseYear: item.releaseYear,
+                            genres: item.genres,
+                            ageRating: item.ageRating,
+                            rating: item.rating,
+                            isMovie: item.isMovie,
+                            episodeNumber: item.isMovie ? undefined : item.epNum,
+                            audioLabel: item.audioLabel,
+                            statusText: item.statusText,
+                            storyline: item.storyline,
+                            imageUrl: item.imageUrl,
+                            watchUrl: item.watchUrl,
+                          });
+                          if (res.success) {
+                            markStreamAnnounced(item.streamKey);
+                            posted++;
+                          } else {
+                            setVegaPostLog(`⚠️ Stopped after ${posted} posts: ${res.error || 'Telegram error'}`);
+                            setIsPostingVega(false);
+                            return;
+                          }
+                        }
+                        setVegaPostLog(`✅ Published ${posted} VegaMovies-style stream release cards! (${Math.max(0, pending.length - batch.length)} remaining)`);
+                        setIsPostingVega(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black shadow flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{isPostingVega ? 'Posting Release Cards...' : '📢 Auto-Post New Sheet Streams to Group'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pending = detectUnannouncedSheetStreams(localDramas);
+                        pending.forEach((p) => markStreamAnnounced(p.streamKey));
+                        setVegaPostLog(`✅ Marked ${pending.length} existing Sheet streams as already announced.`);
+                      }}
+                      className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-300 text-xs font-bold cursor-pointer"
+                    >
+                      Mark Existing Synced
+                    </button>
+                  </div>
+                </div>
+
                 {/* 2. Broadcast Release Alert Form */}
                 <form onSubmit={handleSendBroadcast} className="p-4 rounded-xl bg-white/[0.03] border border-white/5 space-y-3">
                   <div className="flex items-center justify-between">
@@ -4713,6 +4812,17 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                   </button>
                 </form>
               </div>
+            )}
+
+            {/* TAB: ASIAFLIX EDITS PRO VIDEO STUDIO */}
+            {activeTab === 'edits' && (
+              <AsiaFlixEditsStudio
+                dramas={localDramas}
+                onSaved={() => {
+                  setSuccessMessage('✅ AsiaFlix Video Edit Profile saved & applied across all players!');
+                  window.setTimeout(() => setSuccessMessage(null), 3500);
+                }}
+              />
             )}
           </div>
         )}

@@ -473,16 +473,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={onOpenAppUpdate}
               className={`relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-xs md:text-[13px] font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
                 hasAppUpdate
-                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50 text-amber-200 hover:text-white shadow-[0_0_14px_rgba(245,158,11,0.3)]'
+                  ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/25 hover:from-[#e50914]/35 hover:to-[#ff1e56]/35 border-[#ff1e56]/60 text-white shadow-[0_0_16px_rgba(229,9,20,0.35)]'
                   : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-200 hover:text-white shadow-[0_0_10px_rgba(16,185,129,0.2)]'
               }`}
-              title={hasAppUpdate ? 'New OTA Update Available' : 'App Updated — Check Sync Status'}
+              title={hasAppUpdate ? 'New Update Available!' : 'App Updated — Check Sync Status'}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-amber-300' : 'text-emerald-400'}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#ff1e56]' : 'text-emerald-400'}`} />
               <span>{t('appUpdate')}</span>
               <span
                 className={`w-2 h-2 rounded-full ${
-                  hasAppUpdate ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'
+                  hasAppUpdate ? 'bg-[#ff1e56] animate-ping' : 'bg-emerald-400'
                 }`}
               />
             </button>

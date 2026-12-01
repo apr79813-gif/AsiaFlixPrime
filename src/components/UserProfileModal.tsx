@@ -13,6 +13,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Crop,
   Crown,
   Download,
   Edit3,
@@ -27,6 +28,7 @@ import {
   HelpCircle,
   History,
   Info,
+  Loader2,
   Lock,
   LogOut,
   Mail,
@@ -44,27 +46,35 @@ import {
   User,
   X,
   Zap,
+  ZoomIn,
 } from 'lucide-react';
 import { AudioType, DramaItem, VipProfile, WatchlistEntry } from '../types/drama';
 import {
   AUTO_SKIP_INTRO_STORAGE_KEY,
   OFFLINE_VAULT_UPDATED_EVENT,
+  OFFLINE_ACTIVE_PROGRESS_EVENT,
   OfflineVaultItem,
+  OfflineDownloadProgressState,
   TIMESTAMPS_UPDATED_EVENT,
   VIP_STATS_UPDATED_EVENT,
   WATCH_TIMESTAMPS_STORAGE_KEY,
   WatchTimestampEntry,
   VipStats,
+  cancelOfflineTransfer,
   deleteOfflineDownload,
   formatBytesReadable,
   formatTimeSeconds,
+  getActiveOfflineTransfers,
   getAutoSkipIntroPref,
   getOfflineDownloads,
   getOfflineDownloadsSync,
   getVipStats,
   getWatchTimestamps,
+  removeWatchTimestampItem,
+  resolveOfflineCachedStream,
   setAutoSkipIntroPref,
 } from '../services/vipPlayerHelper';
+import { openTelegramDeepLink } from '../services/videoEditsService';
 import {
   EPISODE_REMINDERS_UPDATED_EVENT,
   EpisodeReminderItem,
@@ -619,6 +629,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [offlineItems, setOfflineItems] = useState<OfflineVaultItem[]>(() =>
     getOfflineDownloadsSync()
   );
+  const [activeTransfers, setActiveTransfers] = useState<Record<string, OfflineDownloadProgressState>>(() =>
+    Object.fromEntries(getActiveOfflineTransfers().map((t) => [t.key, t]))
+  );
+  const [offlinePlayerState, setOfflinePlayerState] = useState<{
+    item: OfflineVaultItem;
+    videoUrl: string;
+    audioUrl?: string;
+  } | null>(null);
+  const offlineVideoRef = useRef<HTMLVideoElement | null>(null);
+  const offlineAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [cropEditor, setCropEditor] = useState<{
+    mode: 'avatar' | 'cover';
+    rawUrl: string;
+    zoom: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
+  const cropDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const [reminders, setReminders] = useState<EpisodeReminderItem[]>(() => getEpisodeReminders());
   const [countdownNowMs, setCountdownNowMs] = useState<number>(() => Date.now());
 
@@ -709,6 +737,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     const syncLiked = () => setLikedClips(getLikedClipsList());
     const syncTimestamps = () => setWatchMap(getWatchTimestamps());
     const syncOffline = () => void getOfflineDownloads().then(setOfflineItems);
+    const syncTransfers = () =>
+      setActiveTransfers(Object.fromEntries(getActiveOfflineTransfers().map((t) => [t.key, t])));
     const syncReminders = () => setReminders(getEpisodeReminders());
     const syncStorage = (e: StorageEvent) => {
       if (e.key === AUTO_SKIP_INTRO_STORAGE_KEY) {
@@ -720,6 +750,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     window.addEventListener(LIKED_CLIPS_UPDATED_EVENT, syncLiked);
     window.addEventListener(TIMESTAMPS_UPDATED_EVENT, syncTimestamps);
     window.addEventListener(OFFLINE_VAULT_UPDATED_EVENT, syncOffline);
+    window.addEventListener(OFFLINE_ACTIVE_PROGRESS_EVENT, syncTransfers);
     window.addEventListener(EPISODE_REMINDERS_UPDATED_EVENT, syncReminders);
     window.addEventListener('storage', syncStorage);
     return () => {
@@ -727,6 +758,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       window.removeEventListener(LIKED_CLIPS_UPDATED_EVENT, syncLiked);
       window.removeEventListener(TIMESTAMPS_UPDATED_EVENT, syncTimestamps);
       window.removeEventListener(OFFLINE_VAULT_UPDATED_EVENT, syncOffline);
+      window.removeEventListener(OFFLINE_ACTIVE_PROGRESS_EVENT, syncTransfers);
       window.removeEventListener(EPISODE_REMINDERS_UPDATED_EVENT, syncReminders);
       window.removeEventListener('storage', syncStorage);
     };
@@ -799,27 +831,29 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     });
   };
 
+  const readRawImageFile = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read file'));
+      reader.readAsDataURL(file);
+    });
+
   const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setPhotoError(null);
     try {
-      const compressed = await resizeImageFileToDataUrl(file);
-      setAvatarPhotoInput(compressed);
-      if (profile) {
-        const updated: VipProfile = {
-          ...profile,
-          avatar: compressed,
-          updatedAt: Date.now(),
-        };
-        saveVipProfile(updated);
-        onSaveProfile(updated);
-        setSavedNotice(true);
-        window.setTimeout(() => setSavedNotice(false), 2000);
-      }
+      const rawUrl = await readRawImageFile(file);
+      setCropEditor({ mode: 'avatar', rawUrl, zoom: 1, panX: 0, panY: 0 });
     } catch {
-      setPhotoError('Could not load photo. Please choose a JPG, PNG, or WebP image.');
+      try {
+        const compressed = await resizeImageFileToDataUrl(file);
+        setCropEditor({ mode: 'avatar', rawUrl: compressed, zoom: 1, panX: 0, panY: 0 });
+      } catch {
+        setPhotoError('Could not load photo. Please choose a JPG, PNG, or WebP image.');
+      }
     }
   };
 
@@ -829,12 +863,82 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     if (!file) return;
     setPhotoError(null);
     try {
-      const compressed = await resizeCoverBannerToDataUrl(file);
-      setCoverBannerInput(compressed);
+      const rawUrl = await readRawImageFile(file);
+      setCropEditor({ mode: 'cover', rawUrl, zoom: 1, panX: 0, panY: 0 });
+    } catch {
+      try {
+        const compressed = await resizeCoverBannerToDataUrl(file);
+        setCropEditor({ mode: 'cover', rawUrl: compressed, zoom: 1, panX: 0, panY: 0 });
+      } catch {
+        setPhotoError('Could not load cover banner. Please choose a JPG, PNG, or WebP image.');
+      }
+    }
+  };
+
+  const handleRemovePhoto = (target: 'avatar' | 'cover') => {
+    if (target === 'avatar') {
+      setAvatarPhotoInput('');
+    } else {
+      setCoverBannerInput('');
+    }
+    if (profile) {
+      const updated: VipProfile = {
+        ...profile,
+        avatar: target === 'avatar' ? '' : avatarPhotoInput || profile.avatar,
+        coverBannerUrl: target === 'cover' ? '' : coverBannerInput || profile.coverBannerUrl,
+        updatedAt: Date.now(),
+      };
+      saveVipProfile(updated);
+      onSaveProfile(updated);
+      setSavedNotice(true);
+      window.setTimeout(() => setSavedNotice(false), 1800);
+    }
+  };
+
+  const handleApplyCroppedPhoto = async () => {
+    if (!cropEditor) return;
+    const { mode, rawUrl, zoom, panX, panY } = cropEditor;
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image load error'));
+        el.src = rawUrl;
+      });
+      const outW = mode === 'avatar' ? 400 : 1280;
+      const outH = mode === 'avatar' ? 400 : 720;
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const natW = img.naturalWidth || img.width || outW;
+      const natH = img.naturalHeight || img.height || outH;
+      const coverScale = Math.max(outW / natW, outH / natH) * zoom;
+      const drawW = natW * coverScale;
+      const drawH = natH * coverScale;
+      const maxOffsetX = Math.max(0, (drawW - outW) / 2);
+      const maxOffsetY = Math.max(0, (drawH - outH) / 2);
+      const dx = (outW - drawW) / 2 + (panX / 100) * Math.max(maxOffsetX, outW * 0.25);
+      const dy = (outH - drawH) / 2 + (panY / 100) * Math.max(maxOffsetY, outH * 0.25);
+
+      ctx.fillStyle = '#07070c';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, dx, dy, drawW, drawH);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+
+      if (mode === 'avatar') {
+        setAvatarPhotoInput(dataUrl);
+      } else {
+        setCoverBannerInput(dataUrl);
+      }
       if (profile) {
         const updated: VipProfile = {
           ...profile,
-          coverBannerUrl: compressed,
+          avatar: mode === 'avatar' ? dataUrl : profile.avatar,
+          coverBannerUrl: mode === 'cover' ? dataUrl : profile.coverBannerUrl,
           updatedAt: Date.now(),
         };
         saveVipProfile(updated);
@@ -842,8 +946,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         setSavedNotice(true);
         window.setTimeout(() => setSavedNotice(false), 2000);
       }
+      setCropEditor(null);
     } catch {
-      setPhotoError('Could not load cover banner. Please choose a JPG, PNG, or WebP image.');
+      setPhotoError('Unable to crop this image due to host CORS rules. Try uploading a local image.');
+      setCropEditor(null);
     }
   };
 
@@ -1212,9 +1318,30 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
   };
 
+  const handleRemoveHistoryItem = (dramaId: string) => {
+    const next = removeWatchTimestampItem(dramaId);
+    setWatchMap(next);
+  };
+
   const handleDeleteOffline = async (key: string) => {
     const updated = await deleteOfflineDownload(key);
     setOfflineItems(updated);
+  };
+
+  const handlePlayOfflineVaultItem = async (item: OfflineVaultItem) => {
+    const videoUrl = await resolveOfflineCachedStream(item.cachedVideoUrl);
+    const audioUrl = item.cachedAudioUrl
+      ? (await resolveOfflineCachedStream(item.cachedAudioUrl)) || undefined
+      : undefined;
+    if (videoUrl) {
+      setOfflinePlayerState({ item, videoUrl, audioUrl });
+      return;
+    }
+    const drama = dramaById.get(item.dramaId);
+    if (drama) {
+      onClose();
+      onOpenDrama(drama, item.epNum, item.track as AudioType);
+    }
   };
 
   const handleSignOutClick = () => {
@@ -2367,6 +2494,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </span>
                     <span className="sm:hidden">Cover</span>
                   </button>
+                  {(coverBannerInput || profile.coverBannerUrl) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCropEditor({
+                            mode: 'cover',
+                            rawUrl: coverBannerInput || profile.coverBannerUrl || '',
+                            zoom: 1,
+                            panX: 0,
+                            panY: 0,
+                          })
+                        }
+                        className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 text-[#ff7a00] flex items-center justify-center cursor-pointer"
+                        title="Adjust / Crop Cover Photo"
+                      >
+                        <Crop className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePhoto('cover')}
+                        className="w-9 h-9 rounded-full bg-black/65 hover:bg-[#e50914] backdrop-blur-md border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                        title="Remove Cover Photo"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
                   {onOpenSearch && (
                     <button
                       type="button"
@@ -2450,29 +2605,57 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           {/* Side-by-Side Avatar & Member Identity Row */}
           {subView === 'main' && (
             <div className="px-4 -mt-16 relative z-20 flex items-center gap-4 pb-5">
-              <button
-                type="button"
-                onClick={() => photoInputRef.current?.click()}
-                className="relative w-24 h-24 rounded-full border-2 border-[#ff1e56] p-0.5 bg-[#07070c] shadow-[0_0_22px_rgba(229,9,20,0.55)] cursor-pointer shrink-0 group"
-                title="Change Profile Photo"
-              >
-                <div className="w-full h-full rounded-full overflow-hidden bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center">
-                  {isValidPhoto(activePhoto) ? (
-                    <img
-                      src={activePhoto}
-                      alt={profile.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-3xl font-black text-white">
-                      {getInitialMonogram(profile.name)}
-                    </span>
-                  )}
-                </div>
-                <span className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] border-2 border-[#07070c] text-white flex items-center justify-center shadow-lg">
-                  <Pencil className="w-3.5 h-3.5" />
-                </span>
-              </button>
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="relative w-24 h-24 rounded-full border-2 border-[#ff1e56] p-0.5 bg-[#07070c] shadow-[0_0_22px_rgba(229,9,20,0.55)] cursor-pointer shrink-0 group"
+                  title="Change Profile Photo"
+                >
+                  <div className="w-full h-full rounded-full overflow-hidden bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center">
+                    {isValidPhoto(activePhoto) ? (
+                      <img
+                        src={activePhoto}
+                        alt={profile.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-3xl font-black text-white">
+                        {getInitialMonogram(profile.name)}
+                      </span>
+                    )}
+                  </div>
+                  <span className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] border-2 border-[#07070c] text-white flex items-center justify-center shadow-lg">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+                {isValidPhoto(activePhoto) && (
+                  <div className="mt-1.5 flex items-center justify-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCropEditor({
+                          mode: 'avatar',
+                          rawUrl: activePhoto || '',
+                          zoom: 1,
+                          panX: 0,
+                          panY: 0,
+                        })
+                      }
+                      className="px-2 py-0.5 rounded-lg bg-[#10111a] border border-white/15 text-[10px] font-bold text-[#ff7a00] cursor-pointer"
+                    >
+                      Crop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePhoto('avatar')}
+                      className="px-2 py-0.5 rounded-lg bg-[#10111a] border border-[#e50914]/35 text-[10px] font-bold text-[#ff4d6d] cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <div className="min-w-0 flex-1 space-y-1 pt-2">
                 <h2 className="text-lg sm:text-xl font-black text-white inline-flex items-center gap-1.5 max-w-full">
@@ -3224,42 +3407,55 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         ? Math.min(100, Math.round((entry.currentTime / entry.duration) * 100))
                         : 0;
                     return (
-                      <button
+                      <div
                         key={dramaId}
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenDrama(drama, entry.ep || 1, entry.track || 'Hindi Dubbed');
-                        }}
-                        className="w-full flex items-center gap-3 p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 text-left cursor-pointer"
+                        className="w-full flex items-center gap-2.5 p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50"
                       >
-                        <img
-                          src={drama.poster}
-                          alt={drama.title}
-                          referrerPolicy="no-referrer"
-                          className="w-12 h-16 rounded-xl object-cover shrink-0 border border-white/10"
-                        />
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <h4 className="text-sm font-black text-white truncate">{drama.title}</h4>
-                            <span className="text-[11px] font-bold text-[#ff7a00] shrink-0">
-                              {isMovieContent(drama) ? 'Full Movie' : `EP ${entry.ep || 1}`}
-                            </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenDrama(drama, entry.ep || 1, entry.track || 'Hindi Dubbed');
+                          }}
+                          className="min-w-0 flex-1 flex items-center gap-3 text-left cursor-pointer"
+                        >
+                          <img
+                            src={drama.poster}
+                            alt={drama.title}
+                            referrerPolicy="no-referrer"
+                            className="w-12 h-16 rounded-xl object-cover shrink-0 border border-white/10"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h4 className="text-sm font-black text-white truncate">{drama.title}</h4>
+                              <span className="text-[11px] font-bold text-[#ff7a00] shrink-0">
+                                {isMovieContent(drama) ? 'Full Movie' : `EP ${entry.ep || 1}`}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                              <span>{entry.track}</span>
+                              <span>
+                                {formatTimeSeconds(entry.currentTime)} / {formatTimeSeconds(entry.duration)}
+                              </span>
+                            </div>
                           </div>
-                          <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                            <div
-                              className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                            <span>{entry.track}</span>
-                            <span>
-                              {formatTimeSeconds(entry.currentTime)} / {formatTimeSeconds(entry.duration)}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveHistoryItem(dramaId)}
+                          className="p-2 rounded-xl bg-[#1a070d] border border-[#e50914]/40 text-[#ff4d6d] hover:bg-[#e50914] hover:text-white cursor-pointer shrink-0"
+                          title="Remove from Watch History"
+                          aria-label="Remove from Watch History"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -3271,12 +3467,47 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           {subView === 'downloads' && (
             <div className="space-y-3">
               <h3 className="text-base font-black text-white">Offline Downloads Vault</h3>
-              {offlineItems.length === 0 ? (
+              {Object.values(activeTransfers).length > 0 && (
+                <div className="space-y-2">
+                  {Object.values(activeTransfers).map((tr) => (
+                    <div
+                      key={tr.key}
+                      className="p-3 rounded-2xl bg-[#10111a]/95 border border-[#ff7a00]/40 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-white truncate">
+                            {tr.dramaTitle} • Ep {tr.epNum}
+                          </p>
+                          <p className="text-[11px] text-[#ff7a00] font-bold tabular-nums">
+                            {(tr.loadedBytes / (1024 * 1024)).toFixed(1)} MB
+                            {tr.totalBytes > 0 ? ` / ${(tr.totalBytes / (1024 * 1024)).toFixed(1)} MB` : ''} · {tr.pct}% · {(tr.speedBps / (1024 * 1024)).toFixed(1)} MB/s
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => cancelOfflineTransfer(tr.key)}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#1a070d] border border-[#e50914]/40 text-[#ff4d6d] text-[11px] font-black cursor-pointer shrink-0"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] transition-all duration-150"
+                          style={{ width: `${tr.pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {offlineItems.length === 0 && Object.values(activeTransfers).length === 0 ? (
                 <div className="py-12 text-center rounded-2xl bg-[#10111a]/95 border border-white/12 space-y-2">
                   <Download className="w-8 h-8 text-[#ff1e56] mx-auto" />
                   <p className="text-sm font-black text-white">No Offline Downloads Yet</p>
                   <p className="text-xs text-zinc-400 max-w-xs mx-auto">
-                    Tap Download on any title to watch smoothly even without internet.
+                    Tap Save on any episode inside the installed app to watch smoothly offline.
                   </p>
                 </div>
               ) : (
@@ -3307,19 +3538,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {drama && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClose();
-                                onOpenDrama(drama, item.epNum, item.track as AudioType);
-                              }}
-                              className="px-3 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black flex items-center gap-1 cursor-pointer"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-white" />
-                              <span>{isItemMovie ? 'Watch Full Movie' : 'Play'}</span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handlePlayOfflineVaultItem(item)}
+                            className="px-3 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black flex items-center gap-1 cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-white" />
+                            <span>Play Offline</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => void handleDeleteOffline(item.key)}
@@ -3343,21 +3569,74 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <div className="p-4 rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-black text-white">Edit Profile</h3>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => coverInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#ff7a00] cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[#ff7a00] cursor-pointer"
                     >
-                      <Camera className="w-3.5 h-3.5" /> Cover Photo
+                      <Camera className="w-3.5 h-3.5" /> Cover
                     </button>
+                    {(coverBannerInput || profile.coverBannerUrl) && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCropEditor({
+                              mode: 'cover',
+                              rawUrl: coverBannerInput || profile.coverBannerUrl || '',
+                              zoom: 1,
+                              panX: 0,
+                              panY: 0,
+                            })
+                          }
+                          className="text-[11px] font-bold text-zinc-200 underline cursor-pointer"
+                        >
+                          Crop Cover
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePhoto('cover')}
+                          className="text-[11px] font-bold text-[#ff4d6d] cursor-pointer"
+                        >
+                          Remove Cover
+                        </button>
+                      </>
+                    )}
+                    <span className="text-zinc-700">|</span>
                     <button
                       type="button"
                       onClick={() => photoInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#ff1e56] cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[#ff1e56] cursor-pointer"
                     >
-                      <Camera className="w-3.5 h-3.5" /> Avatar Photo
+                      <Camera className="w-3.5 h-3.5" /> Avatar
                     </button>
+                    {isValidPhoto(activePhoto) && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCropEditor({
+                              mode: 'avatar',
+                              rawUrl: activePhoto || '',
+                              zoom: 1,
+                              panX: 0,
+                              panY: 0,
+                            })
+                          }
+                          className="text-[11px] font-bold text-zinc-200 underline cursor-pointer"
+                        >
+                          Crop Avatar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePhoto('avatar')}
+                          className="text-[11px] font-bold text-[#ff4d6d] cursor-pointer"
+                        >
+                          Remove Avatar
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -3893,6 +4172,168 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Interactive 1:1 Avatar / 16:9 Cover Photo Zoom & Pan Cropper Modal */}
+      {cropEditor && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[130] bg-black/90 backdrop-blur-xl flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-[#10111a] border border-white/15 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-black text-white flex items-center gap-2">
+                <Crop className="w-4 h-4 text-[#ff1e56]" />
+                <span>{cropEditor.mode === 'avatar' ? 'Adjust Avatar Photo (1:1)' : 'Adjust Cover Banner (16:9)'}</span>
+              </h4>
+              <button
+                type="button"
+                onClick={() => setCropEditor(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                cropDragRef.current = {
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  origX: cropEditor.panX,
+                  origY: cropEditor.panY,
+                };
+              }}
+              onPointerMove={(e) => {
+                if (!cropDragRef.current) return;
+                const dx = ((e.clientX - cropDragRef.current.startX) / 2.2);
+                const dy = ((e.clientY - cropDragRef.current.startY) / 2.2);
+                setCropEditor((curr) =>
+                  curr
+                    ? {
+                        ...curr,
+                        panX: Math.max(-60, Math.min(60, Math.round(cropDragRef.current!.origX + dx))),
+                        panY: Math.max(-60, Math.min(60, Math.round(cropDragRef.current!.origY + dy))),
+                      }
+                    : null
+                );
+              }}
+              onPointerUp={() => {
+                cropDragRef.current = null;
+              }}
+              onPointerCancel={() => {
+                cropDragRef.current = null;
+              }}
+              className={`relative mx-auto overflow-hidden bg-[#07070c] border-2 border-[#ff1e56] cursor-grab active:cursor-grabbing touch-none select-none ${
+                cropEditor.mode === 'avatar' ? 'w-56 h-56 rounded-full' : 'w-full aspect-video rounded-2xl'
+              }`}
+            >
+              <img
+                src={cropEditor.rawUrl}
+                alt="Crop Preview"
+                draggable={false}
+                style={{
+                  transform: `translate(${cropEditor.panX}%, ${cropEditor.panY}%) scale(${cropEditor.zoom})`,
+                }}
+                className="w-full h-full object-cover pointer-events-none select-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-zinc-300">
+                <span className="flex items-center gap-1">
+                  <ZoomIn className="w-3.5 h-3.5 text-[#ff7a00]" />
+                  <span>Zoom</span>
+                </span>
+                <span className="text-[#ff7a00] tabular-nums">{cropEditor.zoom.toFixed(2)}x</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={3}
+                step={0.05}
+                value={cropEditor.zoom}
+                onChange={(e) =>
+                  setCropEditor((curr) => (curr ? { ...curr, zoom: Number(e.target.value) } : null))
+                }
+                className="w-full accent-[#ff1e56] cursor-pointer"
+              />
+              <p className="text-[11px] text-zinc-400 text-center">Drag image to reposition · Use slider to zoom</p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCropEditor(null)}
+                className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-black text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleApplyCroppedPhoto()}
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-xs font-black text-white cursor-pointer shadow-lg"
+              >
+                Save Photo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Offline Vault In-Profile Player Modal */}
+      {offlinePlayerState && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[135] bg-black/95 backdrop-blur-xl flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-3xl rounded-3xl bg-[#0b0c14] border border-white/15 overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-black text-white truncate">
+                  {offlinePlayerState.item.dramaTitle} · Ep {offlinePlayerState.item.epNum}
+                </p>
+                <p className="text-[11px] text-emerald-400 font-bold">
+                  Offline Vault Playback · {offlinePlayerState.item.track}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOfflinePlayerState(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="aspect-video w-full bg-black relative">
+              <video
+                ref={offlineVideoRef}
+                src={offlinePlayerState.videoUrl}
+                controls
+                autoPlay
+                playsInline
+                muted={Boolean(offlinePlayerState.audioUrl)}
+                onPlay={() => {
+                  if (offlinePlayerState.audioUrl && offlineAudioRef.current && offlineVideoRef.current) {
+                    offlineAudioRef.current.currentTime = offlineVideoRef.current.currentTime;
+                    offlineAudioRef.current.play().catch(() => {});
+                  }
+                }}
+                onPause={() => offlineAudioRef.current?.pause()}
+                onSeeked={() => {
+                  if (offlineAudioRef.current && offlineVideoRef.current) {
+                    offlineAudioRef.current.currentTime = offlineVideoRef.current.currentTime;
+                  }
+                }}
+                className="w-full h-full object-contain bg-black"
+              />
+              {offlinePlayerState.audioUrl && (
+                <audio ref={offlineAudioRef} src={offlinePlayerState.audioUrl} className="hidden" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

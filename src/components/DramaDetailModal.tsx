@@ -58,6 +58,7 @@ import {
   Clapperboard,
   User,
   Music,
+  Smartphone,
 } from 'lucide-react';
 import {
   isAiringToday,
@@ -74,7 +75,22 @@ import {
   AI_DUB_AUDIO_TRACKS,
   VoicePersonaMode,
   cleanSpokenTextForDub,
+  clearAutoSubtitlesOnOfficialUpload,
+  generateAutoEpisodeSubtitles,
+  getAutoSubtitles,
 } from '../services/subtitleVoiceEngine';
+import {
+  VIDEO_EDITS_UPDATED_EVENT,
+  VideoEditProfile,
+  buildAppDeepLink,
+  buildVideoEditCssFilter,
+  buildVideoTransformStyle,
+  getVideoEditForItem,
+  isRunningInInstalledApp,
+  openTelegramDeepLink,
+  paintDelogoOverlay,
+  useDrmCaptureShield,
+} from '../services/videoEditsService';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import {
   AnimatedChannelLogo,
@@ -127,9 +143,13 @@ import {
   TIMESTAMPS_UPDATED_EVENT,
   WatchTimestampEntry,
   OFFLINE_VAULT_UPDATED_EVENT,
+  OFFLINE_ACTIVE_PROGRESS_EVENT,
   OfflineVaultItem,
+  OfflineDownloadProgressState,
   getOfflineDownloadsSync,
   getOfflineDownloads,
+  getActiveOfflineTransfers,
+  cancelOfflineTransfer,
   downloadEpisodeToOfflineVault,
   resolveOfflineCachedStream,
   makeOfflineVaultKey,
@@ -184,6 +204,9 @@ interface DramaDetailModalProps {
   };
   onToggleDataSaver?: (enabled: boolean) => void;
   onPlayMusicVideo?: (mv: MusicVideoItem) => void;
+  isInstalledApp?: boolean;
+  onRequestInstallApp?: () => void;
+  canBypassCaptureProtection?: boolean;
 }
 
 export interface VideoMirrorOption {
@@ -304,9 +327,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   vipProfileDefaults,
   onToggleDataSaver,
   onPlayMusicVideo,
+  isInstalledApp,
+  onRequestInstallApp,
+  canBypassCaptureProtection = false,
 }) => {
   const { t } = useAppTranslation();
+  const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
   const playerContainerRef = useRef<HTMLDivElement>(null);
+  const delogoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const downloadAbortMapRef = useRef<Record<string, AbortController>>({});
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -354,6 +383,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       (localStorage.getItem('asiaflix_admin_unlocked') === 'true' ||
         sessionStorage.getItem('asiaflix_admin_unlocked') === 'true' ||
         sessionStorage.getItem('asiaflix_admin_session') === 'true'));
+  const effectiveCaptureBypass = canBypassCaptureProtection || isAdmin;
 
   // Extract a clean single Telegram URL per audio track (excluding Es/Stream links)
   const extractCleanTrackTelegram = (track: AudioType): string | undefined => {
@@ -467,15 +497,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       });
     }
 
-    // Auto-enable Hindi Fan Dubbed streams using original/dubbed video tracks whenever captions exist
+    // Auto-enable Hindi Fan Dubbed streams using original/dubbed video tracks (auto-subtitles fill gaps cleanly)
     const hasCaptionsOnDrama = Boolean(
       (drama.subtitleTracks && drama.subtitleTracks.length > 0) ||
         (drama.subtitles && Object.keys(drama.subtitles).length > 0) ||
         drama.episodes.some(
           (ep) =>
             (ep.subtitleTracks && ep.subtitleTracks.length > 0) ||
-            (ep.subtitles && Object.keys(ep.subtitles).length > 0)
-        )
+            (ep.subtitles && Object.keys(ep.subtitles).length > 0) ||
+            Boolean(ep.engSubStreamLink || ep.streamLink || ep.hindiFanDubStreamLink)
+        ) ||
+        drama.movieEngSubStreamLink ||
+        drama.movieStreamLink
     );
 
     if (list.length === 0 && (track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed') && hasCaptionsOnDrama) {
@@ -657,12 +690,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [detectedHardcodedSubs, setDetectedHardcodedSubs] = useState<boolean>(false);
   const [isPlayerControlsActive, setIsPlayerControlsActive] = useState<boolean>(false);
   const [subFontSize, setSubFontSize] = useState<'sm' | 'md' | 'lg'>('md');
-  const [subColor, setSubColor] = useState<'white' | 'yellow' | 'cyan' | 'pink'>('white');
+  const [subColor, setSubColor] = useState<'white' | 'silver' | 'slate' | 'yellow' | 'cyan' | 'pink'>('white');
   const [isSubLoading, setIsSubLoading] = useState<boolean>(false);
   const [isCaptionMenuOpen, setIsCaptionMenuOpen] = useState<boolean>(false);
   const [isInCaptionGapWatermark, setIsInCaptionGapWatermark] = useState<boolean>(false);
   const [captionShowBrandPrefix, setCaptionShowBrandPrefix] = useState<boolean>(false);
   const activeCueRef = useRef<{ id: number; start: number; end: number; text: string } | null>(null);
+  const [activeEditProfile, setActiveEditProfile] = useState<VideoEditProfile | null>(null);
+  const [isFullscreenActive, setIsFullscreenActive] = useState<boolean>(false);
 
   // Danmaku Live Hype & Watch Party
   const [isDanmakuOn, setIsDanmakuOn] = useState<boolean>(true);
@@ -729,6 +764,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   // Flagship OTT Features 1-6 States
   const [offlineItems, setOfflineItems] = useState<OfflineVaultItem[]>(() => getOfflineDownloadsSync());
   const [downloadProgressMap, setDownloadProgressMap] = useState<Record<string, number>>({});
+  const [activeTransferMap, setActiveTransferMap] = useState<Record<string, OfflineDownloadProgressState>>(() =>
+    Object.fromEntries(getActiveOfflineTransfers().map((t) => [t.key, t]))
+  );
   const [offlinePlayableUrls, setOfflinePlayableUrls] = useState<{
     key: string;
     videoUrl: string;
@@ -1021,6 +1059,67 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!engine) return;
     return engine.onVaultProgress(setFanDubVaultProgress);
   }, []);
+
+  // Sync live AsiaFlix Edits profile for current drama/episode & render live Delogo canvas overlay
+  useEffect(() => {
+    if (!drama) {
+      setActiveEditProfile(null);
+      return;
+    }
+    const itemId =
+      activeStreamEp !== null && !isMovieContent(drama)
+        ? `${drama.id}::ep${activeStreamEp}`
+        : `${drama.id}::movie`;
+    const refreshEdit = () => {
+      setActiveEditProfile(getVideoEditForItem(itemId));
+    };
+    refreshEdit();
+    window.addEventListener(VIDEO_EDITS_UPDATED_EVENT, refreshEdit);
+    return () => window.removeEventListener(VIDEO_EDITS_UPDATED_EVENT, refreshEdit);
+  }, [drama?.id, activeStreamEp]);
+
+  useEffect(() => {
+    const syncTransfers = () =>
+      setActiveTransferMap(Object.fromEntries(getActiveOfflineTransfers().map((t) => [t.key, t])));
+    window.addEventListener(OFFLINE_ACTIVE_PROGRESS_EVENT, syncTransfers);
+    return () => window.removeEventListener(OFFLINE_ACTIVE_PROGRESS_EVENT, syncTransfers);
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreenActive(fs);
+      if (!fs) {
+        try {
+          (screen.orientation as { unlock?: () => void })?.unlock?.();
+        } catch {}
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    const masks = activeEditProfile?.watermarkRemovalMasks;
+    if (!masks || masks.length === 0 || !isStreamUnlocked || !effectiveInstalledApp) {
+      if (delogoCanvasRef.current) {
+        const ctx = delogoCanvasRef.current.getContext('2d');
+        ctx?.clearRect(0, 0, delogoCanvasRef.current.width, delogoCanvasRef.current.height);
+      }
+      return;
+    }
+    let rafId = 0;
+    let lastPaint = 0;
+    const tick = (ts: number) => {
+      if (ts - lastPaint >= 90) {
+        lastPaint = ts;
+        paintDelogoOverlay(delogoCanvasRef.current, videoRef.current, masks);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeEditProfile?.watermarkRemovalMasks, isStreamUnlocked, effectiveInstalledApp, activeStreamEp]);
 
   // Network-adaptive Loading 1%..100% progress sweep while main stream loads or buffers
   useEffect(() => {
@@ -1488,28 +1587,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
 
     const directList = Array.from(directByCode.values());
-    if (directList.length === 0) return [];
 
-    // Prefer English or Hindi source URL as base for instant on-the-fly translation into all 15 languages
+    // If no SRT link was uploaded in Google Sheet, still expose all 15 Auto-AI subtitle languages so viewers & Hindi Fan Dubbed have timed subtitles
     const primaryBaseTrack =
       directByCode.get('en') || directByCode.get('hi') || directList[0];
 
     const finalOptions: SubOptionItem[] = [];
     const includedCodes = new Set<string>();
 
-    // First include all directly uploaded tracks in catalog order, then fill out all 15 languages via auto-translate
+    // First include all directly uploaded tracks in catalog order, then fill out all 15 languages via auto-translate/auto-sync
     SUBTITLE_LANGUAGE_CATALOG.forEach((cat) => {
       includedCodes.add(cat.code);
       const directHit = directByCode.get(cat.code);
       if (directHit) {
         finalOptions.push(directHit);
-      } else if (primaryBaseTrack?.url) {
+      } else {
         finalOptions.push({
           code: cat.code,
           label: cat.label,
           langTag: cat.langTag,
-          url: primaryBaseTrack.url,
-          displayLabel: `${cat.label} (Auto)`,
+          url: primaryBaseTrack?.url || '',
+          displayLabel: `${cat.label} (${primaryBaseTrack?.url ? 'Auto' : 'Auto AI'})`,
           isDirect: false,
           gtxCode: cat.gtxCode,
         });
@@ -1526,7 +1624,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return finalOptions;
   }, [currentEpObj, activeEpNumForLookup, drama.episodes, drama.subtitles, sheetSubtitleTracks, isMovie]);
 
-  // Reset captions to 'off' when switching to an episode that has no uploaded subtitles
+  // Reset only when explicitly needed (auto-AI subtitles keep tracks non-empty)
   useEffect(() => {
     if (
       activeSubLang !== 'off' &&
@@ -2298,8 +2396,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         graph.compressor.ratio.value = 1;
       }
 
-      const boostMult = volumeBoost / 100;
-      graph.gain.gain.value = isAudioMuted ? 0 : Math.min(2.0, Math.max(0, audioVolume * boostMult));
+      const effectiveBoost = Math.max(100, volumeBoost, activeEditProfile?.audioGainBoost || 100);
+      const boostMult = effectiveBoost / 100;
+      graph.gain.gain.value = isAudioMuted ? 0 : Math.min(2.2, Math.max(0, audioVolume * boostMult));
     } catch {
       // Fallback safely to native audio
     }
@@ -2309,7 +2408,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   useEffect(() => {
     const aud = audioRef.current;
     const vid = videoRef.current;
-    const nativeVol = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume * (audibleCorsSupported && wantsAudioStudio ? 1 : volumeBoost / 100)));
+    const effectiveBoost = Math.max(100, volumeBoost, activeEditProfile?.audioGainBoost || 100);
+    const effectiveSync = audioSyncOffset + (activeEditProfile?.lipSyncOffsetSec || 0);
+    const nativeVol = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume * (audibleCorsSupported && wantsAudioStudio ? 1 : effectiveBoost / 100)));
 
     voiceEngineRef.current?.setExternalAudioMode(shouldMuteVideoForExternalAudio);
     voiceEngineRef.current?.attachVideo(vid);
@@ -2332,7 +2433,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         aud.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
         aud.muted = isAudioMuted;
         aud.playbackRate = vid.playbackRate || playbackSpeed;
-        const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
+        const targetTime = Math.max(0, vid.currentTime + effectiveSync);
         if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.25) {
           try {
             aud.currentTime = targetTime;
@@ -2372,7 +2473,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         applyStudioEqGraph(vid);
       }
     }
-  }, [audioVolume, isAudioMuted, audioSyncOffset, isExternalAudioActive, shouldMuteVideoForExternalAudio, trackCustomAudio, activeAudio, audioEqMode, volumeBoost, audibleCorsSupported, wantsAudioStudio, isSubtitleAudioOn]);
+  }, [audioVolume, isAudioMuted, audioSyncOffset, activeEditProfile?.lipSyncOffsetSec, activeEditProfile?.audioGainBoost, isExternalAudioActive, shouldMuteVideoForExternalAudio, trackCustomAudio, activeAudio, audioEqMode, volumeBoost, audibleCorsSupported, wantsAudioStudio, isSubtitleAudioOn]);
 
   // Detect burned-in subtitles in lower video subtitle zone (78%–92% height) via canvas pixel contrast
   const detectLowerRegionHardSubs = (vid: HTMLVideoElement) => {
@@ -2567,6 +2668,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         }
       }
 
+      if (baseCues.length === 0 && drama?.id) {
+        const storedAuto = await getAutoSubtitles(drama.id, activeStreamEp || 1);
+        if (storedAuto.length > 0) {
+          baseCues = storedAuto;
+          baseLang = 'en';
+        } else {
+          const generatedAuto = await generateAutoEpisodeSubtitles({
+            dramaId: drama.id,
+            dramaTitle: drama.title,
+            epNum: activeStreamEp || 1,
+            synopsis: drama.synopsis,
+            storyParagraphs: wikiDetails?.storyParagraphs,
+            cast: resolvedCastAndDirector.cast.map((c) => c.name),
+            durationSec: videoDuration || 2700,
+          });
+          if (generatedAuto.length > 0) {
+            baseCues = generatedAuto;
+            baseLang = 'en';
+          }
+        }
+      }
+
       if (baseCues.length === 0) {
         baseCues = buildFallbackStoryGuideCues();
         baseLang = 'en';
@@ -2655,19 +2778,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setActiveSubLang(langCode);
     setActiveCue(null);
     activeCueRef.current = null;
+    const isFanDubActiveLocked = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
     if (langCode === 'off') {
-      if (isSubtitleAudioOn && !activeAiDubTrack) {
+      if (isSubtitleAudioOn && !activeAiDubTrack && !isFanDubActiveLocked) {
         voiceEngineRef.current?.disable();
         setIsSubtitleAudioOn(false);
       }
       showHudFeedback('💬 Subtitles: Off');
     } else if (langCode === 'local') {
-      if (!activeAiDubTrack) voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
+      if (!activeAiDubTrack && !isFanDubActiveLocked) voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
       showHudFeedback('💬 Subtitles: Local File Active');
     } else {
       const matched = availableSubLanguages.find((s) => s.code === langCode);
       if (matched) {
-        if (!activeAiDubTrack) voiceEngineRef.current?.setLanguage(matched.code, matched.langTag);
+        if (!activeAiDubTrack && !isFanDubActiveLocked) {
+          voiceEngineRef.current?.setLanguage(matched.code, matched.langTag);
+        }
         showHudFeedback(
           matched.isDirect
             ? `💬 ${matched.label} Active`
@@ -2677,7 +2803,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   };
 
-  // Auto-Fetch & Parse Remote .SRT / .MD.SRT / .VTT Subtitle File (+ On-The-Fly Auto-Translation across 15 languages)
+  // Auto-Fetch & Parse Remote .SRT / .MD.SRT / .VTT Subtitle File (+ On-The-Fly Auto-Translation across 15 languages + Auto-Subtitle Fallback Vault)
   useEffect(() => {
     if (activeSubLang === 'off') {
       setParsedSubCues([]);
@@ -2687,7 +2813,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return;
     }
     if (activeSubLang === 'local' && uploadedSubCues) {
-      voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
+      if (activeAudio !== 'Hindi Fan Dubbed' && activeAudio !== 'Fan Dubbed' && !activeAiDubTrack) {
+        voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
+      }
       setParsedSubCues(uploadedSubCues.cues);
       setIsSubLoading(false);
       return;
@@ -2697,7 +2825,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const resolvedUrl = (directEpTrack?.url || track?.url) ? normalizeSubtitleUrl(directEpTrack?.url || track?.url || '') : '';
     const needsAutoTranslate = Boolean(track && !track.isDirect && !directEpTrack?.url);
 
-    if (track) {
+    // Keep Fan Dubbed AI voice locked to Hinglish even when user switches displayed subtitle text language
+    if (track && activeAudio !== 'Hindi Fan Dubbed' && activeAudio !== 'Fan Dubbed' && !activeAiDubTrack) {
       voiceEngineRef.current?.setLanguage(track.code, track.langTag);
     }
 
@@ -2713,6 +2842,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             setIsSubLoading(false);
             showHudFeedback('⚠️ Subtitle file empty or unsupported format');
             return;
+          }
+          if (drama?.id) {
+            clearAutoSubtitlesOnOfficialUpload(drama.id, activeEpNumForLookup || 1);
           }
           if (needsAutoTranslate && track) {
             const translatedCues = await translateSubtitleCues(
@@ -2740,18 +2872,45 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return () => {
         cancelled = true;
       };
+    } else if (drama?.id) {
+      let cancelled = false;
+      setIsSubLoading(true);
+      generateAutoEpisodeSubtitles({
+        dramaId: drama.id,
+        dramaTitle: drama.title,
+        epNum: activeEpNumForLookup || 1,
+        synopsis: drama.synopsis,
+        storyParagraphs: wikiDetails?.storyParagraphs,
+        cast: resolvedCastAndDirector.cast.map((c) => c.name),
+        durationSec: videoDuration || 2700,
+      })
+        .then((autoCues) => {
+          if (!cancelled) {
+            setParsedSubCues(autoCues);
+            setIsSubLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setParsedSubCues([]);
+            setIsSubLoading(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
     } else {
       setParsedSubCues([]);
       setIsSubLoading(false);
     }
-  }, [activeSubLang, availableSubLanguages, currentEpObj, uploadedSubCues]);
+  }, [activeSubLang, availableSubLanguages, currentEpObj, uploadedSubCues, drama?.id, activeEpNumForLookup]);
 
-  // Auto-start Hinglish Fan Dub voice vault when Hindi Fan Dubbed is unlocked via captions (without custom FD audio URL)
+  // Auto-start Hinglish Fan Dub voice vault when Hindi Fan Dubbed is unlocked (even via Auto-Subtitles when Sheet subtitle is empty)
   const autoFanDubKeyRef = useRef<string>('');
   useEffect(() => {
     const isFanDubMode = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
-    if (!isStreamUnlocked || activeStreamEp === null) return;
-    if (isFanDubMode && !trackCustomAudio && availableSubLanguages.length > 0) {
+    if (!isStreamUnlocked || activeStreamEp === null || !effectiveInstalledApp) return;
+    if (isFanDubMode && !trackCustomAudio) {
       const targetKey = `${drama?.id || 'd'}:${activeStreamEp}:hinglish`;
       if (autoFanDubKeyRef.current !== targetKey) {
         autoFanDubKeyRef.current = targetKey;
@@ -2766,7 +2925,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         void handleSelectAiDubTrack(null);
       }
     }
-  }, [activeAudio, isStreamUnlocked, activeStreamEp, trackCustomAudio, availableSubLanguages.length, drama?.id]);
+  }, [activeAudio, isStreamUnlocked, effectiveInstalledApp, activeStreamEp, trackCustomAudio, availableSubLanguages.length, drama?.id]);
 
   // Auto-Next 5-Second Countdown interval
   useEffect(() => {
@@ -3020,10 +3179,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
     }
 
-    // Only unlock immediately & launch 8-second intro for trusted human mouse/touch clicks
-    if (clickEvent && clickEvent.nativeEvent?.isTrusted) {
+    // Only unlock immediately & launch 8-second intro for trusted human mouse/touch clicks inside Installed App
+    if (effectiveInstalledApp && clickEvent && clickEvent.nativeEvent?.isTrusted) {
       setIsStreamUnlocked(true);
       launchCinematicIntro();
+    } else if (!effectiveInstalledApp) {
+      setIsStreamUnlocked(false);
     }
 
     const markKey = epKey ?? epNum;
@@ -3038,6 +3199,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const handleUnlockPrivacyGate = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!effectiveInstalledApp) {
+      onRequestInstallApp?.();
+      return;
+    }
     if (e.nativeEvent?.isTrusted) {
       setIsStreamUnlocked(true);
       launchCinematicIntro();
@@ -3210,10 +3375,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const target = playerContainerRef.current;
     if (!target) return;
     if (document.fullscreenElement) {
+      try {
+        (screen.orientation as { unlock?: () => void })?.unlock?.();
+      } catch {}
       document.exitFullscreen().catch(() => {});
       return;
     }
-    target.requestFullscreen?.().catch(() => {});
+    target
+      .requestFullscreen?.()
+      .then(() => {
+        try {
+          (screen.orientation as { lock?: (mode: string) => Promise<void> })
+            ?.lock?.('landscape')
+            .catch(() => {});
+        } catch {}
+      })
+      .catch(() => {});
   };
 
   const handleReloadStream = () => {
@@ -3279,6 +3456,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setTimeout(() => setEpLinkCopied(false), 2500);
   };
 
+  const handleCancelEpisodeDownload = (key: string) => {
+    try {
+      downloadAbortMapRef.current[key]?.abort();
+    } catch {}
+    delete downloadAbortMapRef.current[key];
+    cancelOfflineTransfer(key);
+    setDownloadProgressMap((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    showHudFeedback('⏹️ Download Canceled');
+  };
+
   const handleDownloadEpisode = async (
     epNum: number,
     rawVideoUrl: string,
@@ -3286,9 +3477,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     rawSubUrl?: string
   ) => {
     const key = makeOfflineVaultKey(drama.id, epNum, activeAudio);
-    if (downloadProgressMap[key] !== undefined && downloadProgressMap[key] < 100) return;
-    setDownloadProgressMap((prev) => ({ ...prev, [key]: 5 }));
-    showHudFeedback(`📥 Caching Ep ${epNum} for Offline...`);
+    if (downloadProgressMap[key] !== undefined && downloadProgressMap[key] < 100) {
+      handleCancelEpisodeDownload(key);
+      return;
+    }
+    const controller = new AbortController();
+    downloadAbortMapRef.current[key] = controller;
+    setDownloadProgressMap((prev) => ({ ...prev, [key]: 1 }));
+    showHudFeedback(`📥 Saving Ep ${epNum} to Offline Vault...`);
     const res = await downloadEpisodeToOfflineVault({
       dramaId: drama.id,
       dramaTitle: drama.title,
@@ -3299,10 +3495,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       rawVideoUrl,
       rawAudioUrl,
       rawSubUrl,
+      signal: controller.signal,
       onProgress: (pct) => {
         setDownloadProgressMap((prev) => ({ ...prev, [key]: pct }));
       },
     });
+    delete downloadAbortMapRef.current[key];
     if (res.ok && res.item) {
       setOfflineItems((prev) => [res.item!, ...prev.filter((i) => i.key !== res.item!.key)]);
       setDownloadProgressMap((prev) => {
@@ -3310,14 +3508,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         delete next[key];
         return next;
       });
-      showHudFeedback(`✅ Ep ${epNum} Saved to Offline Vault!`);
+      showHudFeedback(`✅ Ep ${epNum} Saved Offline!`);
     } else {
       setDownloadProgressMap((prev) => {
         const next = { ...prev };
         delete next[key];
         return next;
       });
-      showHudFeedback(`⚠️ ${res.error || 'Offline cache unavailable for this host'}`);
+      if (!controller.signal.aborted) {
+        showHudFeedback(`⚠️ ${res.error || 'Offline cache unavailable for this host'}`);
+      }
     }
   };
 
@@ -3693,7 +3893,32 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     : isUltraClearOn
     ? ' contrast(1.05) saturate(1.08) brightness(1.02)'
     : '';
-  const combinedVideoFilter = `${baseQualityFilter}${hdrCssFilter}${isEyeCareOn ? ' sepia(0.16) brightness(0.95)' : ''}`.trim();
+  const baseCombinedFilter = `${baseQualityFilter}${hdrCssFilter}${isEyeCareOn ? ' sepia(0.16) brightness(0.95)' : ''}`.trim();
+  const combinedVideoFilter = buildVideoEditCssFilter(activeEditProfile, baseCombinedFilter);
+  const editTransformStyle = useMemo(
+    () => buildVideoTransformStyle(activeEditProfile),
+    [activeEditProfile]
+  );
+
+  const drmShield = useDrmCaptureShield({
+    active: Boolean(drama && activeStreamEp !== null && isStreamUnlocked && effectiveInstalledApp && !isMiniPlayer),
+    isAdminBypass: effectiveCaptureBypass,
+    videoRef,
+    audioRef,
+    voiceEngineRef,
+    onBlocked: (reason) => showHudFeedback(reason),
+  });
+
+  const seriesCaptionFontFamily = useMemo(() => {
+    const genreStr = `${drama?.category || ''} ${drama?.subCategory || ''} ${(drama?.tags || []).join(' ')}`;
+    if (/romance|historical|melodrama|fantasy|period/i.test(genreStr)) {
+      return '"Playfair Display", Georgia, serif';
+    }
+    if (/thriller|action|crime|mystery|horror|sci-fi|suspense/i.test(genreStr)) {
+      return '"Plus Jakarta Sans", "Inter", sans-serif';
+    }
+    return '"Outfit", sans-serif';
+  }, [drama?.category, drama?.subCategory, drama?.tags]);
 
   const activeSubtitleLabel =
     activeSubLang === 'off'
@@ -3797,7 +4022,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         onMouseEnter={bumpPlayerControlsActivity}
         onMouseMove={bumpPlayerControlsActivity}
         onMouseLeave={() => setIsPlayerControlsActive(false)}
-        className="aspect-video w-full bg-black relative overflow-hidden flex items-center justify-center"
+        onContextMenu={(e) => {
+          if (!effectiveCaptureBypass) e.preventDefault();
+        }}
+        className={`drm-protected-stage bg-black relative overflow-hidden flex items-center justify-center select-none ${
+          isFullscreenActive ? 'w-full h-full aspect-video' : 'aspect-video w-full'
+        }`}
       >
         {/* SVG Unsharp-Mask Edge Enhancement Filter for 1080p FHD (Ultra) */}
         <svg className="hidden" width="0" height="0" aria-hidden="true">
@@ -3813,7 +4043,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         </svg>
 
         {/* Strict 16:9 Inner Stage Wrapper — locks subtitles & watermark strictly inside the 16:9 frame even in mobile portrait fullscreen */}
-        <div className="relative w-full aspect-video max-h-full max-w-full my-auto mx-auto overflow-hidden bg-black flex items-center justify-center">
+        <div
+          className={`relative aspect-video overflow-hidden bg-black flex items-center justify-center ${
+            isFullscreenActive ? 'w-full h-full max-w-full max-h-full' : 'w-full max-h-full max-w-full my-auto mx-auto'
+          }`}
+        >
           {/* Top-Left Compact Episode Pill — auto-hides after 2.2s when controls fade out */}
           {!isMovie &&
             drama.category !== 'Asian Movies' &&
@@ -3836,8 +4070,35 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </div>
             )}
 
-          {/* Single Official Top-Right Motion-Animated AsiaFlix Prime Watermark (No Center Logo) */}
-          <AnimatedChannelLogo src={transparentLogoUrl} />
+          {/* Brand Logo Watermark — respects AsiaFlix Edits corner/opacity/hidden override */}
+          {activeEditProfile?.brandWatermarkCorner !== 'hidden' && (
+            <div
+              style={{
+                opacity: activeEditProfile?.brandWatermarkOpacity ?? 0.92,
+                transform:
+                  activeEditProfile?.brandWatermarkSize === 'sm'
+                    ? 'scale(0.8)'
+                    : activeEditProfile?.brandWatermarkSize === 'lg'
+                    ? 'scale(1.18)'
+                    : undefined,
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                zIndex: 28,
+              }}
+              className={
+                activeEditProfile?.brandWatermarkCorner === 'top-left'
+                  ? '[&>div]:!right-auto [&>div]:!left-[18px]'
+                  : activeEditProfile?.brandWatermarkCorner === 'bottom-right'
+                  ? '[&>div]:!top-auto [&>div]:!bottom-[46px]'
+                  : activeEditProfile?.brandWatermarkCorner === 'bottom-left'
+                  ? '[&>div]:!top-auto [&>div]:!right-auto [&>div]:!bottom-[46px] [&>div]:!left-[18px]'
+                  : ''
+              }
+            >
+              <AnimatedChannelLogo src={transparentLogoUrl} />
+            </div>
+          )}
 
           {/* Clean Compact Floating HUD Toast (Top-Center, Auto-Fades cleanly without full-bar blur) */}
           {hudToast && (
@@ -3907,7 +4168,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
-          {/* Pure White Cinema Subtitles (Zero Caption-Gap Flashing Watermark) */}
+          {/* Neutral Non-Bold Series Subtitles with Fixed Micro Brand Tag */}
           {activeSubLang !== 'off' && !isMiniPlayer && activeCue?.text ? (
             <div
               className={`pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center justify-center px-4 transition-all duration-200 ${
@@ -3922,9 +4183,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     ? {
                         backdropFilter: 'blur(22px)',
                         WebkitBackdropFilter: 'blur(22px)',
-                        background: 'rgba(0, 0, 0, 0.22)',
+                        background: 'rgba(0, 0, 0, 0.24)',
                         borderRadius: '8px',
-                        padding: '8px 24px',
+                        padding: '7px 20px',
                       }
                     : {
                         background: 'transparent',
@@ -3935,30 +4196,34 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               >
                 <span
                   style={{
+                    fontFamily: seriesCaptionFontFamily,
                     fontSize:
                       subFontSize === 'sm'
-                        ? 'clamp(1rem, 1.9vw, 1.65rem)'
+                        ? 'clamp(0.92rem, 1.75vw, 1.45rem)'
                         : subFontSize === 'lg'
-                        ? 'clamp(1.38rem, 2.9vw, 2.55rem)'
-                        : 'clamp(1.2rem, 2.4vw, 2.15rem)',
-                    fontWeight: 800,
-                    lineHeight: 1.38,
-                    WebkitTextStroke: '1.2px rgba(0, 0, 0, 0.98)',
-                    paintOrder: 'stroke fill',
-                    textShadow: '0 2px 6px rgba(0, 0, 0, 0.98), 0 0 12px rgba(0, 0, 0, 0.85)',
+                        ? 'clamp(1.22rem, 2.5vw, 2.15rem)'
+                        : 'clamp(1.05rem, 2.1vw, 1.8rem)',
+                    fontWeight: 400,
+                    lineHeight: 1.42,
+                    letterSpacing: activeSubLang === 'hi' ? '0.01em' : '0.015em',
+                    color:
+                      subColor === 'silver'
+                        ? '#d4dae4'
+                        : subColor === 'slate'
+                        ? '#a8b0be'
+                        : subColor === 'yellow'
+                        ? '#FFEA3B'
+                        : subColor === 'cyan'
+                        ? '#00F2FE'
+                        : subColor === 'pink'
+                        ? '#FF2A85'
+                        : '#ffffff',
+                    textShadow: '0 1px 4px rgba(0, 0, 0, 0.85)',
                   }}
-                  className={`whitespace-pre-line tracking-tight ${
-                    subColor === 'yellow'
-                      ? 'text-[#FFEA3B]'
-                      : subColor === 'cyan'
-                      ? 'text-[#00F2FE]'
-                      : subColor === 'pink'
-                      ? 'text-[#FF2A85]'
-                      : 'text-[#FFFFFF]'
-                  }`}
+                  className="whitespace-pre-line font-normal"
                 >
                   {captionShowBrandPrefix && (
-                    <span className="text-[9px] text-white/45 font-semibold tracking-wider opacity-60 mr-1.5">
+                    <span className="text-[9px] leading-none opacity-40 font-normal tracking-wider text-[#d4dae4] mr-1.5">
                       AsiaFlix Prime •
                     </span>
                   )}
@@ -4078,7 +4343,83 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
-          {!isStreamUnlocked || !resolvedPlayerSource ? (
+          {/* DRM Screen-Recording / Screenshot Instant #000000 Blackout Shield */}
+          {drmShield.isBlackoutActive && (
+            <div className="absolute inset-0 z-[80] bg-black flex flex-col items-center justify-center p-6 text-center gap-3 select-none">
+              <div className="w-12 h-12 rounded-2xl bg-[#e50914]/20 border border-[#e50914]/50 flex items-center justify-center">
+                <Lock className="w-6 h-6 text-[#ff1e56]" />
+              </div>
+              <p className="text-sm sm:text-base font-black text-white max-w-sm">
+                {drmShield.blockReason || 'Protected Stream: Screen Recording & Screenshots Disabled.'}
+              </p>
+              <p className="text-xs text-zinc-400 max-w-xs">
+                Video and audio were automatically cut to protect premium content.
+              </p>
+              <button
+                type="button"
+                onClick={() => drmShield.dismissBlackout()}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black cursor-pointer"
+              >
+                Resume in Secure App
+              </button>
+            </div>
+          )}
+
+          {!effectiveInstalledApp ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center overflow-hidden">
+              <img
+                src={activeCustomThumbnail || drama.backdrop || drama.poster}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover filter blur-md brightness-[0.26] scale-105 pointer-events-none"
+              />
+              <div className="relative z-10 max-w-md space-y-3">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/25 border border-[#ff1e56]/50 text-[#ff9bb3] text-[11px] font-black uppercase tracking-wider">
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>App-Only 1080p Streaming</span>
+                </div>
+                <h4 className="text-sm sm:text-base font-black text-white">
+                  {isMovie ? drama.title : `${drama.title} · Episode ${currentPlayingStream.epNum}`}
+                </h4>
+                <p className="text-xs text-zinc-300">
+                  Full HD playback, AI Fan Dubs & Offline Downloads unlock exclusively inside the installed AsiaFlix Prime App.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <a
+                    href={buildAppDeepLink({
+                      seriesTitle: drama.title,
+                      dramaId: drama.id,
+                      epNum: currentPlayingStream.epNum,
+                      track: activeAudio,
+                    })}
+                    className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black shadow-[0_0_24px_rgba(229,9,20,0.5)] flex items-center gap-1.5"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-white" />
+                    <span>Open {isMovie ? 'Movie' : `Ep ${currentPlayingStream.epNum}`} in App</span>
+                  </a>
+                  {onRequestInstallApp && (
+                    <button
+                      type="button"
+                      onClick={onRequestInstallApp}
+                      className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-black cursor-pointer"
+                    >
+                      📲 Install App
+                    </button>
+                  )}
+                  {(currentPlayingStream.telegramUrl || currentAudioLink) && (
+                    <button
+                      type="button"
+                      onClick={() => openTelegramDeepLink((currentPlayingStream.telegramUrl || currentAudioLink)!)}
+                      className="px-3.5 py-2.5 rounded-xl bg-[#0088cc]/25 border border-[#0088cc]/50 text-[#38bdf8] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Telegram</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : !isStreamUnlocked || !resolvedPlayerSource ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center overflow-hidden">
               <img
                 src={activeCustomThumbnail || drama.backdrop || drama.poster}
@@ -4283,6 +4624,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       applyStudioEqGraph(vid);
                     }
                   }
+                  const trimStart = activeEditProfile?.trimStartSec || 0;
                   const pending = pendingRestoreTimeRef.current;
                   if (isCinematicIntroPlayingRef.current) {
                     if (!vid.paused) vid.pause();
@@ -4294,7 +4636,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   } else if (pending) {
                     try {
-                      vid.currentTime = pending.time;
+                      vid.currentTime = Math.max(trimStart, pending.time);
                     } catch {
                       // Ignore
                     }
@@ -4302,6 +4644,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       vid.play().catch(() => {});
                     }
                     pendingRestoreTimeRef.current = null;
+                  } else if (trimStart > 0 && vid.currentTime < trimStart) {
+                    try {
+                      vid.currentTime = trimStart;
+                    } catch {}
                   }
                   syncAudioToVideo(false, true);
                   syncSubtitleAndVoiceOnTime(vid.currentTime, true, vid.paused);
@@ -4684,13 +5030,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
 
-                  // 7. Strict Lockstep External Audio Sync (plays ONLY when vid.readyState >= 3 && !vid.paused)
+                  // 7. Strict Lockstep External Audio Sync + Trim End Clamping
+                  const trimEnd = activeEditProfile?.trimEndSec || 0;
+                  if (trimEnd > 5 && vid.currentTime >= trimEnd && !vid.paused) {
+                    vid.pause();
+                    if (audioRef.current && !audioRef.current.paused) audioRef.current.pause();
+                    if (nextStreamItem && !isMovie && vipProfileDefaults?.autoPlayNext !== false && autoNextCountdown === null) {
+                      setAutoNextCountdown(5);
+                    }
+                  }
+
+                  const effectiveSyncOffset = audioSyncOffset + (activeEditProfile?.lipSyncOffsetSec || 0);
                   if (isExternalAudioActive && audioRef.current) {
                     const aud = audioRef.current;
                     vid.muted = true;
                     vid.volume = 0;
                     if (vid.readyState >= 3 && !vid.paused) {
-                      const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
+                      const targetTime = Math.max(0, vid.currentTime + effectiveSyncOffset);
                       if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.25) {
                         try {
                           aud.currentTime = targetTime;
@@ -4722,9 +5078,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                 }}
                 {...({ referrerPolicy: 'origin' } as Record<string, string>)}
-                style={{ filter: combinedVideoFilter, transform: 'translateZ(0)' }}
+                style={{
+                  filter: combinedVideoFilter,
+                  transform: editTransformStyle.transform,
+                  clipPath: editTransformStyle.clipPath,
+                }}
                 className={`w-full h-full ${videoFitClass} bg-black transition-[filter] duration-300 transform-gpu`}
               />
+
+              {/* Live Canvas Neighbor-Interpolation Watermark Delogo Overlay (Synced with Transform) */}
+              {(activeEditProfile?.watermarkRemovalMasks?.length || 0) > 0 && (
+                <canvas
+                  ref={delogoCanvasRef}
+                  width={320}
+                  height={180}
+                  style={{
+                    transform: editTransformStyle.transform,
+                    clipPath: editTransformStyle.clipPath,
+                  }}
+                  className="pointer-events-none absolute inset-0 w-full h-full z-[12]"
+                />
+              )}
 
               {/* External Audio moved just below video/iframe branch so both native <video> and OK.ru/VK iframe fallback share it cleanly */}
 
@@ -5814,10 +6188,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <div className="flex items-center gap-1.5">
                   {(
                     [
-                      { id: 'white', label: 'White', hex: '#FFFFFF' },
+                      { id: 'white', label: 'White', hex: '#ffffff' },
+                      { id: 'silver', label: 'Silver', hex: '#d4dae4' },
+                      { id: 'slate', label: 'Slate', hex: '#a8b0be' },
                       { id: 'yellow', label: 'Gold', hex: '#FFEA3B' },
                       { id: 'cyan', label: 'Cyan', hex: '#00F2FE' },
-                      { id: 'pink', label: 'Pink', hex: '#FF2A85' },
                     ] as const
                   ).map((col) => (
                     <button
@@ -6224,13 +6599,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         {sz === 'sm' ? 'S' : sz === 'md' ? 'M' : 'L'}
                       </button>
                     ))}
-                    {(['white', 'yellow', 'cyan', 'pink'] as const).map((col) => (
+                    {(['white', 'silver', 'slate', 'yellow', 'cyan'] as const).map((col) => (
                       <button
                         key={col}
                         onClick={() => setSubColor(col)}
                         className={`px-2 py-0.5 rounded text-[10px] font-black capitalize cursor-pointer border ${
                           subColor === col ? 'border-white scale-105' : 'border-white/15 opacity-70'
-                        } ${col === 'yellow' ? 'text-[#FFEA3B]' : col === 'cyan' ? 'text-[#00F2FE]' : col === 'pink' ? 'text-[#FF2A85]' : 'text-white'}`}
+                        } ${col === 'silver' ? 'text-[#d4dae4]' : col === 'slate' ? 'text-[#a8b0be]' : col === 'yellow' ? 'text-[#FFEA3B]' : col === 'cyan' ? 'text-[#00F2FE]' : 'text-white'}`}
                       >
                         {col}
                       </button>
@@ -7155,52 +7530,108 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <div
                   key={`sec-aud-${audio}`}
                   onClick={() => setActiveAudio(audio)}
-                  className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                  className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col gap-2 ${
                     isSelected
                       ? 'bg-[#e50914]/15 border-[#e50914] shadow-[0_0_14px_rgba(229,9,20,0.22)]'
                       : 'bg-[#0e1018] border-white/10 hover:border-white/25'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <p className="text-xs font-black text-white flex items-center gap-1.5 truncate">
-                      <span>{icon}</span>
-                      <span>{audio}</span>
-                    </p>
-                    <p className="text-[10px] text-emerald-400 font-semibold mt-0.5">
-                      {trackStreamables.length > 0 ? `${trackStreamables.length} Ep Ready • 1080p` : '1080p FHD Ready'}
-                    </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-white flex items-center gap-1.5 truncate">
+                        <span>{icon}</span>
+                        <span>{audio}</span>
+                      </p>
+                      <p className="text-[10px] text-emerald-400 font-semibold mt-0.5">
+                        {trackStreamables.length > 0 ? `${trackStreamables.length} Ep Ready • 1080p` : '1080p FHD Ready'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {trackStreamables.length > 0 && (
+                        effectiveInstalledApp ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenStream(
+                                trackStreamables[0].epNum,
+                                audio,
+                                trackStreamables[0].episodeKey,
+                                e
+                              );
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#e50914] hover:bg-[#f6121d] text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                          >
+                            <Play className="w-3 h-3 fill-white" />
+                            <span>Play</span>
+                          </button>
+                        ) : (
+                          <a
+                            href={buildAppDeepLink({
+                              seriesTitle: drama.title,
+                              dramaId: drama.id,
+                              epNum: trackStreamables[0].epNum,
+                              track: audio,
+                            })}
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[10.5px] font-black flex items-center gap-1"
+                          >
+                            <Smartphone className="w-3 h-3" />
+                            <span>Open in App</span>
+                          </a>
+                        )
+                      )}
+                      {link && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openTelegramDeepLink(link);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                        >
+                          <Send className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {trackStreamables.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenStream(
-                            trackStreamables[0].epNum,
-                            audio,
-                            trackStreamables[0].episodeKey,
-                            e
-                          );
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#e50914] hover:bg-[#f6121d] text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-                      >
-                        <Play className="w-3 h-3 fill-white" />
-                        <span>Play</span>
-                      </button>
-                    )}
-                    {link && (
-                      <a
-                        href={link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-black flex items-center gap-1"
-                      >
-                        <Send className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
+                  {(audio === 'Hindi Fan Dubbed' || audio === 'Fan Dubbed') && trackStreamables.length > 0 && !isMovie && (
+                    <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                      {trackStreamables.slice(0, 16).map((epItem) => (
+                        effectiveInstalledApp ? (
+                          <button
+                            key={`fandub-ep-${epItem.epNum}`}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenStream(epItem.epNum, 'Hindi Fan Dubbed', epItem.episodeKey, e);
+                            }}
+                            className={`px-2 py-0.5 rounded text-[10px] font-black border cursor-pointer ${
+                              activeStreamEp === epItem.epNum && activeAudio.includes('Fan')
+                                ? 'bg-[#ff1e56] text-white border-pink-300'
+                                : 'bg-white/[0.06] hover:bg-[#e50914] text-zinc-200 border-white/10'
+                            }`}
+                          >
+                            {epItem.label}
+                          </button>
+                        ) : (
+                          <a
+                            key={`fandub-ep-link-${epItem.epNum}`}
+                            href={buildAppDeepLink({
+                              seriesTitle: drama.title,
+                              dramaId: drama.id,
+                              epNum: epItem.epNum,
+                              track: 'Hindi Fan Dubbed',
+                            })}
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-2 py-0.5 rounded text-[10px] font-black bg-white/[0.06] hover:bg-[#e50914] text-zinc-200 border border-white/10"
+                          >
+                            {epItem.label}
+                          </a>
+                        )
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -7308,16 +7739,31 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
                     <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                       {hasStreamLink && (
-                        <button
-                          type="button"
-                          onClick={(e) => handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e)}
-                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg bg-[#e50914] hover:bg-[#f6121d] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-white" />
-                          <span>Stream HD</span>
-                        </button>
+                        effectiveInstalledApp ? (
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e)}
+                            className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg bg-[#e50914] hover:bg-[#f6121d] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-white" />
+                            <span>Stream HD</span>
+                          </button>
+                        ) : (
+                          <a
+                            href={buildAppDeepLink({
+                              seriesTitle: drama.title,
+                              dramaId: drama.id,
+                              epNum: numericEp,
+                              track: activeAudio,
+                            })}
+                            className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-extrabold flex items-center gap-1.5"
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                            <span>Open in App</span>
+                          </a>
+                        )
                       )}
-                      {hasStreamLink && streamUrl && (
+                      {effectiveInstalledApp && hasStreamLink && streamUrl && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -7325,10 +7771,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             void handleDownloadEpisode(numericEp, streamUrl, epAudioLink, ep.subtitleTracks?.[0]?.url);
                           }}
                           className={`px-3 py-2 rounded-lg text-xs font-extrabold border flex items-center gap-1 cursor-pointer ${
-                            isSavedOffline
+                            dlPct !== undefined
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                              : isSavedOffline
                               ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
                               : 'bg-white/[0.06] border-white/15 text-zinc-200'
                           }`}
+                          title={dlPct !== undefined ? 'Tap to cancel download' : 'Download offline'}
                         >
                           {dlPct !== undefined ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
@@ -7337,19 +7786,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           ) : (
                             <Download className="w-3.5 h-3.5" />
                           )}
-                          <span>{dlPct !== undefined ? `${dlPct}%` : isSavedOffline ? 'Saved' : 'Save'}</span>
+                          <span>
+                            {dlPct !== undefined
+                              ? activeTransferMap[epVaultKey]
+                                ? `${(activeTransferMap[epVaultKey].loadedBytes / (1024 * 1024)).toFixed(1)} MB · ${dlPct}% · ${(activeTransferMap[epVaultKey].speedBps / (1024 * 1024)).toFixed(1)} MB/s ✕`
+                                : `${dlPct}% ✕`
+                              : isSavedOffline
+                              ? 'Saved'
+                              : 'Save'}
+                          </span>
                         </button>
                       )}
                       {hasTelegramLink && (
-                        <a
-                          href={ep.telegramUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3 py-2 rounded-lg bg-[#0088cc]/20 border border-[#0088cc]/50 text-[#38bdf8] text-xs font-extrabold flex items-center gap-1"
+                        <button
+                          type="button"
+                          onClick={() => ep.telegramUrl && openTelegramDeepLink(ep.telegramUrl)}
+                          className="px-3 py-2 rounded-lg bg-[#0088cc]/20 border border-[#0088cc]/50 text-[#38bdf8] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>TG</span>
-                        </a>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -7663,22 +8119,39 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               {/* Sleek Action Bar: Primary Solid-Red Pill + Compact Balanced Secondary 3-Button Row */}
               <div className="flex flex-col gap-2 pt-0.5">
                 {heroStreamTarget && (
-                  <button
-                    onClick={(e) =>
-                      handleOpenStream(
-                        heroStreamTarget.ep.epNum,
-                        heroStreamTarget.track,
-                        heroStreamTarget.ep.episodeKey,
-                        e
-                      )
-                    }
-                    className="w-full h-11 rounded-xl bg-[#e50914] hover:bg-[#f6121d] text-white font-bold text-sm shadow-lg shadow-red-600/25 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.99]"
-                  >
-                    <Play className="w-4 h-4 fill-white shrink-0" />
-                    <span className="truncate">
-                      {isMovie ? 'Watch Full Movie' : `Play Episode ${heroStreamTarget.ep.epNum} (HD)`}
-                    </span>
-                  </button>
+                  effectiveInstalledApp ? (
+                    <button
+                      onClick={(e) =>
+                        handleOpenStream(
+                          heroStreamTarget.ep.epNum,
+                          heroStreamTarget.track,
+                          heroStreamTarget.ep.episodeKey,
+                          e
+                        )
+                      }
+                      className="w-full h-11 rounded-xl bg-[#e50914] hover:bg-[#f6121d] text-white font-bold text-sm shadow-lg shadow-red-600/25 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.99]"
+                    >
+                      <Play className="w-4 h-4 fill-white shrink-0" />
+                      <span className="truncate">
+                        {isMovie ? 'Watch Full Movie' : `Play Episode ${heroStreamTarget.ep.epNum} (HD)`}
+                      </span>
+                    </button>
+                  ) : (
+                    <a
+                      href={buildAppDeepLink({
+                        seriesTitle: drama.title,
+                        dramaId: drama.id,
+                        epNum: heroStreamTarget.ep.epNum,
+                        track: heroStreamTarget.track,
+                      })}
+                      className="w-full h-11 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white font-bold text-sm shadow-lg shadow-red-600/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+                    >
+                      <Smartphone className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {isMovie ? 'Open Movie in App (1080p)' : `Open Episode ${heroStreamTarget.ep.epNum} in App`}
+                      </span>
+                    </a>
+                  )
                 )}
 
                 <div
@@ -8246,24 +8719,43 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 )}
 
                 {heroStreamTarget && (
-                  <button
-                    onClick={(e) =>
-                      handleOpenStream(
-                        heroStreamTarget.ep.epNum,
-                        heroStreamTarget.track,
-                        heroStreamTarget.ep.episodeKey,
-                        e
-                      )
-                    }
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#b20710] hover:from-[#f6121d] hover:to-[#e50914] text-white text-xs font-black shadow-[0_0_25px_rgba(229,9,20,0.5)] hover:scale-105 active:scale-95 transition-all cursor-pointer border border-red-400/35"
-                  >
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>
-                      {isMovie
-                        ? 'Watch Full Movie (1080p HD)'
-                        : `Stream Online in HD (Ep ${heroStreamTarget.ep.epNum})`}
-                    </span>
-                  </button>
+                  effectiveInstalledApp ? (
+                    <button
+                      onClick={(e) =>
+                        handleOpenStream(
+                          heroStreamTarget.ep.epNum,
+                          heroStreamTarget.track,
+                          heroStreamTarget.ep.episodeKey,
+                          e
+                        )
+                      }
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#b20710] hover:from-[#f6121d] hover:to-[#e50914] text-white text-xs font-black shadow-[0_0_25px_rgba(229,9,20,0.5)] hover:scale-105 active:scale-95 transition-all cursor-pointer border border-red-400/35"
+                    >
+                      <Play className="w-4 h-4 fill-white" />
+                      <span>
+                        {isMovie
+                          ? 'Watch Full Movie (1080p HD)'
+                          : `Stream Online in HD (Ep ${heroStreamTarget.ep.epNum})`}
+                      </span>
+                    </button>
+                  ) : (
+                    <a
+                      href={buildAppDeepLink({
+                        seriesTitle: drama.title,
+                        dramaId: drama.id,
+                        epNum: heroStreamTarget.ep.epNum,
+                        track: heroStreamTarget.track,
+                      })}
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black shadow-[0_0_25px_rgba(229,9,20,0.5)] hover:scale-105 active:scale-95 transition-all border border-red-400/35"
+                    >
+                      <Smartphone className="w-4 h-4" />
+                      <span>
+                        {isMovie
+                          ? 'Open Movie in App (1080p)'
+                          : `Open Ep ${heroStreamTarget.ep.epNum} in App`}
+                      </span>
+                    </a>
+                  )
                 )}
 
                 {currentAudioLink && (

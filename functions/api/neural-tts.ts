@@ -35,10 +35,17 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
     const rawLang = (reqUrl.searchParams.get('lang') || 'hi').trim();
     const rawPersona = (reqUrl.searchParams.get('persona') || 'auto').trim().toLowerCase();
+    const rawEmotion = (reqUrl.searchParams.get('emotion') || 'calm').trim().toLowerCase();
     const rawGender = (reqUrl.searchParams.get('gender') || 'female').trim().toLowerCase();
     const rawRate = parseFloat(reqUrl.searchParams.get('rate') || '1.0');
     const rawPitch = parseFloat(reqUrl.searchParams.get('pitch') || '1.0');
-    const clampedRate = Number.isFinite(rawRate) ? Math.min(1.45, Math.max(0.75, rawRate)) : 1.0;
+    const emotionRateFactor =
+      rawEmotion === 'sad' || rawEmotion === 'romantic'
+        ? 0.92
+        : rawEmotion === 'angry' || rawEmotion === 'excited'
+        ? 1.08
+        : 1.0;
+    const clampedRate = Number.isFinite(rawRate) ? Math.min(1.45, Math.max(0.75, rawRate * emotionRateFactor)) : 1.0;
     const clampedPitch = Number.isFinite(rawPitch) ? Math.min(1.35, Math.max(0.75, rawPitch)) : 1.0;
     const baseLang = rawLang.split('-')[0].toLowerCase();
     const tl = rawLang.toLowerCase().startsWith('zh')
@@ -47,8 +54,8 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         ? 'hi'
         : baseLang || 'hi';
 
-    // Prefer fast, clean sentence chunk for natural TTS speed
-    const ttsspeed = clampedRate >= 1.15 ? '1.0' : '0.96';
+    // Prefer fast, clean sentence chunk for natural TTS speed modulated by emotion
+    const ttsspeed = clampedRate >= 1.1 ? '1.0' : clampedRate <= 0.88 ? '0.88' : '0.96';
     const gtxUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
       tl
     )}&ttsspeed=${ttsspeed}&q=${encodeURIComponent(cleanText)}`;
@@ -75,8 +82,9 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         'Content-Type': 'audio/mpeg',
         'X-TTS-Provider': 'gtx',
         'X-TTS-Persona': `${rawPersona}:${rawGender}:${clampedPitch.toFixed(2)}`,
+        'X-TTS-Emotion': rawEmotion,
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Expose-Headers': 'X-TTS-Provider, X-TTS-Persona',
+        'Access-Control-Expose-Headers': 'X-TTS-Provider, X-TTS-Persona, X-TTS-Emotion',
         'Cache-Control': 'public, max-age=3600',
       },
     });

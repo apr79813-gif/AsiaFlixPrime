@@ -210,6 +210,16 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const img = escapeAttr(finalImage);
   const u = escapeAttr(canonicalUrl);
 
+  const appDeepQs = new URLSearchParams();
+  appDeepQs.set('app_mode', '1');
+  appDeepQs.set('series', meta.slug);
+  if (isFullMovie) {
+    appDeepQs.set('ep', 'full-movie');
+  } else if (epMatch?.[1]) {
+    appDeepQs.set('ep', epMatch[1]);
+  }
+  const appDeepLink = escapeAttr(`${url.origin}/?${appDeepQs.toString()}`);
+
   html = html
     .replace(/<title>[\s\S]*?<\/title>/i, `<title>${t}</title>`)
     .replace(
@@ -230,7 +240,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     )
     .replace(
       /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:url" content="${u}" />`
+      `<meta property="og:url" content="${u}" />\n    <meta name="asiaflix:app_link" content="${appDeepLink}" />`
     )
     .replace(
       /<meta\s+name="twitter:card"\s+content="[^"]*"\s*\/?>/i,

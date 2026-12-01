@@ -269,6 +269,21 @@ export function saveWatchTimestamp(dramaId: string, entry: WatchTimestampEntry):
   }
 }
 
+export function removeWatchTimestampItem(dramaId: string): Record<string, WatchTimestampEntry> {
+  if (typeof window === 'undefined' || !dramaId) return {};
+  try {
+    const all = getWatchTimestamps();
+    if (dramaId in all) {
+      delete all[dramaId];
+      localStorage.setItem(WATCH_TIMESTAMPS_STORAGE_KEY, JSON.stringify(all));
+      window.dispatchEvent(new CustomEvent(TIMESTAMPS_UPDATED_EVENT, { detail: { dramaId, removed: true } }));
+    }
+    return all;
+  } catch {
+    return getWatchTimestamps();
+  }
+}
+
 export function getSceneBookmarks(dramaId: string): SceneBookmark[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -2097,12 +2112,28 @@ export function parseSheetMusicVideosCell(
 }
 
 // ============================================================
-// 1. SMART OFFLINE DOWNLOAD VAULT (CacheStorage + IndexedDB)
+// 1. SMART OFFLINE DOWNLOAD VAULT (AsiaFlixOfflineVideoVault IDB + CacheStorage)
 // ============================================================
 export const ASIAFLIX_OFFLINE_CACHE = 'asiaflix_offline_vault';
-export const OFFLINE_VAULT_DB_NAME = 'asiaflix_offline_vault_db';
+export const OFFLINE_VAULT_DB_NAME = 'AsiaFlixOfflineVideoVault';
 export const OFFLINE_VAULT_META_KEY = 'asiaflix_offline_vault_meta_v1';
 export const OFFLINE_VAULT_UPDATED_EVENT = 'asiaflix-offline-vault-updated';
+export const OFFLINE_ACTIVE_PROGRESS_EVENT = 'asiaflix-offline-progress-updated';
+
+export interface OfflineDownloadProgressState {
+  key: string;
+  dramaId: string;
+  dramaTitle: string;
+  poster: string;
+  epNum: number;
+  track: string;
+  quality: string;
+  pct: number;
+  loadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  status: 'downloading' | 'paused' | 'completed' | 'cancelled' | 'error';
+}
 
 export interface OfflineVaultItem {
   key: string; // `${dramaId}::ep${epNum}::${track}`
@@ -2117,6 +2148,33 @@ export interface OfflineVaultItem {
   cachedSubUrl?: string;
   sizeBytes: number;
   downloadedAt: number;
+}
+
+const activeOfflineTransfers = new Map<
+  string,
+  { state: OfflineDownloadProgressState; controller: AbortController }
+>();
+
+function broadcastActiveOfflineTransfers(): void {
+  if (typeof window === 'undefined') return;
+  const list = Array.from(activeOfflineTransfers.values()).map((v) => v.state);
+  window.dispatchEvent(new CustomEvent(OFFLINE_ACTIVE_PROGRESS_EVENT, { detail: list }));
+}
+
+export function getActiveOfflineTransfers(): OfflineDownloadProgressState[] {
+  return Array.from(activeOfflineTransfers.values()).map((v) => v.state);
+}
+
+export function cancelOfflineTransfer(key: string): void {
+  const entry = activeOfflineTransfers.get(key);
+  if (entry) {
+    entry.state = { ...entry.state, status: 'cancelled' };
+    try {
+      entry.controller.abort();
+    } catch {}
+    activeOfflineTransfers.delete(key);
+    broadcastActiveOfflineTransfers();
+  }
 }
 
 function readOfflineMetaSync(): OfflineVaultItem[] {
@@ -2145,11 +2203,14 @@ function openOfflineIdb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
-      const req = indexedDB.open(OFFLINE_VAULT_DB_NAME, 1);
+      const req = indexedDB.open(OFFLINE_VAULT_DB_NAME, 2);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('downloads')) {
           db.createObjectStore('downloads', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('video_blobs')) {
+          db.createObjectStore('video_blobs');
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -2158,6 +2219,41 @@ function openOfflineIdb(): Promise<IDBDatabase | null> {
       resolve(null);
     }
   });
+}
+
+async function saveBlobToOfflineIdb(blobKey: string, blob: Blob): Promise<void> {
+  const db = await openOfflineIdb();
+  if (!db || !blob || blob.size === 0) return;
+  try {
+    const tx = db.transaction('video_blobs', 'readwrite');
+    tx.objectStore('video_blobs').put(blob, blobKey);
+  } catch {
+    // fallback remains in CacheStorage
+  }
+}
+
+async function readBlobFromOfflineIdb(blobKey: string): Promise<Blob | null> {
+  const db = await openOfflineIdb();
+  if (!db || !blobKey) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('video_blobs', 'readonly');
+      const req = tx.objectStore('video_blobs').get(blobKey);
+      req.onsuccess = () => resolve(req.result instanceof Blob ? req.result : null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function deleteBlobFromOfflineIdb(blobKey: string): Promise<void> {
+  const db = await openOfflineIdb();
+  if (!db || !blobKey) return;
+  try {
+    const tx = db.transaction('video_blobs', 'readwrite');
+    tx.objectStore('video_blobs').delete(blobKey);
+  } catch {}
 }
 
 export function getOfflineDownloadsSync(): OfflineVaultItem[] {
@@ -2211,6 +2307,12 @@ export async function deleteOfflineDownload(key: string): Promise<OfflineVaultIt
   const next = current.filter((x) => x.key !== key);
   writeOfflineMetaSync(next);
 
+  if (target) {
+    void deleteBlobFromOfflineIdb(target.cachedVideoUrl);
+    if (target.cachedAudioUrl) void deleteBlobFromOfflineIdb(target.cachedAudioUrl);
+    if (target.cachedSubUrl) void deleteBlobFromOfflineIdb(target.cachedSubUrl);
+  }
+
   if (target && typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(ASIAFLIX_OFFLINE_CACHE);
@@ -2240,14 +2342,21 @@ export function makeOfflineVaultKey(dramaId: string, epNum: number, track: strin
 }
 
 export async function resolveOfflineCachedStream(cacheUrl: string): Promise<string | null> {
-  if (typeof caches === 'undefined' || !cacheUrl) return null;
+  if (!cacheUrl) return null;
   try {
-    const cache = await caches.open(ASIAFLIX_OFFLINE_CACHE);
-    const match = await cache.match(cacheUrl);
-    if (!match) return null;
-    const blob = await match.blob();
-    if (!blob || blob.size === 0) return null;
-    return URL.createObjectURL(blob);
+    const idbBlob = await readBlobFromOfflineIdb(cacheUrl);
+    if (idbBlob && idbBlob.size > 0) {
+      return URL.createObjectURL(idbBlob);
+    }
+    if (typeof caches !== 'undefined') {
+      const cache = await caches.open(ASIAFLIX_OFFLINE_CACHE);
+      const match = await cache.match(cacheUrl);
+      if (match) {
+        const blob = await match.blob();
+        if (blob && blob.size > 0) return URL.createObjectURL(blob);
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -2271,14 +2380,41 @@ export async function downloadEpisodeToOfflineVault(params: {
   rawAudioUrl?: string;
   rawSubUrl?: string;
   onProgress?: (pct: number) => void;
+  onByteProgress?: (info: OfflineDownloadProgressState) => void;
+  signal?: AbortSignal;
 }): Promise<{ ok: boolean; item?: OfflineVaultItem; error?: string }> {
-  const { dramaId, dramaTitle, poster, epNum, track, quality, rawVideoUrl, rawAudioUrl, rawSubUrl, onProgress } = params;
-  if (typeof caches === 'undefined') {
-    return { ok: false, error: 'Offline CacheStorage is not available in this browser.' };
+  const { dramaId, dramaTitle, poster, epNum, track, quality, rawVideoUrl, rawAudioUrl, rawSubUrl, onProgress, onByteProgress, signal } = params;
+  const key = makeOfflineVaultKey(dramaId, epNum, track);
+  const controller = new AbortController();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
 
+  const pushState = (patch: Partial<OfflineDownloadProgressState>) => {
+    const prev = activeOfflineTransfers.get(key)?.state || {
+      key,
+      dramaId,
+      dramaTitle,
+      poster,
+      epNum,
+      track,
+      quality,
+      pct: 1,
+      loadedBytes: 0,
+      totalBytes: 0,
+      speedBps: 0,
+      status: 'downloading' as const,
+    };
+    const next = { ...prev, ...patch };
+    activeOfflineTransfers.set(key, { state: next, controller });
+    onProgress?.(next.pct);
+    onByteProgress?.(next);
+    broadcastActiveOfflineTransfers();
+  };
+
   try {
-    onProgress?.(4);
+    pushState({ pct: 3, status: 'downloading' });
     let targetVideoUrl = rawVideoUrl;
     const meta = resolveUniversalVideoSource(rawVideoUrl, 0);
     if (meta.asyncProvider?.provider === 'archive') {
@@ -2300,22 +2436,24 @@ export async function downloadEpisodeToOfflineVault(params: {
     }
 
     if (!/^https?:\/\/|^\//i.test(targetVideoUrl)) {
+      activeOfflineTransfers.delete(key);
+      broadcastActiveOfflineTransfers();
       return { ok: false, error: 'No direct stream URL available to download offline.' };
     }
 
-    onProgress?.(10);
-    const cache = await caches.open(ASIAFLIX_OFFLINE_CACHE);
+    pushState({ pct: 8 });
+    const cache = typeof caches !== 'undefined' ? await caches.open(ASIAFLIX_OFFLINE_CACHE) : null;
     const cacheSafeVideoUrl = buildProxiedMediaUrl(targetVideoUrl);
 
     const fetchWithFallback = async (urlToFetch: string): Promise<Response> => {
       try {
-        const res = await fetch(urlToFetch);
+        const res = await fetch(urlToFetch, { signal: controller.signal });
         if (res.ok) return res;
-      } catch {
-        // retry via proxy
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
       }
       const proxied = urlToFetch.includes('/api/okru-proxy') ? urlToFetch : buildProxiedMediaUrl(urlToFetch);
-      const res2 = await fetch(proxied);
+      const res2 = await fetch(proxied, { signal: controller.signal });
       if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
       return res2;
     };
@@ -2325,26 +2463,49 @@ export async function downloadEpisodeToOfflineVault(params: {
     const contentType = videoResp.headers.get('content-type') || 'video/mp4';
 
     let finalSizeBytes = 0;
+    const startedAt = Date.now();
+    let mergedBlob: Blob;
+
     if (videoResp.body && typeof videoResp.body.getReader === 'function') {
       const reader = videoResp.body.getReader();
       const chunks: Uint8Array[] = [];
       let received = 0;
+      let lastTickAt = Date.now();
       while (true) {
+        if (controller.signal.aborted) throw new Error('Download paused/cancelled');
         const { done, value } = await reader.read();
         if (done) break;
         if (value) {
           chunks.push(value);
           received += value.byteLength;
-          if (contentLength > 0) {
-            const pct = Math.min(92, 10 + Math.round((received / contentLength) * 82));
-            onProgress?.(pct);
-          } else {
-            onProgress?.(Math.min(88, 12 + Math.round(received / (1024 * 1024))));
+          const now = Date.now();
+          if (now - lastTickAt >= 120 || received === contentLength) {
+            lastTickAt = now;
+            const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
+            const speedBps = Math.round(received / elapsedSec);
+            const pct =
+              contentLength > 0
+                ? Math.min(92, 8 + Math.round((received / contentLength) * 84))
+                : Math.min(88, 12 + Math.round(received / (1024 * 1024)));
+            pushState({
+              pct,
+              loadedBytes: received,
+              totalBytes: contentLength,
+              speedBps,
+              status: 'downloading',
+            });
           }
         }
       }
       finalSizeBytes = received;
-      const mergedBlob = new Blob(chunks as BlobPart[], { type: contentType });
+      mergedBlob = new Blob(chunks as BlobPart[], { type: contentType });
+    } else {
+      mergedBlob = await videoResp.blob();
+      finalSizeBytes = mergedBlob.size;
+    }
+
+    await saveBlobToOfflineIdb(cacheSafeVideoUrl, mergedBlob);
+    if (cache) {
       await cache.put(
         cacheSafeVideoUrl,
         new Response(mergedBlob, {
@@ -2352,19 +2513,9 @@ export async function downloadEpisodeToOfflineVault(params: {
           headers: { 'Content-Type': contentType, 'Content-Length': String(finalSizeBytes) },
         })
       );
-    } else {
-      const blob = await videoResp.blob();
-      finalSizeBytes = blob.size;
-      await cache.put(
-        cacheSafeVideoUrl,
-        new Response(blob, {
-          status: 200,
-          headers: { 'Content-Type': contentType, 'Content-Length': String(finalSizeBytes) },
-        })
-      );
     }
 
-    onProgress?.(94);
+    pushState({ pct: 94, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
 
     let cachedAudioUrl: string | undefined;
     if (rawAudioUrl && /^https?:\/\//i.test(rawAudioUrl)) {
@@ -2376,10 +2527,13 @@ export async function downloadEpisodeToOfflineVault(params: {
           if (audBlob.size > 0) {
             finalSizeBytes += audBlob.size;
             cachedAudioUrl = audioRes.src;
-            await cache.put(
-              cachedAudioUrl,
-              new Response(audBlob, { status: 200, headers: { 'Content-Type': audBlob.type || 'audio/mp4' } })
-            );
+            await saveBlobToOfflineIdb(cachedAudioUrl, audBlob);
+            if (cache) {
+              await cache.put(
+                cachedAudioUrl,
+                new Response(audBlob, { status: 200, headers: { 'Content-Type': audBlob.type || 'audio/mp4' } })
+              );
+            }
           }
         }
       } catch {
@@ -2396,18 +2550,20 @@ export async function downloadEpisodeToOfflineVault(params: {
         if (subBlob.size > 0) {
           finalSizeBytes += subBlob.size;
           cachedSubUrl = rawSubUrl;
-          await cache.put(
-            cachedSubUrl,
-            new Response(subBlob, { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-          );
+          await saveBlobToOfflineIdb(cachedSubUrl, subBlob);
+          if (cache) {
+            await cache.put(
+              cachedSubUrl,
+              new Response(subBlob, { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+            );
+          }
         }
       } catch {
         // optional sub cache failure is non-fatal
       }
     }
 
-    onProgress?.(100);
-    const key = makeOfflineVaultKey(dramaId, epNum, track);
+    pushState({ pct: 100, loadedBytes: finalSizeBytes, totalBytes: finalSizeBytes, status: 'completed' });
     const item: OfflineVaultItem = {
       key,
       dramaId,
@@ -2423,8 +2579,14 @@ export async function downloadEpisodeToOfflineVault(params: {
       downloadedAt: Date.now(),
     };
     await saveOfflineItemMeta(item);
+    window.setTimeout(() => {
+      activeOfflineTransfers.delete(key);
+      broadcastActiveOfflineTransfers();
+    }, 800);
     return { ok: true, item };
   } catch (err: unknown) {
+    activeOfflineTransfers.delete(key);
+    broadcastActiveOfflineTransfers();
     const msg = err instanceof Error ? err.message : 'Download failed';
     return { ok: false, error: msg };
   }
@@ -3665,6 +3827,8 @@ export interface VideoCommentEntry {
     author: string;
     text: string;
     timeAgo: string;
+    isOfficialReply?: boolean;
+    avatarUrl?: string;
   }>;
 }
 
@@ -3748,6 +3912,23 @@ const COMMENT_AVATAR_COLORS = [
   'from-sky-500 to-blue-600',
 ];
 
+const APP_LAUNCH_EPOCH_MS = Date.UTC(2026, 10, 1); // November 1, 2026 launch anchor
+
+function formatAppAnchoredRelativeTime(hoursBack: number): string {
+  const now = Date.now();
+  const minAllowedMs = Math.min(now, APP_LAUNCH_EPOCH_MS);
+  const clampedMs = Math.max(minAllowedMs, now - Math.max(0.05, hoursBack) * 3_600_000);
+  const elapsedMin = Math.max(1, Math.floor((now - clampedMs) / 60_000));
+  if (elapsedMin < 5) return 'Just now';
+  if (elapsedMin < 60) return `${elapsedMin}m ago`;
+  const elapsedHours = Math.floor(elapsedMin / 60);
+  if (elapsedHours < 24) return `${elapsedHours} ${elapsedHours === 1 ? 'hour' : 'hours'} ago`;
+  const elapsedDays = Math.floor(elapsedHours / 24);
+  if (elapsedDays < 7) return `${elapsedDays} ${elapsedDays === 1 ? 'day' : 'days'} ago`;
+  const elapsedWeeks = Math.floor(elapsedDays / 7);
+  return `${Math.min(4, Math.max(1, elapsedWeeks))} ${elapsedWeeks === 1 ? 'week' : 'weeks'} ago`;
+}
+
 function buildAllSeededVideoComments(params: {
   itemId: string;
   title: string;
@@ -3761,7 +3942,6 @@ function buildAllSeededVideoComments(params: {
     params.baseLikes >= preferred * 2 ? preferred : Math.max(6, Math.round(ratioCap * fallbackRatio));
 
   const parsedYear = Number(params.dramaMeta?.releaseYear) || 2025;
-  const isOlderRelease = parsedYear > 1980 && parsedYear <= 2024;
   const primaryCast = params.dramaMeta?.cast?.[0]?.trim() || 'the lead actor';
   const secondaryCast = params.dramaMeta?.cast?.[1]?.trim() || 'the supporting cast';
   const directorName = params.dramaMeta?.director?.trim() || 'the director';
@@ -3772,46 +3952,44 @@ function buildAllSeededVideoComments(params: {
     .split(/[.!?]/)[0]
     ?.slice(0, 72);
 
-  const olderPinnedDates = ['8 months ago', '11 months ago', '6 months ago', '1 year ago'];
-  const recentPinnedDates = ['2 months ago', '6 weeks ago', '3 weeks ago'];
-  const pinnedDate = isOlderRelease
-    ? olderPinnedDates[seed % olderPinnedDates.length]
-    : recentPinnedDates[seed % recentPinnedDates.length];
-
-  const olderHighLikeDates = ['2 years ago', '1 year ago', '11 months ago', '8 months ago', '5 months ago'];
-  const recentHighLikeDates = ['3 months ago', '2 months ago', '5 weeks ago', '3 weeks ago'];
-  const olderMixDates = ['2 years ago', '1 year ago', '10 months ago', '7 months ago', '4 months ago', '2 months ago', '3 weeks ago', '6 days ago', '2 days ago'];
-  const recentMixDates = ['3 months ago', '6 weeks ago', '3 weeks ago', '2 weeks ago', '5 days ago', '3 days ago', '1 day ago', '8 hours ago', '3 hours ago'];
+  // Top pinned comment is ALWAYS a genuine viewer account (never AsiaFlix team), with AsiaFlix Prime logo reply
+  const topFirst = COMMENT_FIRST_NAMES[seed % COMMENT_FIRST_NAMES.length];
+  const topLast = ['Sharma', 'Kapoor', 'Verma', 'Nair', 'Patel', 'Mehta'][seed % 6];
+  const topViewerHandle = `@${topFirst}_kdrama`;
 
   const pinnedComment: VideoCommentEntry = {
     id: `seed-pinned-${params.itemId}`,
-    author: 'AsiaFlix Prime Official',
-    username: '@aisaflixprime',
-    avatarUrl: `https://i.pravatar.cc/100?img=${(seed % 65) + 1}`,
+    author: `${topFirst.charAt(0).toUpperCase()}${topFirst.slice(1)} ${topLast}`,
+    username: topViewerHandle,
+    avatarUrl: `https://i.pravatar.cc/100?img=${(seed % 62) + 4}`,
     avatarColor: 'from-[#e50914] to-[#ff7a00]',
     pinned: true,
     text: params.isMusic
-      ? `Welcome to the official ${params.title} Music Studio premiere! Toggle crisp synced lyrics, 60fps theater mode & crystal clear audio right here. ❤️🎧`
-      : `Welcome to ${params.title} (${parsedYear}) in 1080p Ultra HD! ${primaryCast} & ${directorName}'s ${genreLabel} masterpiece is streaming smoothly with Hinglish & Hindi AI Voice Dubbing. 🎬🔥`,
-    timeAgo: pinnedDate,
+      ? `${params.title} sounds surreal in 1080p studio clarity! Loving the zero-lag synced lyrics and clean visual finish ❤️🎧`
+      : `Finally watching ${params.title} (${parsedYear}) in crystal-clear 1080p HD without buffering! ${primaryCast} & ${directorName}'s ${genreLabel} storytelling is pure gold 🔥🍿`,
+    timeAgo: formatAppAnchoredRelativeTime(48 + (seed % 180)),
     likes: scaleLike(185_000, 0.34),
     replies: [
       {
         id: `seed-pinned-reply-${params.itemId}`,
-        author: `@${COMMENT_FIRST_NAMES[seed % COMMENT_FIRST_NAMES.length]}_vip`,
-        text: `Thank you AsiaFlix team! Best streaming quality without any buffering.`,
-        timeAgo: isOlderRelease ? '4 months ago' : '2 weeks ago',
+        author: 'AsiaFlix Prime',
+        avatarUrl: '/logo-watermark.png',
+        isOfficialReply: true,
+        text: params.isMusic
+          ? `Thank you for vibing with AsiaFlix Music! More kinetic lyric OSTs & 1080p series drops are added daily. ❤️✨`
+          : `Welcome to AsiaFlix Prime! Enjoy ${params.title} with Hindi Fan Dub & multi-language subtitles — drop a heart if you're binging today! 🎬🔥`,
+        timeAgo: formatAppAnchoredRelativeTime(24 + (seed % 96)),
       },
     ],
   };
 
   const totalPoolSize = 48;
-  const usedHandles = new Set<string>(['@aisaflixprime']);
+  const usedHandles = new Set<string>(['@aisaflixprime', topViewerHandle]);
   const regularComments: VideoCommentEntry[] = [];
 
   for (let i = 0; i < totalPoolSize; i++) {
-    const first = COMMENT_FIRST_NAMES[(seed + i * 7) % COMMENT_FIRST_NAMES.length];
-    const token = COMMENT_SECOND_TOKENS[(seed + i * 11) % COMMENT_SECOND_TOKENS.length];
+    const first = COMMENT_FIRST_NAMES[(seed + (i + 1) * 7) % COMMENT_FIRST_NAMES.length];
+    const token = COMMENT_SECOND_TOKENS[(seed + (i + 1) * 11) % COMMENT_SECOND_TOKENS.length];
     const suffixNum = ((seed + i * 19) % 89) + 10;
     let handle = `@${first}_${token}${i > 0 ? `_${suffixNum}` : ''}`;
     while (usedHandles.has(handle)) {
@@ -3828,15 +4006,11 @@ function buildAllSeededVideoComments(params: {
         ? scaleLike(9_500, 0.09)
         : Math.max(4, Math.round((420 / (i + 1)) * (1 + ((seed + i) % 5) * 0.35)));
 
-    let timeAgo: string;
-    if (likesFloor >= 5000) {
-      timeAgo = isOlderRelease
-        ? olderHighLikeDates[(seed + i) % olderHighLikeDates.length]
-        : recentHighLikeDates[(seed + i) % recentHighLikeDates.length];
-    } else {
-      const bank = isOlderRelease ? olderMixDates : recentMixDates;
-      timeAgo = bank[(seed + i * 3) % bank.length];
-    }
+    const anchorHours =
+      likesFloor >= 5000
+        ? 72 + ((seed + i * 17) % 360)
+        : ((seed + i * 5) % 480) + 0.3;
+    const timeAgo = formatAppAnchoredRelativeTime(anchorHours);
 
     const displayName = `${first.charAt(0).toUpperCase()}${first.slice(1)} ${
       ['Sharma', 'Kapoor', 'Verma', 'Nair', 'Patel', 'Mehta', 'Iyer', 'Rao', 'Gupta', 'Singh'][(seed + i) % 10]
@@ -3848,12 +4022,12 @@ function buildAllSeededVideoComments(params: {
       `The emotional melody of ${params.title} brings back every single scene immediately 😭🎶`,
       `Who else added ${params.title} straight to their late-night drive playlist? 🔥`,
       `Pure goosebumps when the chorus drops — zero compression, crystal clear studio sound.`,
-      `Came back in ${parsedYear <= 2024 ? '2026' : 'this week'} just to hear this soundtrack again ❤️`,
+      `Came back right after the November launch just to hear this soundtrack again ❤️`,
     ];
 
     const dramaTemplates = [
       `${primaryCast}'s screen presence in ${params.title} (${parsedYear}) is next level 🔥 ${directorName} nailed every frame!`,
-      `Still thinking about this ${genreLabel} classic from ${parsedYear}. Watching with Hindi Fan Dub + Hinglish captions feels effortless!`,
+      `Watching this ${genreLabel} gem from ${parsedYear} with Hindi Fan Dub + Hinglish captions feels effortless!`,
       `${secondaryCast} and ${primaryCast} had incredible tension in this episode — zero buffering on 1080p HD!`,
       cleanSynopsisHint
         ? `"${cleanSynopsisHint}..." — that premise hooked me in the first 5 minutes and never let go 👏`

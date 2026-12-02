@@ -37,7 +37,14 @@ export const RequestDramaModal: React.FC<RequestDramaModalProps> = ({
     e.preventDefault();
     const cleanTitle = dramaName.trim();
     const cleanUser = telegramUser.trim();
-    if (!cleanTitle || cleanTitle.length < 2 || !cleanUser || /^request\s*sent!?$/i.test(cleanTitle) || isSending) {
+    if (
+      !cleanTitle ||
+      cleanTitle.replace(/[\s"'`:_-]/g, '').length < 2 ||
+      !cleanUser ||
+      /^request\s*:\s*["'""']*\s*$/i.test(cleanTitle) ||
+      /^request\s*sent!?$/i.test(cleanTitle) ||
+      isSending
+    ) {
       return;
     }
 

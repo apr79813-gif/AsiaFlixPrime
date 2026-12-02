@@ -2337,6 +2337,205 @@ export async function deleteOfflineDownload(key: string): Promise<OfflineVaultIt
   return next;
 }
 
+export async function clearAllOfflineDownloads(): Promise<OfflineVaultItem[]> {
+  const current = readOfflineMetaSync();
+  for (const target of current) {
+    void deleteBlobFromOfflineIdb(target.cachedVideoUrl);
+    if (target.cachedAudioUrl) void deleteBlobFromOfflineIdb(target.cachedAudioUrl);
+    if (target.cachedSubUrl) void deleteBlobFromOfflineIdb(target.cachedSubUrl);
+  }
+  writeOfflineMetaSync([]);
+
+  if (typeof caches !== 'undefined') {
+    try {
+      await caches.delete(ASIAFLIX_OFFLINE_CACHE);
+    } catch {}
+  }
+
+  const db = await openOfflineIdb();
+  if (db) {
+    try {
+      const tx = db.transaction(['downloads', 'blobs'], 'readwrite');
+      tx.objectStore('downloads').clear();
+      tx.objectStore('blobs').clear();
+    } catch {
+      // ignore idb errors
+    }
+  }
+  return [];
+}
+
+// =========================================================================
+// 1B. REALISTIC 30 GB APP STORAGE & NETWORK DATA TRACKER
+// =========================================================================
+
+export const APP_STORAGE_KEY = 'asiaflix_user_storage_v1';
+export const APP_STORAGE_UPDATED_EVENT = 'asiaflix-app-storage-updated';
+export const APP_STORAGE_MAX_MB = 30720; // 30.00 GB limit (30 * 1024 MB)
+
+export interface AppStorageUsageRecord {
+  streamCacheMB: number;
+  audioVaultMB: number;
+  updatedAt: number;
+}
+
+export interface AppStorageBreakdown {
+  downloadsMB: number;
+  streamCacheMB: number;
+  audioVaultMB: number;
+  usedMB: number;
+  usedGB: number;
+  freeGB: number;
+  maxGB: number;
+  usedPercent: number;
+  isNearLimit: boolean; // >= 27 GB (>= 90%)
+}
+
+function readAppStorageUsageRecord(): AppStorageUsageRecord {
+  if (typeof window === 'undefined') {
+    return { streamCacheMB: 0, audioVaultMB: 0, updatedAt: Date.now() };
+  }
+  try {
+    const raw = localStorage.getItem(APP_STORAGE_KEY);
+    if (!raw) return { streamCacheMB: 0, audioVaultMB: 0, updatedAt: Date.now() };
+    const parsed = JSON.parse(raw) as Partial<AppStorageUsageRecord>;
+    return {
+      streamCacheMB: Math.max(0, Number(parsed?.streamCacheMB) || 0),
+      audioVaultMB: Math.max(0, Number(parsed?.audioVaultMB) || 0),
+      updatedAt: Number(parsed?.updatedAt) || Date.now(),
+    };
+  } catch {
+    return { streamCacheMB: 0, audioVaultMB: 0, updatedAt: Date.now() };
+  }
+}
+
+function writeAppStorageUsageRecord(rec: AppStorageUsageRecord): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(APP_STORAGE_KEY, JSON.stringify(rec));
+    window.dispatchEvent(new CustomEvent(APP_STORAGE_UPDATED_EVENT, { detail: rec }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function trackStreamNetworkUsageMB(deltaMB: number): void {
+  if (!Number.isFinite(deltaMB) || deltaMB <= 0) return;
+  const cur = readAppStorageUsageRecord();
+  // Cap rolling stream buffer at realistic 6.5 GB headroom within the 30 GB sandbox
+  const nextStream = Math.min(6656, Number((cur.streamCacheMB + deltaMB).toFixed(3)));
+  writeAppStorageUsageRecord({
+    ...cur,
+    streamCacheMB: nextStream,
+    updatedAt: Date.now(),
+  });
+}
+
+export function trackAudioVaultUsageMB(deltaMB: number): void {
+  if (!Number.isFinite(deltaMB) || deltaMB <= 0) return;
+  const cur = readAppStorageUsageRecord();
+  const nextAudio = Math.min(4096, Number((cur.audioVaultMB + deltaMB).toFixed(3)));
+  writeAppStorageUsageRecord({
+    ...cur,
+    audioVaultMB: nextAudio,
+    updatedAt: Date.now(),
+  });
+}
+
+export function getAppStorageBreakdown(offlineItems?: OfflineVaultItem[]): AppStorageBreakdown {
+  const items = offlineItems ?? readOfflineMetaSync();
+  const downloadsBytes = items.reduce((sum, item) => sum + Math.max(0, Number(item.sizeBytes) || 0), 0);
+  const downloadsMB = downloadsBytes / (1024 * 1024);
+  const rec = readAppStorageUsageRecord();
+  const rawUsedMB = downloadsMB + rec.streamCacheMB + rec.audioVaultMB;
+  const usedMB = Math.min(APP_STORAGE_MAX_MB, Math.max(0, rawUsedMB));
+  const maxGB = 30.0;
+  const usedGB = usedMB / 1024;
+  const freeGB = Math.max(0, maxGB - usedGB);
+  const usedPercent = Math.min(100, Math.round((usedMB / APP_STORAGE_MAX_MB) * 100));
+  return {
+    downloadsMB,
+    streamCacheMB: rec.streamCacheMB,
+    audioVaultMB: rec.audioVaultMB,
+    usedMB,
+    usedGB,
+    freeGB,
+    maxGB,
+    usedPercent,
+    isNearLimit: usedGB >= 27.0,
+  };
+}
+
+function deleteIdbDatabasePromise(dbName: string): Promise<void> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve();
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.deleteDatabase(dbName);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function cleanAppStorage(mode: 'cache' | 'full'): Promise<AppStorageBreakdown> {
+  const cur = readAppStorageUsageRecord();
+
+  if (mode === 'cache') {
+    writeAppStorageUsageRecord({
+      streamCacheMB: 0,
+      audioVaultMB: cur.audioVaultMB,
+      updatedAt: Date.now(),
+    });
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => !k.toLowerCase().includes('offline_vault') && !k.toLowerCase().includes('offline-vault'))
+            .map((k) => caches.delete(k))
+        );
+      } catch {}
+    }
+    return getAppStorageBreakdown();
+  }
+
+  // Full Clean: wipe stream cache, Fan-Dub IndexedDB vaults, SW runtime caches, AND all Offline Downloads
+  await clearAllOfflineDownloads();
+  await Promise.all([
+    deleteIdbDatabasePromise('AsiaFlixFanDubVault_v3'),
+    deleteIdbDatabasePromise('AsiaFlixEpisodeAudioStore_v4'),
+    deleteIdbDatabasePromise('AsiaFlixAutoSubtitleVault'),
+  ]);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem('asiaflix_auto_subtitle_vault_v1');
+      const keysToClear: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.includes('archive_direct') || k.includes('okru_cache') || k.includes('wiki_v'))) {
+          keysToClear.push(k);
+        }
+      }
+      keysToClear.forEach((k) => localStorage.removeItem(k));
+    } catch {}
+    if ('caches' in window) {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      } catch {}
+    }
+  }
+  writeAppStorageUsageRecord({
+    streamCacheMB: 0,
+    audioVaultMB: 0,
+    updatedAt: Date.now(),
+  });
+  return getAppStorageBreakdown([]);
+}
+
 export function makeOfflineVaultKey(dramaId: string, epNum: number, track: string): string {
   return `${dramaId}::ep${epNum}::${track}`;
 }

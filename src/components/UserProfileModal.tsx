@@ -49,6 +49,7 @@ import {
 } from 'lucide-react';
 import { AudioType, DramaItem, VipProfile, WatchlistEntry } from '../types/drama';
 import {
+  APP_STORAGE_UPDATED_EVENT,
   AUTO_SKIP_INTRO_STORAGE_KEY,
   OFFLINE_VAULT_UPDATED_EVENT,
   OFFLINE_ACTIVE_PROGRESS_EVENT,
@@ -60,10 +61,12 @@ import {
   WatchTimestampEntry,
   VipStats,
   cancelOfflineTransfer,
+  cleanAppStorage,
   deleteOfflineDownload,
   formatBytesReadable,
   formatTimeSeconds,
   getActiveOfflineTransfers,
+  getAppStorageBreakdown,
   getAutoSkipIntroPref,
   getOfflineDownloads,
   getOfflineDownloadsSync,
@@ -648,6 +651,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const cropDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const [reminders, setReminders] = useState<EpisodeReminderItem[]>(() => getEpisodeReminders());
   const [countdownNowMs, setCountdownNowMs] = useState<number>(() => Date.now());
+  const [storageTick, setStorageTick] = useState(0);
+  const [isCleanStorageOpen, setIsCleanStorageOpen] = useState(false);
+  const [cleanStorageMode, setCleanStorageMode] = useState<'cache' | 'full'>('cache');
+  const [cleanSweepProgress, setCleanSweepProgress] = useState<number | null>(null);
+  const [cleanStorageBanner, setCleanStorageBanner] = useState<string | null>(null);
 
   // Top 12 highest-rated series for dynamic tilted Netflix-style collage
   const topRatedSeries = useMemo(() => {
@@ -740,10 +748,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     const syncTransfers = () =>
       setActiveTransfers(Object.fromEntries(getActiveOfflineTransfers().map((t) => [t.key, t])));
     const syncReminders = () => setReminders(getEpisodeReminders());
+    const syncAppStorage = () => setStorageTick((t) => t + 1);
     const syncStorage = (e: StorageEvent) => {
       if (e.key === AUTO_SKIP_INTRO_STORAGE_KEY) {
         setAutoSkipIntroInput(getAutoSkipIntroPref());
       }
+      setStorageTick((t) => t + 1);
     };
 
     window.addEventListener(VIP_STATS_UPDATED_EVENT, syncStats);
@@ -752,6 +762,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     window.addEventListener(OFFLINE_VAULT_UPDATED_EVENT, syncOffline);
     window.addEventListener(OFFLINE_ACTIVE_PROGRESS_EVENT, syncTransfers);
     window.addEventListener(EPISODE_REMINDERS_UPDATED_EVENT, syncReminders);
+    window.addEventListener(APP_STORAGE_UPDATED_EVENT, syncAppStorage);
     window.addEventListener('storage', syncStorage);
     return () => {
       window.removeEventListener(VIP_STATS_UPDATED_EVENT, syncStats);
@@ -760,9 +771,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       window.removeEventListener(OFFLINE_VAULT_UPDATED_EVENT, syncOffline);
       window.removeEventListener(OFFLINE_ACTIVE_PROGRESS_EVENT, syncTransfers);
       window.removeEventListener(EPISODE_REMINDERS_UPDATED_EVENT, syncReminders);
+      window.removeEventListener(APP_STORAGE_UPDATED_EVENT, syncAppStorage);
       window.removeEventListener('storage', syncStorage);
     };
   }, []);
+
+  const storageBreakdown = useMemo(
+    () => getAppStorageBreakdown(offlineItems),
+    [offlineItems, storageTick]
+  );
+
+  const handleRunCleanStorage = async (mode: 'cache' | 'full') => {
+    setCleanStorageMode(mode);
+    setCleanStorageBanner(null);
+    setCleanSweepProgress(5);
+    for (const step of [22, 46, 71, 90]) {
+      await new Promise((r) => window.setTimeout(r, 120));
+      setCleanSweepProgress(step);
+    }
+    const nextStats = await cleanAppStorage(mode);
+    setOfflineItems(getOfflineDownloadsSync());
+    setStorageTick((t) => t + 1);
+    setCleanSweepProgress(100);
+    setCleanStorageBanner(
+      mode === 'full'
+        ? `✅ Storage Cleaned! ${nextStats.freeGB.toFixed(2)} GB Free Space Available`
+        : `✅ Stream Cache Freed! ${nextStats.freeGB.toFixed(2)} GB Free Space Remaining`
+    );
+  };
 
   useEffect(() => {
     if (!isOpen || subView !== 'reminders' || reminders.length === 0) return;
@@ -2891,6 +2927,198 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
                 </button>
               </div>
+
+              {/* SECTION 3B: REALISTIC 30 GB APP STORAGE & NETWORK DATA MONITOR */}
+              <div className="p-4 rounded-2xl bg-[#10111a]/95 border border-white/10 shadow-lg space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                        storageBreakdown.isNearLimit
+                          ? 'bg-red-500/20 border-red-400/50 text-red-400'
+                          : 'bg-[#ff1e56]/15 border-[#ff1e56]/35 text-[#ff7a00]'
+                      }`}
+                    >
+                      <HardDrive className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="text-sm font-black text-white">App Storage</h3>
+                        {storageBreakdown.isNearLimit && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-500/20 border border-red-400/50 text-red-300 text-[10px] font-black">
+                            Near 30 GB Limit
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-bold text-zinc-300 tabular-nums">
+                        {storageBreakdown.usedGB.toFixed(2)} GB / 30.00 GB Used ({storageBreakdown.usedPercent}%)
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCleanSweepProgress(null);
+                      setCleanStorageBanner(null);
+                      setCleanStorageMode('cache');
+                      setIsCleanStorageOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:brightness-110 text-white text-xs font-black shadow-[0_0_16px_rgba(229,9,20,0.4)] flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <span>🧹 Clean Storage</span>
+                  </button>
+                </div>
+
+                {/* 4-Segment Stacked Progress Bar */}
+                <div className="h-2.5 w-full rounded-full bg-slate-900 border border-white/10 overflow-hidden flex">
+                  <div
+                    style={{
+                      width: `${Math.min(100, (storageBreakdown.downloadsMB / 30720) * 100)}%`,
+                    }}
+                    className="h-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] transition-all duration-300"
+                    title="Offline Video Downloads"
+                  />
+                  <div
+                    style={{
+                      width: `${Math.min(100, (storageBreakdown.streamCacheMB / 30720) * 100)}%`,
+                    }}
+                    className="h-full bg-[#ff7a00] transition-all duration-300"
+                    title="Stream Cache & Network Data"
+                  />
+                  <div
+                    style={{
+                      width: `${Math.min(100, (storageBreakdown.audioVaultMB / 30720) * 100)}%`,
+                    }}
+                    className="h-full bg-emerald-400 transition-all duration-300"
+                    title="Fan-Dub Audio Cache"
+                  />
+                </div>
+
+                {/* Breakdown Legend */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10.5px] text-zinc-300 tabular-nums">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#ff1e56] shrink-0" />
+                    <span className="truncate">Downloads: {(storageBreakdown.downloadsMB / 1024).toFixed(2)} GB</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#ff7a00] shrink-0" />
+                    <span className="truncate">Stream: {storageBreakdown.streamCacheMB.toFixed(1)} MB</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="truncate">Fan-Dub: {storageBreakdown.audioVaultMB.toFixed(1)} MB</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 justify-end font-bold text-zinc-200">
+                    <span className="w-2 h-2 rounded-full bg-slate-600 shrink-0" />
+                    <span>Free: {storageBreakdown.freeGB.toFixed(2)} GB</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Storage Interactive Sweep Modal */}
+              {isCleanStorageOpen && (
+                <div
+                  onClick={() => {
+                    if (cleanSweepProgress === null || cleanSweepProgress >= 100) {
+                      setIsCleanStorageOpen(false);
+                    }
+                  }}
+                  className="fixed inset-0 z-[155] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-md rounded-3xl bg-[#10111a] border border-[#ff1e56]/40 shadow-[0_25px_80px_rgba(229,9,20,0.35)] p-6 space-y-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-base font-black text-white flex items-center gap-2">
+                        <HardDrive className="w-4 h-4 text-[#ff7a00]" />
+                        <span>🧹 Clean AsiaFlix Storage</span>
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setIsCleanStorageOpen(false)}
+                        className="p-1.5 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
+                        aria-label="Close Clean Storage"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {cleanStorageBanner ? (
+                      <div className="py-5 text-center space-y-3">
+                        <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 flex items-center justify-center">
+                          <CheckCircle2 className="w-6 h-6" />
+                        </div>
+                        <p className="text-sm font-black text-emerald-300">{cleanStorageBanner}</p>
+                        <button
+                          type="button"
+                          onClick={() => setIsCleanStorageOpen(false)}
+                          className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    ) : cleanSweepProgress !== null ? (
+                      <div className="py-6 space-y-3 text-center">
+                        <Loader2 className="w-8 h-8 mx-auto text-[#ff1e56] animate-spin" />
+                        <p className="text-xs font-bold text-white">
+                          {cleanStorageMode === 'full'
+                            ? 'Clearing Offline Vault, Fan-Dub Audio & Stream Cache...'
+                            : 'Sweeping Stream Cache & Buffer History...'}
+                        </p>
+                        <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            style={{ width: `${cleanSweepProgress}%` }}
+                            className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] transition-all duration-150"
+                          />
+                        </div>
+                        <p className="text-xs font-mono font-black text-[#ff7a00] tabular-nums">
+                          {cleanSweepProgress}%
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <p className="text-xs text-zinc-300 leading-relaxed">
+                          Choose whether to sweep only temporary streaming cache or perform a full clean including offline downloaded episodes &amp; Fan-Dub audio vaults.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleRunCleanStorage('cache')}
+                          className="w-full p-3.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/15 text-left space-y-1 cursor-pointer transition-colors"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-black text-white">⚡ Stream Cache Only</span>
+                            <span className="text-[11px] font-bold text-[#ff7a00] tabular-nums">
+                              Frees {storageBreakdown.streamCacheMB.toFixed(1)} MB
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400">
+                            Keeps offline episodes &amp; Fan-Dub audio intact while clearing stream data.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRunCleanStorage('full')}
+                          className="w-full p-3.5 rounded-2xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/40 text-left space-y-1 cursor-pointer transition-colors"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-black text-red-300">
+                              🧹 Full Clean (Incl. Offline Downloads)
+                            </span>
+                            <span className="text-[11px] font-bold text-red-200 tabular-nums">
+                              Frees {storageBreakdown.usedGB.toFixed(2)} GB
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400">
+                            Resets all 30.00 GB app storage (Offline Downloads, Fan-Dub audio, and stream cache).
+                          </p>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* SECTION 4: ACCOUNT OPTIONS (CRIMSON-PINK-GOLD ONLY) */}
               <div className="space-y-2.5">

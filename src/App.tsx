@@ -186,21 +186,34 @@ export default function App() {
     void getTransparentLogoUrl(customLogoUrl || '/logo-watermark.png');
   }, [customLogoUrl]);
 
-  // --- TELEGRAM BOT BROADCAST CONFIG STATE (Dual Destinations: Stream 9127939787 & Support 7817480736) ---
+  // --- TELEGRAM BOT BROADCAST CONFIG STATE (Single Bot -> Public Releases @aisaflixprime & Support -1004303101631) ---
   const [telegramBotSettings, setTelegramBotSettings] = useState<TelegramBotSettings>(() => {
     const saved = localStorage.getItem('asiaflix_telegram_bot_settings_v1');
     if (saved) {
       try {
+        const parsed = JSON.parse(saved);
         return {
           botUsername: 'asiaflix_request_bot',
           botToken: '',
           streamBotToken: '',
           supportBotToken: '',
-          channelId: DEFAULT_STREAM_RELEASE_ID,
-          streamReleaseChatId: DEFAULT_STREAM_RELEASE_ID,
-          adminSupportChatId: DEFAULT_CHAT_SUPPORT_ID,
+          ...parsed,
+          channelId:
+            parsed?.channelId && parsed.channelId !== '9127939787'
+              ? parsed.channelId
+              : DEFAULT_STREAM_RELEASE_ID,
+          streamReleaseChatId:
+            parsed?.streamReleaseChatId && parsed.streamReleaseChatId !== '9127939787'
+              ? parsed.streamReleaseChatId
+              : DEFAULT_STREAM_RELEASE_ID,
+          adminSupportChatId:
+            parsed?.adminSupportChatId &&
+            parsed.adminSupportChatId !== '7817480736' &&
+            parsed.adminSupportChatId !== '9127939787' &&
+            parsed.adminSupportChatId !== '@aisaflixprime'
+              ? parsed.adminSupportChatId
+              : DEFAULT_CHAT_SUPPORT_ID,
           isEnabled: true,
-          ...JSON.parse(saved),
         };
       } catch (e) {
         console.error(e);

@@ -255,7 +255,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [apkSaveFeedback, setApkSaveFeedback] = useState<string | null>(null);
   const [installLinkCopied, setInstallLinkCopied] = useState<boolean>(false);
 
-  // Telegram Bot Local State (Dual Destinations: Stream Release 9127939787 & AsiaFlix Prime Support 7817480736)
+  // Telegram Bot Local State (Single Master Bot -> Stream Release @aisaflixprime & Admin Support -1004303101631)
   const [botDraft, setBotDraft] = useState<TelegramBotSettings>(() => {
     return telegramBotSettings || {
       botUsername: 'asiaflix_request_bot',
@@ -3769,7 +3769,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-2 text-white font-black text-xs">
                       <Send className="w-4 h-4 text-sky-400" />
-                      <span>Dual Telegram Bots &amp; Routing Configuration</span>
+                      <span>Single Master Bot • Dual Destination Routing</span>
                     </div>
                     <span className="text-[10px] text-sky-300 font-bold bg-[#0088cc]/20 px-2 py-0.5 rounded border border-[#0088cc]/40">
                       Strict Channel Isolation
@@ -3777,7 +3777,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
 
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Episodes, Final Episodes, aur Full Movies strictly <strong>Stream Release Bot ({DEFAULT_STREAM_RELEASE_ID})</strong> ko jaate hain, jabki Drama Requests, Support Tickets aur Help pings strictly <strong>{CHAT_SUPPORT_BOT_NAME} ({DEFAULT_CHAT_SUPPORT_ID})</strong> ko route hote hain.
+                    Episodes, Final Episodes, aur Full Movies strictly <strong>Public Channel ({DEFAULT_STREAM_RELEASE_ID})</strong> ko jaate hain, jabki Drama Requests, Support Tickets aur Help pings strictly <strong>{CHAT_SUPPORT_BOT_NAME} Private Admin Group ({DEFAULT_CHAT_SUPPORT_ID})</strong> ko route hote hain. Server par unified <code>TELEGRAM_BOT_TOKEN</code> secret auto-apply hota hai.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

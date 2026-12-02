@@ -686,23 +686,29 @@ async function startServer(): Promise<void> {
   const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
   const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
 
-  // Dual Bot Telegram Proxy: Support / Drama Request Bot (7817480736)
+  // Unified Single-Bot Telegram Proxy: Private Support / Drama Request Group (-1004303101631)
   app.post('/api/telegram/support', async (req: Request, res: Response) => {
     try {
       const body = req.body || {};
       const text = typeof body.text === 'string' ? body.text.trim().slice(0, 4000) : '';
       const rawChat = typeof body.chatId === 'string' ? body.chatId.trim() : '';
-      const chatId = rawChat || process.env.TELEGRAM_SUPPORT_CHAT_ID?.trim() || '7817480736';
+      const chatId = rawChat || process.env.TELEGRAM_SUPPORT_CHAT_ID?.trim() || '-1004303101631';
       const token = (
         (typeof body.botToken === 'string' ? body.botToken.trim() : '') ||
+        process.env.TELEGRAM_BOT_TOKEN?.trim() ||
         process.env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() ||
         ''
       );
-      if (!text || /^request\s*sent!?$/i.test(text)) {
+      const isEmptyRequestSpam =
+        !text ||
+        /^request\s*:\s*["'""']*\s*$/i.test(text) ||
+        /^request\s*sent!?$/i.test(text) ||
+        text.replace(/[\s"'`:_-]/g, '').length < 3;
+      if (isEmptyRequestSpam) {
         res.status(400).json({ ok: false, error: 'Meaningful message text is required.' });
         return;
       }
-      // Strictly never leak support/request messages into public @aisaflixprime or stream group
+      // Strictly never leak support/request messages into public @aisaflixprime channel
       if (chatId.toLowerCase() === '@aisaflixprime' || chatId === '9127939787') {
         res.status(403).json({ ok: false, error: 'Support messages cannot be posted to the public stream channel.' });
         return;
@@ -714,7 +720,7 @@ async function startServer(): Promise<void> {
       if (!isValidBotTokenFormat(token)) {
         res.status(503).json({
           ok: false,
-          error: 'Support Bot token is not configured on the server (TELEGRAM_SUPPORT_BOT_TOKEN).',
+          error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN).',
         });
         return;
       }
@@ -740,12 +746,18 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Telegram Bot Webhook Guard: silently return 200 OK on member join/leave, group creation, or empty text
+  // Telegram Bot Webhook Guard: silently return 200 OK on join/leave, group creation, pinned, or empty spam (never auto-reply "Request sent!")
   app.post('/api/telegram/webhook', (req: Request, res: Response) => {
     const update = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const msg = (update.message || update.edited_message || update.channel_post) as
       | Record<string, unknown>
       | undefined;
+
+    const msgText = typeof msg?.text === 'string' ? msg.text.trim() : '';
+    const isEmptyOrSpam =
+      !msgText ||
+      /^request\s*:\s*["'""']*\s*$/i.test(msgText) ||
+      /^request\s*sent!?$/i.test(msgText);
 
     if (
       !msg ||
@@ -754,8 +766,8 @@ async function startServer(): Promise<void> {
       msg.group_chat_created ||
       msg.supergroup_chat_created ||
       msg.channel_chat_created ||
-      typeof msg.text !== 'string' ||
-      !msg.text.trim()
+      msg.pinned_message ||
+      isEmptyOrSpam
     ) {
       res.status(200).json({ ok: true, ignored: true });
       return;
@@ -764,7 +776,7 @@ async function startServer(): Promise<void> {
     res.status(200).json({ ok: true, received: true });
   });
 
-  // Dual Bot Telegram Proxy: Stream Release 16:9 Branded Poster Bot (9127939787)
+  // Unified Single-Bot Telegram Proxy: Public Stream Release 16:9 Branded Poster Bot (@aisaflixprime)
   app.post('/api/telegram/release', async (req: Request, res: Response) => {
     try {
       const body = req.body || {};
@@ -773,6 +785,7 @@ async function startServer(): Promise<void> {
       const chatId = rawChat || process.env.TELEGRAM_STREAM_CHAT_ID?.trim() || '@aisaflixprime';
       const token = (
         (typeof body.botToken === 'string' ? body.botToken.trim() : '') ||
+        process.env.TELEGRAM_BOT_TOKEN?.trim() ||
         process.env.TELEGRAM_STREAM_BOT_TOKEN?.trim() ||
         ''
       );
@@ -787,7 +800,7 @@ async function startServer(): Promise<void> {
       if (!isValidBotTokenFormat(token)) {
         res.status(503).json({
           ok: false,
-          error: 'Stream Bot token is not configured on the server (TELEGRAM_STREAM_BOT_TOKEN).',
+          error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN).',
         });
         return;
       }

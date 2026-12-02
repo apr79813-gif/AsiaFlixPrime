@@ -276,12 +276,21 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerServiceWorker();
 }
 
-export const DEFAULT_STREAM_RELEASE_ID = '9127939787';
-export const DEFAULT_CHAT_SUPPORT_ID = '7817480736';
+export const DEFAULT_STREAM_RELEASE_ID = '@aisaflixprime';
+export const DEFAULT_CHAT_SUPPORT_ID = '-1004303101631';
 export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
 export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@aisaflixprime';
 export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/aisaflixprime';
 export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
+
+function isEmptyOrSpamTelegramText(raw: string): boolean {
+  const clean = (raw || '').trim();
+  if (!clean) return true;
+  if (/^request\s*:\s*["'""']*\s*$/i.test(clean)) return true;
+  if (/^request\s*sent!?$/i.test(clean)) return true;
+  if (clean.replace(/[\s"'`:_-]/g, '').length < 3) return true;
+  return false;
+}
 
 export function getResolvedStreamReleaseDestination(settings?: {
   botToken?: string;
@@ -291,7 +300,7 @@ export function getResolvedStreamReleaseDestination(settings?: {
 }): { token: string; chatId: string } {
   const token = (settings?.streamBotToken || settings?.botToken || '').trim();
   const rawChat = (settings?.streamReleaseChatId || settings?.channelId || '').trim();
-  const chatId = rawChat || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const chatId = rawChat && rawChat !== '9127939787' ? rawChat : OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
   return { token, chatId };
 }
 
@@ -305,8 +314,10 @@ export function getResolvedChatSupportDestination(settings?: {
   // Never route support/request messages into public stream channel @aisaflixprime or stream ID
   const isBlockedPublicTarget =
     rawChat.toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase() ||
-    rawChat === DEFAULT_STREAM_RELEASE_ID;
-  const chatId = !rawChat || isBlockedPublicTarget ? DEFAULT_CHAT_SUPPORT_ID : rawChat;
+    rawChat.toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_URL.toLowerCase() ||
+    rawChat === '9127939787';
+  const chatId =
+    !rawChat || rawChat === '7817480736' || isBlockedPublicTarget ? DEFAULT_CHAT_SUPPORT_ID : rawChat;
   return { token, chatId, botLabel: CHAT_SUPPORT_BOT_NAME };
 }
 
@@ -319,7 +330,7 @@ export async function sendSupportOrRequestTelegramMessage(
   text: string
 ): Promise<TelegramBroadcastResult> {
   const cleanText = (text || '').trim();
-  if (!cleanText || /^request\s*sent!?$/i.test(cleanText)) {
+  if (isEmptyOrSpamTelegramText(cleanText)) {
     return { success: false, error: 'Empty or invalid support request text blocked.' };
   }
   const { token, chatId } = getResolvedChatSupportDestination(settings);
@@ -365,8 +376,8 @@ export async function sendTelegramBroadcast(
   if (!channelId || !channelId.trim()) {
     return { success: false, error: 'Target Telegram Channel/Group ID is missing (e.g. @aisaflixprime).' };
   }
-  if (!text || !text.trim() || /^request\s*sent!?$/i.test(text.trim())) {
-    return { success: false, error: 'Broadcast text cannot be empty.' };
+  if (isEmptyOrSpamTelegramText(text)) {
+    return { success: false, error: 'Broadcast text cannot be empty or spam.' };
   }
 
   try {
@@ -1037,10 +1048,17 @@ export async function sendVegaStyleTelegramReleasePost(
   const safeGenres = stripRawMediaUrls(payload.genres) || 'Drama, Thriller, Romance';
   const safeRating = stripRawMediaUrls(payload.ageRating) || 'UA 13+';
   const yearTag = payload.releaseYear ? ` (${escapeTelegramHtml(String(payload.releaseYear))})` : '';
+  const epNumRaw = payload.episodeNumber ? String(payload.episodeNumber) : '';
+  const isFinal =
+    !payload.isMovie &&
+    Boolean(payload.totalEpisodesCount) &&
+    Number(payload.episodeNumber) >= Number(payload.totalEpisodesCount);
   const epLabel = payload.isMovie
     ? 'Full Movie'
-    : payload.episodeNumber
-    ? `Episode ${escapeTelegramHtml(String(payload.episodeNumber))}`
+    : epNumRaw
+    ? isFinal
+      ? `Episode ${escapeTelegramHtml(epNumRaw)} (FINAL EPISODE)`
+      : `Episode ${escapeTelegramHtml(epNumRaw)}`
     : 'Latest Episodes';
   const audioLine = escapeTelegramHtml(payload.audioLabel || 'Hindi Dubbed');
   const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
@@ -1048,21 +1066,26 @@ export async function sendVegaStyleTelegramReleasePost(
   const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
 
   const captionLines = [
-    `🔝 <b>${escapeTelegramHtml(safeTitle)}${yearTag}</b> [Dual Audio • 1080p FHD] | <b>${epLabel}</b> 🔥 <b>Update On AsiaFlix Prime !!</b>`,
+    `🏡 <b>Series Details</b>`,
+    `🎥 <b>Title:</b> ${escapeTelegramHtml(safeTitle)}${yearTag}`,
+    payload.isMovie ? `⚪ <b>Format:</b> Full Movie 1080p` : `⚪ <b>Season:</b> 01`,
+    `⏹️ <b>Episode:</b> ${epLabel}`,
+    `🔊 <b>Languages:</b> ${audioLine}`,
+    `💿 <b>Quality:</b> 1080p FHD WEB-DL x264 • ⭐ ${escapeTelegramHtml(String(payload.rating || '9.2'))} • ${escapeTelegramHtml(safeRating)}`,
+    `🏷 <b>Genres:</b> ${escapeTelegramHtml(safeGenres)}`,
     '',
-    `🏡 <b>Series Details:</b> ${escapeTelegramHtml(safeGenres)} • ⭐ ${escapeTelegramHtml(String(payload.rating || '9.2'))} • 🛡 ${escapeTelegramHtml(safeRating)}`,
-    `🎧 <b>Audio Track:</b> ${audioLine} (1080p Ultra-Clear)`,
+    `⏹️ <b>CLICK TO WATCH IN APP &amp; DOWNLOAD 📁</b>`,
+    `🔗 <b>Direct Watch:</b> <a href="${escapeTelegramHtml(payload.watchUrl)}">${escapeTelegramHtml(payload.watchUrl)}</a>`,
+    `📲 <b>Install Official App:</b> <a href="${escapeTelegramHtml(installUrl)}">${escapeTelegramHtml(installUrl)}</a>`,
     '',
-    `🔗 <b>Link :-</b> ⚡ <a href="${escapeTelegramHtml(payload.watchUrl)}">${escapeTelegramHtml(payload.watchUrl)}</a>`,
-    `📲 <b>Install Official App :-</b> <a href="${escapeTelegramHtml(installUrl)}">${escapeTelegramHtml(installUrl)}</a>`,
-    '',
-    `✔️ <b>Channel Name _</b> AsiaFlix Prime (<a href="${channelUrl}">${channelUrl}</a>)`,
+    `📢 <b>Official Channel:</b> <a href="${channelUrl}">${channelUrl}</a>`,
+    `👑 <b>VIP Group:</b> <a href="${vipGroupUrl}">${vipGroupUrl}</a>`,
   ];
 
   const caption = captionLines.join('\n');
   const replyMarkupObj = {
     inline_keyboard: [
-      [{ text: `▶️ Open ${epLabel} in App`, url: payload.watchUrl }],
+      [{ text: `▶️ Open ${payload.isMovie ? 'Full Movie' : `Ep ${epNumRaw || 'Now'}`} in App`, url: payload.watchUrl }],
       [
         { text: '📲 Install App', url: installUrl },
         { text: '📢 AsiaFlix Channel', url: channelUrl },

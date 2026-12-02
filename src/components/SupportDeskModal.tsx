@@ -39,7 +39,14 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
     e.preventDefault();
     const cleanUser = userName.trim();
     const cleanDetails = issueDetails.trim();
-    if (!cleanUser || !cleanDetails || cleanDetails.length < 4 || /^request\s*sent!?$/i.test(cleanDetails) || isSending) {
+    if (
+      !cleanUser ||
+      !cleanDetails ||
+      cleanDetails.replace(/[\s"'`:_-]/g, '').length < 4 ||
+      /^request\s*:\s*["'""']*\s*$/i.test(cleanDetails) ||
+      /^request\s*sent!?$/i.test(cleanDetails) ||
+      isSending
+    ) {
       return;
     }
 

@@ -30,6 +30,16 @@ const ALLOWED_HOST_SUFFIXES = [
   'objects.githubusercontent.com',
   'drive.google.com',
   'googleusercontent.com',
+  'ibb.co',
+  'i.ibb.co',
+  'upload.wikimedia.org',
+  'wsrv.nl',
+  'images.unsplash.com',
+  'image.tmdb.org',
+  'imgur.com',
+  'i.imgur.com',
+  'postimg.cc',
+  'i.postimg.cc',
 ];
 
 function isAllowedMediaHost(hostname: string): boolean {

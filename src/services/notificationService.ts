@@ -456,14 +456,16 @@ function escapeTelegramHtml(str: string): string {
 
 async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null> {
   const cleanUrl = (url || '').trim();
-  if (!cleanUrl || (!/^https?:\/\//i.test(cleanUrl) && !cleanUrl.startsWith('/'))) return null;
+  if (!cleanUrl || (!/^https?:\/\//i.test(cleanUrl) && !cleanUrl.startsWith('/') && !cleanUrl.startsWith('data:'))) {
+    return null;
+  }
 
   const tryLoad = (targetSrc: string): Promise<HTMLImageElement | null> =>
     new Promise((resolve) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.referrerPolicy = 'no-referrer';
-      const timer = window.setTimeout(() => resolve(null), 6500);
+      const timer = window.setTimeout(() => resolve(null), 5500);
       img.onload = () => {
         window.clearTimeout(timer);
         resolve(img);
@@ -475,16 +477,26 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
       img.src = targetSrc;
     });
 
-  const direct = await tryLoad(cleanUrl);
-  if (direct) return direct;
-
-  // Fallback via local Express CORS proxy if available
-  try {
-    const proxied = `/api/image-proxy?url=${encodeURIComponent(cleanUrl)}`;
-    return await tryLoad(proxied);
-  } catch {
-    return null;
+  if (cleanUrl.startsWith('/') || cleanUrl.startsWith('data:')) {
+    return await tryLoad(cleanUrl);
   }
+
+  const candidates = [
+    `https://wsrv.nl/?url=${encodeURIComponent(cleanUrl)}&w=1280&h=720&fit=cover&output=jpg`,
+    `/api/okru-proxy?url=${encodeURIComponent(cleanUrl)}`,
+    `/api/image-proxy?url=${encodeURIComponent(cleanUrl)}`,
+    cleanUrl,
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      const loaded = await tryLoad(candidate);
+      if (loaded) return loaded;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 function createBlackKeyTransparentLogoCanvas(img: HTMLImageElement): HTMLCanvasElement {
@@ -699,7 +711,11 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.restore();
 
   return await new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), 'image/png');
+    try {
+      canvas.toBlob((blob) => resolve(blob), 'image/png');
+    } catch {
+      resolve(null);
+    }
   });
 }
 
@@ -819,36 +835,44 @@ export async function sendBrandedTelegramEpisodePost(
       formData.append('parse_mode', 'HTML');
       formData.append('reply_markup', replyMarkup);
 
-      const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (data.ok) {
-        return { success: true, messageId: data.result?.message_id };
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json();
+        if (data.ok) {
+          return { success: true, messageId: data.result?.message_id };
+        }
+      } catch {
+        // fall through to URL / HTML message fallbacks
       }
-      return { success: false, error: data.description || 'Telegram sendPhoto failed.' };
     }
 
-    // Fallback to sendPhoto by image URL or sendMessage
+    // Fallback 1: sendPhoto by direct image URL
     if (payload.imageUrl && /^https?:\/\//i.test(payload.imageUrl)) {
-      const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: cleanChannel,
-          photo: payload.imageUrl,
-          caption,
-          parse_mode: 'HTML',
-          reply_markup: replyMarkupObj,
-        }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        return { success: true, messageId: data.result?.message_id };
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: cleanChannel,
+            photo: payload.imageUrl,
+            caption,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkupObj,
+          }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          return { success: true, messageId: data.result?.message_id };
+        }
+      } catch {
+        // fall through to HTML text fallback
       }
     }
 
+    // Fallback 2: guaranteed formatted HTML sendMessage
     return await sendTelegramBroadcast(cleanToken, cleanChannel, caption, '▶️ Watch Now in HD', payload.watchUrl);
   } catch (err: any) {
     return { success: false, error: err?.message || 'Network error posting branded Telegram update.' };
@@ -1083,13 +1107,36 @@ export async function sendVegaStyleTelegramReleasePost(
       formData.append('caption', caption);
       formData.append('parse_mode', 'HTML');
       formData.append('reply_markup', JSON.stringify(replyMarkupObj));
-      const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (data.ok) return { success: true, messageId: data.result?.message_id };
-      return { success: false, error: data.description || 'Telegram sendPhoto failed.' };
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json();
+        if (data.ok) return { success: true, messageId: data.result?.message_id };
+      } catch {
+        // fall through to URL / HTML fallbacks
+      }
+    }
+
+    if (payload.imageUrl && /^https?:\/\//i.test(payload.imageUrl)) {
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: cleanChannel,
+            photo: payload.imageUrl,
+            caption,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkupObj,
+          }),
+        });
+        const data = await res.json();
+        if (data.ok) return { success: true, messageId: data.result?.message_id };
+      } catch {
+        // fall through to HTML fallback
+      }
     }
 
     return await sendTelegramBroadcast(cleanToken, cleanChannel, caption, `▶️ Open ${epLabel} in App`, payload.watchUrl);

@@ -43,6 +43,9 @@ export interface VideoEditProfile {
   rotateDeg?: number; // -180 .. +180
   flipH?: boolean;
   speedRate?: number; // 0.25 .. 4.0
+  opacity?: number; // 0 .. 100
+  aiEnhance?: boolean;
+  delogoEnabled?: boolean;
   cropTopPct: number; // 0 .. 25
   cropRightPct: number; // 0 .. 25
   cropBottomPct: number; // 0 .. 25
@@ -75,6 +78,9 @@ export const DEFAULT_VIDEO_EDIT_PROFILE: Omit<VideoEditProfile, 'itemId' | 'upda
   rotateDeg: 0,
   flipH: false,
   speedRate: 1,
+  opacity: 100,
+  aiEnhance: false,
+  delogoEnabled: false,
   cropTopPct: 0,
   cropRightPct: 0,
   cropBottomPct: 0,
@@ -225,9 +231,10 @@ export function buildVideoEditCssFilter(edit: VideoEditProfile | null | undefine
 export function buildVideoTransformStyle(edit: VideoEditProfile | null | undefined): {
   transform: string;
   clipPath?: string;
+  opacity?: number;
 } {
   if (!edit) return { transform: 'translateZ(0)' };
-  const zoom = Math.max(1, Math.min(3.0, edit.zoom || 1));
+  const zoom = Math.max(0.1, Math.min(3.0, edit.zoom || 1));
   const panX = Math.max(-50, Math.min(50, edit.panX || 0));
   const panY = Math.max(-50, Math.min(50, edit.panY || 0));
   const rotateDeg = Number.isFinite(edit.rotateDeg) ? Number(edit.rotateDeg) : 0;
@@ -247,10 +254,15 @@ export function buildVideoTransformStyle(edit: VideoEditProfile | null | undefin
   const bottom = Math.max(0, Math.min(35, edit.cropBottomPct || 0));
   const left = Math.max(0, Math.min(35, edit.cropLeftPct || 0));
   const hasCrop = top > 0 || right > 0 || bottom > 0 || left > 0;
+  const opacityVal =
+    typeof edit.opacity === 'number' && edit.opacity < 100
+      ? Math.max(0, Math.min(1, edit.opacity / 100))
+      : undefined;
 
   return {
     transform: `translate(${panX}%, ${panY}%) scale(${zoom}) ${rotatePart} ${flipPart} ${aspectStretch} translateZ(0)`.replace(/\s+/g, ' ').trim(),
     clipPath: hasCrop ? `inset(${top}% ${right}% ${bottom}% ${left}%)` : undefined,
+    opacity: opacityVal,
   };
 }
 
@@ -468,8 +480,46 @@ export function openTelegramDeepLink(rawUrl: string): void {
 }
 
 // =========================================================================
-// Active Screen-Recording / Screenshot Blackout + Audio Cut Guard Hook
+// Active Screen-Recording Detection Popup & 6-Min/Day User Quota Guard Hook
 // =========================================================================
+
+export const DAILY_SCREEN_RECORD_QUOTA_SECONDS = 360; // 6 minutes / day for regular users
+
+function getTodayRecordQuotaKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `asiaflix_screen_record_used_${y}-${m}-${d}`;
+}
+
+export function readDailyScreenRecordUsedSeconds(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = localStorage.getItem(getTodayRecordQuotaKey());
+    const n = raw ? parseInt(raw, 10) : 0;
+    return Number.isFinite(n) && n >= 0 ? Math.min(DAILY_SCREEN_RECORD_QUOTA_SECONDS, n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function writeDailyScreenRecordUsedSeconds(sec: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      getTodayRecordQuotaKey(),
+      String(Math.max(0, Math.min(DAILY_SCREEN_RECORD_QUOTA_SECONDS, Math.floor(sec))))
+    );
+  } catch {}
+}
+
+export function formatRecordCountdown(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export function useDrmCaptureShield(options: {
   active: boolean;
@@ -480,17 +530,43 @@ export function useDrmCaptureShield(options: {
   onBlocked?: (reason: string) => void;
 }): {
   isBlackoutActive: boolean;
+  isRecordingPromptOpen: boolean;
+  isQuotaExhausted: boolean;
+  isTimerRunning: boolean;
+  usedSeconds: number;
+  remainingSeconds: number;
+  formattedRemaining: string;
   blockReason: string | null;
+  triggerSupportRecordMode: () => void;
+  confirmStartRecordingTimer: () => void;
+  dismissPrompt: () => void;
   dismissBlackout: () => void;
 } {
   const { active, isAdminBypass = false, videoRef, audioRef, voiceEngineRef, onBlocked } = options;
-  const [isBlackoutActive, setIsBlackoutActive] = useState(false);
+  const [usedSeconds, setUsedSeconds] = useState<number>(() => readDailyScreenRecordUsedSeconds());
+  const [isRecordingPromptOpen, setIsRecordingPromptOpen] = useState(false);
+  const [isQuotaExhausted, setIsQuotaExhausted] = useState(false);
+  const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [blockReason, setBlockReason] = useState<string | null>(null);
+
+  const pauseMediaOnly = () => {
+    try {
+      if (videoRef?.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+      if (audioRef?.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+      voiceEngineRef?.current?.onPausedOrEnded();
+    } catch {}
+  };
 
   const hardCutMedia = (reason: string) => {
     if (isAdminBypass) return;
+    setIsTimerRunning(false);
+    setIsRecordingPromptOpen(false);
+    setIsQuotaExhausted(true);
     setBlockReason(reason);
-    setIsBlackoutActive(true);
     try {
       if (videoRef?.current) {
         videoRef.current.muted = true;
@@ -503,16 +579,49 @@ export function useDrmCaptureShield(options: {
         audioRef.current.pause();
       }
       voiceEngineRef?.current?.onPausedOrEnded();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
     } catch {}
     onBlocked?.(reason);
   };
 
+  const handleCaptureDetected = (reason: string) => {
+    if (isAdminBypass) return;
+    const currentUsed = readDailyScreenRecordUsedSeconds();
+    setUsedSeconds(currentUsed);
+    if (currentUsed >= DAILY_SCREEN_RECORD_QUOTA_SECONDS) {
+      hardCutMedia(reason || 'Daily Screen Recording Limit Reached (6 Min / Day).');
+      return;
+    }
+    if (isTimerRunning) {
+      // User already confirmed & active 6-minute timer is counting down
+      return;
+    }
+    pauseMediaOnly();
+    setBlockReason(reason);
+    setIsRecordingPromptOpen(true);
+  };
+
+  useEffect(() => {
+    if (!isTimerRunning || !active || isAdminBypass) return;
+    const id = window.setInterval(() => {
+      setUsedSeconds((prev) => {
+        const next = prev + 1;
+        writeDailyScreenRecordUsedSeconds(next);
+        if (next >= DAILY_SCREEN_RECORD_QUOTA_SECONDS) {
+          window.clearInterval(id);
+          hardCutMedia('Daily Screen Recording Limit Reached (6 Min / Day).');
+          return DAILY_SCREEN_RECORD_QUOTA_SECONDS;
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isTimerRunning, active, isAdminBypass]);
+
   useEffect(() => {
     if (!active || isAdminBypass || typeof window === 'undefined') {
-      setIsBlackoutActive(false);
+      setIsRecordingPromptOpen(false);
+      setIsQuotaExhausted(false);
+      setIsTimerRunning(false);
       setBlockReason(null);
       return;
     }
@@ -529,11 +638,11 @@ export function useDrmCaptureShield(options: {
       }
       const orig = md.__asiaflixOrigGetDisplayMedia;
       md.getDisplayMedia = async (constraints?: MediaStreamConstraints) => {
-        hardCutMedia('Screen recording blocked by AsiaFlix DRM Shield.');
+        handleCaptureDetected('Screen recording detected via browser capture.');
         const stream = await orig(constraints);
         stream.getTracks().forEach((t) => {
           t.addEventListener('ended', () => {
-            setIsBlackoutActive(false);
+            setIsTimerRunning(false);
           });
         });
         return stream;
@@ -549,7 +658,7 @@ export function useDrmCaptureShield(options: {
           track?.kind === 'video' &&
           /screen|window|monitor|display/i.test(`${track.label} ${(track.getSettings?.() as { displaySurface?: string })?.displaySurface || ''}`)
         ) {
-          hardCutMedia('Active screen-capture WebRTC stream detected.');
+          handleCaptureDetected('Screen capture WebRTC session detected.');
         }
         return origAddTrack.apply(this, [track, ...streams]);
       };
@@ -557,77 +666,96 @@ export function useDrmCaptureShield(options: {
       OrigRTCPeer.prototype.addTrack = patched;
     }
 
-    // 3. Screenshot / DevTools keyboard combinations + contextmenu/drag protection
+    // 3. Screenshot / Snipping Tool keyboard shortcuts
     const onKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       const isPrintScreen = e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44;
-      const isWinSnip = (e.metaKey || e.ctrlKey) && e.shiftKey && (k === 's' || k === 'r' || k === '4' || k === '5');
-      const isDevTools =
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === 'i' || k === 'j' || k === 'c')) ||
-        e.key === 'F12';
-      if (isPrintScreen || isWinSnip || isDevTools) {
+      const isWinSnip = (e.metaKey || e.ctrlKey) && e.shiftKey && (k === 's' || k === 'r' || k === '3' || k === '4' || k === '5');
+      if (isPrintScreen || isWinSnip) {
         e.preventDefault();
         e.stopPropagation();
-        hardCutMedia('Protected Stream: Screen Capture & Recording Disabled.');
+        handleCaptureDetected('Screen capture shortcut detected.');
       }
     };
 
-    // 4. Visibility / focus drops (Android system screenshot/recorder notification shade, switching into recorder)
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        hardCutMedia('Stream protected while window is hidden or backgrounded.');
-      }
-    };
-
-    const onBlur = () => {
-      // Short grace check: only trigger on actual window blur away from document
-      window.setTimeout(() => {
-        if (!document.hasFocus() && document.visibilityState === 'hidden') {
-          hardCutMedia('Screen Capture Protection Active.');
-        }
-      }, 120);
-    };
-
-    // 5. Monitor Remote Playback / AirPlay / Cast screen sharing
+    // 4. Monitor Remote Playback / AirPlay / Cast screen sharing
     const vid = videoRef?.current as (HTMLVideoElement & {
       remote?: { state?: string; addEventListener?: (t: string, cb: () => void) => void; removeEventListener?: (t: string, cb: () => void) => void };
     }) | null;
     const onRemoteState = () => {
       const st = vid?.remote?.state;
       if (st === 'connecting' || st === 'connected') {
-        hardCutMedia('External screen casting/mirroring is restricted for protected titles.');
+        handleCaptureDetected('External screen mirroring detected.');
       }
     };
 
     window.addEventListener('keydown', onKeyDown, true);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('blur', onBlur);
     vid?.remote?.addEventListener?.('connecting', onRemoteState);
     vid?.remote?.addEventListener?.('connect', onRemoteState);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('blur', onBlur);
       vid?.remote?.removeEventListener?.('connecting', onRemoteState);
       vid?.remote?.removeEventListener?.('connect', onRemoteState);
     };
-  }, [active, isAdminBypass]);
+  }, [active, isAdminBypass, isTimerRunning]);
+
+  const remainingSeconds = Math.max(0, DAILY_SCREEN_RECORD_QUOTA_SECONDS - usedSeconds);
 
   return {
-    isBlackoutActive: isBlackoutActive && !isAdminBypass,
+    isBlackoutActive: isQuotaExhausted && !isAdminBypass,
+    isRecordingPromptOpen: isRecordingPromptOpen && !isAdminBypass,
+    isQuotaExhausted: isQuotaExhausted && !isAdminBypass,
+    isTimerRunning: isTimerRunning && !isAdminBypass,
+    usedSeconds,
+    remainingSeconds,
+    formattedRemaining: formatRecordCountdown(remainingSeconds),
     blockReason,
-    dismissBlackout: () => {
-      setIsBlackoutActive(false);
+    triggerSupportRecordMode: () => {
+      handleCaptureDetected('Screen Recording Support Mode activated.');
+    },
+    confirmStartRecordingTimer: () => {
+      const currentUsed = readDailyScreenRecordUsedSeconds();
+      setUsedSeconds(currentUsed);
+      if (currentUsed >= DAILY_SCREEN_RECORD_QUOTA_SECONDS && !isAdminBypass) {
+        hardCutMedia('Daily Screen Recording Limit Reached (6 Min / Day).');
+        return;
+      }
+      setIsRecordingPromptOpen(false);
+      setIsQuotaExhausted(false);
+      setIsTimerRunning(true);
       setBlockReason(null);
-      if (videoRef?.current) {
-        videoRef.current.muted = false;
-        videoRef.current.volume = 1;
-      }
-      if (audioRef?.current) {
-        audioRef.current.muted = false;
-        audioRef.current.volume = 1;
-      }
+      try {
+        if (videoRef?.current) {
+          videoRef.current.muted = false;
+          if (videoRef.current.volume === 0) videoRef.current.volume = 1;
+          videoRef.current.play().catch(() => {});
+        }
+        if (audioRef?.current) {
+          audioRef.current.muted = false;
+          if (audioRef.current.volume === 0) audioRef.current.volume = 1;
+        }
+      } catch {}
+    },
+    dismissPrompt: () => {
+      setIsRecordingPromptOpen(false);
+      setBlockReason(null);
+    },
+    dismissBlackout: () => {
+      setIsQuotaExhausted(false);
+      setIsRecordingPromptOpen(false);
+      setIsTimerRunning(false);
+      setBlockReason(null);
+      try {
+        if (videoRef?.current) {
+          videoRef.current.muted = false;
+          if (videoRef.current.volume === 0) videoRef.current.volume = 1;
+        }
+        if (audioRef?.current) {
+          audioRef.current.muted = false;
+          if (audioRef.current.volume === 0) audioRef.current.volume = 1;
+        }
+      } catch {}
     },
   };
 }

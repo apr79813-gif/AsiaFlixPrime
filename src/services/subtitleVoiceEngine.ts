@@ -1090,7 +1090,7 @@ export class SubtitleVoiceEngine {
         this.vocalAnalyser = analyser;
         srcNode.connect(analyser);
 
-        // Master output gain for BGM bed (soft stereo ambient OST bed at 18% idle, 6% while speaking)
+        // BGM Bed output gain (38% while speaking, 45% idle)
         const outGain = ctx.createGain();
         outGain.gain.value = 1.0;
         this.videoGainNode = outGain;
@@ -1103,69 +1103,47 @@ export class SubtitleVoiceEngine {
         srcNode.connect(dryGain);
         dryGain.connect(outGain);
 
-        // Wet path: True Stereo Mid-Side (L - R) Center-Vocal Canceller + Deep 250Hz-3800Hz Vocal Notch (-28 dB)
+        // Wet path: Lush BGM-Preserving Vocal Notch Filters (550 Hz, 1350 Hz, 2500 Hz @ Q 1.4, -18 dB)
         const wetGain = ctx.createGain();
         wetGain.gain.value = 0.0;
         this.midSideCancellerGain = wetGain;
 
-        const splitter = ctx.createChannelSplitter(2);
-        const merger = ctx.createChannelMerger(2);
-        const leftInv = ctx.createGain();
-        leftInv.gain.value = -1.0;
-        const rightInv = ctx.createGain();
-        rightInv.gain.value = -1.0;
-        this.splitterNode = splitter;
-        this.mergerNode = merger;
-        this.invertLeftGain = leftInv;
-        this.invertRightGain = rightInv;
-
-        // Left channel gets (L - R), Right channel gets (R - L) -> cancels center-panned dialogue cleanly!
-        srcNode.connect(splitter);
-        splitter.connect(merger, 0, 0);
-        splitter.connect(rightInv, 1);
-        rightInv.connect(merger, 0, 0);
-
-        splitter.connect(merger, 1, 1);
-        splitter.connect(leftInv, 0);
-        leftInv.connect(merger, 0, 1);
-
-        // Deep speech-formant attenuation across 220 Hz - 4000 Hz (100% original vocal suppression, stereo BGM preserved)
         const nLow = ctx.createBiquadFilter();
         nLow.type = 'peaking';
-        nLow.frequency.value = 340;
-        nLow.Q.value = 0.85;
-        nLow.gain.value = -28;
+        nLow.frequency.value = 550;
+        nLow.Q.value = 1.4;
+        nLow.gain.value = -18;
 
         const nMid = ctx.createBiquadFilter();
         nMid.type = 'peaking';
-        nMid.frequency.value = 1400;
-        nMid.Q.value = 0.75;
-        nMid.gain.value = -32;
+        nMid.frequency.value = 1350;
+        nMid.Q.value = 1.4;
+        nMid.gain.value = -18;
 
         const nHigh = ctx.createBiquadFilter();
         nHigh.type = 'peaking';
-        nHigh.frequency.value = 3400;
-        nHigh.Q.value = 0.9;
-        nHigh.gain.value = -28;
+        nHigh.frequency.value = 2500;
+        nHigh.Q.value = 1.4;
+        nHigh.gain.value = -18;
 
         this.vocalNotchLow = nLow;
         this.vocalNotchMid = nMid;
         this.vocalNotchHigh = nHigh;
 
-        // Warm Ambient OST Bass (< 215 Hz) & Air Treble (> 4600 Hz) preservation
+        // Warm Ambient OST Bass (180 Hz, +3 dB) & Crisp Sparkle (4800 Hz, +2.5 dB)
         const bassShelf = ctx.createBiquadFilter();
         bassShelf.type = 'lowshelf';
-        bassShelf.frequency.value = 215;
-        bassShelf.gain.value = 3.5;
+        bassShelf.frequency.value = 180;
+        bassShelf.gain.value = 3.0;
         this.subBassPreserveFilter = bassShelf;
 
         const trebleShelf = ctx.createBiquadFilter();
         trebleShelf.type = 'highshelf';
-        trebleShelf.frequency.value = 4600;
-        trebleShelf.gain.value = 3.0;
+        trebleShelf.frequency.value = 4800;
+        trebleShelf.gain.value = 2.5;
         this.ambiencePreserveFilter = trebleShelf;
 
-        merger.connect(nLow);
+        srcNode.connect(nLow);
         nLow.connect(nMid);
         nMid.connect(nHigh);
         nHigh.connect(bassShelf);
@@ -1237,8 +1215,7 @@ export class SubtitleVoiceEngine {
       this.duckHoldTimer = null;
     }
 
-    // With Mid-Side vocal cancellation active, keep stereo OST at 18% idle / 8% while speaking;
-    // when CORS prevents WebAudio node attachment, silence original vocals strictly down to 6% ambient floor (1.5% during speech)
+    // Keep original BGM rich & audible at 38% while speaking and 45% idle (with vocal-band notches when CORS-safe)
     const hasGraph = this.ensureVideoBgmGraph();
 
     if (
@@ -1249,18 +1226,18 @@ export class SubtitleVoiceEngine {
       this.videoGainNode
     ) {
       const now = this.audioCtx.currentTime;
-      const targetGain = speakingNow ? 0.08 : 0.18;
+      const targetGain = speakingNow ? 0.38 : 0.45;
       this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
       this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.04);
       this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.06);
       try {
         this.attachedVideo.muted = false;
-        this.attachedVideo.volume = Math.max(0.7, this.originalVideoVolume || 1);
+        this.attachedVideo.volume = Math.max(0.75, this.originalVideoVolume || 1);
       } catch {}
     } else {
       try {
         this.attachedVideo.muted = false;
-        this.attachedVideo.volume = speakingNow ? 0.02 : 0.06;
+        this.attachedVideo.volume = speakingNow ? 0.38 : 0.45;
       } catch {}
     }
   }
@@ -1584,20 +1561,99 @@ export class SubtitleVoiceEngine {
     }
   }
 
-  // Pre-fetch & decode next 25 cues ahead smoothly so every line starts at 0ms delay with zero skipped dialogues
+  // Pre-fetch & decode next 20 cues ahead smoothly via parallel workers so every line starts at 0ms delay
   private prefetchAround(cueIndex: number): void {
     const start = Math.max(0, cueIndex);
-    const end = Math.min(this.cues.length - 1, start + 24);
+    const end = Math.min(this.cues.length - 1, start + 19);
+    const pendingJobs: Array<{ i: number; tIdx: number; turn: DialogueTurn; key: string }> = [];
+
     for (let i = start; i <= end; i++) {
       const turns = this.parseCueDialogueTurns(i);
       turns.forEach((turn, tIdx) => {
         const key = this.getCacheKey(i, tIdx, turn);
         this.preDecodedTextMap.set(`${i}:${tIdx}`, turn.text);
         if (!this.cache.has(key)) {
-          this.cache.set(key, this.fetchAndDecodeTurn(turn, i, tIdx));
+          pendingJobs.push({ i, tIdx, turn, key });
         }
       });
     }
+
+    if (pendingJobs.length === 0) return;
+
+    // Immediately kick off the next 4 cues right away for 0ms latency, then worker-pool the remaining 16
+    const immediate = pendingJobs.splice(0, 4);
+    for (const job of immediate) {
+      this.cache.set(job.key, this.fetchAndDecodeTurn(job.turn, job.i, job.tIdx));
+    }
+    if (pendingJobs.length > 0) {
+      const workerCount = Math.min(3, pendingJobs.length);
+      for (let w = 0; w < workerCount; w++) {
+        void (async () => {
+          while (pendingJobs.length > 0 && this.enabled) {
+            const job = pendingJobs.shift();
+            if (!job || this.cache.has(job.key)) continue;
+            const p = this.fetchAndDecodeTurn(job.turn, job.i, job.tIdx);
+            this.cache.set(job.key, p);
+            await p;
+          }
+        })();
+      }
+    }
+  }
+
+  private async fetchTtsEndpointWithRetry(
+    turn: DialogueTurn,
+    selectedVoice: string,
+    forcedGender: 'male' | 'female',
+    baseRate: number,
+    effectivePitch: number
+  ): Promise<{ bytes: ArrayBuffer; usedGtxFallback: boolean } | null> {
+    const postPayload = JSON.stringify({
+      text: turn.text,
+      voice: selectedVoice,
+      lang: this.activeLangTag,
+      persona: this.voicePersona,
+      emotion: turn.emotion,
+      rate: baseRate,
+      pitch: effectivePitch,
+    });
+
+    const qsBase = new URLSearchParams({
+      text: turn.text,
+      voice: selectedVoice,
+      gender: forcedGender,
+      persona: this.voicePersona,
+      emotion: turn.emotion,
+      lang: this.activeLangCode || 'hi',
+      rate: String(baseRate),
+      pitch: String(effectivePitch),
+    });
+
+    const attempts: Array<() => Promise<Response>> = [
+      () =>
+        fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: postPayload,
+        }),
+      () => fetch(`/api/neural-tts?${qsBase.toString()}`),
+      () => fetch(`/api/neural-tts?${qsBase.toString()}&provider=gtx`),
+    ];
+
+    for (const doFetch of attempts) {
+      try {
+        const resp = await doFetch();
+        if (!resp.ok) continue;
+        const arr = await resp.arrayBuffer();
+        if (arr.byteLength > 0) {
+          const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
+          return { bytes: arr, usedGtxFallback: providerHeader === 'gtx' };
+        }
+      } catch {
+        // try next endpoint
+      }
+    }
+    return null;
   }
 
   private async fetchAndDecodeTurn(
@@ -1633,50 +1689,26 @@ export class SubtitleVoiceEngine {
         return { buffer: decodedCached, failed: false, usedGtxFallback: false };
       }
 
-      let resp = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: turn.text,
-          voice: selectedVoice,
-          lang: this.activeLangTag,
-          persona: this.voicePersona,
-          emotion: turn.emotion,
-          rate: profile.baseRate * turn.rateMult,
-          pitch: effectivePitch,
-        }),
-      });
-      if (!resp.ok) {
-        const qs = new URLSearchParams({
-          text: turn.text,
-          gender: forcedGender,
-          persona: this.voicePersona,
-          emotion: turn.emotion,
-          lang: this.activeLangCode || 'hi',
-          rate: String(profile.baseRate * turn.rateMult),
-          pitch: String(effectivePitch),
-        });
-        resp = await fetch(`/api/neural-tts?${qs.toString()}`);
-      }
-      if (!resp.ok) {
+      const result = await this.fetchTtsEndpointWithRetry(
+        turn,
+        selectedVoice,
+        forcedGender,
+        profile.baseRate * turn.rateMult,
+        effectivePitch
+      );
+      if (!result || !ctx) {
         return { buffer: null, failed: true, usedGtxFallback: false };
       }
-      const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
-      const usedGtxFallback = providerHeader === 'gtx';
-      const arr = await resp.arrayBuffer();
-      if (!ctx || arr.byteLength === 0) {
-        return { buffer: null, failed: true, usedGtxFallback };
-      }
-      void writeTtsBytesToIdb(idbKey, arr);
+      void writeTtsBytesToIdb(idbKey, result.bytes);
       if (epVaultKey) {
-        void writeTtsBytesToIdb(epVaultKey, arr);
+        void writeTtsBytesToIdb(epVaultKey, result.bytes);
       }
       if (cueIndex >= 0) {
         this.vaultStoredCues.add(cueIndex);
         this.emitVaultProgress();
       }
-      const decoded = await ctx.decodeAudioData(arr.slice(0));
-      return { buffer: decoded, failed: false, usedGtxFallback };
+      const decoded = await ctx.decodeAudioData(result.bytes.slice(0));
+      return { buffer: decoded, failed: false, usedGtxFallback: result.usedGtxFallback };
     } catch {
       return { buffer: null, failed: true, usedGtxFallback: false };
     }
@@ -1807,8 +1839,16 @@ export class SubtitleVoiceEngine {
     const gen = this.generationId;
     this.applyBgmDucking(true);
 
-    const cacheEntry = await (this.cache.get(nextItem.key) ||
-      this.fetchAndDecodeTurn(nextItem.turn));
+    let cacheEntry = await (this.cache.get(nextItem.key) ||
+      this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex));
+
+    if ((!cacheEntry.buffer || cacheEntry.failed) && this.enabled && gen === this.generationId) {
+      const retryEntry = await this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex);
+      if (retryEntry.buffer) {
+        cacheEntry = retryEntry;
+        this.cache.set(nextItem.key, Promise.resolve(retryEntry));
+      }
+    }
 
     if (!this.enabled || gen !== this.generationId) {
       this.isSpeaking = false;
@@ -1823,8 +1863,6 @@ export class SubtitleVoiceEngine {
         gen,
         Boolean(cacheEntry.usedGtxFallback)
       );
-    } else {
-      await this.playWebSpeechFallback(nextItem.turn, nextItem.cueDuration, gen);
     }
 
     if (gen === this.generationId) {
@@ -1861,9 +1899,9 @@ export class SubtitleVoiceEngine {
         source.buffer = buffer;
 
         const profile = CHARACTER_PROFILES[turn.profileId];
-        // Dynamic speech speed scaling up to 1.45x so every dialogue finishes 100% cleanly before next subtitle window
+        // Natural dynamic speed scaling clamped gently to 1.0x - 1.28x so neural voices never rush or distort
         const naturalTtsDur = buffer.duration || 2.2;
-        const requiredRate = Math.min(1.45, Math.max(1.0, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
+        const requiredRate = Math.min(1.28, Math.max(1.0, naturalTtsDur / Math.max(0.95, cueDuration * 0.94)));
         const targetRate = requiredRate * this.videoPlaybackRate;
 
         const isGtxMaleShift = usedGtxFallback && profile.gender === 'M';
@@ -1871,26 +1909,19 @@ export class SubtitleVoiceEngine {
         const isGtxChildShift = usedGtxFallback && turn.profileId === 'Child_Char';
         const isGtxYoungFemaleShift = usedGtxFallback && turn.profileId === 'Young_Female_Char';
 
-        let effectiveRate = Math.min(1.65, Math.max(0.85, targetRate));
-        if (isGtxDeepShift) {
-          effectiveRate = Math.min(1.65, Math.max(0.85, targetRate * 1.15));
-        } else if (isGtxMaleShift) {
-          effectiveRate = Math.min(1.65, Math.max(0.85, targetRate * 1.12));
-        } else if (isGtxChildShift) {
-          effectiveRate = Math.min(1.65, Math.max(0.92, targetRate * 0.94));
-        }
+        const effectiveRate = Math.min(1.28 * Math.max(1, this.videoPlaybackRate), Math.max(0.92, targetRate));
         source.playbackRate.value = effectiveRate;
 
         if (typeof source.detune !== 'undefined') {
-          const emotionCents = Math.round((turn.pitchMult - 1) * 160);
+          const emotionCents = Math.round((turn.pitchMult - 1) * 140);
           const personaDetune = isGtxDeepShift
-            ? -390
+            ? -260
             : isGtxMaleShift
-            ? -290
+            ? -190
             : isGtxChildShift
-            ? 240
+            ? 200
             : isGtxYoungFemaleShift
-            ? 110
+            ? 90
             : profile.detuneCents;
           source.detune.value = personaDetune + emotionCents;
         }
@@ -1901,8 +1932,8 @@ export class SubtitleVoiceEngine {
         if (isGtxMaleShift || isGtxDeepShift) {
           const maleFormantShelf = ctx.createBiquadFilter();
           maleFormantShelf.type = 'lowshelf';
-          maleFormantShelf.frequency.value = isGtxDeepShift ? 140 : 165;
-          maleFormantShelf.gain.value = isGtxDeepShift ? 7 : 5;
+          maleFormantShelf.frequency.value = isGtxDeepShift ? 145 : 165;
+          maleFormantShelf.gain.value = isGtxDeepShift ? 5 : 3.5;
           source.connect(maleFormantShelf);
           maleFormantShelf.connect(itemGain);
           itemGain.connect(gain);
@@ -1928,50 +1959,6 @@ export class SubtitleVoiceEngine {
         };
 
         source.start(0);
-      } catch {
-        resolve();
-      }
-    });
-  }
-
-  private playWebSpeechFallback(turn: DialogueTurn, cueDuration: number, gen: number): Promise<void> {
-    return new Promise((resolve) => {
-      if (
-        typeof window === 'undefined' ||
-        !('speechSynthesis' in window) ||
-        !this.enabled ||
-        gen !== this.generationId
-      ) {
-        resolve();
-        return;
-      }
-      try {
-        const profile = CHARACTER_PROFILES[turn.profileId];
-        const utter = new SpeechSynthesisUtterance(turn.text);
-        const voices = window.speechSynthesis.getVoices();
-        const langPrefix = this.activeLangCode === 'mai' || this.activeLangCode === 'bho' ? 'hi' : this.activeLangCode;
-        const preferred =
-          voices.find(
-            (v) =>
-              v.lang.toLowerCase().startsWith(langPrefix) &&
-              (profile.gender === 'F'
-                ? /swara|female|kalpana|heera|woman|aria|jenny|sunhi|uzma|tanishaa|nanami|xiaoxiao/i.test(v.name)
-                : /madhur|male|hemant|man|prabhat|andrew|guy|injoon|asad|bashkar|keita|yunxi/i.test(v.name))
-          ) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix)) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('en-in')) ||
-          voices[0];
-        if (preferred) utter.voice = preferred;
-        utter.lang = this.activeLangTag || 'hi-IN';
-        const estSec = Math.max(1.4, turn.text.split(/\s+/).length * 0.42);
-        const requiredRate = Math.min(1.45, Math.max(1.0, estSec / Math.max(0.85, cueDuration * 0.92)));
-        utter.rate = Math.min(1.45, Math.max(0.95, requiredRate * profile.baseRate * turn.rateMult * this.videoPlaybackRate));
-        utter.pitch = Math.min(1.45, Math.max(0.72, profile.basePitch * turn.pitchMult));
-        utter.volume = Math.min(1, turn.volumeMult);
-        utter.onend = () => resolve();
-        utter.onerror = () => resolve();
-        window.speechSynthesis.speak(utter);
       } catch {
         resolve();
       }

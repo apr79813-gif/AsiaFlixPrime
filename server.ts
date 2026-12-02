@@ -309,29 +309,75 @@ function synthesizeEdgeNeuralTts(
   });
 }
 
+function splitServerTtsChunks(text: string, maxLen = 180): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const chunks: string[] = [];
+  const sentences = clean.split(/(?<=[.!?।,;:])\s+/);
+  let buf = '';
+  for (const s of sentences) {
+    if (!s) continue;
+    if (s.length > maxLen) {
+      if (buf) {
+        chunks.push(buf.trim());
+        buf = '';
+      }
+      for (const w of s.split(/\s+/)) {
+        if ((buf + ' ' + w).trim().length > maxLen) {
+          if (buf) chunks.push(buf.trim());
+          buf = w.slice(0, maxLen);
+        } else {
+          buf = (buf + ' ' + w).trim();
+        }
+      }
+      continue;
+    }
+    if ((buf + ' ' + s).trim().length > maxLen) {
+      if (buf) chunks.push(buf.trim());
+      buf = s;
+    } else {
+      buf = (buf + ' ' + s).trim();
+    }
+  }
+  if (buf) chunks.push(buf.trim());
+  return chunks;
+}
+
 async function synthesizeGoogleGtxTts(text: string, lang: string): Promise<Buffer> {
   const cleanLang = (lang || 'hi').trim();
   const base = cleanLang.split('-')[0].toLowerCase();
   const tl = cleanLang.toLowerCase().startsWith('zh')
     ? 'zh-CN'
-    : base === 'mai' || base === 'bho'
+    : base === 'mai' || base === 'bho' || base === 'hinglish'
       ? 'hi'
       : base || 'hi';
-  const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
-    tl
-  )}&q=${encodeURIComponent(text.slice(0, 200))}`;
-  const resp = await fetch(url, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-      Referer: 'https://translate.google.com/',
-    },
-  });
-  if (!resp.ok) {
-    throw new Error(`GTX TTS failed with ${resp.status}`);
+  const chunks = splitServerTtsChunks(text.slice(0, 600), 180);
+  const bufs: Buffer[] = [];
+  for (const chunk of chunks) {
+    let chunkBuf: Buffer | null = null;
+    for (let attempt = 0; attempt < 2 && !chunkBuf; attempt++) {
+      const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
+        tl
+      )}&q=${encodeURIComponent(chunk)}`;
+      const resp = await fetch(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+          Referer: 'https://translate.google.com/',
+        },
+      });
+      if (resp.ok) {
+        const arr = Buffer.from(await resp.arrayBuffer());
+        if (arr.length > 0) chunkBuf = arr;
+      }
+    }
+    if (chunkBuf) bufs.push(chunkBuf);
   }
-  const arr = await resp.arrayBuffer();
-  return Buffer.from(arr);
+  if (bufs.length === 0) {
+    throw new Error('GTX TTS returned empty chunks');
+  }
+  return Buffer.concat(bufs);
 }
 
 // --- Catalog CSV & Watch OG Metadata Helpers ---
@@ -871,13 +917,20 @@ async function startServer(): Promise<void> {
       const rate = clampPercentDelta(body.rate, '+0%');
       const pitch = clampPitchHz(body.pitch, '+0Hz');
 
+      const forceGtx =
+        typeof body.provider === 'string' && body.provider.trim().toLowerCase() === 'gtx';
+
       let audioBuffer: Buffer | null = null;
       let ttsProvider: 'edge' | 'gtx' = 'edge';
-      try {
-        audioBuffer = await synthesizeEdgeNeuralTts(cleanText, requestedVoice, rate, pitch);
-        ttsProvider = 'edge';
-      } catch {
-        // Fallback to Google GTX TTS
+      if (!forceGtx) {
+        try {
+          audioBuffer = await synthesizeEdgeNeuralTts(cleanText, requestedVoice, rate, pitch);
+          ttsProvider = 'edge';
+        } catch {
+          audioBuffer = null;
+        }
+      }
+      if (!audioBuffer || audioBuffer.length === 0) {
         try {
           audioBuffer = await synthesizeGoogleGtxTts(cleanText, requestedLang);
           ttsProvider = 'gtx';
@@ -913,32 +966,48 @@ async function startServer(): Promise<void> {
         .replace(/[\u0000-\u001F\u007F]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, 500);
+        .slice(0, 600);
       const gender = typeof req.query.gender === 'string' && req.query.gender.toLowerCase() === 'male' ? 'male' : 'female';
       const lang = typeof req.query.lang === 'string' && req.query.lang.trim() ? req.query.lang.trim() : 'hi';
       const baseLang = lang.split('-')[0].toLowerCase();
+      const requestedVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : '';
+      const forceGtx =
+        typeof req.query.provider === 'string' && req.query.provider.trim().toLowerCase() === 'gtx';
 
-      let voice = gender === 'male' ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
-      if (baseLang === 'en') voice = gender === 'male' ? 'en-IN-PrabhatNeural' : 'en-IN-NeerjaNeural';
-      else if (baseLang === 'ko') voice = gender === 'male' ? 'ko-KR-InJoonNeural' : 'ko-KR-SunHiNeural';
-      else if (baseLang === 'ur') voice = gender === 'male' ? 'ur-PK-AsadNeural' : 'ur-PK-UzmaNeural';
-      else if (baseLang === 'bn') voice = gender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
-      else if (baseLang === 'ta') voice = gender === 'male' ? 'ta-IN-ValluvarNeural' : 'ta-IN-PallaviNeural';
-      else if (baseLang === 'te') voice = gender === 'male' ? 'te-IN-MohanNeural' : 'te-IN-ShrutiNeural';
-      else if (baseLang === 'mr') voice = gender === 'male' ? 'mr-IN-ManoharNeural' : 'mr-IN-AarohiNeural';
-      else if (baseLang === 'mai' || baseLang === 'bho') voice = gender === 'male' ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
-      else if (baseLang === 'ja') voice = gender === 'male' ? 'ja-JP-KeitaNeural' : 'ja-JP-NanamiNeural';
-      else if (baseLang === 'zh') voice = gender === 'male' ? 'zh-CN-YunxiNeural' : 'zh-CN-XiaoxiaoNeural';
+      let voice =
+        requestedVoice && ALLOWED_VOICES.has(requestedVoice)
+          ? requestedVoice
+          : gender === 'male'
+            ? 'hi-IN-MadhurNeural'
+            : 'hi-IN-SwaraNeural';
+      if (!requestedVoice || !ALLOWED_VOICES.has(requestedVoice)) {
+        if (baseLang === 'en') voice = gender === 'male' ? 'en-IN-PrabhatNeural' : 'en-IN-NeerjaNeural';
+        else if (baseLang === 'ko') voice = gender === 'male' ? 'ko-KR-InJoonNeural' : 'ko-KR-SunHiNeural';
+        else if (baseLang === 'ur') voice = gender === 'male' ? 'ur-IN-SalmanNeural' : 'ur-PK-UzmaNeural';
+        else if (baseLang === 'bn') voice = gender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
+        else if (baseLang === 'ta') voice = gender === 'male' ? 'ta-IN-ValluvarNeural' : 'ta-IN-PallaviNeural';
+        else if (baseLang === 'te') voice = gender === 'male' ? 'te-IN-MohanNeural' : 'te-IN-ShrutiNeural';
+        else if (baseLang === 'mr') voice = gender === 'male' ? 'mr-IN-ManoharNeural' : 'mr-IN-AarohiNeural';
+        else if (baseLang === 'mai' || baseLang === 'bho' || baseLang === 'hinglish')
+          voice = gender === 'male' ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
+        else if (baseLang === 'ja') voice = gender === 'male' ? 'ja-JP-KeitaNeural' : 'ja-JP-NanamiNeural';
+        else if (baseLang === 'zh') voice = gender === 'male' ? 'zh-CN-YunxiNeural' : 'zh-CN-XiaoxiaoNeural';
+      }
 
       const rate = clampPercentDelta(req.query.rate, '+0%');
       const pitch = clampPitchHz(req.query.pitch, gender === 'male' ? '-8Hz' : '+6Hz');
 
       let audioBuffer: Buffer | null = null;
       let ttsProvider: 'edge' | 'gtx' = 'edge';
-      try {
-        audioBuffer = await synthesizeEdgeNeuralTts(cleanText, voice, rate, pitch);
-        ttsProvider = 'edge';
-      } catch {
+      if (!forceGtx) {
+        try {
+          audioBuffer = await synthesizeEdgeNeuralTts(cleanText, voice, rate, pitch);
+          ttsProvider = 'edge';
+        } catch {
+          audioBuffer = null;
+        }
+      }
+      if (!audioBuffer || audioBuffer.length === 0) {
         try {
           audioBuffer = await synthesizeGoogleGtxTts(cleanText, lang);
           ttsProvider = 'gtx';
@@ -1032,6 +1101,16 @@ async function startServer(): Promise<void> {
     'objects.githubusercontent.com',
     'drive.google.com',
     'googleusercontent.com',
+    'ibb.co',
+    'i.ibb.co',
+    'upload.wikimedia.org',
+    'wsrv.nl',
+    'images.unsplash.com',
+    'image.tmdb.org',
+    'imgur.com',
+    'i.imgur.com',
+    'postimg.cc',
+    'i.postimg.cc',
   ];
 
   const isAllowedMediaProxyHost = (hostname: string): boolean => {

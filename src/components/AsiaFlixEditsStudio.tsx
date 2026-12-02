@@ -3,16 +3,20 @@ import {
   Check,
   Crop,
   Film,
+  FlipHorizontal2,
   Layers,
   Move,
+  Pause,
   Play,
   Plus,
   RotateCcw,
+  RotateCw,
   Save,
   Scissors,
   Sliders,
   Sparkles,
   Trash2,
+  Type,
   Volume2,
   Wand2,
 } from 'lucide-react';
@@ -23,6 +27,7 @@ import {
   LutPreset,
   VIDEO_EDITS_UPDATED_EVENT,
   VideoEditProfile,
+  VideoTextOverlayLayer,
   WatermarkMaskBox,
   buildVideoEditCssFilter,
   buildVideoTransformStyle,
@@ -44,7 +49,44 @@ interface EditableTargetOption {
   group: 'Series & Episodes' | 'Movies' | 'AsiaFlix Music' | 'Clips & Reels';
   title: string;
   previewImageUrl: string;
-  previewVideoUrl?: string;
+  previewVideoUrl: string;
+}
+
+const SPEED_CURVE_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0] as const;
+
+function playEditsStudioChime(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    const notes = [392.0, 523.25, 659.25];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+      g.gain.setValueAtTime(0.001, now + idx * 0.08);
+      g.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.08 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.08 + 0.36);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + idx * 0.08);
+      osc.stop(now + idx * 0.08 + 0.4);
+    });
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 900);
+  } catch {}
+}
+
+function isPlayableUrl(url?: string): boolean {
+  if (!url) return false;
+  const u = url.trim();
+  return /^(https?:\/\/|\/|blob:)/i.test(u);
 }
 
 export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
@@ -52,6 +94,13 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   preselectedDramaId,
   onSaved,
 }) => {
+  const [showSplash, setShowSplash] = useState<boolean>(true);
+  useEffect(() => {
+    playEditsStudioChime();
+    const timer = window.setTimeout(() => setShowSplash(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const [savedEditsMap, setSavedEditsMap] = useState<Record<string, VideoEditProfile>>(() =>
     loadAllVideoEdits()
   );
@@ -62,78 +111,85 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
     return () => window.removeEventListener(VIDEO_EDITS_UPDATED_EVENT, sync);
   }, []);
 
+  // Strictly playable targets ONLY (exclude Coming Soon and items with empty stream URLs)
   const targetOptions = useMemo<EditableTargetOption[]>(() => {
     const list: EditableTargetOption[] = [];
     for (const d of dramas) {
+      if (d.status === 'Coming Soon') continue;
       const posterImg = d.heroBanner2 || d.heroBanner || d.backdrop || d.thumbnailUrl || d.poster;
-      const firstStream =
-        d.movieStreamLink ||
-        d.movieFanDubStreamLink ||
-        d.movieEngSubStreamLink ||
-        d.episodes?.[0]?.streamLink ||
-        d.episodes?.[0]?.hindiFanDubStreamLink ||
-        d.episodes?.[0]?.engSubStreamLink ||
+
+      const movieUrl = d.movieStreamLink || d.movieFanDubStreamLink || d.movieEngSubStreamLink || '';
+      const playableEpisodes = (d.episodes || []).filter((ep) =>
+        isPlayableUrl(ep.streamLink || ep.hindiFanDubStreamLink || ep.engSubStreamLink)
+      );
+      const firstPlayableStream =
+        movieUrl ||
+        playableEpisodes[0]?.streamLink ||
+        playableEpisodes[0]?.hindiFanDubStreamLink ||
+        playableEpisodes[0]?.engSubStreamLink ||
         '';
 
-      list.push({
-        itemId: `${d.id}::all`,
-        label: `${d.title} — All Episodes / Master Profile`,
-        group: 'Series & Episodes',
-        title: `${d.title} (All)`,
-        previewImageUrl: posterImg,
-        previewVideoUrl: firstStream || undefined,
-      });
+      if (isPlayableUrl(firstPlayableStream)) {
+        list.push({
+          itemId: `${d.id}::all`,
+          label: `${d.title} — Master Profile (${playableEpisodes.length || 1} Ready)`,
+          group: 'Series & Episodes',
+          title: `${d.title} (All)`,
+          previewImageUrl: posterImg,
+          previewVideoUrl: firstPlayableStream,
+        });
+      }
 
-      if (d.isMovie || d.movieStreamLink || d.movieFanDubStreamLink || d.movieEngSubStreamLink) {
+      if ((d.isMovie || movieUrl) && isPlayableUrl(movieUrl)) {
         list.push({
           itemId: `${d.id}::movie`,
           label: `${d.title} — Full Movie`,
           group: 'Movies',
           title: `${d.title} • Full Movie`,
           previewImageUrl: posterImg,
-          previewVideoUrl:
-            d.movieStreamLink || d.movieFanDubStreamLink || d.movieEngSubStreamLink || undefined,
+          previewVideoUrl: movieUrl,
         });
       }
 
-      if (Array.isArray(d.episodes)) {
-        for (const ep of d.episodes) {
-          const epMatch = String(ep.episodeNumber).match(/(\d+)/);
-          const epNum = epMatch ? parseInt(epMatch[1], 10) : 1;
-          const epUrl = ep.streamLink || ep.hindiFanDubStreamLink || ep.engSubStreamLink || '';
-          list.push({
-            itemId: `${d.id}::ep${epNum}`,
-            label: `${d.title} — Episode ${epNum}`,
-            group: 'Series & Episodes',
-            title: `${d.title} • Ep ${epNum}`,
-            previewImageUrl: ep.thumbnailUrl || d.episodeThumbnails?.[epNum] || posterImg,
-            previewVideoUrl: epUrl || undefined,
-          });
-        }
+      for (const ep of playableEpisodes) {
+        const epMatch = String(ep.episodeNumber).match(/(\d+)/);
+        const epNum = epMatch ? parseInt(epMatch[1], 10) : 1;
+        const epUrl = (ep.streamLink || ep.hindiFanDubStreamLink || ep.engSubStreamLink || '').trim();
+        if (!isPlayableUrl(epUrl)) continue;
+        list.push({
+          itemId: `${d.id}::ep${epNum}`,
+          label: `${d.title} — Episode ${epNum}`,
+          group: 'Series & Episodes',
+          title: `${d.title} • Ep ${epNum}`,
+          previewImageUrl: ep.thumbnailUrl || d.episodeThumbnails?.[epNum] || posterImg,
+          previewVideoUrl: epUrl,
+        });
       }
 
       if (Array.isArray(d.musicVideos)) {
         for (const mv of d.musicVideos) {
+          if (!isPlayableUrl(mv.streamUrl)) continue;
           list.push({
             itemId: `afm::${mv.id}`,
             label: `${mv.songTitle} (${d.title}) — Music OST`,
             group: 'AsiaFlix Music',
             title: `${mv.songTitle} • ${d.title}`,
             previewImageUrl: mv.thumbnailUrl || posterImg,
-            previewVideoUrl: mv.streamUrl || undefined,
+            previewVideoUrl: mv.streamUrl,
           });
         }
       }
 
       if (Array.isArray(d.clips)) {
         for (const clip of d.clips) {
+          if (!isPlayableUrl(clip.streamUrl)) continue;
           list.push({
             itemId: `clip::${clip.id}`,
             label: `${clip.title || d.title} — Clip / Reel`,
             group: 'Clips & Reels',
             title: `${clip.title || d.title} • Clip`,
             previewImageUrl: clip.thumbnailUrl || clip.backdrop || posterImg,
-            previewVideoUrl: clip.streamUrl || undefined,
+            previewVideoUrl: clip.streamUrl,
           });
         }
       }
@@ -151,8 +207,12 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
 
   const [selectedItemId, setSelectedItemId] = useState<string>(initialOptionId);
   const [searchTerm, setSearchTerm] = useState('');
-  const [useVideoPreview, setUseVideoPreview] = useState(false);
+  const [useVideoPreview, setUseVideoPreview] = useState(true);
+  const [isPlayingPreview, setIsPlayingPreview] = useState(true);
+  const [timelineTime, setTimelineTime] = useState(0);
+  const [timelineDuration, setTimelineDuration] = useState(120);
   const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
   const selectedOption = useMemo(
@@ -163,17 +223,19 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   const [draft, setDraft] = useState<VideoEditProfile>(() => {
     const existing = selectedItemId ? savedEditsMap[selectedItemId] : undefined;
     return (
-      existing || {
-        ...DEFAULT_VIDEO_EDIT_PROFILE,
-        itemId: selectedItemId || 'default::all',
-        itemTitle: selectedOption?.title || '',
-        updatedAt: Date.now(),
-      }
+      existing
+        ? { ...DEFAULT_VIDEO_EDIT_PROFILE, ...existing }
+        : {
+            ...DEFAULT_VIDEO_EDIT_PROFILE,
+            itemId: selectedItemId || 'default::all',
+            itemTitle: selectedOption?.title || '',
+            updatedAt: Date.now(),
+          }
     );
   });
 
   useEffect(() => {
-    if (!selectedItemId && targetOptions.length > 0) {
+    if ((!selectedItemId || !targetOptions.some((o) => o.itemId === selectedItemId)) && targetOptions.length > 0) {
       setSelectedItemId(targetOptions[0].itemId);
     }
   }, [selectedItemId, targetOptions]);
@@ -192,6 +254,8 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           }
     );
     setSelectedMaskId(existing?.watermarkRemovalMasks?.[0]?.id || null);
+    setSelectedTextId(existing?.textLayers?.[0]?.id || null);
+    setTimelineTime(0);
   }, [selectedItemId, selectedOption?.title]);
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -199,7 +263,28 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const delogoCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Sync canvas delogo preview continuously when video plays or sliders move
+  // Immediately reload active video stream and apply speed curve whenever target or speed changes
+  useEffect(() => {
+    const vid = previewVideoRef.current;
+    if (!vid || !selectedOption?.previewVideoUrl) return;
+    try {
+      vid.pause();
+      vid.src = selectedOption.previewVideoUrl;
+      vid.load();
+      vid.playbackRate = draft.speedRate || 1;
+      if (useVideoPreview && isPlayingPreview) {
+        vid.play().catch(() => {});
+      }
+    } catch {}
+  }, [selectedOption?.previewVideoUrl, useVideoPreview]);
+
+  useEffect(() => {
+    if (previewVideoRef.current) {
+      previewVideoRef.current.playbackRate = Math.max(0.25, Math.min(4.0, draft.speedRate || 1));
+    }
+  }, [draft.speedRate]);
+
+  // Continuous delogo canvas preview
   useEffect(() => {
     let rafId = 0;
     const renderFrame = () => {
@@ -234,10 +319,13 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
     draft.zoom,
     draft.panX,
     draft.panY,
+    draft.rotateDeg,
+    draft.flipH,
     draft.lutPreset,
     draft.brightness,
     draft.contrast,
     draft.saturation,
+    draft.warmth,
     useVideoPreview,
     selectedOption?.previewImageUrl,
     selectedOption?.previewVideoUrl,
@@ -312,6 +400,46 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
     setSelectedMaskId(newBox.id);
   };
 
+  const addTextOverlayLayer = () => {
+    const newLayer: VideoTextOverlayLayer = {
+      id: `txt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      text: 'AsiaFlix Prime Exclusive',
+      xPct: 50,
+      yPct: 16,
+      color: '#ffffff',
+      fontStyle: 'cinema',
+      motion: 'fade',
+    };
+    setDraft((p) => ({ ...p, textLayers: [...(p.textLayers || []), newLayer] }));
+    setSelectedTextId(newLayer.id);
+  };
+
+  const seekTimelineTo = (nextSec: number) => {
+    const clamped = Math.max(0, Math.min(timelineDuration || 120, nextSec));
+    setTimelineTime(clamped);
+    if (previewVideoRef.current) {
+      try {
+        previewVideoRef.current.currentTime = clamped;
+      } catch {}
+    }
+  };
+
+  const togglePlayPreview = () => {
+    const vid = previewVideoRef.current;
+    if (!vid) {
+      setUseVideoPreview(true);
+      setIsPlayingPreview(true);
+      return;
+    }
+    if (vid.paused) {
+      vid.play().catch(() => {});
+      setIsPlayingPreview(true);
+    } else {
+      vid.pause();
+      setIsPlayingPreview(false);
+    }
+  };
+
   const filteredOptions = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return targetOptions;
@@ -361,7 +489,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
       updatedAt: Date.now(),
     });
     setSavedEditsMap(nextMap);
-    setStatusToast(`✅ Saved AsiaFlix Edit Profile for "${selectedOption.title}"!`);
+    setStatusToast(`✅ Saved & Applied Live Edits for "${selectedOption.title}"!`);
     window.setTimeout(() => setStatusToast(null), 3200);
     onSaved?.();
   };
@@ -377,6 +505,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
       updatedAt: Date.now(),
     });
     setSelectedMaskId(null);
+    setSelectedTextId(null);
     setStatusToast(`🗑️ Reset edit profile for "${selectedOption.title}".`);
     window.setTimeout(() => setStatusToast(null), 2600);
     onSaved?.();
@@ -387,17 +516,69 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
     draft.watermarkRemovalMasks[0] ||
     null;
 
+  const selectedTextLayer =
+    (draft.textLayers || []).find((t) => t.id === selectedTextId) ||
+    draft.textLayers?.[0] ||
+    null;
+
   return (
-    <div className="space-y-4">
+    <div className="relative space-y-4">
+      <style>{`
+        @keyframes afEditsBladeSpin {
+          0% { transform: rotateX(55deg) rotateZ(0deg); }
+          100% { transform: rotateX(55deg) rotateZ(360deg); }
+        }
+        @keyframes afWaveformPulse {
+          0%, 100% { transform: scaleY(0.35); opacity: 0.6; }
+          50% { transform: scaleY(1); opacity: 1; }
+        }
+      `}</style>
+
+      {/* Dedicated 1.8s CapCut / Canva Pro Launch Splash */}
+      {showSplash && (
+        <div className="fixed inset-0 z-[260] bg-[#07070c] flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in">
+          <div className="relative w-28 h-28 flex items-center justify-center mb-5" style={{ perspective: '600px' }}>
+            <div
+              style={{ animation: 'afEditsBladeSpin 1.6s linear infinite' }}
+              className="absolute inset-0 rounded-full border-2 border-[#ff1e56] shadow-[0_0_30px_rgba(229,9,20,0.65)]"
+            />
+            <div
+              style={{ animation: 'afEditsBladeSpin 1.2s linear infinite reverse' }}
+              className="absolute inset-2 rounded-full border-2 border-dashed border-[#00f2fe]/80"
+            />
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_28px_rgba(255,30,86,0.7)]">
+              <Scissors className="w-7 h-7 text-white" />
+            </div>
+          </div>
+          <div className="flex items-end gap-1 h-6 mb-3">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((bar) => (
+              <span
+                key={bar}
+                style={{
+                  animation: `afWaveformPulse 0.7s ease-in-out ${bar * 0.08}s infinite`,
+                }}
+                className="w-1.5 h-full rounded-full bg-gradient-to-t from-[#e50914] via-[#ff1e56] to-[#00f2fe]"
+              />
+            ))}
+          </div>
+          <p className="text-xs sm:text-sm font-black uppercase tracking-[0.26em] text-white">
+            ASIAFLIX EDITS PRO
+          </p>
+          <p className="text-[10px] font-bold tracking-[0.22em] text-amber-300 mt-1">
+            NON-LINEAR VIDEO ENGINE • INITIALIZING TIMELINE
+          </p>
+        </div>
+      )}
+
       {/* Studio Banner */}
       <div className="p-4 rounded-2xl bg-gradient-to-r from-[#e50914]/20 via-[#ff1e56]/10 to-[#ff7a00]/15 border border-[#ff1e56]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h4 className="text-sm font-black text-white flex items-center gap-2">
             <Film className="w-4 h-4 text-[#ff1e56]" />
-            <span>🎬 AsiaFlix Edits — Pro Master Studio</span>
+            <span>🎬 AsiaFlix Edits Pro — CapCut / Canva Studio</span>
           </h4>
           <p className="text-[11px] text-zinc-300 mt-0.5 leading-relaxed">
-            Crop, Zoom/Pan, Remove Third-Party Corner Watermarks (Live Canvas Inpainting), LUT Color Grading, Audio Gain Boost &amp; Custom Brand Watermark Placement across Drama Player, Music &amp; Reels.
+            Multi-Track Timeline Scrubber, Split/Trim, Speed Curve (0.25x–4x), Rotate/Flip, Edge Crop, AI Delogo Inpaint, Custom Text Overlays &amp; LUT Color Grading.
           </p>
         </div>
 
@@ -405,7 +586,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           <button
             type="button"
             onClick={handleDeleteProfile}
-            className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-red-600/30 border border-white/15 text-[11px] font-bold text-zinc-300 hover:text-white flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-red-600/30 border border-white/15 text-[11px] font-bold text-zinc-300 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Edit</span>
@@ -413,10 +594,10 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           <button
             type="button"
             onClick={handleSaveProfile}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-xs font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-xs font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Save Edit Profile</span>
+            <span>💾 Save &amp; Apply to Live App</span>
           </button>
         </div>
       </div>
@@ -428,25 +609,25 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
         </div>
       )}
 
-      {/* Target Title / Episode / Song / Clip Selector */}
+      {/* Playable-Only Target Selector */}
       <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-2.5">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
           <div className="sm:col-span-5">
             <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-              Filter Catalog Item
+              Filter Playable Item
             </label>
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search title, Ep, song, or reel..."
+              placeholder="Search playable Ep, Movie, OST, Reel..."
               className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white outline-none focus:border-[#ff1e56]"
             />
           </div>
 
           <div className="sm:col-span-7">
             <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-              Select Stream Target ({filteredOptions.length} items)
+              Select Playable Stream ({filteredOptions.length} live targets)
             </label>
             <select
               value={selectedOption?.itemId || ''}
@@ -473,15 +654,23 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
         </div>
       </div>
 
-      {/* Interactive Live Preview Canvas + Draggable Delogo Mask Stage */}
-      {selectedOption && (
+      {/* Interactive Live Preview Canvas + Timeline Scrubber */}
+      {selectedOption ? (
         <div className="p-3.5 rounded-2xl bg-[#07070c] border border-white/10 space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2 text-xs font-black text-white">
               <Sparkles className="w-4 h-4 text-[#ff7a00]" />
-              <span>Live Studio Monitor — {selectedOption.title}</span>
+              <span>Studio Monitor — {selectedOption.title}</span>
             </div>
-            {selectedOption.previewVideoUrl && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={togglePlayPreview}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer"
+              >
+                {isPlayingPreview && useVideoPreview ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                <span>{isPlayingPreview && useVideoPreview ? 'Pause' : 'Play'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setUseVideoPreview((v) => !v)}
@@ -491,10 +680,9 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                     : 'bg-white/5 border-white/15 text-zinc-300'
                 }`}
               >
-                <Play className="w-3 h-3" />
-                <span>{useVideoPreview ? 'Live Video Preview ON' : 'Switch to Video Stream Preview'}</span>
+                <span>{useVideoPreview ? 'Video Stream ON' : 'Poster Frame'}</span>
               </button>
-            )}
+            </div>
           </div>
 
           <div
@@ -506,6 +694,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           >
             {useVideoPreview && selectedOption.previewVideoUrl ? (
               <video
+                key={selectedOption.previewVideoUrl}
                 ref={previewVideoRef}
                 src={selectedOption.previewVideoUrl}
                 muted
@@ -513,6 +702,13 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                 autoPlay
                 playsInline
                 crossOrigin="anonymous"
+                onLoadedMetadata={(e) => {
+                  const d = e.currentTarget.duration;
+                  if (Number.isFinite(d) && d > 0) setTimelineDuration(d);
+                }}
+                onTimeUpdate={(e) => {
+                  setTimelineTime(e.currentTarget.currentTime || 0);
+                }}
                 style={{
                   filter: cssFilter || undefined,
                   transform: transformStyle.transform,
@@ -536,11 +732,55 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               />
             )}
 
+            {/* Vignette Grade */}
+            {(draft.vignette || 0) > 0.02 && (
+              <div
+                className="pointer-events-none absolute inset-0 z-10"
+                style={{
+                  background: `radial-gradient(circle at center, transparent 48%, rgba(0,0,0,${Math.min(
+                    0.85,
+                    (draft.vignette || 0) * 0.85
+                  )}) 100%)`,
+                }}
+              />
+            )}
+
             {/* Canvas Delogo Inpaint Overlay */}
             <canvas
               ref={delogoCanvasRef}
               className="pointer-events-none absolute inset-0 w-full h-full z-10"
             />
+
+            {/* Custom Text / Lyric Overlay Layers */}
+            {(draft.textLayers || []).map((layer) => (
+              <div
+                key={layer.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedTextId(layer.id);
+                }}
+                style={{
+                  left: `${layer.xPct}%`,
+                  top: `${layer.yPct}%`,
+                  color: layer.color,
+                  fontFamily:
+                    layer.fontStyle === 'serif'
+                      ? 'Georgia, serif'
+                      : layer.fontStyle === 'cinema'
+                      ? '"Cinzel", Georgia, serif'
+                      : '"Plus Jakarta Sans", sans-serif',
+                  textShadow:
+                    layer.fontStyle === 'neon'
+                      ? `0 0 12px ${layer.color}, 0 2px 6px rgba(0,0,0,0.9)`
+                      : '0 2px 8px rgba(0,0,0,0.9)',
+                }}
+                className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 px-2 py-0.5 text-xs sm:text-sm font-black tracking-wide cursor-pointer whitespace-nowrap ${
+                  layer.motion === 'pulse' ? 'animate-pulse' : ''
+                } ${selectedTextId === layer.id ? 'ring-1 ring-[#ff7a00] rounded bg-black/30' : ''}`}
+              >
+                {layer.text}
+              </div>
+            ))}
 
             {/* Interactive Draggable Watermark Removal Boxes */}
             {draft.watermarkRemovalMasks.map((mask) => {
@@ -578,7 +818,6 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                     <Move className="w-2.5 h-2.5 text-[#ff7a00]" />
                     <span>{mask.label || 'Mask'}</span>
                   </div>
-                  {/* Corner Resize Handle */}
                   <div
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -615,20 +854,95 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               </div>
             )}
           </div>
-          <p className="text-[10px] text-zinc-400">
-            Tip: Drag any mask box directly over a third-party corner logo and pull the bottom-right orange handle to resize.
-          </p>
+
+          {/* Multi-Track Interactive Timeline Scrubber Bar */}
+          <div className="p-2.5 rounded-xl bg-[#10111a] border border-white/10 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <div className="flex items-center gap-1.5 font-mono text-zinc-200">
+                <span className="px-1.5 py-0.5 rounded bg-[#ff1e56]/25 text-white font-black">
+                  {timelineTime.toFixed(1)}s / {timelineDuration.toFixed(1)}s
+                </span>
+                <button
+                  type="button"
+                  onClick={() => seekTimelineTo(timelineTime - 0.1)}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
+                >
+                  -0.1s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => seekTimelineTo(timelineTime + 0.1)}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
+                >
+                  +0.1s
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((p) => ({ ...p, trimStartSec: Number(timelineTime.toFixed(1)) }))
+                  }
+                  className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold cursor-pointer"
+                >
+                  ✂️ Set Start ({draft.trimStartSec.toFixed(1)}s)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((p) => ({ ...p, trimEndSec: Number(timelineTime.toFixed(1)) }))
+                  }
+                  className="px-2 py-0.5 rounded bg-red-500/20 border border-red-400/40 text-red-200 font-bold cursor-pointer"
+                >
+                  ✂️ Set End ({draft.trimEndSec > 0 ? `${draft.trimEndSec.toFixed(1)}s` : 'Full'})
+                </button>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, timelineDuration)}
+              step={0.1}
+              value={Math.min(timelineTime, timelineDuration || 1)}
+              onChange={(e) => seekTimelineTo(parseFloat(e.target.value))}
+              className="w-full h-2 accent-[#ff1e56] cursor-pointer"
+              aria-label="Timeline playhead scrubber"
+            />
+            <div className="flex items-center justify-between gap-1 text-[9.5px] text-zinc-400">
+              <span>Speed Curve:</span>
+              <div className="flex flex-wrap gap-1">
+                {SPEED_CURVE_PRESETS.map((spd) => (
+                  <button
+                    key={`spd-${spd}`}
+                    type="button"
+                    onClick={() => setDraft((p) => ({ ...p, speedRate: spd }))}
+                    className={`px-2 py-0.5 rounded font-black border cursor-pointer ${
+                      (draft.speedRate || 1) === spd
+                        ? 'bg-[#e50914] border-[#ff1e56] text-white'
+                        : 'bg-black/40 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="p-6 rounded-2xl bg-[#10111a] border border-white/10 text-center text-xs text-zinc-400">
+          No playable series, movie, music track, or clip with a live stream URL was found in the catalog yet.
         </div>
       )}
 
       {/* Studio Controls Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        {/* 1. Watermark Removal (Delogo Mask Studio) */}
+        {/* 1. AI Watermark Removal (Delogo Mask Studio) */}
         <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
           <div className="flex items-center justify-between">
             <h5 className="text-xs font-black text-white flex items-center gap-1.5">
               <Wand2 className="w-3.5 h-3.5 text-[#ff1e56]" />
-              <span>Watermark Removal Masks ({draft.watermarkRemovalMasks.length})</span>
+              <span>AI Delogo Inpaint Masks ({draft.watermarkRemovalMasks.length})</span>
             </h5>
             <button
               type="button"
@@ -636,7 +950,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               className="px-2.5 py-1 rounded-lg bg-[#e50914] text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3 h-3" />
-              <span>Add Custom Box</span>
+              <span>Add Box</span>
             </button>
           </div>
 
@@ -646,21 +960,21 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               onClick={() => addWatermarkMaskPreset('Top-Right Logo', 78, 3, 19, 9)}
               className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#ff1e56]/20 border border-white/10 text-[10px] font-bold text-zinc-200 cursor-pointer"
             >
-              ✨ Remove Top-Right
+              ✨ Top-Right
             </button>
             <button
               type="button"
               onClick={() => addWatermarkMaskPreset('Top-Left Logo', 3, 3, 19, 9)}
               className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#ff1e56]/20 border border-white/10 text-[10px] font-bold text-zinc-200 cursor-pointer"
             >
-              ✨ Remove Top-Left
+              ✨ Top-Left
             </button>
             <button
               type="button"
               onClick={() => addWatermarkMaskPreset('Bottom-Right Logo', 76, 86, 21, 10)}
               className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#ff1e56]/20 border border-white/10 text-[10px] font-bold text-zinc-200 cursor-pointer"
             >
-              ✨ Remove Bottom-Right
+              ✨ Bottom-Right
             </button>
           </div>
 
@@ -704,7 +1018,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <label className="text-[10px] text-zinc-400">
                   X: {selectedMask.xPct}%
                   <input
@@ -763,17 +1077,43 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
             </div>
           ) : (
             <p className="text-[11px] text-zinc-500">
-              No watermark masks added yet. Click a preset button above to cleanly patch corner watermarks.
+              Drag any added box over a watermark on the live canvas above to patch it cleanly.
             </p>
           )}
         </div>
 
-        {/* 2. Frame Aspect, Crop, Zoom & Pan */}
+        {/* 2. Frame Aspect, Crop, Zoom, Pan, Rotate & Flip */}
         <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
-          <h5 className="text-xs font-black text-white flex items-center gap-1.5">
-            <Crop className="w-3.5 h-3.5 text-[#ff7a00]" />
-            <span>Aspect Ratio, Framing &amp; Edge Crop</span>
-          </h5>
+          <div className="flex items-center justify-between gap-2">
+            <h5 className="text-xs font-black text-white flex items-center gap-1.5">
+              <Crop className="w-3.5 h-3.5 text-[#ff7a00]" />
+              <span>Aspect, Zoom, Rotate &amp; Edge Crop</span>
+            </h5>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((p) => ({ ...p, rotateDeg: (((p.rotateDeg || 0) + 90 + 180) % 360) - 180 }))
+                }
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>+90°</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDraft((p) => ({ ...p, flipH: !p.flipH }))}
+                className={`px-2 py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1 cursor-pointer ${
+                  draft.flipH
+                    ? 'bg-[#ff1e56] border-white/30 text-white'
+                    : 'bg-white/10 border-white/10 text-zinc-200'
+                }`}
+              >
+                <FlipHorizontal2 className="w-3 h-3" />
+                <span>Flip H</span>
+              </button>
+            </div>
+          </div>
 
           <div className="flex flex-wrap gap-1.5">
             {(['original', '16:9', '21:9', '9:16', '4:3', '1:1'] as AspectRatioPreset[]).map(
@@ -794,13 +1134,13 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-[10px] text-zinc-400">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-zinc-400">
             <label>
-              Zoom: {draft.zoom.toFixed(2)}x
+              Zoom {draft.zoom.toFixed(2)}x
               <input
                 type="range"
                 min={1}
-                max={2.5}
+                max={3.0}
                 step={0.05}
                 value={draft.zoom}
                 onChange={(e) => setDraft((p) => ({ ...p, zoom: parseFloat(e.target.value) }))}
@@ -808,7 +1148,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               />
             </label>
             <label>
-              Pan X: {draft.panX}%
+              Pan X {draft.panX}%
               <input
                 type="range"
                 min={-40}
@@ -820,7 +1160,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               />
             </label>
             <label>
-              Pan Y: {draft.panY}%
+              Pan Y {draft.panY}%
               <input
                 type="range"
                 min={-40}
@@ -829,6 +1169,20 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                 value={draft.panY}
                 onChange={(e) => setDraft((p) => ({ ...p, panY: parseInt(e.target.value, 10) }))}
                 className="w-full accent-[#ff7a00]"
+              />
+            </label>
+            <label>
+              Rotate {draft.rotateDeg || 0}°
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                step={1}
+                value={draft.rotateDeg || 0}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, rotateDeg: parseInt(e.target.value, 10) }))
+                }
+                className="w-full accent-[#ff1e56]"
               />
             </label>
           </div>
@@ -883,11 +1237,11 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           </div>
         </div>
 
-        {/* 3. Color Grading & LUTs */}
+        {/* 3. Cinema LUTs, Warmth, Vignette & Text Overlay Layers */}
         <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
           <h5 className="text-xs font-black text-white flex items-center gap-1.5">
             <Sliders className="w-3.5 h-3.5 text-[#ff1e56]" />
-            <span>Cinema LUT Color Grading</span>
+            <span>Cinema LUT Color Grading &amp; Vignette</span>
           </h5>
 
           <div className="flex flex-wrap gap-1.5">
@@ -914,7 +1268,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
             ))}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-zinc-400">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10px] text-zinc-400">
             <label>
               Bright {draft.brightness.toFixed(2)}
               <input
@@ -937,7 +1291,9 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                 max={1.6}
                 step={0.02}
                 value={draft.contrast}
-                onChange={(e) => setDraft((p) => ({ ...p, contrast: parseFloat(e.target.value) }))}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, contrast: parseFloat(e.target.value) }))
+                }
                 className="w-full accent-[#ff1e56]"
               />
             </label>
@@ -953,6 +1309,34 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                   setDraft((p) => ({ ...p, saturation: parseFloat(e.target.value) }))
                 }
                 className="w-full accent-[#ff7a00]"
+              />
+            </label>
+            <label>
+              Warmth {((draft.warmth || 0) * 100).toFixed(0)}
+              <input
+                type="range"
+                min={-0.5}
+                max={0.5}
+                step={0.05}
+                value={draft.warmth || 0}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, warmth: parseFloat(e.target.value) }))
+                }
+                className="w-full accent-[#ff7a00]"
+              />
+            </label>
+            <label>
+              Vignette {Math.round((draft.vignette || 0) * 100)}%
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={draft.vignette || 0}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, vignette: parseFloat(e.target.value) }))
+                }
+                className="w-full accent-[#e50914]"
               />
             </label>
             <label>
@@ -972,16 +1356,116 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           </div>
         </div>
 
-        {/* 4. Audio Gain, Lip-Sync, Trim & Brand Watermark */}
+        {/* 4. Text Layers, Audio Boost, BGM Ducking & Watermark */}
         <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
-          <h5 className="text-xs font-black text-white flex items-center gap-1.5">
-            <Volume2 className="w-3.5 h-3.5 text-[#ff7a00]" />
-            <span>Audio Boost, Trim &amp; AsiaFlix Brand Watermark</span>
-          </h5>
+          <div className="flex items-center justify-between gap-2">
+            <h5 className="text-xs font-black text-white flex items-center gap-1.5">
+              <Type className="w-3.5 h-3.5 text-[#ff7a00]" />
+              <span>Text Overlays, Audio &amp; Brand Mark</span>
+            </h5>
+            <button
+              type="button"
+              onClick={addTextOverlayLayer}
+              className="px-2.5 py-1 rounded-lg bg-[#ff1e56] text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Add Text Layer</span>
+            </button>
+          </div>
 
-          <div className="grid grid-cols-2 gap-2 text-[10px] text-zinc-400">
+          {selectedTextLayer && (
+            <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 space-y-2 text-[10px]">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={selectedTextLayer.text}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      textLayers: (p.textLayers || []).map((t) =>
+                        t.id === selectedTextLayer.id ? { ...t, text: e.target.value } : t
+                      ),
+                    }))
+                  }
+                  className="flex-1 px-2.5 py-1 rounded bg-[#10111a] border border-white/15 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft((p) => ({
+                      ...p,
+                      textLayers: (p.textLayers || []).filter((t) => t.id !== selectedTextLayer.id),
+                    }));
+                    setSelectedTextId(null);
+                  }}
+                  className="p-1.5 rounded bg-red-600/20 text-red-400 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-zinc-400">
+                <label>
+                  X {selectedTextLayer.xPct}%
+                  <input
+                    type="range"
+                    min={10}
+                    max={90}
+                    value={selectedTextLayer.xPct}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        textLayers: (p.textLayers || []).map((t) =>
+                          t.id === selectedTextLayer.id ? { ...t, xPct: Number(e.target.value) } : t
+                        ),
+                      }))
+                    }
+                    className="w-full accent-[#ff1e56]"
+                  />
+                </label>
+                <label>
+                  Y {selectedTextLayer.yPct}%
+                  <input
+                    type="range"
+                    min={10}
+                    max={90}
+                    value={selectedTextLayer.yPct}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        textLayers: (p.textLayers || []).map((t) =>
+                          t.id === selectedTextLayer.id ? { ...t, yPct: Number(e.target.value) } : t
+                        ),
+                      }))
+                    }
+                    className="w-full accent-[#ff7a00]"
+                  />
+                </label>
+                <select
+                  value={selectedTextLayer.fontStyle}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      textLayers: (p.textLayers || []).map((t) =>
+                        t.id === selectedTextLayer.id
+                          ? { ...t, fontStyle: e.target.value as VideoTextOverlayLayer['fontStyle'] }
+                          : t
+                      ),
+                    }))
+                  }
+                  className="px-1.5 py-1 rounded bg-[#10111a] border border-white/15 text-white self-end"
+                >
+                  <option value="cinema">Cinema Serif</option>
+                  <option value="modern">Modern Bold</option>
+                  <option value="serif">Editorial</option>
+                  <option value="neon">Neon Glow</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-2 text-[10px] text-zinc-400">
             <label>
-              Audio Boost: {draft.audioGainBoost}%
+              Audio Boost {draft.audioGainBoost}%
               <input
                 type="range"
                 min={100}
@@ -995,7 +1479,21 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               />
             </label>
             <label>
-              Lip-Sync Offset: {draft.lipSyncOffsetSec > 0 ? '+' : ''}
+              BGM Duck {draft.bgmDucking ?? 24}%
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={2}
+                value={draft.bgmDucking ?? 24}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, bgmDucking: Number(e.target.value) }))
+                }
+                className="w-full accent-[#ff1e56]"
+              />
+            </label>
+            <label>
+              Lip-Sync {draft.lipSyncOffsetSec > 0 ? '+' : ''}
               {draft.lipSyncOffsetSec.toFixed(1)}s
               <input
                 type="range"
@@ -1007,34 +1505,6 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                   setDraft((p) => ({ ...p, lipSyncOffsetSec: parseFloat(e.target.value) }))
                 }
                 className="w-full accent-[#ff7a00]"
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <label className="text-[10px] text-zinc-400 flex items-center gap-2">
-              <Scissors className="w-3 h-3 text-[#ff1e56]" />
-              <span>Trim Start (s):</span>
-              <input
-                type="number"
-                min={0}
-                value={draft.trimStartSec}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, trimStartSec: Math.max(0, Number(e.target.value) || 0) }))
-                }
-                className="w-20 px-2 py-1 rounded bg-black/50 border border-white/10 text-white text-xs"
-              />
-            </label>
-            <label className="text-[10px] text-zinc-400 flex items-center gap-2">
-              <span>Trim End (0=full):</span>
-              <input
-                type="number"
-                min={0}
-                value={draft.trimEndSec}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, trimEndSec: Math.max(0, Number(e.target.value) || 0) }))
-                }
-                className="w-20 px-2 py-1 rounded bg-black/50 border border-white/10 text-white text-xs"
               />
             </label>
           </div>
@@ -1116,8 +1586,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                     {prof.itemTitle || prof.itemId}
                   </div>
                   <div className="text-[10px] text-zinc-400">
-                    {prof.aspectRatio} • {prof.watermarkRemovalMasks.length} masks •{' '}
-                    {prof.lutPreset}
+                    {prof.aspectRatio} • {prof.speedRate || 1}x • {prof.watermarkRemovalMasks.length} masks
                   </div>
                 </button>
                 <button

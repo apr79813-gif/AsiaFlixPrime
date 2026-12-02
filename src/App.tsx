@@ -6,7 +6,7 @@ import { MarqueeNotice } from './components/MarqueeNotice';
 import { AudienceNotificationBanner } from './components/AudienceNotificationBanner';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles } from 'lucide-react';
+import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles, Lock } from 'lucide-react';
 import { HeroBanner } from './components/HeroBanner';
 import { SpotlightBar } from './components/SpotlightBar';
 import { LiveIssueBoard } from './components/LiveIssueBoard';
@@ -88,7 +88,14 @@ import {
   parseAsiaFlixUseCell,
   parseHeroBanner2Cell,
 } from './services/supabaseService';
-import { isRunningInInstalledApp } from './services/videoEditsService';
+import {
+  isRunningInInstalledApp,
+  isAppInstallEnabled,
+  useAppInstallEnabled,
+  useAppLockState,
+  verifyAppLockPin,
+  setAppLockUnlockedInSession,
+} from './services/videoEditsService';
 
 export const OFFICIAL_SITE_URL = 'https://asiaflixprime.pages.dev';
 const DEFAULT_DOC_TITLE = 'AsiaFlix Prime — K-Drama & Movies VIP Portal';
@@ -639,8 +646,17 @@ export default function App() {
   const [isInstantVoiceListening, setIsInstantVoiceListening] = useState<boolean>(false);
   const [isResumeBarDismissed, setIsResumeBarDismissed] = useState<boolean>(false);
   const [watchTimestampsVersion, setWatchTimestampsVersion] = useState<number>(0);
+  const appInstallEnabled = useAppInstallEnabled();
+  const appLockState = useAppLockState();
+  const [lockPinInput, setLockPinInput] = useState<string>('');
+  const [lockPinError, setLockPinError] = useState<string>('');
+  const [lockPinChecking, setLockPinChecking] = useState<boolean>(false);
+  const lockLogoTapRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
+  const [birthdayClockTick, setBirthdayClockTick] = useState<number>(() => Date.now());
+  const [isBirthdayModalOpen, setIsBirthdayModalOpen] = useState<boolean>(false);
+
   const [isAppDownloadModalOpen, setIsAppDownloadModalOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined' || !isAppInstallEnabled()) return false;
     return (
       window.location.pathname.toLowerCase().startsWith('/install') ||
       window.location.search.includes('install=app') ||
@@ -648,6 +664,12 @@ export default function App() {
       window.location.hash.toLowerCase() === '#install-app'
     );
   });
+
+  useEffect(() => {
+    if (!appInstallEnabled && isAppDownloadModalOpen) {
+      setIsAppDownloadModalOpen(false);
+    }
+  }, [appInstallEnabled, isAppDownloadModalOpen]);
   const [directAppLinkCopied, setDirectAppLinkCopied] = useState<boolean>(false);
   const [apkDownloadProgress, setApkDownloadProgress] = useState<number | null>(null);
   const [apkDownloadStatusText, setApkDownloadStatusText] = useState<string>('');
@@ -985,9 +1007,98 @@ export default function App() {
     }
   };
 
+  // --- EXACT 24-HOUR LOCAL BIRTHDAY CELEBRATION ENGINE (00:00:00 -> 23:59:59) ---
+  useEffect(() => {
+    const tick = () => setBirthdayClockTick(Date.now());
+    const interval = window.setInterval(tick, 30000);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', tick);
+    };
+  }, []);
+
+  const isUserBirthdayToday = useMemo(() => {
+    if (!vipProfile?.dob) return false;
+    const trimmed = vipProfile.dob.trim();
+    const mMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    let bMonth = 0;
+    let bDay = 0;
+    if (mMatch) {
+      bMonth = Number(mMatch[2]);
+      bDay = Number(mMatch[3]);
+    } else {
+      const parsed = new Date(trimmed);
+      if (Number.isNaN(parsed.getTime())) return false;
+      bMonth = parsed.getMonth() + 1;
+      bDay = parsed.getDate();
+    }
+    const now = new Date(birthdayClockTick);
+    return now.getMonth() + 1 === bMonth && now.getDate() === bDay;
+  }, [vipProfile?.dob, birthdayClockTick]);
+
+  const playBirthdayChime = () => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notes = [
+        { freq: 392.0, start: 0.0, dur: 0.16 },
+        { freq: 392.0, start: 0.18, dur: 0.14 },
+        { freq: 440.0, start: 0.34, dur: 0.24 },
+        { freq: 392.0, start: 0.6, dur: 0.24 },
+        { freq: 523.25, start: 0.86, dur: 0.26 },
+        { freq: 493.88, start: 1.15, dur: 0.42 },
+      ];
+      const base = ctx.currentTime + 0.03;
+      notes.forEach((n) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.freq, base + n.start);
+        gain.gain.setValueAtTime(0.0001, base + n.start);
+        gain.gain.exponentialRampToValueAtTime(0.11, base + n.start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, base + n.start + n.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(base + n.start);
+        osc.stop(base + n.start + n.dur + 0.04);
+      });
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 2200);
+    } catch {
+      // ignore WebAudio restrictions before gesture
+    }
+  };
+
+  useEffect(() => {
+    if (!isUserBirthdayToday || !vipProfile) {
+      setIsBirthdayModalOpen(false);
+      return;
+    }
+    if (showAppSplash || appLockState.isLocked) return;
+    const now = new Date(birthdayClockTick);
+    const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const bdayKey = `asiaflix_bday_shown_${now.getFullYear()}_${mmdd}_${vipProfile.id}`;
+    try {
+      if (localStorage.getItem(bdayKey) === '1') return;
+      localStorage.setItem(bdayKey, '1');
+    } catch {
+      // ignore storage quota errors
+    }
+    const timer = window.setTimeout(() => {
+      setIsBirthdayModalOpen(true);
+      playBirthdayChime();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [isUserBirthdayToday, vipProfile, showAppSplash, appLockState.isLocked, birthdayClockTick]);
+
   useEffect(() => {
     // STRICT APP-ONLY RULE: Never auto-trigger profile login gate in regular website browser mode
-    if (!isInstalledApp || showAppSplash || vipProfile) return;
+    if (!isInstalledApp || showAppSplash || vipProfile || appLockState.isLocked) return;
     try {
       if (sessionStorage.getItem('asiaflix_profile_gate_dismissed') === '1') return;
     } catch {
@@ -999,7 +1110,7 @@ export default function App() {
       }
     }, 450);
     return () => window.clearTimeout(gateTimer);
-  }, [isInstalledApp, showAppSplash, vipProfile]);
+  }, [isInstalledApp, showAppSplash, vipProfile, appLockState.isLocked]);
 
   useEffect(() => {
     // Preload & pre-key Official Channel Logo so first-click 8s Cinema Intro & Watermark render at 0ms
@@ -1021,6 +1132,7 @@ export default function App() {
     const syncDisplayMode = () => setIsInstalledApp(detectInstalledAppMode());
     syncDisplayMode();
     const handleHashInstall = () => {
+      if (!isAppInstallEnabled()) return;
       if (
         window.location.pathname.toLowerCase().startsWith('/install') ||
         window.location.search.includes('install=app') ||
@@ -1085,6 +1197,7 @@ export default function App() {
   }, []);
 
   const handleInstallApp = async () => {
+    if (!isAppInstallEnabled()) return;
     const winWithPrompt = window as unknown as {
       __deferredInstallPrompt?: { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null;
     };
@@ -1254,7 +1367,7 @@ export default function App() {
   const [isInstantSearchOpen, setIsInstantSearchOpen] = useState(false);
   const [instantSearchQuery, setInstantSearchQuery] = useState('');
   const [instantFilter, setInstantFilter] = useState<'All' | 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' | 'K-Drama' | 'C-Drama' | 'Movies' | 'Other Series'>('All');
-  const [adminInitialTab, setAdminInitialTab] = useState<'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>('trending');
+  const [adminInitialTab, setAdminInitialTab] = useState<'menu' | 'install_controller' | 'app_lock' | 'users' | 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>('menu');
 
   // --- CLOUD-SYNCED AD CONFIGURATION STATE ---
   const [adConfig, setAdConfig] = useState<AdConfig>(() => getLocalAdConfig());
@@ -1332,9 +1445,44 @@ export default function App() {
     }
   };
 
-  const handleOpenAdminWithTab = (tab: 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security') => {
+  const handleOpenAdminWithTab = (tab: 'menu' | 'install_controller' | 'app_lock' | 'users' | 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security') => {
     setAdminInitialTab(tab);
     setIsAdminOpen(true);
+  };
+
+  const handleLockLogoTap = () => {
+    const now = Date.now();
+    if (now - lockLogoTapRef.current.lastTap <= 900) {
+      lockLogoTapRef.current.count += 1;
+    } else {
+      lockLogoTapRef.current.count = 1;
+    }
+    lockLogoTapRef.current.lastTap = now;
+    if (lockLogoTapRef.current.count >= 3) {
+      lockLogoTapRef.current.count = 0;
+      handleAdminEntryTrigger();
+    }
+  };
+
+  const handleVerifyMasterLockPin = async (pinOverride?: string) => {
+    const candidate = (pinOverride ?? lockPinInput).trim();
+    if (candidate.length < 4 || candidate.length > 6 || lockPinChecking) return;
+    setLockPinChecking(true);
+    setLockPinError('');
+    try {
+      const ok = await verifyAppLockPin(candidate);
+      if (ok) {
+        setAppLockUnlockedInSession(true);
+        appLockState.unlockSession();
+        setLockPinInput('');
+        setLockPinError('');
+      } else {
+        setLockPinError('Incorrect Master PIN. Please try again.');
+        setLockPinInput('');
+      }
+    } finally {
+      setLockPinChecking(false);
+    }
   };
 
   const handleUpdateDramasCuration = (updatedDramas: DramaItem[]) => {
@@ -4327,7 +4475,11 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#08080c] text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full">
+    <div
+      className={`min-h-screen bg-[#08080c] text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full ${
+        appLockState.isLocked && !isAdminOpen ? 'overflow-hidden max-h-screen' : ''
+      }`}
+    >
       {/* Global 0ms GPU Alpha-Key SVG Filter for Black-Background Logos */}
       <svg width="0" height="0" className="absolute pointer-events-none opacity-0" aria-hidden="true">
         <defs>
@@ -4375,7 +4527,9 @@ export default function App() {
             isAdminAuthenticated={effectiveAdminUi}
             canBypassCaptureProtection={isAdminAuthenticated}
             isInstalledApp={isInstalledApp}
-            onRequestInstallApp={() => setIsAppDownloadModalOpen(true)}
+            onRequestInstallApp={() => {
+              if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+            }}
             isTopOne={dramas[0]?.id === selectedDrama.id || selectedDrama.spotlightTag === 'TOP #1'}
             onSubscribeDubAlert={handleSubscribeDubAlert}
             customLogoUrl={customLogoUrl}
@@ -4439,7 +4593,9 @@ export default function App() {
               vipProfile={vipProfile}
               onSurpriseMe={handleSurpriseMe}
               onInstallApp={handleInstallApp}
-              onOpenAppDownloadModal={() => setIsAppDownloadModalOpen(true)}
+              onOpenAppDownloadModal={() => {
+                if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+              }}
               isAppInstalled={isAppInstalled}
               isInstalledApp={isInstalledApp}
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
@@ -4452,6 +4608,7 @@ export default function App() {
               hasAppUpdate={hasAppUpdate}
               activeAppQuickChip={activeAppQuickChip}
               onSelectAppQuickChip={handleSelectAppQuickChip}
+              isUserBirthdayToday={isUserBirthdayToday}
             />
           )}
 
@@ -4530,6 +4687,7 @@ export default function App() {
                 onSurpriseMe={handleSurpriseMe}
                 activeAppQuickChip={activeAppQuickChip}
                 onSelectAppQuickChip={handleSelectAppQuickChip}
+                isUserBirthdayToday={isUserBirthdayToday}
               />
 
               {/* App-Exclusive: "Resume Watching" Floating Mini-Bar */}
@@ -4582,6 +4740,7 @@ export default function App() {
                 activeAppTab={activeAppTab}
                 watchlistCount={watchlist.length}
                 vipAvatar={vipProfile?.avatar}
+                isUserBirthdayToday={isUserBirthdayToday}
                 onGoHome={handleGoHome}
                 onOpenClips={() => {
                   setIsProfileModalOpen(false);
@@ -5095,6 +5254,7 @@ export default function App() {
       {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE MODE: Home, Guide, Search ONLY) */}
       <MobileBottomNav
         isInstalledApp={false}
+        isUserBirthdayToday={isUserBirthdayToday}
         onGoHome={handleGoHome}
         onFocusSearch={() => setIsInstantSearchOpen(true)}
         onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
@@ -5525,7 +5685,7 @@ export default function App() {
       )}
 
       {/* 14. OFFICIAL ASIAFLIX PRIME 14.8 MB LIVE APP DOWNLOAD PROGRESS INSTALLER MODAL (/install) */}
-      {isAppDownloadModalOpen && (
+      {appInstallEnabled && isAppDownloadModalOpen && (
         <div
           onClick={() => setIsAppDownloadModalOpen(false)}
           className="fixed inset-0 z-[85] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in overflow-y-auto"
@@ -5751,7 +5911,9 @@ export default function App() {
         isAdminAuthenticated={effectiveAdminUi}
         canBypassCaptureProtection={isAdminAuthenticated}
         isInstalledApp={isInstalledApp}
-        onRequestInstallApp={() => setIsAppDownloadModalOpen(true)}
+        onRequestInstallApp={() => {
+          if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+        }}
         showAdminClipCount={effectiveAdminUi}
       />
 
@@ -5794,7 +5956,9 @@ export default function App() {
           setIsClipsOpen(true);
         }}
         onInstallApp={handleInstallApp}
-        onOpenAppDownloadModal={() => setIsAppDownloadModalOpen(true)}
+        onOpenAppDownloadModal={() => {
+          if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+        }}
         isAppInstalled={isAppInstalled}
         onOpenAdmin={handleAdminEntryTrigger}
         isAdminAuthenticated={effectiveAdminUi}
@@ -5814,7 +5978,9 @@ export default function App() {
         isOpen={isAsiaFlixUseOpen}
         onClose={() => setIsAsiaFlixUseOpen(false)}
         videos={asiaFlixUseVideos}
-        onOpenInstallModal={() => setIsAppDownloadModalOpen(true)}
+        onOpenInstallModal={() => {
+          if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+        }}
         customLogoUrl={customLogoUrl}
       />
 
@@ -5835,14 +6001,16 @@ export default function App() {
         customLogoUrl={customLogoUrl}
         isInstalledApp={isInstalledApp}
         canBypassCaptureProtection={isAdminAuthenticated}
-        onRequestInstallApp={() => setIsAppDownloadModalOpen(true)}
+        onRequestInstallApp={() => {
+          if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+        }}
       />
 
       {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}
       {isAdminModeSwitcherOpen && isAdminAuthenticated && (
         <div
           onClick={() => setIsAdminModeSwitcherOpen(false)}
-          className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          className="fixed inset-0 z-[10010] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label="Select View Mode"
@@ -6054,6 +6222,208 @@ export default function App() {
                 </button>
               </>
             )}
+          </div>
+        </div>
+      )}
+      {/* 20. EXACT 24-HOUR BIRTHDAY CELEBRATION POPUP MODAL */}
+      {isBirthdayModalOpen && isUserBirthdayToday && vipProfile && !appLockState.isLocked && (
+        <div
+          onClick={() => setIsBirthdayModalOpen(false)}
+          className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Birthday Celebration"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#16121d] via-[#10111a] to-[#07070c] border border-[#ff7a00]/40 shadow-[0_0_60px_rgba(229,9,20,0.45)] p-6 text-center relative overflow-hidden space-y-4"
+          >
+            {/* Floating Party Balloons & Confetti Sparkles (Crimson / Neon Pink / Sunset Gold) */}
+            <div className="pointer-events-none select-none flex items-center justify-center gap-4 text-3xl">
+              <span className="animate-bounce" style={{ animationDelay: '0ms' }}>🎈</span>
+              <span className="animate-pulse text-[#ff7a00]">✨</span>
+              <span className="text-4xl animate-bounce" style={{ animationDelay: '150ms' }}>🎂</span>
+              <span className="animate-pulse text-[#ff1e56]">🎉</span>
+              <span className="animate-bounce" style={{ animationDelay: '300ms' }}>🎈</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsBirthdayModalOpen(false)}
+              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              aria-label="Close Birthday Celebration"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/25 to-[#ff7a00]/25 border border-[#ff7a00]/45 text-[11px] font-black uppercase tracking-wider text-[#ff7a00]">
+                24-Hour VIP Birthday Mode Active
+              </span>
+              <h2 className="text-2xl sm:text-[26px] font-black text-white tracking-tight leading-snug">
+                🎉 Happy Birthday, {(vipProfile.name || vipProfile.username || 'VIP Member').trim().split(/\s+/)[0]}! 🎂
+              </h2>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-black/50 border border-white/10 space-y-2">
+              <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed font-medium">
+                Wishing you an unforgettable year filled with joy, comfort, and endless binge-worthy K-Dramas, C-Dramas &amp; blockbusters! Thank you for being part of the AsiaFlix Prime VIP family.
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1 text-[11px] font-bold text-[#ff7a00]">
+                <span>🎈 Enjoy 1080p Ultra-Clear VIP Cinema All Day</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsBirthdayModalOpen(false)}
+              className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] hover:brightness-110 text-white text-sm font-black tracking-wide shadow-[0_0_25px_rgba(255,30,86,0.45)] flex items-center justify-center gap-2 cursor-pointer transition-all whitespace-nowrap"
+            >
+              <span>🎬 Start Birthday Binge</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 21. APP MASTER PIN LOCK SHIELD (BLURRED FULLSCREEN LOCK SCREEN + 3-TAP ADMIN RECOVERY) */}
+      {appLockState.isLocked && !isAdminOpen && (
+        <div
+          className="fixed inset-0 z-[9999] backdrop-blur-2xl bg-[#07070c]/92 flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="App Master PIN Lock Shield"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-[#10111a]/95 border border-white/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 text-center space-y-5 relative overflow-hidden">
+            <div className="flex flex-col items-center gap-3">
+              <button
+                type="button"
+                onClick={handleLockLogoTap}
+                className="relative group focus:outline-none cursor-pointer"
+                title="AsiaFlix Prime"
+                aria-label="AsiaFlix Prime Shield"
+              >
+                <img
+                  src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
+                  alt="AsiaFlix Prime"
+                  referrerPolicy="no-referrer"
+                  style={{
+                    filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(229,9,20,0.55))',
+                    mixBlendMode: 'screen',
+                    background: 'transparent',
+                  }}
+                  className="w-16 h-16 object-contain"
+                />
+              </button>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#e50914]/40 text-[11px] font-black uppercase tracking-wider text-[#ff1e56]">
+                <Lock className="w-3.5 h-3.5" />
+                <span>App Master PIN Lock</span>
+              </div>
+              <h2 className="text-lg font-black text-white tracking-tight">
+                AsiaFlix Prime is Locked. Enter VIP PIN to Unlock.
+              </h2>
+            </div>
+
+            {/* 4-to-6 Digit PIN Dot Display */}
+            <div className="flex items-center justify-center gap-2.5 py-2">
+              {[0, 1, 2, 3, 4, 5].map((idx) => {
+                const filled = idx < lockPinInput.length;
+                return (
+                  <div
+                    key={idx}
+                    className={`w-3.5 h-3.5 rounded-full border transition-all ${
+                      filled
+                        ? 'bg-gradient-to-br from-[#e50914] to-[#ff7a00] border-[#ff7a00] scale-110 shadow-[0_0_10px_rgba(255,30,86,0.7)]'
+                        : 'bg-white/5 border-white/20'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleVerifyMasterLockPin();
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                autoFocus
+                value={lockPinInput}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setLockPinInput(digits);
+                  if (lockPinError) setLockPinError('');
+                }}
+                placeholder="Enter 4–6 digit PIN"
+                className="w-full px-4 py-3 rounded-2xl bg-black/60 border border-white/15 focus:border-[#ff1e56] text-center text-lg font-black tracking-[0.45em] text-white outline-none placeholder:tracking-normal placeholder:text-xs placeholder:font-semibold placeholder:text-zinc-500"
+              />
+
+              {lockPinError && (
+                <p className="text-xs font-bold text-[#ff1e56] bg-[#e50914]/15 border border-[#e50914]/35 rounded-xl py-2 px-3">
+                  {lockPinError}
+                </p>
+              )}
+
+              {/* Numeric Keypad */}
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                  <button
+                    key={digit}
+                    type="button"
+                    onClick={() => {
+                      if (lockPinInput.length < 6) {
+                        setLockPinInput((prev) => prev + digit);
+                        if (lockPinError) setLockPinError('');
+                      }
+                    }}
+                    className="py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-base font-black text-white cursor-pointer transition-colors active:scale-95"
+                  >
+                    {digit}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLockPinInput('');
+                    setLockPinError('');
+                  }}
+                  className="py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-xs font-bold text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (lockPinInput.length < 6) {
+                      setLockPinInput((prev) => prev + '0');
+                      if (lockPinError) setLockPinError('');
+                    }
+                  }}
+                  className="py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-base font-black text-white cursor-pointer transition-colors active:scale-95"
+                >
+                  0
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLockPinInput((prev) => prev.slice(0, -1))}
+                  className="py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-xs font-bold text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  ⌫
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={lockPinInput.length < 4 || lockPinChecking}
+                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] hover:brightness-110 disabled:opacity-45 text-white text-sm font-black tracking-wide shadow-[0_0_24px_rgba(229,9,20,0.45)] cursor-pointer transition-all"
+              >
+                {lockPinChecking ? 'Verifying PIN...' : '🔓 Unlock AsiaFlix Prime'}
+              </button>
+            </form>
           </div>
         </div>
       )}

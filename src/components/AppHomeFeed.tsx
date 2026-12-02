@@ -303,6 +303,7 @@ interface AppHomeFeedProps {
   onSelectAppQuickChip?: (
     chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
   ) => void;
+  isUserBirthdayToday?: boolean;
 }
 
 export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
@@ -357,6 +358,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   onSurpriseMe,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
+  isUserBirthdayToday = false,
 }) => {
   const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
@@ -538,18 +540,26 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenProfile}
-          className="w-8 h-8 rounded-full border-2 border-[#ff1e56] overflow-hidden bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center text-xs font-black text-white shadow-[0_0_14px_rgba(255,30,86,0.55)] cursor-pointer shrink-0"
+          className="relative w-8 h-8 rounded-full border-2 border-[#ff1e56] bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center text-xs font-black text-white shadow-[0_0_14px_rgba(255,30,86,0.55)] cursor-pointer shrink-0"
           aria-label="Open Profile"
           title={vipProfile ? `${vipProfile.name} • Profile` : 'Sign In / Profile'}
         >
-          {isValidPhoto(vipProfile?.avatar) ? (
-            <img
-              src={vipProfile?.avatar}
-              alt={vipProfile?.name || 'Profile'}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            (vipProfile?.name?.trim()?.[0] || 'A').toUpperCase()
+          <span className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+            {isValidPhoto(vipProfile?.avatar) ? (
+              <img
+                src={vipProfile?.avatar}
+                alt={vipProfile?.name || 'Profile'}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              (vipProfile?.name?.trim()?.[0] || 'A').toUpperCase()
+            )}
+          </span>
+          {isUserBirthdayToday && (
+            <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
+              🎈
+            </span>
           )}
         </button>
       )}
@@ -656,17 +666,24 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onClick={handleLogoTap}
             className="flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap cursor-pointer"
           >
-            <img
-              src={transparentLogoSrc}
-              alt="AsiaFlix Prime"
-              referrerPolicy="no-referrer"
-              style={{
-                filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 12px rgba(255,42,133,0.75))',
-                mixBlendMode: 'screen',
-                background: 'transparent',
-              }}
-              className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
-            />
+            <div className="relative shrink-0">
+              <img
+                src={transparentLogoSrc}
+                alt="AsiaFlix Prime"
+                referrerPolicy="no-referrer"
+                style={{
+                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 12px rgba(255,42,133,0.75))',
+                  mixBlendMode: 'screen',
+                  background: 'transparent',
+                }}
+                className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
+              />
+              {isUserBirthdayToday && (
+                <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
+                  🎈
+                </span>
+              )}
+            </div>
             <div className="flex items-baseline gap-1 shrink-0 whitespace-nowrap">
               <span className="text-[15px] sm:text-lg font-black text-white tracking-tight whitespace-nowrap">AsiaFlix</span>
               <span className="text-[15px] sm:text-lg font-black bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent whitespace-nowrap">

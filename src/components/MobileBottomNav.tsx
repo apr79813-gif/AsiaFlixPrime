@@ -15,6 +15,7 @@ interface MobileBottomNavProps {
   onOpenClips?: () => void;
   onOpenProfile?: () => void;
   vipAvatar?: string;
+  isUserBirthdayToday?: boolean;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
@@ -28,6 +29,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onOpenClips,
   onOpenProfile,
   vipAvatar,
+  isUserBirthdayToday = false,
 }) => {
   const { t } = useAppTranslation();
 
@@ -40,11 +42,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <button
           type="button"
           onClick={onGoHome}
-          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-xl transition-colors cursor-pointer ${
+          className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-xl transition-colors cursor-pointer ${
             activeAppTab === 'home' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          <Home className={`w-5 h-5 ${activeAppTab === 'home' ? 'text-[#e50914]' : ''}`} />
+          <div className="relative">
+            <Home className={`w-5 h-5 ${activeAppTab === 'home' ? 'text-[#e50914]' : ''}`} />
+            {isUserBirthdayToday && (
+              <span className="pointer-events-none absolute -top-2.5 -right-2.5 text-[11px] animate-bounce">🎈</span>
+            )}
+          </div>
           <span className="text-[10px] font-bold tracking-tight">{t('home')}</span>
         </button>
 
@@ -95,17 +102,23 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             activeAppTab === 'profile' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          {vipAvatar && (vipAvatar.startsWith('data:image') || vipAvatar.startsWith('http')) ? (
-            <img
-              src={vipAvatar}
-              alt={t('profile')}
-              className={`w-5 h-5 rounded-full object-cover border ${
-                activeAppTab === 'profile' ? 'border-[#e50914]' : 'border-white/30'
-              }`}
-            />
-          ) : (
-            <User className={`w-5 h-5 ${activeAppTab === 'profile' ? 'text-[#e50914]' : ''}`} />
-          )}
+          <div className="relative">
+            {vipAvatar && (vipAvatar.startsWith('data:image') || vipAvatar.startsWith('http')) ? (
+              <img
+                src={vipAvatar}
+                alt={t('profile')}
+                referrerPolicy="no-referrer"
+                className={`w-5 h-5 rounded-full object-cover border ${
+                  activeAppTab === 'profile' ? 'border-[#e50914]' : 'border-white/30'
+                }`}
+              />
+            ) : (
+              <User className={`w-5 h-5 ${activeAppTab === 'profile' ? 'text-[#e50914]' : ''}`} />
+            )}
+            {isUserBirthdayToday && (
+              <span className="pointer-events-none absolute -top-2.5 -right-2.5 text-[11px] animate-bounce">🎈</span>
+            )}
+          </div>
           <span className="text-[10px] font-bold tracking-tight">{t('profile')}</span>
         </button>
       </nav>

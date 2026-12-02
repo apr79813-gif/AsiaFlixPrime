@@ -94,6 +94,7 @@ export interface VipProfile {
   contact: string;
   pinOrPassword?: string;
   avatar: string;
+  dob?: string;
   coverBannerUrl?: string;
   defaultAudio: AudioType;
   preferredSubLang?: string;
@@ -110,6 +111,7 @@ export interface DramaItem {
   originalTitle?: string;
   category: DramaCategory;
   releaseYear: number;
+  streamAddedAt?: number;
   status: DramaStatus;
   rating: number; // e.g. 9.3
   poster: string;

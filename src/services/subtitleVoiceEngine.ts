@@ -1,18 +1,33 @@
 import { SubtitleCue, convertToNaturalHinglish } from './vipPlayerHelper';
 
 export type ProfileId =
+  | 'Empress'
+  | 'Emperor'
+  | 'Romantic_Prince'
+  | 'Young_Concubine'
+  | 'Chief_Justice'
+  | 'Noble_Duke'
+  | 'Lady_In_Waiting'
+  | 'Young_Lord'
+  | 'Queen_Dowager'
+  | 'Cunning_Minister'
+  | 'Noble_Lady'
+  | 'Royal_Herald'
+  | 'Palace_Guard'
+  | 'Maid_Attendant'
+  | 'Child_Char'
   | 'Male_Lead_1'
   | 'Male_Char_2'
   | 'Male_Char_3'
   | 'Female_Lead_1'
   | 'Female_Char_2'
   | 'Female_Char_3'
-  | 'Child_Char'
   | 'Deep_Male_Char'
   | 'Young_Female_Char';
 
 export interface CharacterVoiceProfile {
   id: ProfileId;
+  label: string;
   voice: string;
   baseRate: number;
   basePitch: number;
@@ -20,92 +35,84 @@ export interface CharacterVoiceProfile {
   gender: 'M' | 'F';
 }
 
+export const STUDIO_15_PERSONAS: ProfileId[] = [
+  'Empress',
+  'Emperor',
+  'Romantic_Prince',
+  'Young_Concubine',
+  'Chief_Justice',
+  'Noble_Duke',
+  'Lady_In_Waiting',
+  'Young_Lord',
+  'Queen_Dowager',
+  'Cunning_Minister',
+  'Noble_Lady',
+  'Royal_Herald',
+  'Palace_Guard',
+  'Maid_Attendant',
+  'Child_Char',
+];
+
 export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
-  Male_Lead_1: {
-    id: 'Male_Lead_1',
-    voice: 'hi-IN-MadhurNeural',
-    baseRate: 1.04,
-    basePitch: 0.96,
-    detuneCents: 0,
-    gender: 'M',
-  },
-  Male_Char_2: {
-    id: 'Male_Char_2',
-    voice: 'en-IN-PrabhatNeural',
-    baseRate: 1.07,
-    basePitch: 1.04,
-    detuneCents: 45,
-    gender: 'M',
-  },
-  Male_Char_3: {
-    id: 'Male_Char_3',
-    voice: 'hi-IN-MadhurNeural',
-    baseRate: 1.0,
-    basePitch: 0.86,
-    detuneCents: -140,
-    gender: 'M',
-  },
-  Female_Lead_1: {
-    id: 'Female_Lead_1',
-    voice: 'hi-IN-SwaraNeural',
-    baseRate: 1.04,
-    basePitch: 1.04,
-    detuneCents: 0,
-    gender: 'F',
-  },
-  Female_Char_2: {
-    id: 'Female_Char_2',
-    voice: 'en-IN-NeerjaNeural',
-    baseRate: 1.05,
-    basePitch: 0.98,
-    detuneCents: -35,
-    gender: 'F',
-  },
-  Female_Char_3: {
-    id: 'Female_Char_3',
-    voice: 'hi-IN-SwaraNeural',
-    baseRate: 1.08,
-    basePitch: 1.12,
-    detuneCents: 105,
-    gender: 'F',
-  },
-  Child_Char: {
-    id: 'Child_Char',
-    voice: 'hi-IN-SwaraNeural',
-    baseRate: 1.08,
-    basePitch: 1.24,
-    detuneCents: 260,
-    gender: 'F',
-  },
-  Deep_Male_Char: {
-    id: 'Deep_Male_Char',
-    voice: 'hi-IN-MadhurNeural',
-    baseRate: 1.0,
-    basePitch: 0.86,
-    detuneCents: -185,
-    gender: 'M',
-  },
-  Young_Female_Char: {
-    id: 'Young_Female_Char',
-    voice: 'hi-IN-SwaraNeural',
-    baseRate: 1.06,
-    basePitch: 1.12,
-    detuneCents: 115,
-    gender: 'F',
-  },
+  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 0.99, basePitch: 1.03, detuneCents: 15, gender: 'F' },
+  Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.96, basePitch: 0.87, detuneCents: -165, gender: 'M' },
+  Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.97, detuneCents: -15, gender: 'M' },
+  Young_Concubine: { id: 'Young_Concubine', label: 'Young Concubine / Maiden', voice: 'hi-IN-SwaraNeural', baseRate: 1.05, basePitch: 1.11, detuneCents: 95, gender: 'F' },
+  Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.95, basePitch: 0.89, detuneCents: -135, gender: 'M' },
+  Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 1.01, basePitch: 0.93, detuneCents: -65, gender: 'M' },
+  Lady_In_Waiting: { id: 'Lady_In_Waiting', label: 'Lady-in-Waiting / Friend', voice: 'en-IN-NeerjaNeural', baseRate: 1.06, basePitch: 1.07, detuneCents: 55, gender: 'F' },
+  Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 1.07, basePitch: 1.04, detuneCents: 45, gender: 'M' },
+  Queen_Dowager: { id: 'Queen_Dowager', label: 'Queen Dowager / Matriarch', voice: 'en-IN-NeerjaNeural', baseRate: 0.94, basePitch: 0.94, detuneCents: -85, gender: 'F' },
+  Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 1.03, basePitch: 0.95, detuneCents: -35, gender: 'M' },
+  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.01, basePitch: 1.02, detuneCents: -10, gender: 'F' },
+  Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 1.08, basePitch: 1.0, detuneCents: 20, gender: 'M' },
+  Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 1.05, basePitch: 0.85, detuneCents: -195, gender: 'M' },
+  Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant', voice: 'hi-IN-SwaraNeural', baseRate: 1.09, basePitch: 1.14, detuneCents: 135, gender: 'F' },
+  Child_Char: { id: 'Child_Char', label: 'Young Child', voice: 'hi-IN-SwaraNeural', baseRate: 1.08, basePitch: 1.24, detuneCents: 260, gender: 'F' },
+  Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.04, basePitch: 0.96, detuneCents: 0, gender: 'M' },
+  Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 1.07, basePitch: 1.04, detuneCents: 45, gender: 'M' },
+  Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.0, basePitch: 0.86, detuneCents: -140, gender: 'M' },
+  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 0, gender: 'F' },
+  Female_Char_2: { id: 'Female_Char_2', label: 'Noble Woman (F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.05, basePitch: 0.98, detuneCents: -35, gender: 'F' },
+  Female_Char_3: { id: 'Female_Char_3', label: 'Young Maiden (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.08, basePitch: 1.12, detuneCents: 105, gender: 'F' },
+  Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.0, basePitch: 0.86, detuneCents: -185, gender: 'M' },
+  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.06, basePitch: 1.12, detuneCents: 115, gender: 'F' },
 };
 
 const PROFILE_ROTATION: ProfileId[] = [
-  'Female_Lead_1',
-  'Male_Lead_1',
-  'Young_Female_Char',
-  'Male_Char_2',
-  'Female_Char_2',
-  'Deep_Male_Char',
+  'Empress',
+  'Romantic_Prince',
+  'Young_Concubine',
+  'Noble_Duke',
+  'Lady_In_Waiting',
+  'Chief_Justice',
+  'Queen_Dowager',
+  'Young_Lord',
+  'Noble_Lady',
+  'Cunning_Minister',
+  'Maid_Attendant',
+  'Emperor',
 ];
 
-const MALE_PROFILES: ProfileId[] = ['Male_Lead_1', 'Male_Char_2', 'Deep_Male_Char'];
-const FEMALE_PROFILES: ProfileId[] = ['Female_Lead_1', 'Young_Female_Char', 'Female_Char_2'];
+const MALE_PROFILES: ProfileId[] = [
+  'Romantic_Prince',
+  'Noble_Duke',
+  'Young_Lord',
+  'Emperor',
+  'Chief_Justice',
+  'Cunning_Minister',
+  'Royal_Herald',
+  'Palace_Guard',
+];
+
+const FEMALE_PROFILES: ProfileId[] = [
+  'Empress',
+  'Young_Concubine',
+  'Lady_In_Waiting',
+  'Noble_Lady',
+  'Queen_Dowager',
+  'Maid_Attendant',
+];
 
 const LANGUAGE_VOICE_BANKS: Record<
   string,
@@ -188,7 +195,14 @@ const LANGUAGE_VOICE_BANKS: Record<
   },
 };
 
-export type VoicePersonaMode = 'auto' | 'male' | 'female' | 'child' | 'deep_male' | 'young_female';
+export type VoicePersonaMode =
+  | 'auto'
+  | 'male'
+  | 'female'
+  | 'child'
+  | 'deep_male'
+  | 'young_female'
+  | ProfileId;
 
 export interface AiDubAudioTrackOption {
   code: string;
@@ -300,7 +314,15 @@ function detectGrammarGenderFromText(text: string): 'M' | 'F' | null {
   return null;
 }
 
-export type DialogueEmotion = 'excited' | 'question' | 'sad' | 'romantic' | 'angry' | 'calm';
+export type DialogueEmotion =
+  | 'excited'
+  | 'question'
+  | 'sad'
+  | 'romantic'
+  | 'angry'
+  | 'whisper'
+  | 'crying'
+  | 'calm';
 
 export function analyzeEmotionalProsody(text: string): {
   emotion: DialogueEmotion;
@@ -314,8 +336,20 @@ export function analyzeEmotionalProsody(text: string): {
   let emotion: DialogueEmotion = 'calm';
   const low = text.toLowerCase();
 
-  if (
-    /\b(hate|kill|stop|shut\s+up|bastard|liar|enough|damn|bakwas|chup|mat|mar\s+dunga|himmat|gussa)\b|गुस्सा|चुप|बंद\s*करो|हिम्मत/i.test(
+  if (/\b(whisper|whispers|shh|quietly|secretly|chupke|dheere)\b|\[whisper/i.test(low)) {
+    emotion = 'whisper';
+    pitchMult = 0.94;
+    volumeMult = 0.78;
+    rateMult = 0.88;
+  } else if (
+    /\b(sobbing|crying|weeps|tears|ro\s+rahi|ro\s+raha|aansu|bikhra)\b|\[cry/i.test(low)
+  ) {
+    emotion = 'crying';
+    pitchMult = 1.03;
+    volumeMult = 0.86;
+    rateMult = 0.87;
+  } else if (
+    /\b(hate|kill|stop|shut\s+up|bastard|liar|enough|damn|bakwas|chup|mat|mar\s+dunga|himmat|gussa|arrest|guards)\b|गुस्सा|चुप|बंद\s*करो|हिम्मत/i.test(
       low
     ) ||
     text.includes('!!')
@@ -334,7 +368,7 @@ export function analyzeEmotionalProsody(text: string): {
     volumeMult = 0.94;
     rateMult = 0.92;
   } else if (
-    /\b(sorry|cry|tears|hurt|pain|alone|dead|goodbye|maaf|dard|rona|aansu|toot|alvida|udaas)\b|माफ़|दर्द|अकेला|अलविदा|आँसू/i.test(
+    /\b(sorry|cry|hurt|pain|alone|dead|goodbye|maaf|dard|rona|toot|alvida|udaas)\b|माफ़|दर्द|अकेला|अलविदा|आँसू/i.test(
       low
     ) ||
     text.includes('...') ||
@@ -366,6 +400,120 @@ function detectEmotionModifiers(text: string): {
   rateMult: number;
 } {
   return analyzeEmotionalProsody(text);
+}
+
+export interface OriginalAudioCueAnalysis {
+  gender: 'M' | 'F' | null;
+  f0Hz: number | null;
+  rms: number;
+  crestFactor: number;
+  emotion: DialogueEmotion;
+  suggestedProfile: ProfileId | null;
+  hasCrowdAmbience: boolean;
+}
+
+/**
+ * Inspects real-time original audio waveform (F0 pitch 80-340Hz, RMS energy, crest factor)
+ * combined with text honorifics/pronouns/speaker cues to assign consistent character & emotion.
+ */
+export function analyzeOriginalAudioAndCue(params: {
+  analyser: AnalyserNode | null;
+  audioCtx: AudioContext | null;
+  text: string;
+  speakerMap?: Map<string, ProfileId>;
+}): OriginalAudioCueAnalysis {
+  const { analyser, audioCtx, text, speakerMap } = params;
+  let f0Hz: number | null = null;
+  let rms = 0;
+  let crestFactor = 1;
+
+  if (analyser && audioCtx) {
+    try {
+      const sampleBuf = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(sampleBuf);
+      let sumSq = 0;
+      let peak = 0;
+      for (let i = 0; i < sampleBuf.length; i++) {
+        const v = Math.abs(sampleBuf[i]);
+        sumSq += v * v;
+        if (v > peak) peak = v;
+      }
+      rms = Math.sqrt(sumSq / Math.max(1, sampleBuf.length));
+      crestFactor = rms > 0.0001 ? peak / rms : 1;
+      const rawF0 = estimateF0FromSamples(sampleBuf, audioCtx.sampleRate);
+      if (rawF0 !== null && rawF0 >= 80 && rawF0 <= 340) {
+        f0Hz = rawF0;
+      }
+    } catch {}
+  }
+
+  const low = text.toLowerCase();
+  const baseEmo = analyzeEmotionalProsody(text);
+  let emotion: DialogueEmotion = baseEmo.emotion;
+
+  if (rms > 0.004 && rms < 0.032 && baseEmo.emotion === 'calm') {
+    emotion = 'whisper';
+  } else if (crestFactor > 4.6 && rms > 0.14 && baseEmo.emotion === 'calm') {
+    emotion = 'angry';
+  } else if (f0Hz !== null && f0Hz > 245 && rms > 0.04 && rms < 0.11 && /\.\.\.|sorry|maaf/i.test(low)) {
+    emotion = 'crying';
+  }
+
+  const acousticGender: 'M' | 'F' | null =
+    f0Hz === null ? null : f0Hz < 168 ? 'M' : f0Hz > 175 ? 'F' : null;
+
+  let suggestedProfile: ProfileId | null = null;
+  const namedMatch = text.match(/^([A-Za-z][A-Za-z0-9 ._-]{1,22}):\s+/);
+  if (namedMatch && speakerMap) {
+    const existing = speakerMap.get(namedMatch[1].trim().toLowerCase());
+    if (existing) suggestedProfile = existing;
+  }
+
+  if (!suggestedProfile) {
+    if (/\b(?:child|kid|little\s+(?:boy|girl)|baccha|bacchi|beta|beti)\b|बच्चा|बेटा|बेटी/i.test(low)) {
+      suggestedProfile = 'Child_Char';
+    } else if (/\b(?:emperor|your\s+majesty|king|maharaj|samrat)\b|महाराज|सम्राट/i.test(low) && acousticGender !== 'F') {
+      suggestedProfile = 'Emperor';
+    } else if (/\b(?:empress|maharani|queen\s+mother|queen\s+dowager)\b|महारानी|राजमाता/i.test(low)) {
+      suggestedProfile = /\b(?:dowager|mother|rajmata)\b/i.test(low) ? 'Queen_Dowager' : 'Empress';
+    } else if (/\b(?:justice|judge|magistrate|elder|chairman)\b/i.test(low)) {
+      suggestedProfile = 'Chief_Justice';
+    } else if (/\b(?:minister|advisor|chancellor|counselor)\b|मंत्री/i.test(low)) {
+      suggestedProfile = 'Cunning_Minister';
+    } else if (/\b(?:duke|general|commander|senapati)\b|सेनापति/i.test(low)) {
+      suggestedProfile = 'Noble_Duke';
+    } else if (/\b(?:guard|soldier|captain|sipahi)\b|सिपाही/i.test(low)) {
+      suggestedProfile = 'Palace_Guard';
+    } else if (/\b(?:herald|announcer|proclaim|hear\s+ye)\b/i.test(low)) {
+      suggestedProfile = 'Royal_Herald';
+    } else if (/\b(?:concubine|princess|rajkumari)\b/i.test(low)) {
+      suggestedProfile = 'Young_Concubine';
+    } else if (/\b(?:maid|servant|attendant|dasi)\b/i.test(low)) {
+      suggestedProfile = 'Maid_Attendant';
+    } else if (/\b(?:prince|rajkumar|oppa|hyung)\b/i.test(low)) {
+      suggestedProfile = 'Romantic_Prince';
+    } else if (f0Hz !== null) {
+      if (f0Hz < 120) suggestedProfile = 'Emperor';
+      else if (f0Hz < 168) suggestedProfile = 'Romantic_Prince';
+      else if (f0Hz > 250) suggestedProfile = 'Young_Concubine';
+      else if (f0Hz > 175) suggestedProfile = 'Empress';
+    }
+  }
+
+  const hasCrowdAmbience =
+    /\[(?:crowd|murmurs?|cheering|gasps?|courtroom|applause|chatter|people\s+(?:gasp|cheer|whisper))\]|\b(?:crowd\s+(?:murmurs|cheers|gasps)|all\s+hail|long\s+live\s+the\s+(?:king|emperor|empress)|court\s+murmurs|shor|bheed|sab\s+log)\b/i.test(
+      text
+    );
+
+  return {
+    gender: acousticGender,
+    f0Hz,
+    rms,
+    crestFactor,
+    emotion,
+    suggestedProfile,
+    hasCrowdAmbience,
+  };
 }
 
 const SFX_LINE_PATTERN =
@@ -659,7 +807,7 @@ function estimateF0FromSamples(buf: Float32Array, sampleRate: number): number | 
 
   if (bestCorr < 0.45 || bestLag <= 0) return null;
   const f0 = sampleRate / bestLag;
-  return f0 >= 80 && f0 <= 320 ? f0 : null;
+  return f0 >= 80 && f0 <= 340 ? f0 : null;
 }
 
 export class SubtitleVoiceEngine {
@@ -781,8 +929,10 @@ export class SubtitleVoiceEngine {
   }
 
   public setVoicePersona(mode: VoicePersonaMode): void {
-    const validModes: VoicePersonaMode[] = ['auto', 'male', 'female', 'child', 'deep_male', 'young_female'];
-    const next: VoicePersonaMode = validModes.includes(mode) ? mode : 'auto';
+    const legacyModes: VoicePersonaMode[] = ['auto', 'male', 'female', 'child', 'deep_male', 'young_female'];
+    const isValid =
+      legacyModes.includes(mode) || Object.prototype.hasOwnProperty.call(CHARACTER_PROFILES, mode);
+    const next: VoicePersonaMode = isValid ? mode : 'auto';
     if (this.voicePersona !== next) {
       this.voicePersona = next;
       this.cache.clear();
@@ -821,17 +971,36 @@ export class SubtitleVoiceEngine {
   private getVoiceForProfile(profileId: ProfileId): string {
     const bank = LANGUAGE_VOICE_BANKS[this.activeLangCode] || LANGUAGE_VOICE_BANKS.hi;
     if (this.voicePersona === 'male') return bank.male[0];
-    if (this.voicePersona === 'deep_male') return bank.male[2] || bank.male[0];
-    if (this.voicePersona === 'female') return bank.female[0];
-    if (this.voicePersona === 'child') return bank.female[2] || bank.female[0];
-    if (this.voicePersona === 'young_female') return bank.female[2] || bank.female[1] || bank.female[0];
+    if (this.voicePersona === 'deep_male' || this.voicePersona === 'Emperor' || this.voicePersona === 'Palace_Guard') {
+      return bank.male[2] || bank.male[0];
+    }
+    if (this.voicePersona === 'female' || this.voicePersona === 'Empress') return bank.female[0];
+    if (this.voicePersona === 'child' || this.voicePersona === 'Child_Char') return bank.female[2] || bank.female[0];
+    if (this.voicePersona === 'young_female' || this.voicePersona === 'Young_Concubine' || this.voicePersona === 'Maid_Attendant') {
+      return bank.female[2] || bank.female[1] || bank.female[0];
+    }
+    if (this.voicePersona !== 'auto' && CHARACTER_PROFILES[this.voicePersona as ProfileId]) {
+      const p = CHARACTER_PROFILES[this.voicePersona as ProfileId];
+      return p.gender === 'M' ? bank.male[1] || bank.male[0] : bank.female[1] || bank.female[0];
+    }
 
-    if (profileId === 'Male_Lead_1') return bank.male[0];
-    if (profileId === 'Male_Char_2') return bank.male[1];
-    if (profileId === 'Male_Char_3' || profileId === 'Deep_Male_Char') return bank.male[2] || bank.male[0];
-    if (profileId === 'Female_Lead_1') return bank.female[0];
-    if (profileId === 'Female_Char_2') return bank.female[1];
-    return bank.female[2] || bank.female[0];
+    const prof = CHARACTER_PROFILES[profileId];
+    if (prof.gender === 'M') {
+      if (profileId === 'Emperor' || profileId === 'Palace_Guard' || profileId === 'Deep_Male_Char' || profileId === 'Male_Char_3') {
+        return bank.male[2] || bank.male[0];
+      }
+      if (profileId === 'Noble_Duke' || profileId === 'Young_Lord' || profileId === 'Cunning_Minister' || profileId === 'Male_Char_2') {
+        return bank.male[1] || bank.male[0];
+      }
+      return bank.male[0];
+    }
+    if (profileId === 'Lady_In_Waiting' || profileId === 'Queen_Dowager' || profileId === 'Female_Char_2') {
+      return bank.female[1] || bank.female[0];
+    }
+    if (profileId === 'Young_Concubine' || profileId === 'Maid_Attendant' || profileId === 'Child_Char' || profileId === 'Young_Female_Char' || profileId === 'Female_Char_3') {
+      return bank.female[2] || bank.female[0];
+    }
+    return bank.female[0];
   }
 
   public setExternalAudioMode(active: boolean): void {
@@ -1310,53 +1479,56 @@ export class SubtitleVoiceEngine {
         }
       }
 
-      // Character Persona assignment across all 5 studio voice personas + auto speaker/child/commander cues
+      // Character Persona assignment across all 15 studio voice personas + auto acoustic & cast cue
+      const acousticAnalysis = analyzeOriginalAudioAndCue({
+        analyser: this.vocalAnalyser,
+        audioCtx: this.audioCtx,
+        text: seg,
+        speakerMap: this.speakerMap,
+      });
+
       if (this.voicePersona === 'male') {
         explicitGender = 'M';
-        profileId = 'Male_Lead_1';
+        profileId = 'Romantic_Prince';
       } else if (this.voicePersona === 'deep_male') {
         explicitGender = 'M';
-        profileId = 'Deep_Male_Char';
+        profileId = 'Emperor';
       } else if (this.voicePersona === 'female') {
         explicitGender = 'F';
-        profileId = 'Female_Lead_1';
+        profileId = 'Empress';
       } else if (this.voicePersona === 'child') {
         explicitGender = 'F';
         profileId = 'Child_Char';
       } else if (this.voicePersona === 'young_female') {
         explicitGender = 'F';
-        profileId = 'Young_Female_Char';
+        profileId = 'Young_Concubine';
+      } else if (this.voicePersona !== 'auto' && CHARACTER_PROFILES[this.voicePersona as ProfileId]) {
+        profileId = this.voicePersona as ProfileId;
+        explicitGender = CHARACTER_PROFILES[profileId].gender;
       } else if (!profileId) {
-        const childCue = /\b(?:kid|child|little\s+(?:girl|boy)|baby|baccha|bacchi|beta|beti|bholu|chotu)\b|बच्चा|बेटा|बेटी|नन्हे/i.test(
-          text
-        );
-        const elderDeepCue = /\b(?:commander|general|king|emperor|father|grandfather|chairman|master|uncle|sir)\b|राजा|महाराज|सेनापति|पिताजी|दादाजी/i.test(
-          text
-        );
-        const chosenGender = explicitGender || (idx === 0 ? liveAcousticGender : null);
-        if (childCue) {
-          profileId = 'Child_Char';
-          explicitGender = 'F';
-        } else if (elderDeepCue && chosenGender !== 'F') {
-          profileId = 'Deep_Male_Char';
-          explicitGender = 'M';
-        } else if (chosenGender === 'M') {
-          profileId = MALE_PROFILES[this.nextMaleIdx % MALE_PROFILES.length];
-          if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
-            this.nextMaleIdx++;
-          }
-          explicitGender = 'M';
-        } else if (chosenGender === 'F') {
-          profileId = FEMALE_PROFILES[this.nextFemaleIdx % FEMALE_PROFILES.length];
-          if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
-            this.nextFemaleIdx++;
-          }
-          explicitGender = 'F';
+        if (acousticAnalysis.suggestedProfile) {
+          profileId = acousticAnalysis.suggestedProfile;
+          explicitGender = CHARACTER_PROFILES[profileId].gender;
         } else {
-          if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
-            this.lastUnlabeledProfileIdx = (this.lastUnlabeledProfileIdx + 1) % PROFILE_ROTATION.length;
+          const chosenGender = explicitGender || (idx === 0 ? liveAcousticGender || acousticAnalysis.gender : null);
+          if (chosenGender === 'M') {
+            profileId = MALE_PROFILES[this.nextMaleIdx % MALE_PROFILES.length];
+            if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
+              this.nextMaleIdx++;
+            }
+            explicitGender = 'M';
+          } else if (chosenGender === 'F') {
+            profileId = FEMALE_PROFILES[this.nextFemaleIdx % FEMALE_PROFILES.length];
+            if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
+              this.nextFemaleIdx++;
+            }
+            explicitGender = 'F';
+          } else {
+            if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
+              this.lastUnlabeledProfileIdx = (this.lastUnlabeledProfileIdx + 1) % PROFILE_ROTATION.length;
+            }
+            profileId = PROFILE_ROTATION[this.lastUnlabeledProfileIdx];
           }
-          profileId = PROFILE_ROTATION[this.lastUnlabeledProfileIdx];
         }
       }
 
@@ -1371,7 +1543,7 @@ export class SubtitleVoiceEngine {
         text,
         profileId,
         explicitGender,
-        emotion: emo.emotion,
+        emotion: acousticAnalysis.emotion !== 'calm' ? acousticAnalysis.emotion : emo.emotion,
         pitchMult: emo.pitchMult,
         volumeMult: emo.volumeMult,
         rateMult: emo.rateMult,
@@ -1549,6 +1721,12 @@ export class SubtitleVoiceEngine {
 
     // Sample acoustic pitch before vocal muting if no grammatical/speaker gender locked
     const acousticGender = this.detectAcousticPitchGender();
+    if (/\[(?:crowd|murmurs?|cheering|gasps?|courtroom|applause|chatter)\]/i.test(cue.text)) {
+      this.synthesizeBackgroundCrowdAmbience(
+        /cheer|applause/i.test(cue.text) ? 'cheer' : /gasp|shock/i.test(cue.text) ? 'gasp' : 'murmur',
+        Math.min(3.5, Math.max(1.4, cueDuration))
+      );
+    }
     const turns = this.parseCueDialogueTurns(cueIndex, acousticGender);
     if (turns.length === 0) return;
 
@@ -1565,6 +1743,53 @@ export class SubtitleVoiceEngine {
     if (!this.isSpeaking) {
       void this.drainQueue();
     }
+  }
+
+  /**
+   * Layered stereo crowd murmur / gasps / cheering ambience bed with soft WebAudio reverb.
+   */
+  public synthesizeBackgroundCrowdAmbience(
+    mood: 'murmur' | 'cheer' | 'gasp' = 'murmur',
+    durationSec = 2.4
+  ): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx || !this.enabled) return;
+    try {
+      const len = Math.floor(ctx.sampleRate * Math.max(0.9, Math.min(4.0, durationSec)));
+      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buf.getChannelData(ch);
+        let b0 = 0;
+        let b1 = 0;
+        let b2 = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99 * b0 + white * 0.05;
+          b1 = 0.96 * b1 + white * 0.08;
+          b2 = 0.85 * b2 + white * 0.12;
+          const env =
+            Math.sin((Math.PI * i) / len) *
+            (mood === 'cheer' ? 0.22 : mood === 'gasp' ? 0.19 : 0.12);
+          const wave = Math.sin((i / ctx.sampleRate) * (mood === 'cheer' ? 280 : 145) + ch * 1.4);
+          data[i] = (b0 + b1 * 0.6 + b2 * 0.25 + wave * 0.04) * env;
+        }
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = mood === 'cheer' ? 980 : mood === 'gasp' ? 760 : 520;
+      bp.Q.value = 0.8;
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = mood === 'gasp' ? 0.15 : -0.1;
+      const g = ctx.createGain();
+      g.gain.value = 0.14;
+      src.connect(bp);
+      bp.connect(pan);
+      pan.connect(g);
+      g.connect(ctx.destination);
+      src.start();
+    } catch {}
   }
 
   private async drainQueue(): Promise<void> {

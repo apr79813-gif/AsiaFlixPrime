@@ -25,6 +25,7 @@ import { VipProfile } from '../types/drama';
 import { VipStats, getVipRankMeta } from '../services/vipPlayerHelper';
 import { useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
+import { useAppInstallEnabled } from '../services/videoEditsService';
 
 interface NavbarProps {
   unreadNotifsCount: number;
@@ -62,6 +63,7 @@ interface NavbarProps {
   hasAppUpdate?: boolean;
   activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule') => void;
+  isUserBirthdayToday?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -100,8 +102,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   hasAppUpdate = false,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
+  isUserBirthdayToday = false,
 }) => {
   const { t } = useAppTranslation();
+  const appInstallEnabled = useAppInstallEnabled();
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -183,17 +187,24 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className="flex items-center gap-2.5 min-w-0 cursor-pointer select-none group"
           >
-            <img
-              src={transparentLogoSrc}
-              alt="AsiaFlix Prime"
-              referrerPolicy="no-referrer"
-              style={{
-                filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-                mixBlendMode: 'screen',
-                background: 'transparent',
-              }}
-              className="w-9 h-9 object-contain shrink-0"
-            />
+            <div className="relative shrink-0">
+              <img
+                src={transparentLogoSrc}
+                alt="AsiaFlix Prime"
+                referrerPolicy="no-referrer"
+                style={{
+                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
+                  mixBlendMode: 'screen',
+                  background: 'transparent',
+                }}
+                className="w-9 h-9 object-contain shrink-0"
+              />
+              {isUserBirthdayToday && (
+                <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
+                  🎈
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
               <span className="text-base sm:text-lg font-black tracking-tight text-white whitespace-nowrap group-hover:text-red-400 transition-colors">
                 AsiaFlix
@@ -312,6 +323,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 }}
                 className="w-full h-full shrink-0 object-contain group-hover:scale-105 transition-transform"
               />
+              {isUserBirthdayToday && (
+                <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">
+                  🎈
+                </span>
+              )}
               <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 md:w-3 md:h-3 bg-emerald-500 rounded-full border-2 border-[#08080c]" title="Network Active" />
             </div>
             <div className="shrink-0 whitespace-nowrap flex flex-col justify-center">
@@ -404,7 +420,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* 1-Click Install App / Download APK Modal Trigger */}
-          {(onInstallApp || onOpenAppDownloadModal) && !isAppInstalled && (
+          {appInstallEnabled && (onInstallApp || onOpenAppDownloadModal) && !isAppInstalled && (
             <button
               onClick={onInstallApp || onOpenAppDownloadModal}
               className="px-2.5 py-1.5 md:px-3 md:py-2 text-xs md:text-[13px] font-extrabold rounded-xl bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.2)]"
@@ -596,18 +612,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             {linkCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
           </button>
-
-          {/* Admin Studio Indicator Button (Visible when unlocked) */}
-          {isAdminAuthenticated && (
-            <button
-              onClick={onOpenAdmin}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-red-600/20 hover:bg-red-600/40 border border-red-500/40 text-red-300 hover:text-white text-xs md:text-[13px] font-extrabold transition-all shadow-[0_0_15px_rgba(229,9,20,0.3)] whitespace-nowrap shrink-0 cursor-pointer"
-              title="Open Admin Control Studio"
-            >
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
-              <span>Admin Studio</span>
-            </button>
-          )}
 
           {/* VIP Telegram Join Primary CTA */}
           <a

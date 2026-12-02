@@ -1370,6 +1370,21 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   });
   const [showFirstClipLogoReveal, setShowFirstClipLogoReveal] = useState(true);
   const [captureShieldActive, setCaptureShieldActive] = useState(false);
+  const [reelSessionMb, setReelSessionMb] = useState(0.4);
+  const [reelSpeedMbps, setReelSpeedMbps] = useState(14.2);
+
+  useEffect(() => {
+    if (!isOpen || !effectiveInstalledApp) return;
+    const timer = window.setInterval(() => {
+      const conn =
+        typeof navigator !== 'undefined'
+          ? (navigator as unknown as { connection?: { downlink?: number } }).connection
+          : undefined;
+      setReelSpeedMbps(Number(conn?.downlink) || 14.2);
+      setReelSessionMb((prev) => prev + 0.16);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, effectiveInstalledApp]);
 
   const dramaById = useMemo(() => {
     const map = new Map<string, DramaItem>();
@@ -1607,7 +1622,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         }
       `}</style>
 
-      {/* Clean Minimal Top Header Bar (No filter pills, no Reel BGM, no up/down arrows) */}
+      {/* Clean Minimal Top Header Bar (with Sleek Glassmorphic Network Usage Pill) */}
       <div className="absolute top-0 inset-x-0 z-40 px-4 sm:px-6 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/35 to-transparent pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/55 backdrop-blur-xl border border-[#ff1e56]/40 text-white">
@@ -1619,6 +1634,14 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
               </span>
             )}
           </div>
+          {effectiveInstalledApp && (
+            <div className="bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/80 font-medium tabular-nums">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>{(reelSpeedMbps / 8).toFixed(1)} MB/s</span>
+              <span className="opacity-50">•</span>
+              <span>{reelSessionMb.toFixed(1)} MB</span>
+            </div>
+          )}
         </div>
 
         <button
@@ -1651,7 +1674,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
                 <Play className="w-3.5 h-3.5 fill-white" />
                 <span>Open Reels in App</span>
               </a>
-              {onRequestInstallApp && (
+              {onRequestInstallApp && typeof window !== 'undefined' && localStorage.getItem('asiaflix_install_enabled') !== 'false' && (
                 <button
                   type="button"
                   onClick={onRequestInstallApp}

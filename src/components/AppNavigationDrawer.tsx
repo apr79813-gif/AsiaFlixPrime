@@ -11,7 +11,6 @@ import {
   Headphones,
   Send,
   Bell,
-  ShieldCheck,
   Volume2,
   Check,
   Download,
@@ -19,6 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useTransparentLogo } from './AnimatedChannelLogo';
+import { useAppInstallEnabled } from '../services/videoEditsService';
 
 interface AppNavigationDrawerProps {
   isOpen: boolean;
@@ -84,6 +84,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
   appVersion = 'v2.6.0',
 }) => {
   const transparentLogoSrc = useTransparentLogo(logoUrl);
+  const appInstallEnabled = useAppInstallEnabled();
   if (!isOpen) return null;
 
   const runAction = (fn: () => void) => {
@@ -101,10 +102,10 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="w-80 max-w-[85vw] h-full bg-[#0b0c14]/98 backdrop-blur-2xl border-l border-white/10 p-5 overflow-y-auto flex flex-col gap-5 shadow-[-20px_0_50px_rgba(0,0,0,0.85)]"
+        className="w-80 max-w-[85vw] h-full bg-[#0b0c14]/98 backdrop-blur-2xl border-l border-white/10 flex flex-col overflow-hidden shadow-[-20px_0_50px_rgba(0,0,0,0.85)]"
       >
-        {/* Drawer Header */}
-        <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-white/10">
+        {/* Fixed Drawer Header */}
+        <div className="shrink-0 flex items-center justify-between gap-2 px-5 pt-5 pb-3.5 border-b border-white/10">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={transparentLogoSrc}
@@ -138,6 +139,8 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           </button>
         </div>
 
+        {/* Independently Scrollable Body clearing MobileBottomNav */}
+        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5 pb-40">
         {/* Section 1: Quick Navigation */}
         <div className="space-y-1.5">
           <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 px-2 pb-1">
@@ -391,7 +394,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             </button>
           )}
 
-          {!isAppInstalled && onOpenAppDownloadModal && (
+          {appInstallEnabled && !isAppInstalled && onOpenAppDownloadModal && (
             <button
               type="button"
               onClick={() => runAction(onOpenAppDownloadModal)}
@@ -401,15 +404,8 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
               <span>📲 Install App / Download APK</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() => runAction(onOpenAdmin)}
-            className="w-full px-3 py-2.5 rounded-xl bg-white/[0.03] hover:bg-red-600/20 text-zinc-300 hover:text-white border border-white/10 hover:border-red-500/40 text-sm font-semibold flex items-center gap-3 transition-colors cursor-pointer text-left"
-          >
-            <ShieldCheck className={`w-4 h-4 shrink-0 ${isAdminAuthenticated ? 'text-emerald-400' : 'text-red-400'}`} />
-            <span>🔐 Admin Studio {isAdminAuthenticated ? '(Unlocked)' : '(for Admin)'}</span>
-          </button>
+        </div>
+        <div className="h-32 shrink-0" aria-hidden="true" />
         </div>
       </aside>
     </div>

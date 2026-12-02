@@ -26,6 +26,7 @@ import {
   resolveUniversalVideoSource,
 } from '../services/vipPlayerHelper';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
+import { useAppInstallEnabled } from '../services/videoEditsService';
 
 interface AsiaFlixUseModalProps {
   isOpen: boolean;
@@ -49,6 +50,7 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
   }>({ type: 'loading', src: '' });
 
   const transparentLogoUrl = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
+  const appInstallEnabled = useAppInstallEnabled();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -293,7 +295,7 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
                     Read the interactive visual guides below to master every AsiaFlix Prime App &amp; Website feature in under 60 seconds.
                   </p>
                 </div>
-                {onOpenInstallModal && (
+                {appInstallEnabled && onOpenInstallModal && (
                   <button
                     type="button"
                     onClick={() => {

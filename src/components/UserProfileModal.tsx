@@ -13,7 +13,6 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
-  Crop,
   Crown,
   Download,
   Edit3,
@@ -689,6 +688,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setLastNameInput(parts.slice(1).join(' ') || '');
       setNameInput(profile.name);
       setUsernameInput(profile.username || '');
+      setDobInput(profile.dob || '');
       setContactInput(profile.contact);
       setPinInput('');
       setAvatarPhotoInput(profile.avatar || '');
@@ -997,6 +997,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           id: matchedRegistered.id,
           name: matchedRegistered.name,
           username: matchedRegistered.username,
+          dob: matchedRegistered.dob || existingMeta?.dob || '',
           contact: matchedRegistered.email,
           pinOrPassword: '',
           avatar: existingMeta?.avatar || matchedRegistered.avatar || avatarPhotoInput || '',
@@ -1062,6 +1063,21 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setAuthError('Please select your Date of Birth.');
       return;
     }
+    const birthDate = new Date(`${cleanDob}T00:00:00`);
+    if (Number.isNaN(birthDate.getTime())) {
+      setAuthError('Please select a valid Date of Birth.');
+      return;
+    }
+    const todayNow = new Date();
+    let ageYears = todayNow.getFullYear() - birthDate.getFullYear();
+    const monthDiff = todayNow.getMonth() - birthDate.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && todayNow.getDate() < birthDate.getDate())) {
+      ageYears -= 1;
+    }
+    if (ageYears < 15) {
+      setAuthError('🔞 Age Restriction: You must be at least 15 years old to create an AsiaFlix Prime profile.');
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setAuthError('Please enter a valid Email (Gmail) address.');
       return;
@@ -1113,6 +1129,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       id: newId,
       name: fullName,
       username: cleanHandle,
+      dob: cleanDob,
       contact: cleanEmail,
       pinOrPassword: '',
       avatar: avatarPhotoInput,
@@ -1181,6 +1198,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       id: resolvedId,
       name: resolvedName,
       username: resolvedUsername,
+      dob: matchedRegistered?.dob || existing?.dob || '',
       contact: cleanEmail,
       pinOrPassword: '',
       avatar: resolvedAvatar,
@@ -1245,10 +1263,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       ...profile,
       name: cleanName,
       username: cleanHandle,
+      dob: profile.dob || dobInput.trim() || '',
       contact: cleanEmail,
       pinOrPassword: '',
-      avatar: avatarPhotoInput || profile.avatar,
-      coverBannerUrl: coverBannerInput || profile.coverBannerUrl,
+      avatar: avatarPhotoInput,
+      coverBannerUrl: coverBannerInput,
       defaultAudio: audioInput,
       preferredSubLang: subLangInput,
       autoPlayNext: autoPlayNextInput,
@@ -2481,47 +2500,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <Check className="w-3 h-3" /> Saved
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => coverInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-full bg-black/65 hover:bg-black/90 backdrop-blur-md border border-[#ff1e56]/45 text-white text-[11px] font-bold cursor-pointer transition-all"
-                    aria-label="Add or Change Cover Photo"
-                    title="Add / Change Cover Photo"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#ff1e56]" />
-                    <span className="hidden sm:inline">
-                      {coverBannerInput || profile.coverBannerUrl ? 'Change Cover' : 'Add Cover'}
-                    </span>
-                    <span className="sm:hidden">Cover</span>
-                  </button>
-                  {(coverBannerInput || profile.coverBannerUrl) && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCropEditor({
-                            mode: 'cover',
-                            rawUrl: coverBannerInput || profile.coverBannerUrl || '',
-                            zoom: 1,
-                            panX: 0,
-                            panY: 0,
-                          })
-                        }
-                        className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 text-[#ff7a00] flex items-center justify-center cursor-pointer"
-                        title="Adjust / Crop Cover Photo"
-                      >
-                        <Crop className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemovePhoto('cover')}
-                        className="w-9 h-9 rounded-full bg-black/65 hover:bg-[#e50914] backdrop-blur-md border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                        title="Remove Cover Photo"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
                   {onOpenSearch && (
                     <button
                       type="button"
@@ -2608,15 +2586,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <div className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={() => photoInputRef.current?.click()}
+                  onClick={() =>
+                    setCropEditor({
+                      mode: 'avatar',
+                      rawUrl: isValidPhoto(activePhoto) ? activePhoto : '',
+                      zoom: 1,
+                      panX: 0,
+                      panY: 0,
+                    })
+                  }
                   className="relative w-24 h-24 rounded-full border-2 border-[#ff1e56] p-0.5 bg-[#07070c] shadow-[0_0_22px_rgba(229,9,20,0.55)] cursor-pointer shrink-0 group"
-                  title="Change Profile Photo"
+                  title="Edit Profile Photo & Cover"
+                  aria-label="Edit Profile Photo & Cover"
                 >
                   <div className="w-full h-full rounded-full overflow-hidden bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center">
                     {isValidPhoto(activePhoto) ? (
                       <img
                         src={activePhoto}
                         alt={profile.name}
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -2629,32 +2617,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <Pencil className="w-3.5 h-3.5" />
                   </span>
                 </button>
-                {isValidPhoto(activePhoto) && (
-                  <div className="mt-1.5 flex items-center justify-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCropEditor({
-                          mode: 'avatar',
-                          rawUrl: activePhoto || '',
-                          zoom: 1,
-                          panX: 0,
-                          panY: 0,
-                        })
-                      }
-                      className="px-2 py-0.5 rounded-lg bg-[#10111a] border border-white/15 text-[10px] font-bold text-[#ff7a00] cursor-pointer"
-                    >
-                      Crop
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRemovePhoto('avatar')}
-                      className="px-2 py-0.5 rounded-lg bg-[#10111a] border border-[#e50914]/35 text-[10px] font-bold text-[#ff4d6d] cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
               </div>
 
               <div className="min-w-0 flex-1 space-y-1 pt-2">
@@ -3569,75 +3531,22 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <div className="p-4 rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-black text-white">Edit Profile</h3>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => coverInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[#ff7a00] cursor-pointer"
-                    >
-                      <Camera className="w-3.5 h-3.5" /> Cover
-                    </button>
-                    {(coverBannerInput || profile.coverBannerUrl) && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCropEditor({
-                              mode: 'cover',
-                              rawUrl: coverBannerInput || profile.coverBannerUrl || '',
-                              zoom: 1,
-                              panX: 0,
-                              panY: 0,
-                            })
-                          }
-                          className="text-[11px] font-bold text-zinc-200 underline cursor-pointer"
-                        >
-                          Crop Cover
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemovePhoto('cover')}
-                          className="text-[11px] font-bold text-[#ff4d6d] cursor-pointer"
-                        >
-                          Remove Cover
-                        </button>
-                      </>
-                    )}
-                    <span className="text-zinc-700">|</span>
-                    <button
-                      type="button"
-                      onClick={() => photoInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[#ff1e56] cursor-pointer"
-                    >
-                      <Camera className="w-3.5 h-3.5" /> Avatar
-                    </button>
-                    {isValidPhoto(activePhoto) && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCropEditor({
-                              mode: 'avatar',
-                              rawUrl: activePhoto || '',
-                              zoom: 1,
-                              panX: 0,
-                              panY: 0,
-                            })
-                          }
-                          className="text-[11px] font-bold text-zinc-200 underline cursor-pointer"
-                        >
-                          Crop Avatar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemovePhoto('avatar')}
-                          className="text-[11px] font-bold text-[#ff4d6d] cursor-pointer"
-                        >
-                          Remove Avatar
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCropEditor({
+                        mode: 'avatar',
+                        rawUrl: isValidPhoto(activePhoto) ? activePhoto : '',
+                        zoom: 1,
+                        panX: 0,
+                        panY: 0,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#e50914]/20 to-[#ff1e56]/20 border border-[#ff1e56]/40 text-xs font-bold text-white cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#ff1e56]" />
+                    <span>Edit Photo &amp; Cover</span>
+                  </button>
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -4173,17 +4082,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         </div>
       </div>
 
-      {/* Interactive 1:1 Avatar / 16:9 Cover Photo Zoom & Pan Cropper Modal */}
+      {/* Unified Instagram-Style 2-Tab Profile Photo (1:1) & Back Cover Banner (16:9) Editor */}
       {cropEditor && (
         <div
           onClick={(e) => e.stopPropagation()}
           className="fixed inset-0 z-[130] bg-black/90 backdrop-blur-xl flex items-center justify-center p-4"
         >
           <div className="w-full max-w-md rounded-3xl bg-[#10111a] border border-white/15 p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h4 className="text-sm font-black text-white flex items-center gap-2">
-                <Crop className="w-4 h-4 text-[#ff1e56]" />
-                <span>{cropEditor.mode === 'avatar' ? 'Adjust Avatar Photo (1:1)' : 'Adjust Cover Banner (16:9)'}</span>
+                <Camera className="w-4 h-4 text-[#ff1e56]" />
+                <span>Profile Media Studio</span>
               </h4>
               <button
                 type="button"
@@ -4194,88 +4103,173 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </button>
             </div>
 
-            <div
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                cropDragRef.current = {
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  origX: cropEditor.panX,
-                  origY: cropEditor.panY,
-                };
-              }}
-              onPointerMove={(e) => {
-                if (!cropDragRef.current) return;
-                const dx = ((e.clientX - cropDragRef.current.startX) / 2.2);
-                const dy = ((e.clientY - cropDragRef.current.startY) / 2.2);
-                setCropEditor((curr) =>
-                  curr
-                    ? {
-                        ...curr,
-                        panX: Math.max(-60, Math.min(60, Math.round(cropDragRef.current!.origX + dx))),
-                        panY: Math.max(-60, Math.min(60, Math.round(cropDragRef.current!.origY + dy))),
-                      }
-                    : null
-                );
-              }}
-              onPointerUp={() => {
-                cropDragRef.current = null;
-              }}
-              onPointerCancel={() => {
-                cropDragRef.current = null;
-              }}
-              className={`relative mx-auto overflow-hidden bg-[#07070c] border-2 border-[#ff1e56] cursor-grab active:cursor-grabbing touch-none select-none ${
-                cropEditor.mode === 'avatar' ? 'w-56 h-56 rounded-full' : 'w-full aspect-video rounded-2xl'
-              }`}
-            >
-              <img
-                src={cropEditor.rawUrl}
-                alt="Crop Preview"
-                draggable={false}
-                style={{
-                  transform: `translate(${cropEditor.panX}%, ${cropEditor.panY}%) scale(${cropEditor.zoom})`,
-                }}
-                className="w-full h-full object-cover pointer-events-none select-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-bold text-zinc-300">
-                <span className="flex items-center gap-1">
-                  <ZoomIn className="w-3.5 h-3.5 text-[#ff7a00]" />
-                  <span>Zoom</span>
-                </span>
-                <span className="text-[#ff7a00] tabular-nums">{cropEditor.zoom.toFixed(2)}x</span>
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={3}
-                step={0.05}
-                value={cropEditor.zoom}
-                onChange={(e) =>
-                  setCropEditor((curr) => (curr ? { ...curr, zoom: Number(e.target.value) } : null))
+            {/* 2-Tab Switcher: Main Profile Photo vs Back Cover Banner */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#07070c] border border-white/10">
+              <button
+                type="button"
+                onClick={() =>
+                  setCropEditor({
+                    mode: 'avatar',
+                    rawUrl: isValidPhoto(activePhoto) ? activePhoto : '',
+                    zoom: 1,
+                    panX: 0,
+                    panY: 0,
+                  })
                 }
-                className="w-full accent-[#ff1e56] cursor-pointer"
-              />
-              <p className="text-[11px] text-zinc-400 text-center">Drag image to reposition · Use slider to zoom</p>
+                className={`py-2 px-2.5 rounded-xl text-[11px] font-black cursor-pointer transition-all whitespace-nowrap ${
+                  cropEditor.mode === 'avatar'
+                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white shadow'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                👤 Main Profile Photo
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setCropEditor({
+                    mode: 'cover',
+                    rawUrl: coverBannerInput || profile.coverBannerUrl || '',
+                    zoom: 1,
+                    panX: 0,
+                    panY: 0,
+                  })
+                }
+                className={`py-2 px-2.5 rounded-xl text-[11px] font-black cursor-pointer transition-all whitespace-nowrap ${
+                  cropEditor.mode === 'cover'
+                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white shadow'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                🖼️ Back Cover Banner
+              </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            {cropEditor.rawUrl ? (
+              <>
+                <div
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    cropDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: cropEditor.panX,
+                      origY: cropEditor.panY,
+                    };
+                  }}
+                  onPointerMove={(e) => {
+                    if (!cropDragRef.current) return;
+                    const dx = (e.clientX - cropDragRef.current.startX) / 2.2;
+                    const dy = (e.clientY - cropDragRef.current.startY) / 2.2;
+                    setCropEditor((curr) =>
+                      curr
+                        ? {
+                            ...curr,
+                            panX: Math.max(-60, Math.min(60, Math.round(cropDragRef.current!.origX + dx))),
+                            panY: Math.max(-60, Math.min(60, Math.round(cropDragRef.current!.origY + dy))),
+                          }
+                        : null
+                    );
+                  }}
+                  onPointerUp={() => {
+                    cropDragRef.current = null;
+                  }}
+                  onPointerCancel={() => {
+                    cropDragRef.current = null;
+                  }}
+                  className={`relative mx-auto overflow-hidden bg-[#07070c] border-2 border-[#ff1e56] cursor-grab active:cursor-grabbing touch-none select-none ${
+                    cropEditor.mode === 'avatar' ? 'w-56 h-56 rounded-full' : 'w-full aspect-video rounded-2xl'
+                  }`}
+                >
+                  <img
+                    src={cropEditor.rawUrl}
+                    alt="Crop Preview"
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    style={{
+                      transform: `translate(${cropEditor.panX}%, ${cropEditor.panY}%) scale(${cropEditor.zoom})`,
+                    }}
+                    className="w-full h-full object-cover pointer-events-none select-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-zinc-300">
+                    <span className="flex items-center gap-1">
+                      <ZoomIn className="w-3.5 h-3.5 text-[#ff7a00]" />
+                      <span>Zoom ({cropEditor.mode === 'avatar' ? '1:1' : '16:9'})</span>
+                    </span>
+                    <span className="text-[#ff7a00] tabular-nums">{cropEditor.zoom.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={3}
+                    step={0.05}
+                    value={cropEditor.zoom}
+                    onChange={(e) =>
+                      setCropEditor((curr) => (curr ? { ...curr, zoom: Number(e.target.value) } : null))
+                    }
+                    className="w-full accent-[#ff1e56] cursor-pointer"
+                  />
+                  <p className="text-[11px] text-zinc-400 text-center">Drag image to reposition · Use slider to zoom</p>
+                </div>
+              </>
+            ) : (
+              <div
+                onClick={() =>
+                  cropEditor.mode === 'avatar' ? photoInputRef.current?.click() : coverInputRef.current?.click()
+                }
+                className={`mx-auto border-2 border-dashed border-white/20 hover:border-[#ff1e56] bg-[#07070c] flex flex-col items-center justify-center gap-2 text-center p-4 cursor-pointer transition-colors ${
+                  cropEditor.mode === 'avatar' ? 'w-52 h-52 rounded-full' : 'w-full aspect-video rounded-2xl'
+                }`}
+              >
+                <Camera className="w-7 h-7 text-[#ff1e56]" />
+                <p className="text-xs font-black text-white">
+                  {cropEditor.mode === 'avatar' ? 'Upload Profile Photo (1:1)' : 'Upload Back Cover (16:9)'}
+                </p>
+                <p className="text-[10px] text-zinc-400">Tap to browse JPG, PNG or WebP</p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  cropEditor.mode === 'avatar' ? photoInputRef.current?.click() : coverInputRef.current?.click()
+                }
+                className="flex-1 py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-black text-white cursor-pointer whitespace-nowrap"
+              >
+                📤 Upload
+              </button>
+              {Boolean(cropEditor.rawUrl) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRemovePhoto(cropEditor.mode);
+                    setCropEditor((curr) => (curr ? { ...curr, rawUrl: '', zoom: 1, panX: 0, panY: 0 } : null));
+                  }}
+                  className="py-2.5 px-3 rounded-xl bg-[#e50914]/15 hover:bg-[#e50914]/30 border border-[#e50914]/40 text-xs font-black text-[#ff4d6d] cursor-pointer whitespace-nowrap"
+                >
+                  🗑️ Remove
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setCropEditor(null)}
-                className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-black text-white cursor-pointer"
+                className="py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold text-zinc-300 cursor-pointer whitespace-nowrap"
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                onClick={() => void handleApplyCroppedPhoto()}
-                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-xs font-black text-white cursor-pointer shadow-lg"
-              >
-                Save Photo
-              </button>
+              {Boolean(cropEditor.rawUrl) && (
+                <button
+                  type="button"
+                  onClick={() => void handleApplyCroppedPhoto()}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-xs font-black text-white cursor-pointer shadow-lg whitespace-nowrap"
+                >
+                  💾 Save Photo
+                </button>
+              )}
             </div>
           </div>
         </div>

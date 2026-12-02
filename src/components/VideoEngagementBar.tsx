@@ -77,7 +77,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   const [sharedPulse, setSharedPulse] = useState<boolean>(false);
   const [commentsOpen, setCommentsOpen] = useState<boolean>(true);
   const [commentText, setCommentText] = useState<string>('');
-  const [commentLimit, setCommentLimit] = useState<number>(15);
+  const [commentLimit, setCommentLimit] = useState<number>(25);
   const [isLoadingMoreComments, setIsLoadingMoreComments] = useState<boolean>(false);
   const loadMoreTimerRef = useRef<number | null>(null);
 
@@ -87,8 +87,9 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
       title,
       baseLikes: baseMetrics.likes,
       isMusic,
+      releasedAtMs,
       dramaMeta,
-      limit: 15,
+      limit: 25,
     })
   );
   const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
@@ -97,15 +98,16 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   useEffect(() => {
     setLiked(isVideoLikedByMe(itemId));
     setDownloadedStat(isDownloadedOffline || isVideoDownloadedStatByMe(itemId));
-    setCommentLimit(15);
+    setCommentLimit(25);
     setComments(
       getSeededVideoComments({
         itemId,
         title,
         baseLikes: baseMetrics.likes,
         isMusic,
+        releasedAtMs,
         dramaMeta,
-        limit: 15,
+        limit: 25,
       })
     );
     setReplyTargetId(null);
@@ -116,6 +118,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
     baseMetrics.likes,
     isMusic,
     isDownloadedOffline,
+    releasedAtMs,
     dramaMeta?.releaseYear,
     dramaMeta?.director,
     dramaMeta?.genre,
@@ -128,6 +131,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
         title,
         baseLikes: baseMetrics.likes,
         isMusic,
+        releasedAtMs,
         dramaMeta,
         limit: commentLimit,
       })
@@ -149,9 +153,9 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
     if (!hasMoreComments || isLoadingMoreComments) return;
     setIsLoadingMoreComments(true);
     loadMoreTimerRef.current = window.setTimeout(() => {
-      setCommentLimit((prev) => prev + 15);
+      setCommentLimit((prev) => prev + 25);
       setIsLoadingMoreComments(false);
-    }, 220);
+    }, 200);
   };
 
   const handleCommentsScroll = (e: React.UIEvent<HTMLDivElement>) => {
@@ -214,6 +218,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
         title,
         baseLikes: baseMetrics.likes,
         isMusic,
+        releasedAtMs,
         dramaMeta,
         limit: commentLimit,
       })
@@ -515,7 +520,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
                   className="px-3 py-1 rounded-lg bg-white/[0.06] hover:bg-white/10 text-[11px] font-bold text-zinc-300 flex items-center gap-1.5 cursor-pointer"
                 >
                   {isLoadingMoreComments && <Loader2 className="w-3 h-3 animate-spin text-[#ff1e56]" />}
-                  <span>{isLoadingMoreComments ? 'Loading more...' : 'Load 15 more comments'}</span>
+                  <span>{isLoadingMoreComments ? 'Loading more...' : 'Load 25 more comments'}</span>
                 </button>
               </div>
             )}

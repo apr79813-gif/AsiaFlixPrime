@@ -23,24 +23,41 @@ export interface WatermarkMaskBox {
   mode: 'inpaint' | 'blur-blend';
 }
 
+export interface VideoTextOverlayLayer {
+  id: string;
+  text: string;
+  xPct: number;
+  yPct: number;
+  color: string;
+  fontStyle: 'cinema' | 'modern' | 'serif' | 'neon';
+  motion: 'none' | 'fade' | 'pulse' | 'slide';
+}
+
 export interface VideoEditProfile {
   itemId: string; // e.g. `${dramaId}::ep${epNum}` or `${dramaId}::movie` or `afm::${trackId}` or `clip::${clipId}`
   itemTitle?: string;
   aspectRatio: AspectRatioPreset;
-  zoom: number; // 1.0 - 2.5
+  zoom: number; // 1.0 - 3.0
   panX: number; // -50 .. +50 (%)
   panY: number; // -50 .. +50 (%)
+  rotateDeg?: number; // -180 .. +180
+  flipH?: boolean;
+  speedRate?: number; // 0.25 .. 4.0
   cropTopPct: number; // 0 .. 25
   cropRightPct: number; // 0 .. 25
   cropBottomPct: number; // 0 .. 25
   cropLeftPct: number; // 0 .. 25
   watermarkRemovalMasks: WatermarkMaskBox[];
+  textLayers?: VideoTextOverlayLayer[];
   lutPreset: LutPreset;
   brightness: number; // 0.6 .. 1.5 (1 default)
   contrast: number; // 0.6 .. 1.6 (1 default)
   saturation: number; // 0.4 .. 1.8 (1 default)
+  warmth?: number; // -0.5 .. +0.5 (0 default)
+  vignette?: number; // 0 .. 1 (0 default)
   sharpness: number; // 0 .. 1 (0 default)
   audioGainBoost: number; // 100 .. 220 (%)
+  bgmDucking?: number; // 0 .. 100 (%)
   lipSyncOffsetSec: number; // -3 .. +3
   trimStartSec: number; // 0+
   trimEndSec: number; // 0 means full duration
@@ -55,17 +72,24 @@ export const DEFAULT_VIDEO_EDIT_PROFILE: Omit<VideoEditProfile, 'itemId' | 'upda
   zoom: 1,
   panX: 0,
   panY: 0,
+  rotateDeg: 0,
+  flipH: false,
+  speedRate: 1,
   cropTopPct: 0,
   cropRightPct: 0,
   cropBottomPct: 0,
   cropLeftPct: 0,
   watermarkRemovalMasks: [],
+  textLayers: [],
   lutPreset: 'original',
   brightness: 1,
   contrast: 1,
   saturation: 1,
+  warmth: 0,
+  vignette: 0,
   sharpness: 0,
   audioGainBoost: 100,
+  bgmDucking: 24,
   lipSyncOffsetSec: 0,
   trimStartSec: 0,
   trimEndSec: 0,
@@ -185,6 +209,12 @@ export function buildVideoEditCssFilter(edit: VideoEditProfile | null | undefine
   if (Math.abs(b - 1) > 0.005) parts.push(`brightness(${b.toFixed(2)})`);
   if (Math.abs(c - 1) > 0.005) parts.push(`contrast(${c.toFixed(2)})`);
   if (Math.abs(s - 1) > 0.005) parts.push(`saturate(${s.toFixed(2)})`);
+  const warmthVal = edit.warmth ?? 0;
+  if (warmthVal > 0.02) {
+    parts.push(`sepia(${Math.min(0.45, warmthVal * 0.45).toFixed(2)})`);
+  } else if (warmthVal < -0.02) {
+    parts.push(`hue-rotate(${Math.max(-24, Math.round(warmthVal * 32))}deg)`);
+  }
   if (extra) parts.push(extra);
   if ((edit.sharpness || 0) > 0.15) {
     parts.push('url(#asiaflix-ultra-sharp)');
@@ -197,9 +227,12 @@ export function buildVideoTransformStyle(edit: VideoEditProfile | null | undefin
   clipPath?: string;
 } {
   if (!edit) return { transform: 'translateZ(0)' };
-  const zoom = Math.max(1, Math.min(2.6, edit.zoom || 1));
+  const zoom = Math.max(1, Math.min(3.0, edit.zoom || 1));
   const panX = Math.max(-50, Math.min(50, edit.panX || 0));
   const panY = Math.max(-50, Math.min(50, edit.panY || 0));
+  const rotateDeg = Number.isFinite(edit.rotateDeg) ? Number(edit.rotateDeg) : 0;
+  const flipPart = edit.flipH ? 'scaleX(-1)' : '';
+  const rotatePart = Math.abs(rotateDeg) > 0.1 ? `rotate(${rotateDeg}deg)` : '';
   const aspectStretch =
     edit.aspectRatio === '21:9'
       ? 'scale(1.18)'
@@ -216,7 +249,7 @@ export function buildVideoTransformStyle(edit: VideoEditProfile | null | undefin
   const hasCrop = top > 0 || right > 0 || bottom > 0 || left > 0;
 
   return {
-    transform: `translate(${panX}%, ${panY}%) scale(${zoom}) ${aspectStretch} translateZ(0)`.trim(),
+    transform: `translate(${panX}%, ${panY}%) scale(${zoom}) ${rotatePart} ${flipPart} ${aspectStretch} translateZ(0)`.replace(/\s+/g, ' ').trim(),
     clipPath: hasCrop ? `inset(${top}% ${right}% ${bottom}% ${left}%)` : undefined,
   };
 }
@@ -595,6 +628,198 @@ export function useDrmCaptureShield(options: {
         audioRef.current.muted = false;
         audioRef.current.volume = 1;
       }
+    },
+  };
+}
+
+// =========================================================================
+// App Install Controller (ON / OFF) & Master PIN Lock Shield (SHA-256)
+// =========================================================================
+
+export const APP_INSTALL_ENABLED_KEY = 'asiaflix_install_enabled';
+export const APP_INSTALL_EVENT = 'asiaflix-install-controller-updated';
+
+export function isAppInstallEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = localStorage.getItem(APP_INSTALL_ENABLED_KEY);
+    if (raw === null) return true;
+    return raw !== 'false' && raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setAppInstallEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(APP_INSTALL_ENABLED_KEY, enabled ? 'true' : 'false');
+    window.dispatchEvent(new CustomEvent(APP_INSTALL_EVENT, { detail: enabled }));
+  } catch {}
+}
+
+export function useAppInstallEnabled(): boolean {
+  const [enabled, setEnabled] = useState<boolean>(() => isAppInstallEnabled());
+  useEffect(() => {
+    const sync = () => setEnabled(isAppInstallEnabled());
+    window.addEventListener(APP_INSTALL_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(APP_INSTALL_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  return enabled;
+}
+
+export const APP_LOCK_CONFIG_KEY = 'asiaflix_app_lock_config_v1';
+export const APP_LOCK_EVENT = 'asiaflix-app-lock-updated';
+export const APP_LOCK_UNLOCKED_SESSION_KEY = 'asiaflix_app_lock_unlocked_session_v1';
+
+export interface AppLockConfig {
+  enabled: boolean;
+  pinHash: string; // `${saltHex}:${sha256Hex}`
+  updatedAt: number;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let h = 2166136261;
+  for (let i = 0; i < data.length; i++) {
+    h ^= data[i];
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function generateSaltHex(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function getAppLockConfig(): AppLockConfig {
+  if (typeof window === 'undefined') return { enabled: false, pinHash: '', updatedAt: 0 };
+  try {
+    const raw = localStorage.getItem(APP_LOCK_CONFIG_KEY);
+    if (!raw) return { enabled: false, pinHash: '', updatedAt: 0 };
+    const parsed = JSON.parse(raw) as Partial<AppLockConfig>;
+    return {
+      enabled: Boolean(parsed?.enabled && parsed?.pinHash),
+      pinHash: typeof parsed?.pinHash === 'string' ? parsed.pinHash : '',
+      updatedAt: Number(parsed?.updatedAt) || 0,
+    };
+  } catch {
+    return { enabled: false, pinHash: '', updatedAt: 0 };
+  }
+}
+
+export async function saveAppLockConfig(params: {
+  enabled: boolean;
+  pin?: string;
+}): Promise<AppLockConfig> {
+  const prev = getAppLockConfig();
+  let nextPinHash = prev.pinHash;
+  if (params.pin && /^\d{4,6}$/.test(params.pin.trim())) {
+    const salt = generateSaltHex();
+    const hash = await sha256Hex(`${salt}:${params.pin.trim()}`);
+    nextPinHash = `${salt}:${hash}`;
+  }
+  const next: AppLockConfig = {
+    enabled: Boolean(params.enabled && nextPinHash),
+    pinHash: nextPinHash,
+    updatedAt: Date.now(),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(APP_LOCK_CONFIG_KEY, JSON.stringify(next));
+      if (!next.enabled) {
+        sessionStorage.removeItem(APP_LOCK_UNLOCKED_SESSION_KEY);
+      } else if (params.pin) {
+        // Keep admin session unlocked after configuring new PIN so admin isn't locked out mid-edit
+        sessionStorage.setItem(APP_LOCK_UNLOCKED_SESSION_KEY, '1');
+      }
+      window.dispatchEvent(new CustomEvent(APP_LOCK_EVENT, { detail: next }));
+    } catch {}
+  }
+  return next;
+}
+
+export async function verifyAppLockPin(candidatePin: string): Promise<boolean> {
+  const clean = candidatePin.trim();
+  if (!/^\d{4,6}$/.test(clean)) return false;
+  const cfg = getAppLockConfig();
+  if (!cfg.pinHash || !cfg.pinHash.includes(':')) return false;
+  const [salt, expected] = cfg.pinHash.split(':');
+  const computed = await sha256Hex(`${salt}:${clean}`);
+  return computed === expected;
+}
+
+export function isAppLockUnlockedInSession(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return sessionStorage.getItem(APP_LOCK_UNLOCKED_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setAppLockUnlockedInSession(unlocked: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (unlocked) {
+      sessionStorage.setItem(APP_LOCK_UNLOCKED_SESSION_KEY, '1');
+    } else {
+      sessionStorage.removeItem(APP_LOCK_UNLOCKED_SESSION_KEY);
+    }
+    window.dispatchEvent(new CustomEvent(APP_LOCK_EVENT));
+  } catch {}
+}
+
+export function useAppLockState(): {
+  config: AppLockConfig;
+  isLocked: boolean;
+  unlockSession: () => void;
+  lockSession: () => void;
+} {
+  const [config, setConfig] = useState<AppLockConfig>(() => getAppLockConfig());
+  const [sessionUnlocked, setSessionUnlocked] = useState<boolean>(() => isAppLockUnlockedInSession());
+
+  useEffect(() => {
+    const sync = () => {
+      setConfig(getAppLockConfig());
+      setSessionUnlocked(isAppLockUnlockedInSession());
+    };
+    window.addEventListener(APP_LOCK_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(APP_LOCK_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  return {
+    config,
+    isLocked: config.enabled && Boolean(config.pinHash) && !sessionUnlocked,
+    unlockSession: () => {
+      setAppLockUnlockedInSession(true);
+      setSessionUnlocked(true);
+    },
+    lockSession: () => {
+      setAppLockUnlockedInSession(false);
+      setSessionUnlocked(false);
     },
   };
 }

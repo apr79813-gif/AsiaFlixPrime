@@ -43,6 +43,7 @@ import {
   getVideoEditForItem,
   isRunningInInstalledApp,
   paintDelogoOverlay,
+  useAppInstallEnabled,
   useDrmCaptureShield,
 } from '../services/videoEditsService';
 import { AnimatedChannelLogo, OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
@@ -211,7 +212,18 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [rawSrtCues, setRawSrtCues] = useState<SubtitleCue[]>([]);
   const [lyricsEnabled, setLyricsEnabled] = useState<boolean>(true);
+  const [playerControlsVisible, setPlayerControlsVisible] = useState<boolean>(true);
+  const [sessionDataMb, setSessionDataMb] = useState<number>(0);
+  const [networkDownlinkMbps, setNetworkDownlinkMbps] = useState<number>(() => {
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (navigator as unknown as { connection?: { downlink?: number } }).connection
+        : undefined;
+    return Number(conn?.downlink) || 12.4;
+  });
+  const controlsAutoHideTimerRef = useRef<number | null>(null);
   const lastTimeCommitMsRef = useRef<number>(0);
+  const appInstallEnabled = useAppInstallEnabled();
 
   const activeTrack = selectedEntry?.track || null;
   const activeDrama = selectedEntry?.drama || null;
@@ -228,6 +240,55 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     window.addEventListener(VIDEO_EDITS_UPDATED_EVENT, syncEdit);
     return () => window.removeEventListener(VIDEO_EDITS_UPDATED_EVENT, syncEdit);
   }, [activeTrack?.id]);
+
+  // Auto-hide bottom seekbar & transport controls after 2.2s when playing; reveal for 2.5s on tap/pointer
+  const scheduleControlsHide = (delayMs = 2200) => {
+    if (controlsAutoHideTimerRef.current) {
+      window.clearTimeout(controlsAutoHideTimerRef.current);
+      controlsAutoHideTimerRef.current = null;
+    }
+    if (isPlaying) {
+      controlsAutoHideTimerRef.current = window.setTimeout(() => {
+        setPlayerControlsVisible(false);
+      }, delayMs);
+    }
+  };
+
+  const revealPlayerControlsTemporarily = () => {
+    setPlayerControlsVisible(true);
+    scheduleControlsHide(2500);
+  };
+
+  useEffect(() => {
+    if (!isPlaying) {
+      setPlayerControlsVisible(true);
+      if (controlsAutoHideTimerRef.current) {
+        window.clearTimeout(controlsAutoHideTimerRef.current);
+        controlsAutoHideTimerRef.current = null;
+      }
+      return;
+    }
+    scheduleControlsHide(2200);
+    return () => {
+      if (controlsAutoHideTimerRef.current) {
+        window.clearTimeout(controlsAutoHideTimerRef.current);
+      }
+    };
+  }, [isPlaying, activeTrack?.id]);
+
+  useEffect(() => {
+    if (!isOpen || !isPlaying) return;
+    const t = window.setInterval(() => {
+      const conn =
+        typeof navigator !== 'undefined'
+          ? (navigator as unknown as { connection?: { downlink?: number } }).connection
+          : undefined;
+      const mbps = Number(conn?.downlink) || 12.4;
+      setNetworkDownlinkMbps(mbps);
+      setSessionDataMb((prev) => prev + 0.14);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [isOpen, isPlaying]);
 
   const drmShield = useDrmCaptureShield({
     active: isOpen && effectiveInstalledApp && !isIframeMode && isPlaying,
@@ -407,6 +468,18 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     if (!lyricsEnabled || currentTime <= 0.05) return null;
     return kineticCues.find((c) => currentTime >= c.start && currentTime <= c.end) || null;
   }, [kineticCues, currentTime, lyricsEnabled]);
+
+  const showBrandTagForKineticCue = useMemo(() => {
+    if (!activeKineticCue || kineticCues.length === 0) return false;
+    const idx = kineticCues.findIndex((c) => c.id === activeKineticCue.id);
+    if (idx < 0) return false;
+    const len = kineticCues.length;
+    if (len < 4) return idx === 0 || idx === len - 1;
+    const p35 = Math.floor(len * 0.35);
+    const p70 = Math.floor(len * 0.7);
+    const pEnd = Math.max(0, len - 2);
+    return idx === 2 || idx === p35 || idx === p70 || idx === pEnd;
+  }, [activeKineticCue, kineticCues]);
 
   // Rule A: Display opening poster metadata card ONLY while paused at 0:00, hiding completely once playback starts
   const showOpeningTitleCard = Boolean(activeTrack && !isPlaying && currentTime <= 0.05);
@@ -647,7 +720,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         <Play className="w-3.5 h-3.5 fill-white" />
                         <span>Open in App to Stream OST</span>
                       </a>
-                      {onRequestInstallApp && (
+                      {appInstallEnabled && onRequestInstallApp && (
                         <button
                           type="button"
                           onClick={onRequestInstallApp}
@@ -664,6 +737,10 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
               {activeTrack && effectiveInstalledApp && (
                 <div
                   ref={playerShellRef}
+                  onMouseMove={revealPlayerControlsTemporarily}
+                  onPointerMove={revealPlayerControlsTemporarily}
+                  onTouchStart={revealPlayerControlsTemporarily}
+                  onClick={revealPlayerControlsTemporarily}
                   className={`relative overflow-hidden bg-black border border-white/15 shadow-[0_20px_70px_rgba(0,0,0,0.9)] group select-none flex items-center justify-center ${
                     isFullscreen
                       ? 'w-screen h-screen rounded-none'
@@ -796,6 +873,14 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                   {/* Warm Atmospheric Cinema Vignette */}
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/45" />
 
+                  {/* Sleek Glassmorphic Live Network Usage Pill */}
+                  <div className="pointer-events-none absolute top-3 left-3 z-30 bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/80 font-medium tabular-nums">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>{(networkDownlinkMbps / 8).toFixed(1)} MB/s</span>
+                    <span className="opacity-50">•</span>
+                    <span>{sessionDataMb.toFixed(1)} MB</span>
+                  </div>
+
                   {/* Official Watermark Logo (respects Edits Studio custom placement when saved) */}
                   {activeEditProfile?.brandWatermarkCorner !== 'hidden' && (
                     <AnimatedChannelLogo src={transparentLogo} alt="AsiaFlix Music" />
@@ -860,27 +945,30 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     </div>
                   )}
 
-                  {/* EDITORIAL MATTE LYRICS OVERLAY (Neutral #ffffff / #d4dae4 / #a8b0be, zero neon, fixed 9px tag) */}
+                  {/* EDITORIAL MATTE LYRICS OVERLAY (Neutral #ffffff / #d4dae4 / #a8b0be, transparent background, strictly 3-4 tags) */}
                   {activeKineticCue && activeLyricPlacement && !isIframeMode && (
                     <div
-                      className={`pointer-events-none absolute z-25 flex flex-col gap-0.5 transition-all duration-500 ${activeLyricPlacement.zoneClass}`}
+                      className={`pointer-events-none absolute z-25 flex flex-col gap-0.5 transition-all duration-500 bg-transparent ${activeLyricPlacement.zoneClass}`}
                     >
-                      <span className="text-[9px] leading-none opacity-40 font-normal tracking-wider text-[#d4dae4]">
-                        AsiaFlix Prime
-                      </span>
+                      {showBrandTagForKineticCue && (
+                        <span className="text-[9px] leading-none opacity-40 font-normal tracking-wider text-[#d4dae4]">
+                          AsiaFlix Prime
+                        </span>
+                      )}
                       <p
                         key={`lyric-${activeKineticCue.id}`}
                         style={{
                           fontFamily: trackLyricFont,
                           fontWeight: 300,
-                          textShadow: 'none',
+                          textShadow: '0 2px 6px rgba(0, 0, 0, 0.85)',
+                          background: 'transparent',
                           color:
                             activeKineticCue.id % 3 === 0
                               ? '#a8b0be'
                               : activeKineticCue.id % 2 === 0
                               ? '#d4dae4'
                               : '#ffffff',
-                          opacity: 0.72,
+                          opacity: 0.78,
                         }}
                         className={`${activeLyricPlacement.sizeClass} font-light tracking-wide leading-snug`}
                       >
@@ -912,9 +1000,19 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     </div>
                   )}
 
-                  {/* Clean Music-Only Controls Bar (NO Translation / Caption Config Menu) */}
+                  {/* Clean Music-Only Controls Bar (Auto-Hides after 2.2s when playing) */}
                   {!isIframeMode && (
-                    <div className="absolute inset-x-0 bottom-0 z-30 p-3 sm:p-4 bg-gradient-to-t from-black/95 via-black/65 to-transparent space-y-2">
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        revealPlayerControlsTemporarily();
+                      }}
+                      className={`absolute inset-x-0 bottom-0 z-30 p-3 sm:p-4 bg-gradient-to-t from-black/95 via-black/65 to-transparent space-y-2 transition-all duration-500 ${
+                        playerControlsVisible || !isPlaying
+                          ? 'opacity-100 translate-y-0'
+                          : 'opacity-0 translate-y-6 pointer-events-none'
+                      }`}
+                    >
                       {/* Seek Scrubber */}
                       <input
                         type="range"

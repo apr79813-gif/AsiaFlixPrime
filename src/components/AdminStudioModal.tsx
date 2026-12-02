@@ -36,10 +36,21 @@ import {
   Captions,
   Upload,
   Link2,
-  Film
+  Film,
+  ArrowLeft,
+  ChevronRight,
+  Users,
+  Smartphone,
 } from 'lucide-react';
 import { DramaItem, AudioType, DramaCategory, ReleaseNotification, WeekendSettings, HeroBannerSlide, TelegramBotSettings } from '../types/drama';
 import { AsiaFlixEditsStudio } from './AsiaFlixEditsStudio';
+import {
+  saveAppLockConfig,
+  setAppInstallEnabled,
+  setAppLockUnlockedInSession,
+  useAppInstallEnabled,
+  useAppLockState,
+} from '../services/videoEditsService';
 import { 
   insertDramaIntoSupabase, 
   insertNotificationIntoSupabase, 
@@ -97,7 +108,23 @@ interface AdminStudioModalProps {
   onUpdateWeekendSettings: (settings: WeekendSettings) => void;
   heroBanners: HeroBannerSlide[];
   onUpdateHeroBanners: (banners: HeroBannerSlide[]) => void;
-  initialTab?: 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security';
+  initialTab?:
+    | 'menu'
+    | 'install_controller'
+    | 'app_lock'
+    | 'users'
+    | 'trending'
+    | 'weekend'
+    | 'banners'
+    | 'new_drama'
+    | 'subtitles'
+    | 'edits'
+    | 'migrator'
+    | 'broadcast'
+    | 'sheets'
+    | 'supabase'
+    | 'ads'
+    | 'security';
   onAuthSuccess?: () => void;
   onAuthLogout?: () => void;
   isAuthenticatedParent?: boolean;
@@ -125,7 +152,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   onUpdateWeekendSettings,
   heroBanners = [],
   onUpdateHeroBanners,
-  initialTab = 'trending',
+  initialTab = 'menu',
   onAuthSuccess,
   onAuthLogout,
   isAuthenticatedParent = false,
@@ -146,7 +173,58 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>(initialTab);
+  const [activeTab, setActiveTab] = useState<
+    | 'menu'
+    | 'install_controller'
+    | 'app_lock'
+    | 'users'
+    | 'trending'
+    | 'weekend'
+    | 'banners'
+    | 'new_drama'
+    | 'subtitles'
+    | 'edits'
+    | 'migrator'
+    | 'broadcast'
+    | 'sheets'
+    | 'supabase'
+    | 'ads'
+    | 'security'
+  >(initialTab || 'menu');
+
+  const appInstallEnabled = useAppInstallEnabled();
+  const appLockState = useAppLockState();
+  const [masterLockPinInput, setMasterLockPinInput] = useState('');
+  const [masterLockConfirmInput, setMasterLockConfirmInput] = useState('');
+  const [masterLockFeedback, setMasterLockFeedback] = useState<string | null>(null);
+  const [usersSearchQuery, setUsersSearchQuery] = useState('');
+  const [registeredUsersList, setRegisteredUsersList] = useState<
+    Array<{
+      id: string;
+      name: string;
+      username: string;
+      dob?: string;
+      email: string;
+      avatar?: string;
+      createdAt: number;
+    }>
+  >([]);
+
+  const refreshRegisteredUsersList = () => {
+    try {
+      const raw = localStorage.getItem('asiaflix_registered_users');
+      const parsed = raw ? JSON.parse(raw) : [];
+      setRegisteredUsersList(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setRegisteredUsersList([]);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'users') {
+      refreshRegisteredUsersList();
+    }
+  }, [isOpen, activeTab]);
   const [isPostingVega, setIsPostingVega] = useState(false);
   const [vegaPostLog, setVegaPostLog] = useState<string | null>(null);
 
@@ -1752,7 +1830,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in">
+    <div className="fixed inset-0 z-[10020] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in">
       <div 
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-3xl bg-[#14151f] border border-white/10 rounded-2xl p-5 sm:p-6 shadow-2xl relative max-h-[92vh] flex flex-col"
@@ -1928,142 +2006,501 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </div>
             )}
 
-            {/* Navigation Tabs */}
-            <div className="flex overflow-x-auto gap-1 bg-white/[0.04] p-1.5 rounded-xl border border-white/5 scrollbar-none">
-              <button
-                onClick={() => setActiveTab('banners')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'banners' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>Homepage Banners</span>
-                <span className="bg-black/40 text-[10px] px-1.5 py-0.2 rounded-full">
-                  {localBanners.length}
-                </span>
-              </button>
+            {/* Line-by-Line Vertical Admin Menu List vs Active Sub-Panel Header */}
+            {activeTab === 'menu' ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-1 pb-1">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                    Admin Studio Control Menu (8 Modules)
+                  </span>
+                  <span className="text-[10px] font-bold text-amber-300">
+                    3-Tap Channel Logo Access
+                  </span>
+                </div>
+                {(
+                  [
+                    {
+                      id: 'install_controller' as const,
+                      icon: '📲',
+                      title: 'App Install Controller (ON / OFF)',
+                      desc: appInstallEnabled
+                        ? 'LIVE ON — Native PWA & APK Install buttons are visible across app & web'
+                        : 'OFF — All Install App buttons, banners & download CTAs are hidden',
+                      badge: appInstallEnabled ? 'ON' : 'OFF',
+                      badgeColor: appInstallEnabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                        : 'bg-[#e50914]/20 text-red-300 border-red-400/40',
+                    },
+                    {
+                      id: 'app_lock' as const,
+                      icon: '🔒',
+                      title: 'App Master PIN Lock (Blur & Lock Screen)',
+                      desc: appLockState.config.enabled
+                        ? 'ACTIVE — Whole app blurred until 4–6 digit Master PIN is entered'
+                        : 'UNLOCKED — Protect entire AsiaFlix Prime with a Master PIN shield',
+                      badge: appLockState.config.enabled ? 'LOCKED' : 'OFF',
+                      badgeColor: appLockState.config.enabled
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                        : 'bg-white/10 text-zinc-300 border-white/15',
+                    },
+                    {
+                      id: 'edits' as const,
+                      icon: '🎬',
+                      title: 'AsiaFlix Edits (CapCut / Canva Pro Video Editor)',
+                      desc: 'Timeline trim, speed curve, LUT color grade, AI delogo masks & watermark placement',
+                      badge: 'PRO STUDIO',
+                      badgeColor: 'bg-[#ff1e56]/20 text-pink-200 border-[#ff1e56]/40',
+                    },
+                    {
+                      id: 'banners' as const,
+                      icon: '📚',
+                      title: 'Series & Episode Catalog Manager',
+                      desc: `${localBanners.length} Hero Banners • ${currentSpotlightCount} Spotlight • ${currentWeekendCount} Weekend • Add Title`,
+                      badge: `${localDramas.length} Titles`,
+                      badgeColor: 'bg-white/10 text-zinc-200 border-white/15',
+                    },
+                    {
+                      id: 'sheets' as const,
+                      icon: '📊',
+                      title: 'Google Sheet Live Sync & Stream Broadcaster',
+                      desc: 'Live CSV sync, Bulk URL Migrator & Supabase Cloud Catalog Backup',
+                      badge: 'SYNC',
+                      badgeColor: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35',
+                    },
+                    {
+                      id: 'broadcast' as const,
+                      icon: '🤖',
+                      title: 'Telegram Dual-Bot & Group Post Manager',
+                      desc: 'Official channel announcements, Vega release cards & custom bot tokens',
+                      badge: 'BOTS',
+                      badgeColor: 'bg-sky-500/15 text-sky-300 border-sky-400/35',
+                    },
+                    {
+                      id: 'subtitles' as const,
+                      icon: '🎧',
+                      title: 'AI 15-Voice Hinglish Fan Dub & Subtitle Vault',
+                      desc: 'Upload .SRT / .VTT files & manage 15 neural emotional voice personas',
+                      badge: '15 VOICES',
+                      badgeColor: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
+                    },
+                    {
+                      id: 'users' as const,
+                      icon: '👥',
+                      title: 'Registered Users & Analytics',
+                      desc: 'Inspect member profiles, DOB birthdays, Ads Manager & Admin Security PIN',
+                      badge: 'MEMBERS',
+                      badgeColor: 'bg-white/10 text-zinc-200 border-white/15',
+                    },
+                  ] as const
+                ).map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setActiveTab(row.id)}
+                    className="w-full p-3.5 rounded-2xl bg-[#10111a] hover:bg-[#161826] border border-white/10 hover:border-[#ff1e56]/50 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span className="w-10 h-10 rounded-xl bg-black/50 border border-white/10 flex items-center justify-center text-lg shrink-0">
+                        {row.icon}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs sm:text-sm font-black text-white truncate group-hover:text-[#ff1e56] transition-colors">
+                          {row.title}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate mt-0.5">{row.desc}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border whitespace-nowrap ${row.badgeColor}`}>
+                        {row.badge}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('menu')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-[#e50914] border border-white/15 text-xs font-black text-white cursor-pointer transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>← Back to Admin Menu</span>
+                </button>
 
-              <button
-                onClick={() => setActiveTab('trending')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'trending' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Flame className="w-3.5 h-3.5" />
-                <span>Top Trending & Spotlight</span>
-                <span className="bg-black/40 text-[10px] px-1.5 py-0.2 rounded-full">
-                  {currentSpotlightCount}
-                </span>
-              </button>
+                {/* Contextual Sub-Module Switchers */}
+                {(['banners', 'trending', 'weekend', 'new_drama'] as const).includes(
+                  activeTab as 'banners' | 'trending' | 'weekend' | 'new_drama'
+                ) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'banners', label: `Banners (${localBanners.length})` },
+                        { id: 'trending', label: `Spotlight (${currentSpotlightCount})` },
+                        { id: 'weekend', label: `Weekend (${currentWeekendCount})` },
+                        { id: 'new_drama', label: '+ Add Title' },
+                      ] as const
+                    ).map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setActiveTab(sub.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                          activeTab === sub.id
+                            ? 'bg-[#e50914] text-white border-[#ff1e56]'
+                            : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:text-white'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-              <button
-                onClick={() => setActiveTab('weekend')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'weekend' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Weekend Mega Lineup</span>
-                <span className="bg-black/40 text-[10px] px-1.5 py-0.2 rounded-full">
-                  {currentWeekendCount}
-                </span>
-              </button>
+                {(['sheets', 'migrator', 'broadcast', 'supabase'] as const).includes(
+                  activeTab as 'sheets' | 'migrator' | 'broadcast' | 'supabase'
+                ) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'sheets', label: 'Google Sheets' },
+                        { id: 'migrator', label: 'Bulk Migrator' },
+                        { id: 'broadcast', label: 'Telegram & Alerts' },
+                        { id: 'supabase', label: 'Database Sync' },
+                      ] as const
+                    ).map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setActiveTab(sub.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                          activeTab === sub.id
+                            ? 'bg-[#e50914] text-white border-[#ff1e56]'
+                            : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:text-white'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-              <button
-                onClick={() => setActiveTab('new_drama')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'new_drama' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                <span>Add Title</span>
-              </button>
+                {(['users', 'ads', 'security'] as const).includes(
+                  activeTab as 'users' | 'ads' | 'security'
+                ) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'users', label: '👥 Members' },
+                        { id: 'ads', label: '💰 Ads Manager' },
+                        { id: 'security', label: '🔐 Admin Password' },
+                      ] as const
+                    ).map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setActiveTab(sub.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                          activeTab === sub.id
+                            ? 'bg-[#e50914] text-white border-[#ff1e56]'
+                            : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:text-white'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
-              <button
-                onClick={() => setActiveTab('subtitles')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'subtitles' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Captions className="w-3.5 h-3.5 text-sky-300" />
-                <span>Subtitles (.SRT / .MD.SRT)</span>
-              </button>
+            {/* TAB: APP INSTALL CONTROLLER */}
+            {activeTab === 'install_controller' && (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-[#10111a] border border-white/12 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-black text-white flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-[#ff1e56]" />
+                        <span>App Install Controller (Global Live Toggle)</span>
+                      </h4>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        Turn OFF to hide every "Install App" button, APK prompt, and install modal across the website &amp; players immediately.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !appInstallEnabled;
+                        setAppInstallEnabled(next);
+                        setSuccessMessage(
+                          next
+                            ? '📲 App Install Controller turned ON across AsiaFlix Prime.'
+                            : '🚫 App Install Controller turned OFF — all Install CTAs hidden.'
+                        );
+                        window.setTimeout(() => setSuccessMessage(null), 2600);
+                      }}
+                      className={`px-4 py-2 rounded-xl text-xs font-black border cursor-pointer shrink-0 transition-all ${
+                        appInstallEnabled
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                          : 'bg-[#e50914]/20 border-[#ff1e56]/50 text-red-200'
+                      }`}
+                    >
+                      {appInstallEnabled ? '✅ INSTALL ON' : '⛔ INSTALL OFF'}
+                    </button>
+                  </div>
 
-              <button
-                onClick={() => setActiveTab('edits')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'edits' ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Film className="w-3.5 h-3.5 text-amber-300" />
-                <span>🎬 AsiaFlix Edits</span>
-              </button>
+                  {onUpdateCustomApkUrl && (
+                    <div className="pt-3 border-t border-white/10 space-y-2">
+                      <label className="block text-[11px] font-bold text-zinc-300">
+                        Custom Android APK Download URL (Optional)
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="url"
+                          value={apkUrlDraft}
+                          onChange={(e) => setApkUrlDraft(e.target.value)}
+                          placeholder="https://.../AsiaFlixPrime.apk"
+                          className="flex-1 px-3 py-2 rounded-xl bg-[#07070c] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateCustomApkUrl(apkUrlDraft.trim());
+                            setSuccessMessage('✅ Custom APK link saved.');
+                            window.setTimeout(() => setSuccessMessage(null), 2200);
+                          }}
+                          className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-xs font-black text-white cursor-pointer"
+                        >
+                          Save URL
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
-              <button
-                onClick={() => setActiveTab('migrator')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'migrator' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Link2 className="w-3.5 h-3.5 text-emerald-300" />
-                <span>🔄 Bulk Migrator</span>
-              </button>
+            {/* TAB: APP MASTER PIN LOCK SHIELD */}
+            {activeTab === 'app_lock' && (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-[#10111a] border border-white/12 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-black text-white flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-[#ff7a00]" />
+                        <span>App Master PIN Lock Shield (SHA-256)</span>
+                      </h4>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        When enabled, blurs the entire AsiaFlix Prime stage behind a full-screen Master PIN Lock until the viewer enters the 4–6 digit PIN.
+                      </p>
+                    </div>
+                    <span
+                      className={`px-3 py-1 rounded-full text-[11px] font-black border shrink-0 ${
+                        appLockState.config.enabled
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                          : 'bg-white/10 text-zinc-300 border-white/15'
+                      }`}
+                    >
+                      {appLockState.config.enabled ? '🔒 SHIELD ON' : '🔓 SHIELD OFF'}
+                    </span>
+                  </div>
 
-              <button
-                onClick={() => setActiveTab('broadcast')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'broadcast' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Megaphone className="w-3.5 h-3.5" />
-                <span>Alerts & Bot Broadcast</span>
-              </button>
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                        Set Master PIN (4–6 Digits)
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={masterLockPinInput}
+                        onChange={(e) => setMasterLockPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="e.g. 2468"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#07070c] border border-white/15 focus:border-[#ff1e56] text-sm font-mono font-black text-white outline-none tracking-widest"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                        Confirm Master PIN
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={masterLockConfirmInput}
+                        onChange={(e) => setMasterLockConfirmInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="Re-enter PIN"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#07070c] border border-white/15 focus:border-[#ff1e56] text-sm font-mono font-black text-white outline-none tracking-widest"
+                      />
+                    </div>
+                  </div>
 
-              <button
-                onClick={() => setActiveTab('sheets')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'sheets' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Table className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Google Sheets Sync</span>
-              </button>
+                  {masterLockFeedback && (
+                    <p className="text-xs font-bold text-amber-300">{masterLockFeedback}</p>
+                  )}
 
-              <button
-                onClick={() => setActiveTab('supabase')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'supabase' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Database className="w-3.5 h-3.5" />
-                <span>Database Sync</span>
-              </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setMasterLockFeedback(null);
+                        if (!/^\d{4,6}$/.test(masterLockPinInput)) {
+                          setMasterLockFeedback('PIN must be 4 to 6 numeric digits.');
+                          return;
+                        }
+                        if (masterLockPinInput !== masterLockConfirmInput) {
+                          setMasterLockFeedback('Confirmation PIN does not match.');
+                          return;
+                        }
+                        await saveAppLockConfig({ enabled: true, pin: masterLockPinInput });
+                        setMasterLockPinInput('');
+                        setMasterLockConfirmInput('');
+                        setSuccessMessage('🔒 App Master PIN Lock saved & activated (salted SHA-256).');
+                        window.setTimeout(() => setSuccessMessage(null), 2800);
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-xs font-black text-white cursor-pointer shadow"
+                    >
+                      🔒 Save PIN &amp; Enable Lock Shield
+                    </button>
 
-              <button
-                onClick={() => setActiveTab('ads')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'ads' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <DollarSign className="w-3.5 h-3.5 text-amber-300" />
-                <span>💰 Ads Manager</span>
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    adDraft.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-600'
-                  }`}
-                />
-              </button>
+                    {appLockState.config.enabled && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppLockUnlockedInSession(false);
+                            onClose();
+                          }}
+                          className="px-4 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-black text-amber-200 cursor-pointer"
+                        >
+                          🔐 Lock Screen Immediately
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await saveAppLockConfig({ enabled: false });
+                            setMasterLockFeedback('🔓 App Master PIN Lock disabled.');
+                          }}
+                          className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-zinc-200 cursor-pointer"
+                        >
+                          Disable Lock
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
-              <button
-                onClick={() => setActiveTab('security')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all ${
-                  activeTab === 'security' ? 'bg-[#e50914] text-white shadow' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                <span>Security & Password</span>
-              </button>
-            </div>
+            {/* TAB: REGISTERED USERS & ANALYTICS */}
+            {activeTab === 'users' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase">Registered Members</p>
+                    <p className="text-lg font-black text-white mt-0.5">{registeredUsersList.length}</p>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase">Catalog Titles</p>
+                    <p className="text-lg font-black text-amber-300 mt-0.5">{localDramas.length}</p>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase">Install Gate</p>
+                    <p className="text-lg font-black text-emerald-300 mt-0.5">
+                      {appInstallEnabled ? 'ON' : 'OFF'}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                    <p className="text-[10px] font-bold text-zinc-400 uppercase">Master Lock</p>
+                    <p className="text-lg font-black text-[#ff1e56] mt-0.5">
+                      {appLockState.config.enabled ? 'LOCKED' : 'OFF'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[#10111a] border border-white/12 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-black text-white flex items-center gap-2">
+                      <Users className="w-4 h-4 text-[#ff1e56]" />
+                      <span>Registered Profiles Directory</span>
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={usersSearchQuery}
+                        onChange={(e) => setUsersSearchQuery(e.target.value)}
+                        placeholder="Filter name or email..."
+                        className="px-3 py-1.5 rounded-xl bg-[#07070c] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
+                      />
+                      <button
+                        type="button"
+                        onClick={refreshRegisteredUsersList}
+                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Refresh
+                      </button>
+                    </div>
+                  </div>
+
+                  {registeredUsersList.length === 0 ? (
+                    <p className="text-xs text-zinc-400 py-6 text-center">
+                      No local member accounts registered on this device yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                      {registeredUsersList
+                        .filter((u) => {
+                          const q = usersSearchQuery.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            u.name.toLowerCase().includes(q) ||
+                            u.username.toLowerCase().includes(q) ||
+                            u.email.toLowerCase().includes(q)
+                          );
+                        })
+                        .map((u) => (
+                          <div
+                            key={u.id}
+                            className="p-2.5 rounded-xl bg-[#07070c] border border-white/10 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-xs font-black text-white overflow-hidden shrink-0">
+                                {u.avatar && (u.avatar.startsWith('data:image') || /^https?:\/\//i.test(u.avatar)) ? (
+                                  <img
+                                    src={u.avatar}
+                                    alt={u.name}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  (u.name?.[0] || 'U').toUpperCase()
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-black text-white truncate">
+                                  {u.name}{' '}
+                                  <span className="text-zinc-400 font-semibold">@{u.username}</span>
+                                </p>
+                                <p className="text-[10.5px] text-zinc-400 truncate">
+                                  {u.email}
+                                  {u.dob ? ` • 🎂 DOB: ${u.dob}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                              {new Date(u.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* TAB: HOMEPAGE BACKGROUND BANNERS MANAGER */}
             {activeTab === 'banners' && (

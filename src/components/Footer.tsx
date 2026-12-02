@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import { Send, Headphones, Film, ShieldCheck, Copy, Check, Globe } from 'lucide-react';
+import { Send, Headphones, Film, Copy, Check, Globe } from 'lucide-react';
 
 interface FooterProps {
   onOpenSupport: () => void;
   onOpenRequest: () => void;
-  onOpenAdmin: () => void;
+  onOpenAdmin?: () => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest, onOpenAdmin }) => {
+export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest }) => {
   const currentYear = new Date().getFullYear();
   const [copied, setCopied] = useState(false);
 
@@ -74,15 +74,6 @@ export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest, on
           <span>© {currentYear} AsiaFlix Prime Network · All Rights Reserved</span>
           <div className="flex items-center gap-3">
             <span>Crafted with Sakura Drift & VIP High-Speed Streams 🌸</span>
-            <span className="text-zinc-700">·</span>
-            <button
-              onClick={onOpenAdmin}
-              className="text-zinc-500 hover:text-red-400 transition-colors flex items-center gap-1 font-semibold cursor-pointer"
-              title="Admin Control Studio (Protected with PIN/Password)"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-zinc-500 hover:text-red-400" />
-              <span>Admin Studio</span>
-            </button>
           </div>
         </div>
       </div>

@@ -379,7 +379,7 @@ async function handleTtsRequest(request: Request): Promise<Response> {
       });
     }
 
-    return new Response(audioBytes, {
+    return new Response(audioBytes.slice().buffer, {
       status: 200,
       headers: {
         'Content-Type': 'audio/mpeg',

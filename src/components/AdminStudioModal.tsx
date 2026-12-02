@@ -136,6 +136,7 @@ interface AdminStudioModalProps {
   onUpdateAdConfig?: (config: AdConfig) => Promise<{ success: boolean; error?: string }>;
   customApkUrl?: string;
   onUpdateCustomApkUrl?: (url: string) => void;
+  customLogoUrl?: string;
 }
 
 export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
@@ -164,6 +165,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   onUpdateAdConfig,
   customApkUrl = '',
   onUpdateCustomApkUrl,
+  customLogoUrl,
 }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(isAuthenticatedParent);
   const [authMethod, setAuthMethod] = useState<'pin' | 'password'>('pin');
@@ -227,6 +229,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   }, [isOpen, activeTab]);
   const [isPostingVega, setIsPostingVega] = useState(false);
   const [vegaPostLog, setVegaPostLog] = useState<string | null>(null);
+  const [broadcastingSeriesId, setBroadcastingSeriesId] = useState<string | null>(null);
+  const [broadcastedSeriesId, setBroadcastedSeriesId] = useState<string | null>(null);
 
   // Ads Manager Local Draft State
   const [adDraft, setAdDraft] = useState<AdConfig>(() => adConfig || { ...DEFAULT_AD_CONFIG });
@@ -3053,6 +3057,106 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           <Flame className="w-3 h-3" />
                           <span>Trending</span>
                         </button>
+
+                        {/* 1-Tap Broadcast Latest Stream to @aisaflixprime */}
+                        <button
+                          type="button"
+                          disabled={broadcastingSeriesId === drama.id}
+                          onClick={async () => {
+                            setBroadcastingSeriesId(drama.id);
+                            try {
+                              const { token } = getResolvedStreamReleaseDestination(botDraft);
+                              const playableEps = (drama.episodes || [])
+                                .filter((ep) =>
+                                  Boolean(
+                                    (ep.streamLink && /^https?:\/\//i.test(ep.streamLink)) ||
+                                      (ep.hindiFanDubStreamLink && /^https?:\/\//i.test(ep.hindiFanDubStreamLink)) ||
+                                      (ep.engSubStreamLink && /^https?:\/\//i.test(ep.engSubStreamLink))
+                                  )
+                                )
+                                .sort((a, b) => Number(b.episodeNumber) - Number(a.episodeNumber));
+                              const latestEp = playableEps[0];
+                              const epNum = latestEp
+                                ? parseInt(String(latestEp.episodeNumber).match(/(\d+)/)?.[1] || '1', 10)
+                                : undefined;
+                              const isMovie = Boolean(drama.isMovie);
+                              const audioLabel = latestEp?.streamLink
+                                ? 'Hindi Dubbed'
+                                : latestEp?.hindiFanDubStreamLink
+                                ? 'Hindi Fan Dubbed'
+                                : latestEp?.engSubStreamLink
+                                ? 'Original / Eng Sub'
+                                : drama.defaultAudio || 'Hindi Dubbed';
+                              const origin =
+                                typeof window !== 'undefined' ? window.location.origin : 'https://asiaflixprime.pages.dev';
+                              const slug = createDramaSlug(drama);
+                              const watchUrl = `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum || 1}&track=${encodeURIComponent(audioLabel)}`;
+                              const poster16x9 =
+                                (epNum && drama.episodeThumbnails?.[epNum]) ||
+                                drama.heroBanner2 ||
+                                drama.heroBanner ||
+                                drama.backdrop ||
+                                drama.poster;
+                              const genres =
+                                (drama.tags && drama.tags.length > 0 ? drama.tags.slice(0, 3).join(', ') : drama.category) ||
+                                'Asian Drama';
+
+                              const res = await sendVegaStyleTelegramReleasePost(token, OFFICIAL_TELEGRAM_CHANNEL_HANDLE, {
+                                title: drama.title,
+                                releaseYear: drama.releaseYear || 2026,
+                                genres,
+                                ageRating: drama.ageRating || 'UA 13+',
+                                rating: drama.rating || 9.2,
+                                isMovie,
+                                episodeNumber: isMovie ? undefined : epNum,
+                                totalEpisodesCount: drama.totalEpisodes || drama.episodes?.length || 1,
+                                audioLabel,
+                                statusText: isMovie
+                                  ? 'Full Movie 1080p HD'
+                                  : epNum
+                                  ? `Episode ${epNum} Now Streaming`
+                                  : 'Now Streaming',
+                                storyline: drama.synopsis,
+                                imageUrl: poster16x9,
+                                watchUrl,
+                              });
+
+                              if (res.success) {
+                                if (isMovie) {
+                                  markStreamAnnounced(`${drama.id}::movie::${audioLabel}`);
+                                } else if (epNum) {
+                                  markStreamAnnounced(`${drama.id}::ep${epNum}::${audioLabel}`);
+                                }
+                                setBroadcastedSeriesId(drama.id);
+                                setSuccessMessage(`✅ Posted to ${OFFICIAL_TELEGRAM_CHANNEL_HANDLE}! (${drama.title})`);
+                                window.setTimeout(() => {
+                                  setBroadcastedSeriesId((prev) => (prev === drama.id ? null : prev));
+                                  setSuccessMessage(null);
+                                }, 4000);
+                              } else {
+                                setSuccessMessage(`⚠️ Telegram broadcast failed: ${res.error || 'Unknown error'}`);
+                                window.setTimeout(() => setSuccessMessage(null), 5000);
+                              }
+                            } finally {
+                              setBroadcastingSeriesId(null);
+                            }
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black flex items-center gap-1 transition-all cursor-pointer shrink-0 border ${
+                            broadcastedSeriesId === drama.id
+                              ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
+                              : 'bg-[#ff7a00]/20 hover:bg-[#ff7a00] border-[#ff7a00]/45 text-amber-200 hover:text-black'
+                          } disabled:opacity-50`}
+                          title={`Broadcast latest stream of ${drama.title} directly to ${OFFICIAL_TELEGRAM_CHANNEL_HANDLE}`}
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>
+                            {broadcastingSeriesId === drama.id
+                              ? 'Posting...'
+                              : broadcastedSeriesId === drama.id
+                              ? `✅ Posted to ${OFFICIAL_TELEGRAM_CHANNEL_HANDLE}!`
+                              : `📢 Broadcast to ${OFFICIAL_TELEGRAM_CHANNEL_HANDLE}`}
+                          </span>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -5255,6 +5359,8 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
             {activeTab === 'edits' && (
               <AsiaFlixEditsStudio
                 dramas={localDramas}
+                customLogoUrl={customLogoUrl}
+                onClose={() => setActiveTab('menu')}
                 onSaved={() => {
                   setSuccessMessage('✅ AsiaFlix Video Edit Profile saved & applied across all players!');
                   window.setTimeout(() => setSuccessMessage(null), 3500);

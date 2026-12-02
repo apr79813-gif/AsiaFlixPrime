@@ -1,24 +1,45 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Hls from 'hls.js';
 import {
+  ArrowLeft,
   Check,
+  Copy,
   Crop,
+  Crown,
+  Edit3,
+  Eye,
+  EyeOff,
   Film,
   FlipHorizontal2,
+  FolderOpen,
   Layers,
-  Move,
+  Lock,
+  Maximize2,
+  Music,
   Pause,
   Play,
   Plus,
+  Redo2,
   RotateCcw,
-  RotateCw,
-  Save,
   Scissors,
+  Search,
+  SkipBack,
+  SkipForward,
   Sliders,
+  Smile,
   Sparkles,
+  Square,
+  Timer,
   Trash2,
   Type,
+  Undo2,
+  Unlock,
+  Upload,
   Volume2,
+  VolumeX,
   Wand2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { DramaItem } from '../types/drama';
 import {
@@ -31,75 +52,155 @@ import {
   WatermarkMaskBox,
   buildVideoEditCssFilter,
   buildVideoTransformStyle,
-  deleteVideoEditForItem,
   loadAllVideoEdits,
   paintDelogoOverlay,
   saveVideoEditForItem,
 } from '../services/videoEditsService';
+import {
+  formatTimeSeconds,
+  resolveArchiveOrgDirectStream,
+  resolveOkRuOrVkNativeStream,
+  resolveUniversalVideoSource,
+} from '../services/vipPlayerHelper';
 
 interface AsiaFlixEditsStudioProps {
   dramas: DramaItem[];
   preselectedDramaId?: string;
+  customLogoUrl?: string;
   onSaved?: () => void;
+  onClose?: () => void;
 }
 
-interface EditableTargetOption {
+interface ChannelMediaItem {
   itemId: string;
-  label: string;
-  group: 'Series & Episodes' | 'Movies' | 'AsiaFlix Music' | 'Clips & Reels';
+  dramaId: string;
   title: string;
-  previewImageUrl: string;
-  previewVideoUrl: string;
+  subtitle: string;
+  filterType: 'videos' | 'music' | 'clips';
+  durationLabel: string;
+  thumbnailUrl: string;
+  streamUrl: string;
 }
 
-const SPEED_CURVE_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0] as const;
+type LeftRailTool =
+  | 'media'
+  | 'audio'
+  | 'text'
+  | 'stickers'
+  | 'effects'
+  | 'filters'
+  | 'overlay'
+  | 'elements'
+  | 'transition'
+  | 'adjust'
+  | 'ai';
 
-function playEditsStudioChime(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const Ctx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const now = ctx.currentTime;
-    const notes = [392.0, 523.25, 659.25];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
-      g.gain.setValueAtTime(0.001, now + idx * 0.08);
-      g.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.08 + 0.04);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.08 + 0.36);
-      osc.connect(g);
-      g.connect(ctx.destination);
-      osc.start(now + idx * 0.08);
-      osc.stop(now + idx * 0.08 + 0.4);
-    });
-    window.setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 900);
-  } catch {}
-}
+type InspectorTab = 'video' | 'audio' | 'effects' | 'adjust';
 
-function isPlayableUrl(url?: string): boolean {
+function isPlayableStream(url?: string): boolean {
   if (!url) return false;
-  const u = url.trim();
-  return /^(https?:\/\/|\/|blob:)/i.test(u);
+  return /^(https?:\/\/|\/|blob:)/i.test(url.trim());
+}
+
+function estimateClipDuration(seedStr: string, fallback = '03:24'): string {
+  if (!seedStr) return fallback;
+  let sum = 0;
+  for (let i = 0; i < seedStr.length; i++) sum += seedStr.charCodeAt(i);
+  const mins = 1 + (sum % 4);
+  const secs = 10 + ((sum * 13) % 49);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   dramas,
   preselectedDramaId,
   onSaved,
+  onClose,
 }) => {
-  const [showSplash, setShowSplash] = useState<boolean>(true);
-  useEffect(() => {
-    playEditsStudioChime();
-    const timer = window.setTimeout(() => setShowSplash(false), 1800);
-    return () => window.clearTimeout(timer);
-  }, []);
+  // 100% live channel catalog ONLY (zero hardcoded static strings like "Nine to Six")
+  const mediaCatalog = useMemo<ChannelMediaItem[]>(() => {
+    const items: ChannelMediaItem[] = [];
+    const seen = new Set<string>();
+
+    for (const d of dramas) {
+      if (d.status === 'Coming Soon') continue;
+      const thumb = d.thumbnailUrl || d.heroBanner2 || d.heroBanner || d.backdrop || d.poster;
+
+      // Movie direct streams
+      const movieUrl = d.movieStreamLink || d.movieEngSubStreamLink || d.movieFanDubStreamLink;
+      if (isPlayableStream(movieUrl) && !seen.has(`${d.id}::movie`)) {
+        seen.add(`${d.id}::movie`);
+        items.push({
+          itemId: `${d.id}::movie`,
+          dramaId: d.id,
+          title: d.title,
+          subtitle: `Full Movie • ${d.defaultAudio}`,
+          filterType: 'videos',
+          durationLabel: '01:54:20',
+          thumbnailUrl: thumb,
+          streamUrl: movieUrl!,
+        });
+      }
+
+      // Episode streams
+      const sortedEps = [...(d.episodes || [])].sort(
+        (a, b) => Number(a.episodeNumber || 0) - Number(b.episodeNumber || 0)
+      );
+      for (const ep of sortedEps) {
+        const epNum = ep.episodeNumber;
+        const itemId = `${d.id}::ep${epNum}`;
+        const streamUrl = ep.streamLink || ep.engSubStreamLink || ep.hindiFanDubStreamLink;
+        if (!isPlayableStream(streamUrl) || seen.has(itemId)) continue;
+        seen.add(itemId);
+        items.push({
+          itemId,
+          dramaId: d.id,
+          title: `${d.title} — Ep ${epNum}`,
+          subtitle: `${ep.audio} • 1080p HD`,
+          filterType: 'videos',
+          durationLabel: ep.duration || '44:15',
+          thumbnailUrl: ep.thumbnailUrl || d.episodeThumbnails?.[Number(epNum)] || thumb,
+          streamUrl: streamUrl!,
+        });
+      }
+
+      // AFM Music videos
+      for (const mv of d.musicVideos || []) {
+        const itemId = `afm::${mv.id}`;
+        if (!isPlayableStream(mv.streamUrl) || seen.has(itemId)) continue;
+        seen.add(itemId);
+        items.push({
+          itemId,
+          dramaId: d.id,
+          title: mv.songTitle,
+          subtitle: `${d.title} • Official OST`,
+          filterType: 'music',
+          durationLabel: estimateClipDuration(mv.songTitle),
+          thumbnailUrl: mv.thumbnailUrl || thumb,
+          streamUrl: mv.streamUrl,
+        });
+      }
+
+      // Clips / Reels
+      for (const clip of d.clips || []) {
+        const itemId = `clip::${clip.id}`;
+        if (!isPlayableStream(clip.streamUrl) || seen.has(itemId)) continue;
+        seen.add(itemId);
+        items.push({
+          itemId,
+          dramaId: d.id,
+          title: clip.title || `${d.title} Clip`,
+          subtitle: `${d.title} • Short Clip`,
+          filterType: 'clips',
+          durationLabel: '00:48',
+          thumbnailUrl: clip.thumbnailUrl || thumb,
+          streamUrl: clip.streamUrl,
+        });
+      }
+    }
+
+    return items;
+  }, [dramas]);
 
   const [savedEditsMap, setSavedEditsMap] = useState<Record<string, VideoEditProfile>>(() =>
     loadAllVideoEdits()
@@ -111,1499 +212,1486 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
     return () => window.removeEventListener(VIDEO_EDITS_UPDATED_EVENT, sync);
   }, []);
 
-  // Strictly playable targets ONLY (exclude Coming Soon and items with empty stream URLs)
-  const targetOptions = useMemo<EditableTargetOption[]>(() => {
-    const list: EditableTargetOption[] = [];
-    for (const d of dramas) {
-      if (d.status === 'Coming Soon') continue;
-      const posterImg = d.heroBanner2 || d.heroBanner || d.backdrop || d.thumbnailUrl || d.poster;
+  const [browserFilter, setBrowserFilter] = useState<'all' | 'videos' | 'music' | 'clips'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeRailTool, setActiveRailTool] = useState<LeftRailTool>('media');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('video');
+  const [exportResolution, setExportResolution] = useState<'4K' | '1080P' | '720P' | '480P'>('1080P');
+  const [transformEnabled, setTransformEnabled] = useState(true);
+  const [cropEnabled, setCropEnabled] = useState(true);
+  const [isVideoTrackLocked, setIsVideoTrackLocked] = useState(false);
+  const [isVideoTrackHidden, setIsVideoTrackHidden] = useState(false);
+  const [isAudioTrackLocked, setIsAudioTrackLocked] = useState(false);
+  const [isAudioTrackMuted, setIsAudioTrackMuted] = useState(false);
+  const [timelineZoom, setTimelineZoom] = useState(1);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [customProjectTitle, setCustomProjectTitle] = useState('');
 
-      const movieUrl = d.movieStreamLink || d.movieFanDubStreamLink || d.movieEngSubStreamLink || '';
-      const playableEpisodes = (d.episodes || []).filter((ep) =>
-        isPlayableUrl(ep.streamLink || ep.hindiFanDubStreamLink || ep.engSubStreamLink)
-      );
-      const firstPlayableStream =
-        movieUrl ||
-        playableEpisodes[0]?.streamLink ||
-        playableEpisodes[0]?.hindiFanDubStreamLink ||
-        playableEpisodes[0]?.engSubStreamLink ||
-        '';
-
-      if (isPlayableUrl(firstPlayableStream)) {
-        list.push({
-          itemId: `${d.id}::all`,
-          label: `${d.title} — Master Profile (${playableEpisodes.length || 1} Ready)`,
-          group: 'Series & Episodes',
-          title: `${d.title} (All)`,
-          previewImageUrl: posterImg,
-          previewVideoUrl: firstPlayableStream,
-        });
-      }
-
-      if ((d.isMovie || movieUrl) && isPlayableUrl(movieUrl)) {
-        list.push({
-          itemId: `${d.id}::movie`,
-          label: `${d.title} — Full Movie`,
-          group: 'Movies',
-          title: `${d.title} • Full Movie`,
-          previewImageUrl: posterImg,
-          previewVideoUrl: movieUrl,
-        });
-      }
-
-      for (const ep of playableEpisodes) {
-        const epMatch = String(ep.episodeNumber).match(/(\d+)/);
-        const epNum = epMatch ? parseInt(epMatch[1], 10) : 1;
-        const epUrl = (ep.streamLink || ep.hindiFanDubStreamLink || ep.engSubStreamLink || '').trim();
-        if (!isPlayableUrl(epUrl)) continue;
-        list.push({
-          itemId: `${d.id}::ep${epNum}`,
-          label: `${d.title} — Episode ${epNum}`,
-          group: 'Series & Episodes',
-          title: `${d.title} • Ep ${epNum}`,
-          previewImageUrl: ep.thumbnailUrl || d.episodeThumbnails?.[epNum] || posterImg,
-          previewVideoUrl: epUrl,
-        });
-      }
-
-      if (Array.isArray(d.musicVideos)) {
-        for (const mv of d.musicVideos) {
-          if (!isPlayableUrl(mv.streamUrl)) continue;
-          list.push({
-            itemId: `afm::${mv.id}`,
-            label: `${mv.songTitle} (${d.title}) — Music OST`,
-            group: 'AsiaFlix Music',
-            title: `${mv.songTitle} • ${d.title}`,
-            previewImageUrl: mv.thumbnailUrl || posterImg,
-            previewVideoUrl: mv.streamUrl,
-          });
-        }
-      }
-
-      if (Array.isArray(d.clips)) {
-        for (const clip of d.clips) {
-          if (!isPlayableUrl(clip.streamUrl)) continue;
-          list.push({
-            itemId: `clip::${clip.id}`,
-            label: `${clip.title || d.title} — Clip / Reel`,
-            group: 'Clips & Reels',
-            title: `${clip.title || d.title} • Clip`,
-            previewImageUrl: clip.thumbnailUrl || clip.backdrop || posterImg,
-            previewVideoUrl: clip.streamUrl,
-          });
-        }
-      }
-    }
-    return list;
-  }, [dramas]);
-
-  const initialOptionId = useMemo(() => {
+  const [selectedItemId, setSelectedItemId] = useState<string>(() => {
     if (preselectedDramaId) {
-      const match = targetOptions.find((o) => o.itemId.startsWith(`${preselectedDramaId}::`));
-      if (match) return match.itemId;
+      const hit = mediaCatalog.find((m) => m.dramaId === preselectedDramaId);
+      if (hit) return hit.itemId;
     }
-    return targetOptions[0]?.itemId || '';
-  }, [preselectedDramaId, targetOptions]);
-
-  const [selectedItemId, setSelectedItemId] = useState<string>(initialOptionId);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [useVideoPreview, setUseVideoPreview] = useState(true);
-  const [isPlayingPreview, setIsPlayingPreview] = useState(true);
-  const [timelineTime, setTimelineTime] = useState(0);
-  const [timelineDuration, setTimelineDuration] = useState(120);
-  const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
-  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
-  const [statusToast, setStatusToast] = useState<string | null>(null);
-
-  const selectedOption = useMemo(
-    () => targetOptions.find((o) => o.itemId === selectedItemId) || targetOptions[0] || null,
-    [selectedItemId, targetOptions]
-  );
-
-  const [draft, setDraft] = useState<VideoEditProfile>(() => {
-    const existing = selectedItemId ? savedEditsMap[selectedItemId] : undefined;
-    return (
-      existing
-        ? { ...DEFAULT_VIDEO_EDIT_PROFILE, ...existing }
-        : {
-            ...DEFAULT_VIDEO_EDIT_PROFILE,
-            itemId: selectedItemId || 'default::all',
-            itemTitle: selectedOption?.title || '',
-            updatedAt: Date.now(),
-          }
-    );
+    return mediaCatalog[0]?.itemId || '';
   });
 
   useEffect(() => {
-    if ((!selectedItemId || !targetOptions.some((o) => o.itemId === selectedItemId)) && targetOptions.length > 0) {
-      setSelectedItemId(targetOptions[0].itemId);
+    if (!selectedItemId && mediaCatalog.length > 0) {
+      setSelectedItemId(mediaCatalog[0].itemId);
+    } else if (selectedItemId && !mediaCatalog.some((m) => m.itemId === selectedItemId) && mediaCatalog.length > 0) {
+      setSelectedItemId(mediaCatalog[0].itemId);
     }
-  }, [selectedItemId, targetOptions]);
+  }, [mediaCatalog, selectedItemId]);
+
+  const activeMediaItem = useMemo(
+    () => mediaCatalog.find((m) => m.itemId === selectedItemId) || mediaCatalog[0] || null,
+    [mediaCatalog, selectedItemId]
+  );
+
+  const filteredMedia = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return mediaCatalog.filter((item) => {
+      if (browserFilter !== 'all' && item.filterType !== browserFilter) return false;
+      if (!q) return true;
+      return item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q);
+    });
+  }, [mediaCatalog, browserFilter, searchQuery]);
+
+  // Undo / Redo Profile State
+  const buildInitialProfile = (item: ChannelMediaItem | null): VideoEditProfile => {
+    if (!item) {
+      return {
+        ...DEFAULT_VIDEO_EDIT_PROFILE,
+        itemId: '',
+        updatedAt: Date.now(),
+      };
+    }
+    const existing = savedEditsMap[item.itemId];
+    return {
+      ...DEFAULT_VIDEO_EDIT_PROFILE,
+      ...(existing || {}),
+      itemId: item.itemId,
+      itemTitle: existing?.itemTitle || item.title,
+      textLayers:
+        existing?.textLayers && existing.textLayers.length > 0
+          ? existing.textLayers
+          : [
+              {
+                id: 'txt-default-1',
+                text: 'Dream Big ✨',
+                xPct: 50,
+                yPct: 16,
+                color: '#ffffff',
+                fontStyle: 'cinema',
+                motion: 'fade',
+              },
+              {
+                id: 'txt-default-2',
+                text: 'AsiaFlix Prime ♡',
+                xPct: 82,
+                yPct: 86,
+                color: '#ff9bb3',
+                fontStyle: 'neon',
+                motion: 'none',
+              },
+            ],
+      watermarkRemovalMasks: existing?.watermarkRemovalMasks || [],
+      updatedAt: existing?.updatedAt || Date.now(),
+    };
+  };
+
+  const [draftProfile, setDraftProfile] = useState<VideoEditProfile>(() =>
+    buildInitialProfile(activeMediaItem)
+  );
+  const [undoStack, setUndoStack] = useState<VideoEditProfile[]>([]);
+  const [redoStack, setRedoStack] = useState<VideoEditProfile[]>([]);
 
   useEffect(() => {
-    if (!selectedItemId) return;
-    const existing = savedEditsMap[selectedItemId];
-    setDraft(
-      existing
-        ? { ...DEFAULT_VIDEO_EDIT_PROFILE, ...existing }
-        : {
-            ...DEFAULT_VIDEO_EDIT_PROFILE,
-            itemId: selectedItemId,
-            itemTitle: selectedOption?.title || '',
-            updatedAt: Date.now(),
-          }
-    );
-    setSelectedMaskId(existing?.watermarkRemovalMasks?.[0]?.id || null);
-    setSelectedTextId(existing?.textLayers?.[0]?.id || null);
-    setTimelineTime(0);
-  }, [selectedItemId, selectedOption?.title]);
+    if (!activeMediaItem) return;
+    const init = buildInitialProfile(activeMediaItem);
+    setDraftProfile(init);
+    setCustomProjectTitle(init.itemTitle || activeMediaItem.title);
+    setUndoStack([]);
+    setRedoStack([]);
+    setHasUnsavedChanges(false);
+  }, [activeMediaItem?.itemId]);
 
-  const stageRef = useRef<HTMLDivElement>(null);
-  const previewImgRef = useRef<HTMLImageElement>(null);
-  const previewVideoRef = useRef<HTMLVideoElement>(null);
-  const delogoCanvasRef = useRef<HTMLCanvasElement>(null);
-
-  // Immediately reload active video stream and apply speed curve whenever target or speed changes
-  useEffect(() => {
-    const vid = previewVideoRef.current;
-    if (!vid || !selectedOption?.previewVideoUrl) return;
-    try {
-      vid.pause();
-      vid.src = selectedOption.previewVideoUrl;
-      vid.load();
-      vid.playbackRate = draft.speedRate || 1;
-      if (useVideoPreview && isPlayingPreview) {
-        vid.play().catch(() => {});
+  const updateDraft = (updater: (prev: VideoEditProfile) => VideoEditProfile, pushHistory = true) => {
+    setDraftProfile((prev) => {
+      if (pushHistory) {
+        setUndoStack((u) => [...u.slice(-24), prev]);
+        setRedoStack([]);
       }
-    } catch {}
-  }, [selectedOption?.previewVideoUrl, useVideoPreview]);
+      setHasUnsavedChanges(true);
+      return updater(prev);
+    });
+  };
+
+  const handleUndo = () => {
+    setUndoStack((u) => {
+      if (u.length === 0) return u;
+      const previous = u[u.length - 1];
+      setRedoStack((r) => [...r, draftProfile]);
+      setDraftProfile(previous);
+      setHasUnsavedChanges(true);
+      return u.slice(0, -1);
+    });
+  };
+
+  const handleRedo = () => {
+    setRedoStack((r) => {
+      if (r.length === 0) return r;
+      const next = r[r.length - 1];
+      setUndoStack((u) => [...u, draftProfile]);
+      setDraftProfile(next);
+      setHasUnsavedChanges(true);
+      return r.slice(0, -1);
+    });
+  };
+
+  // Monitor Player State & Async Stream Resolution
+  const studioStageRef = useRef<HTMLDivElement | null>(null);
+  const monitorVideoRef = useRef<HTMLVideoElement | null>(null);
+  const delogoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const [resolvedPreviewUrl, setResolvedPreviewUrl] = useState<string>('');
+  const [isIframePreview, setIsIframePreview] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(204);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isDraggingMask, setIsDraggingMask] = useState(false);
+  const maskDragOriginRef = useRef<{ x: number; y: number; maskX: number; maskY: number } | null>(null);
 
   useEffect(() => {
-    if (previewVideoRef.current) {
-      previewVideoRef.current.playbackRate = Math.max(0.25, Math.min(4.0, draft.speedRate || 1));
+    if (!activeMediaItem) {
+      setResolvedPreviewUrl('');
+      return;
     }
-  }, [draft.speedRate]);
+    let cancelled = false;
+    setIsPlaying(false);
+    setCurrentTime(0);
 
-  // Continuous delogo canvas preview
-  useEffect(() => {
-    let rafId = 0;
-    const renderFrame = () => {
-      const canvas = delogoCanvasRef.current;
-      const stage = stageRef.current;
-      const mediaEl =
-        useVideoPreview && previewVideoRef.current
-          ? previewVideoRef.current
-          : previewImgRef.current;
-      if (canvas && stage) {
-        const w = stage.clientWidth || 640;
-        const h = stage.clientHeight || 360;
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
+    const resolve = async () => {
+      const meta = resolveUniversalVideoSource(activeMediaItem.streamUrl, 0);
+      let url = meta.src;
+      let isIframe = meta.type === 'iframe';
+
+      if (meta.asyncProvider?.provider === 'archive') {
+        const direct = await resolveArchiveOrgDirectStream(meta.asyncProvider.id);
+        if (direct) {
+          url = direct;
+          isIframe = false;
         }
-        paintDelogoOverlay(canvas, mediaEl, draft.watermarkRemovalMasks);
+      } else if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
+        const res = await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
+        const best = res.streams[0]?.proxiedUrl || res.proxiedHlsUrl || '';
+        if (best) {
+          url = best;
+          isIframe = false;
+        }
       }
-      if (useVideoPreview) {
-        rafId = window.requestAnimationFrame(renderFrame);
+
+      if (!cancelled) {
+        setResolvedPreviewUrl(url);
+        setIsIframePreview(isIframe);
       }
     };
 
-    renderFrame();
-    const timer = window.setInterval(renderFrame, 350);
+    void resolve();
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      window.clearInterval(timer);
+      cancelled = true;
     };
-  }, [
-    draft.watermarkRemovalMasks,
-    draft.zoom,
-    draft.panX,
-    draft.panY,
-    draft.rotateDeg,
-    draft.flipH,
-    draft.lutPreset,
-    draft.brightness,
-    draft.contrast,
-    draft.saturation,
-    draft.warmth,
-    useVideoPreview,
-    selectedOption?.previewImageUrl,
-    selectedOption?.previewVideoUrl,
-  ]);
+  }, [activeMediaItem?.itemId, activeMediaItem?.streamUrl]);
 
-  // Interactive Pointer Dragging for Mask Boxes inside Stage
-  const dragStateRef = useRef<{
-    maskId: string;
-    mode: 'move' | 'resize';
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-    origW: number;
-    origH: number;
-  } | null>(null);
+  useEffect(() => {
+    const vid = monitorVideoRef.current;
+    if (!vid || !resolvedPreviewUrl || isIframePreview) return;
 
-  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragStateRef.current;
-    const stage = stageRef.current;
-    if (!drag || !stage) return;
-    const rect = stage.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
-    const dyPct = ((e.clientY - drag.startY) / rect.height) * 100;
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
 
-    setDraft((prev) => ({
-      ...prev,
-      watermarkRemovalMasks: prev.watermarkRemovalMasks.map((m) => {
-        if (m.id !== drag.maskId) return m;
-        if (drag.mode === 'move') {
-          return {
-            ...m,
-            xPct: Math.max(0, Math.min(100 - m.wPct, Number((drag.origX + dxPct).toFixed(1)))),
-            yPct: Math.max(0, Math.min(100 - m.hPct, Number((drag.origY + dyPct).toFixed(1)))),
-          };
-        }
-        return {
-          ...m,
-          wPct: Math.max(4, Math.min(60 - m.xPct, Number((drag.origW + dxPct).toFixed(1)))),
-          hPct: Math.max(4, Math.min(50 - m.yPct, Number((drag.origH + dyPct).toFixed(1)))),
-        };
-      }),
-    }));
-  };
+    if (/\.m3u8(\?|$)/i.test(resolvedPreviewUrl) && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true });
+      hls.loadSource(resolvedPreviewUrl);
+      hls.attachMedia(vid);
+      hlsRef.current = hls;
+    } else {
+      vid.src = resolvedPreviewUrl;
+    }
 
-  const handleStagePointerUp = () => {
-    dragStateRef.current = null;
-  };
-
-  const addWatermarkMaskPreset = (
-    label: string,
-    xPct: number,
-    yPct: number,
-    wPct = 18,
-    hPct = 9
-  ) => {
-    const newBox: WatermarkMaskBox = {
-      id: `mask-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label,
-      xPct,
-      yPct,
-      wPct,
-      hPct,
-      feather: 10,
-      mode: 'inpaint',
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
     };
-    setDraft((prev) => ({
-      ...prev,
-      watermarkRemovalMasks: [...prev.watermarkRemovalMasks, newBox],
-    }));
-    setSelectedMaskId(newBox.id);
-  };
+  }, [resolvedPreviewUrl, isIframePreview]);
 
-  const addTextOverlayLayer = () => {
-    const newLayer: VideoTextOverlayLayer = {
-      id: `txt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      text: 'AsiaFlix Prime Exclusive',
-      xPct: 50,
-      yPct: 16,
-      color: '#ffffff',
-      fontStyle: 'cinema',
-      motion: 'fade',
+  useEffect(() => {
+    const vid = monitorVideoRef.current;
+    if (!vid) return;
+    vid.muted = isMuted || isAudioTrackMuted;
+    vid.playbackRate = draftProfile.speedRate || 1;
+  }, [isMuted, isAudioTrackMuted, draftProfile.speedRate]);
+
+  // Live Canvas Delogo Loop
+  useEffect(() => {
+    const masks = draftProfile.delogoEnabled ? draftProfile.watermarkRemovalMasks : [];
+    if (!masks || masks.length === 0) {
+      const ctx = delogoCanvasRef.current?.getContext('2d');
+      if (ctx && delogoCanvasRef.current) {
+        ctx.clearRect(0, 0, delogoCanvasRef.current.width, delogoCanvasRef.current.height);
+      }
+      return;
+    }
+    let raf = 0;
+    const render = () => {
+      const vid = monitorVideoRef.current;
+      const canvas = delogoCanvasRef.current;
+      if (vid && canvas && vid.readyState >= 2) {
+        paintDelogoOverlay(canvas, vid, masks);
+      }
+      raf = window.requestAnimationFrame(render);
     };
-    setDraft((p) => ({ ...p, textLayers: [...(p.textLayers || []), newLayer] }));
-    setSelectedTextId(newLayer.id);
+    raf = window.requestAnimationFrame(render);
+    return () => window.cancelAnimationFrame(raf);
+  }, [draftProfile.delogoEnabled, draftProfile.watermarkRemovalMasks, activeMediaItem?.itemId]);
+
+  const handleTogglePlay = () => {
+    const vid = monitorVideoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      vid.play().catch(() => {});
+    } else {
+      vid.pause();
+    }
   };
 
-  const seekTimelineTo = (nextSec: number) => {
-    const clamped = Math.max(0, Math.min(timelineDuration || 120, nextSec));
-    setTimelineTime(clamped);
-    if (previewVideoRef.current) {
+  const handleScrub = (nextSec: number) => {
+    const clamped = Math.max(0, Math.min(duration || 200, nextSec));
+    setCurrentTime(clamped);
+    if (monitorVideoRef.current) {
       try {
-        previewVideoRef.current.currentTime = clamped;
+        monitorVideoRef.current.currentTime = clamped;
       } catch {}
     }
   };
 
-  const togglePlayPreview = () => {
-    const vid = previewVideoRef.current;
-    if (!vid) {
-      setUseVideoPreview(true);
-      setIsPlayingPreview(true);
-      return;
-    }
-    if (vid.paused) {
-      vid.play().catch(() => {});
-      setIsPlayingPreview(true);
-    } else {
-      vid.pause();
-      setIsPlayingPreview(false);
-    }
-  };
-
-  const filteredOptions = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    if (!q) return targetOptions;
-    return targetOptions.filter(
-      (o) => o.label.toLowerCase().includes(q) || o.itemId.toLowerCase().includes(q)
-    );
-  }, [searchTerm, targetOptions]);
-
-  const savedProfilesList = useMemo(() => Object.values(savedEditsMap), [savedEditsMap]);
-
-  const cssFilter = buildVideoEditCssFilter(draft);
-  const transformStyle = buildVideoTransformStyle(draft);
-
-  const stageAspectClass =
-    draft.aspectRatio === '9:16'
-      ? 'aspect-[9/16] max-h-[340px] mx-auto'
-      : draft.aspectRatio === '21:9'
-      ? 'aspect-[21/9]'
-      : draft.aspectRatio === '4:3'
-      ? 'aspect-[4/3] max-h-[320px] mx-auto'
-      : draft.aspectRatio === '1:1'
-      ? 'aspect-square max-h-[320px] mx-auto'
-      : 'aspect-video';
-
-  const brandPositionClass =
-    draft.brandWatermarkCorner === 'top-left'
-      ? 'top-3 left-3'
-      : draft.brandWatermarkCorner === 'bottom-right'
-      ? 'bottom-3 right-3'
-      : draft.brandWatermarkCorner === 'bottom-left'
-      ? 'bottom-3 left-3'
-      : 'top-3 right-3';
-
-  const brandSizeClass =
-    draft.brandWatermarkSize === 'lg'
-      ? 'h-8'
-      : draft.brandWatermarkSize === 'sm'
-      ? 'h-4'
-      : 'h-6';
-
   const handleSaveProfile = () => {
-    if (!selectedOption) return;
-    const nextMap = saveVideoEditForItem({
-      ...draft,
-      itemId: selectedOption.itemId,
-      itemTitle: selectedOption.title,
+    if (!activeMediaItem) return;
+    const toSave: VideoEditProfile = {
+      ...draftProfile,
+      itemId: activeMediaItem.itemId,
+      itemTitle: customProjectTitle || activeMediaItem.title,
       updatedAt: Date.now(),
-    });
+    };
+    const nextMap = saveVideoEditForItem(toSave);
     setSavedEditsMap(nextMap);
-    setStatusToast(`✅ Saved & Applied Live Edits for "${selectedOption.title}"!`);
-    window.setTimeout(() => setStatusToast(null), 3200);
+    setHasUnsavedChanges(false);
+    setSaveToast(`✅ Saved ${exportResolution} Pro Edit to AsiaFlix App!`);
+    window.setTimeout(() => setSaveToast(null), 3200);
     onSaved?.();
   };
 
-  const handleDeleteProfile = () => {
-    if (!selectedOption) return;
-    const nextMap = deleteVideoEditForItem(selectedOption.itemId);
-    setSavedEditsMap(nextMap);
-    setDraft({
-      ...DEFAULT_VIDEO_EDIT_PROFILE,
-      itemId: selectedOption.itemId,
-      itemTitle: selectedOption.title,
-      updatedAt: Date.now(),
-    });
-    setSelectedMaskId(null);
-    setSelectedTextId(null);
-    setStatusToast(`🗑️ Reset edit profile for "${selectedOption.title}".`);
-    window.setTimeout(() => setStatusToast(null), 2600);
-    onSaved?.();
+  const handleToggleDelogo = (enabled: boolean) => {
+    updateDraft((prev) => ({
+      ...prev,
+      delogoEnabled: enabled,
+      watermarkRemovalMasks:
+        enabled && prev.watermarkRemovalMasks.length === 0
+          ? [
+              {
+                id: 'delogo-primary',
+                label: 'Watermark Mask',
+                xPct: 76,
+                yPct: 5,
+                wPct: 19,
+                hPct: 11,
+                feather: 10,
+                mode: 'inpaint',
+              },
+            ]
+          : prev.watermarkRemovalMasks,
+    }));
   };
 
-  const selectedMask =
-    draft.watermarkRemovalMasks.find((m) => m.id === selectedMaskId) ||
-    draft.watermarkRemovalMasks[0] ||
-    null;
+  const handleToggleAiEnhance = (enabled: boolean) => {
+    updateDraft((prev) => ({
+      ...prev,
+      aiEnhance: enabled,
+      sharpness: enabled ? 0.65 : 0,
+      contrast: enabled ? 1.1 : 1,
+      saturation: enabled ? 1.12 : 1,
+    }));
+  };
 
-  const selectedTextLayer =
-    (draft.textLayers || []).find((t) => t.id === selectedTextId) ||
-    draft.textLayers?.[0] ||
-    null;
+  const handleAddTextLayer = () => {
+    const id = `txt-${Date.now()}`;
+    updateDraft((prev) => ({
+      ...prev,
+      textLayers: [
+        ...(prev.textLayers || []),
+        {
+          id,
+          text: 'New Caption ✨',
+          xPct: 50,
+          yPct: 50,
+          color: '#ffffff',
+          fontStyle: 'cinema',
+          motion: 'fade',
+        },
+      ],
+    }));
+  };
+
+  const handleCycleSpeed = () => {
+    const presets = [0.5, 1, 1.25, 1.5, 2];
+    const cur = draftProfile.speedRate || 1;
+    const next = presets[(presets.indexOf(cur) + 1) % presets.length];
+    updateDraft((p) => ({ ...p, speedRate: next }));
+    setSaveToast(`⚡ Speed set to ${next}x`);
+    window.setTimeout(() => setSaveToast(null), 1600);
+  };
+
+  const activeTransform = useMemo(
+    () =>
+      transformEnabled
+        ? buildVideoTransformStyle(draftProfile)
+        : { transform: 'translateZ(0)', clipPath: undefined, opacity: undefined },
+    [transformEnabled, draftProfile]
+  );
+
+  const activeFilter = useMemo(
+    () => buildVideoEditCssFilter(draftProfile),
+    [draftProfile]
+  );
+
+  const totalDurSec = Math.max(30, Math.round(duration || 204));
+  const playheadPct = Math.max(0, Math.min(100, (currentTime / totalDurSec) * 100));
+  const waveformBars = useMemo(() => {
+    const seed = activeMediaItem?.title?.length || 14;
+    return Array.from({ length: 76 }, (_, i) => {
+      const h = 22 + Math.abs(Math.sin((i + 1) * 0.42 + seed) * 68);
+      return Math.round(h);
+    });
+  }, [activeMediaItem?.itemId]);
+
+  const railItems: Array<{ id: LeftRailTool; label: string; icon: React.ReactNode }> = [
+    { id: 'media', label: 'Media', icon: <Film className="w-4 h-4" /> },
+    { id: 'audio', label: 'Audio', icon: <Music className="w-4 h-4" /> },
+    { id: 'text', label: 'Text', icon: <Type className="w-4 h-4" /> },
+    { id: 'stickers', label: 'Stickers', icon: <Smile className="w-4 h-4" /> },
+    { id: 'effects', label: 'Effects', icon: <Sparkles className="w-4 h-4" /> },
+    { id: 'filters', label: 'Filters', icon: <Wand2 className="w-4 h-4" /> },
+    { id: 'overlay', label: 'Overlay', icon: <Layers className="w-4 h-4" /> },
+    { id: 'elements', label: 'Elements', icon: <Square className="w-4 h-4" /> },
+    { id: 'transition', label: 'Transition', icon: <Scissors className="w-4 h-4" /> },
+    { id: 'adjust', label: 'Adjust', icon: <Sliders className="w-4 h-4" /> },
+    { id: 'ai', label: 'AI Tools', icon: <Crown className="w-4 h-4" /> },
+  ];
+
+  const primaryDelogoMask = draftProfile.watermarkRemovalMasks?.[0];
 
   return (
-    <div className="relative space-y-4">
-      <style>{`
-        @keyframes afEditsBladeSpin {
-          0% { transform: rotateX(55deg) rotateZ(0deg); }
-          100% { transform: rotateX(55deg) rotateZ(360deg); }
-        }
-        @keyframes afWaveformPulse {
-          0%, 100% { transform: scaleY(0.35); opacity: 0.6; }
-          50% { transform: scaleY(1); opacity: 1; }
-        }
-      `}</style>
-
-      {/* Dedicated 1.8s CapCut / Canva Pro Launch Splash */}
-      {showSplash && (
-        <div className="fixed inset-0 z-[260] bg-[#07070c] flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in">
-          <div className="relative w-28 h-28 flex items-center justify-center mb-5" style={{ perspective: '600px' }}>
-            <div
-              style={{ animation: 'afEditsBladeSpin 1.6s linear infinite' }}
-              className="absolute inset-0 rounded-full border-2 border-[#ff1e56] shadow-[0_0_30px_rgba(229,9,20,0.65)]"
-            />
-            <div
-              style={{ animation: 'afEditsBladeSpin 1.2s linear infinite reverse' }}
-              className="absolute inset-2 rounded-full border-2 border-dashed border-[#00f2fe]/80"
-            />
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_28px_rgba(255,30,86,0.7)]">
-              <Scissors className="w-7 h-7 text-white" />
-            </div>
+    <div
+      ref={studioStageRef}
+      className="fixed inset-0 z-[9999] bg-[#090812] text-white flex flex-col select-none overflow-hidden"
+    >
+      {/* 1. TOP HEADER BAR */}
+      <header className="h-13 min-h-[52px] px-3 sm:px-4 border-b border-white/10 flex items-center justify-between gap-2 bg-[#0d0b18] shrink-0">
+        {/* Left Brand & Back */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          {onClose && (
+            <button
+              type="button"
+              onClick={() => {
+                monitorVideoRef.current?.pause();
+                onClose();
+              }}
+              className="w-8 h-8 rounded-lg bg-white/[0.08] hover:bg-white/15 flex items-center justify-center text-white cursor-pointer shrink-0"
+              aria-label="Exit Pro Editor"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="text-sm sm:text-base font-black text-white">AsiaFlix</span>
+            <span className="text-sm sm:text-base font-black text-[#a855f7]">Prime</span>
+            <span className="ml-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-purple-600/35 to-pink-600/35 border border-purple-400/50 text-purple-200 text-[10px] font-black inline-flex items-center gap-1">
+              <Crown className="w-3 h-3 text-amber-300" />
+              <span>Pro Editor</span>
+            </span>
           </div>
-          <div className="flex items-end gap-1 h-6 mb-3">
-            {[0, 1, 2, 3, 4, 5, 6, 7].map((bar) => (
-              <span
-                key={bar}
-                style={{
-                  animation: `afWaveformPulse 0.7s ease-in-out ${bar * 0.08}s infinite`,
-                }}
-                className="w-1.5 h-full rounded-full bg-gradient-to-t from-[#e50914] via-[#ff1e56] to-[#00f2fe]"
-              />
-            ))}
-          </div>
-          <p className="text-xs sm:text-sm font-black uppercase tracking-[0.26em] text-white">
-            ASIAFLIX EDITS PRO
-          </p>
-          <p className="text-[10px] font-bold tracking-[0.22em] text-amber-300 mt-1">
-            NON-LINEAR VIDEO ENGINE • INITIALIZING TIMELINE
-          </p>
-        </div>
-      )}
-
-      {/* Studio Banner */}
-      <div className="p-4 rounded-2xl bg-gradient-to-r from-[#e50914]/20 via-[#ff1e56]/10 to-[#ff7a00]/15 border border-[#ff1e56]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h4 className="text-sm font-black text-white flex items-center gap-2">
-            <Film className="w-4 h-4 text-[#ff1e56]" />
-            <span>🎬 AsiaFlix Edits Pro — CapCut / Canva Studio</span>
-          </h4>
-          <p className="text-[11px] text-zinc-300 mt-0.5 leading-relaxed">
-            Multi-Track Timeline Scrubber, Split/Trim, Speed Curve (0.25x–4x), Rotate/Flip, Edge Crop, AI Delogo Inpaint, Custom Text Overlays &amp; LUT Color Grading.
-          </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Center Editable Project Title */}
+        <div className="hidden md:flex items-center gap-2 min-w-0 max-w-md">
+          {isEditingTitle ? (
+            <input
+              type="text"
+              value={customProjectTitle}
+              onChange={(e) => {
+                setCustomProjectTitle(e.target.value);
+                setHasUnsavedChanges(true);
+              }}
+              onBlur={() => setIsEditingTitle(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') setIsEditingTitle(false);
+              }}
+              autoFocus
+              className="px-2.5 py-1 rounded-lg bg-black/60 border border-purple-500/60 text-xs font-bold text-white outline-none w-56"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsEditingTitle(true)}
+              className="flex items-center gap-1.5 text-xs font-bold text-zinc-200 hover:text-white truncate cursor-pointer"
+            >
+              <span className="truncate">{customProjectTitle || activeMediaItem?.title || 'Select Channel Media'}</span>
+              <Edit3 className="w-3 h-3 text-zinc-400 shrink-0" />
+            </button>
+          )}
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 shrink-0 ${
+              hasUnsavedChanges
+                ? 'bg-amber-500/15 text-amber-300 border border-amber-400/30'
+                : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                hasUnsavedChanges ? 'bg-amber-400' : 'bg-emerald-400'
+              }`}
+            />
+            <span>{hasUnsavedChanges ? 'Unsaved' : 'Saved'}</span>
+          </span>
+        </div>
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
-            onClick={handleDeleteProfile}
-            className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-red-600/30 border border-white/15 text-[11px] font-bold text-zinc-300 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/15 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+            title="Undo"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Edit</span>
+            <Undo2 className="w-3.5 h-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={redoStack.length === 0}
+            className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/15 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+            title="Redo"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!document.fullscreenElement) {
+                studioStageRef.current?.requestFullscreen?.().catch(() => {});
+              } else {
+                document.exitFullscreen?.().catch(() => {});
+              }
+            }}
+            className="hidden sm:flex w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/15 items-center justify-center cursor-pointer"
+            title="Toggle Editor Fullscreen"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+          <select
+            value={exportResolution}
+            onChange={(e) => setExportResolution(e.target.value as '4K' | '1080P' | '720P' | '480P')}
+            className="px-2 py-1.5 rounded-lg bg-[#17132b] border border-white/15 text-[11px] font-black text-white outline-none cursor-pointer"
+          >
+            <option value="4K">4K UHD</option>
+            <option value="1080P">1080P</option>
+            <option value="720P">720P</option>
+            <option value="480P">480P</option>
+          </select>
           <button
             type="button"
             onClick={handleSaveProfile}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-xs font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-3 sm:px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#e50914] hover:brightness-110 text-white text-xs font-black shadow-[0_0_20px_rgba(168,85,247,0.45)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <Save className="w-3.5 h-3.5" />
-            <span>💾 Save &amp; Apply to Live App</span>
+            <Upload className="w-3.5 h-3.5" />
+            <span>Export / Save to App</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {statusToast && (
-        <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-2">
-          <Check className="w-4 h-4 shrink-0" />
-          <span>{statusToast}</span>
+      {saveToast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[10000] px-4 py-2 rounded-full bg-[#18132d]/95 border border-purple-400/60 text-xs font-black text-white shadow-2xl">
+          {saveToast}
         </div>
       )}
 
-      {/* Playable-Only Target Selector */}
-      <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-2.5">
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <div className="sm:col-span-5">
-            <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-              Filter Playable Item
-            </label>
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search playable Ep, Movie, OST, Reel..."
-              className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white outline-none focus:border-[#ff1e56]"
-            />
-          </div>
-
-          <div className="sm:col-span-7">
-            <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-              Select Playable Stream ({filteredOptions.length} live targets)
-            </label>
-            <select
-              value={selectedOption?.itemId || ''}
-              onChange={(e) => setSelectedItemId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[#07070c] border border-white/15 text-xs font-bold text-white outline-none focus:border-[#ff1e56]"
-            >
-              {(['Series & Episodes', 'Movies', 'AsiaFlix Music', 'Clips & Reels'] as const).map(
-                (grp) => {
-                  const items = filteredOptions.filter((o) => o.group === grp);
-                  if (items.length === 0) return null;
-                  return (
-                    <optgroup key={grp} label={grp}>
-                      {items.map((o) => (
-                        <option key={o.itemId} value={o.itemId}>
-                          {savedEditsMap[o.itemId] ? `★ ${o.label}` : o.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  );
-                }
-              )}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* Interactive Live Preview Canvas + Timeline Scrubber */}
-      {selectedOption ? (
-        <div className="p-3.5 rounded-2xl bg-[#07070c] border border-white/10 space-y-3">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2 text-xs font-black text-white">
-              <Sparkles className="w-4 h-4 text-[#ff7a00]" />
-              <span>Studio Monitor — {selectedOption.title}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
+      {/* MIDDLE WORKSPACE ROW */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* 2. FAR-LEFT VERTICAL ICON RAIL */}
+        <aside className="w-16 bg-[#0d0b18] border-r border-white/10 flex flex-col items-center py-2.5 gap-1.5 shrink-0 overflow-y-auto no-scrollbar">
+          {railItems.map((tool) => {
+            const active = activeRailTool === tool.id;
+            return (
               <button
+                key={tool.id}
                 type="button"
-                onClick={togglePlayPreview}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer"
-              >
-                {isPlayingPreview && useVideoPreview ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                <span>{isPlayingPreview && useVideoPreview ? 'Pause' : 'Play'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setUseVideoPreview((v) => !v)}
-                className={`px-3 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1.5 cursor-pointer ${
-                  useVideoPreview
-                    ? 'bg-[#ff1e56]/25 border-[#ff1e56]/60 text-white'
-                    : 'bg-white/5 border-white/15 text-zinc-300'
+                onClick={() => {
+                  setActiveRailTool(tool.id);
+                  if (tool.id === 'audio') setInspectorTab('audio');
+                  else if (tool.id === 'effects' || tool.id === 'filters') setInspectorTab('effects');
+                  else if (tool.id === 'adjust') setInspectorTab('adjust');
+                  else if (tool.id === 'ai') {
+                    setInspectorTab('video');
+                    handleToggleAiEnhance(true);
+                  } else setInspectorTab('video');
+                }}
+                className={`w-12 py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[9.5px] font-bold transition-all cursor-pointer ${
+                  active
+                    ? 'bg-gradient-to-b from-purple-600/35 to-pink-600/25 border border-purple-400/60 text-white shadow-[0_0_14px_rgba(168,85,247,0.35)]'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent'
                 }`}
               >
-                <span>{useVideoPreview ? 'Video Stream ON' : 'Poster Frame'}</span>
+                {tool.icon}
+                <span>{tool.label}</span>
               </button>
+            );
+          })}
+        </aside>
+
+        {/* 3. LEFT-INNER CHANNEL MEDIA BROWSER PANEL */}
+        <aside className="hidden lg:flex w-72 bg-[#110e1f] border-r border-white/10 flex-col p-3 gap-2.5 shrink-0 min-h-0">
+          {/* Filter Tabs */}
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/40 border border-white/10">
+            {(['all', 'videos', 'music', 'clips'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setBrowserFilter(tab)}
+                className={`py-1 rounded-lg text-[10.5px] font-black capitalize cursor-pointer transition-colors ${
+                  browserFilter === tab
+                    ? 'bg-purple-600 text-white shadow'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          {/* Search */}
+          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/45 border border-white/10">
+            <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search channel series, ep, music..."
+              className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
+            />
+          </div>
+
+          {/* Select Channel Media Action Header */}
+          <div className="p-2.5 rounded-xl bg-gradient-to-r from-purple-600/20 to-pink-600/10 border border-purple-400/30 flex items-center gap-2">
+            <FolderOpen className="w-4 h-4 text-purple-300 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-black text-white truncate">Select Channel Media</p>
+              <p className="text-[9.5px] text-zinc-400 truncate">
+                {filteredMedia.length} Series, Episodes, Music &amp; Clips
+              </p>
             </div>
           </div>
 
-          <div
-            ref={stageRef}
-            onPointerMove={handleStagePointerMove}
-            onPointerUp={handleStagePointerUp}
-            onPointerLeave={handleStagePointerUp}
-            className={`relative w-full ${stageAspectClass} rounded-xl overflow-hidden bg-black border border-white/15 select-none touch-none`}
-          >
-            {useVideoPreview && selectedOption.previewVideoUrl ? (
-              <video
-                key={selectedOption.previewVideoUrl}
-                ref={previewVideoRef}
-                src={selectedOption.previewVideoUrl}
-                muted
-                loop
-                autoPlay
-                playsInline
-                crossOrigin="anonymous"
-                onLoadedMetadata={(e) => {
-                  const d = e.currentTarget.duration;
-                  if (Number.isFinite(d) && d > 0) setTimelineDuration(d);
-                }}
-                onTimeUpdate={(e) => {
-                  setTimelineTime(e.currentTarget.currentTime || 0);
-                }}
-                style={{
-                  filter: cssFilter || undefined,
-                  transform: transformStyle.transform,
-                  clipPath: transformStyle.clipPath,
-                }}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <img
-                ref={previewImgRef}
-                src={selectedOption.previewImageUrl}
-                alt={selectedOption.title}
-                crossOrigin="anonymous"
-                referrerPolicy="no-referrer"
-                style={{
-                  filter: cssFilter || undefined,
-                  transform: transformStyle.transform,
-                  clipPath: transformStyle.clipPath,
-                }}
-                className="w-full h-full object-cover"
-              />
-            )}
-
-            {/* Vignette Grade */}
-            {(draft.vignette || 0) > 0.02 && (
-              <div
-                className="pointer-events-none absolute inset-0 z-10"
-                style={{
-                  background: `radial-gradient(circle at center, transparent 48%, rgba(0,0,0,${Math.min(
-                    0.85,
-                    (draft.vignette || 0) * 0.85
-                  )}) 100%)`,
-                }}
-              />
-            )}
-
-            {/* Canvas Delogo Inpaint Overlay */}
-            <canvas
-              ref={delogoCanvasRef}
-              className="pointer-events-none absolute inset-0 w-full h-full z-10"
-            />
-
-            {/* Custom Text / Lyric Overlay Layers */}
-            {(draft.textLayers || []).map((layer) => (
-              <div
-                key={layer.id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedTextId(layer.id);
-                }}
-                style={{
-                  left: `${layer.xPct}%`,
-                  top: `${layer.yPct}%`,
-                  color: layer.color,
-                  fontFamily:
-                    layer.fontStyle === 'serif'
-                      ? 'Georgia, serif'
-                      : layer.fontStyle === 'cinema'
-                      ? '"Cinzel", Georgia, serif'
-                      : '"Plus Jakarta Sans", sans-serif',
-                  textShadow:
-                    layer.fontStyle === 'neon'
-                      ? `0 0 12px ${layer.color}, 0 2px 6px rgba(0,0,0,0.9)`
-                      : '0 2px 8px rgba(0,0,0,0.9)',
-                }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 px-2 py-0.5 text-xs sm:text-sm font-black tracking-wide cursor-pointer whitespace-nowrap ${
-                  layer.motion === 'pulse' ? 'animate-pulse' : ''
-                } ${selectedTextId === layer.id ? 'ring-1 ring-[#ff7a00] rounded bg-black/30' : ''}`}
-              >
-                {layer.text}
-              </div>
-            ))}
-
-            {/* Interactive Draggable Watermark Removal Boxes */}
-            {draft.watermarkRemovalMasks.map((mask) => {
-              const isSelected = selectedMask?.id === mask.id;
+          {/* 2-Column 16:9 Thumbnail Grid */}
+          <div className="grid grid-cols-2 gap-2.5 overflow-y-auto flex-1 pr-0.5 content-start">
+            {filteredMedia.map((item) => {
+              const isSelected = activeMediaItem?.itemId === item.itemId;
+              const hasSavedEdit = Boolean(savedEditsMap[item.itemId]);
               return (
-                <div
-                  key={mask.id}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    setSelectedMaskId(mask.id);
-                    dragStateRef.current = {
-                      maskId: mask.id,
-                      mode: 'move',
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      origX: mask.xPct,
-                      origY: mask.yPct,
-                      origW: mask.wPct,
-                      origH: mask.hPct,
-                    };
-                  }}
-                  style={{
-                    left: `${mask.xPct}%`,
-                    top: `${mask.yPct}%`,
-                    width: `${mask.wPct}%`,
-                    height: `${mask.hPct}%`,
-                  }}
-                  className={`absolute z-20 cursor-move rounded-md border-2 transition-colors ${
+                <button
+                  key={item.itemId}
+                  type="button"
+                  onClick={() => setSelectedItemId(item.itemId)}
+                  className={`group text-left rounded-xl overflow-hidden border transition-all cursor-pointer bg-black/40 ${
                     isSelected
-                      ? 'border-[#ff1e56] bg-[#ff1e56]/15 shadow-[0_0_12px_rgba(255,30,86,0.6)]'
-                      : 'border-[#ff7a00]/70 bg-black/20'
+                      ? 'border-purple-400 ring-2 ring-purple-500/40'
+                      : 'border-white/10 hover:border-white/30'
                   }`}
                 >
-                  <div className="px-1.5 py-0.5 text-[9px] font-black text-white bg-black/70 rounded-br inline-flex items-center gap-1">
-                    <Move className="w-2.5 h-2.5 text-[#ff7a00]" />
-                    <span>{mask.label || 'Mask'}</span>
+                  <div className="relative aspect-video w-full bg-zinc-900 overflow-hidden">
+                    <img
+                      src={item.thumbnailUrl}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                    <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 text-[8.5px] font-mono text-white tabular-nums">
+                      {item.durationLabel}
+                    </span>
+                    {isSelected && (
+                      <span className="absolute top-1 left-1 w-4 h-4 rounded-full bg-purple-500 text-white flex items-center justify-center shadow">
+                        <Check className="w-2.5 h-2.5" />
+                      </span>
+                    )}
+                    {hasSavedEdit && !isSelected && (
+                      <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-emerald-500/90 text-[8px] font-black text-black">
+                        EDITED
+                      </span>
+                    )}
                   </div>
+                  <div className="p-1.5">
+                    <p className="text-[10px] font-bold text-white line-clamp-1">{item.title}</p>
+                    <p className="text-[8.5px] text-zinc-400 truncate">{item.subtitle}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Pinned AI Magic Tools Card */}
+          <button
+            type="button"
+            onClick={() => {
+              handleToggleAiEnhance(true);
+              handleToggleDelogo(true);
+              setInspectorTab('video');
+            }}
+            className="p-2.5 rounded-xl bg-gradient-to-r from-[#7c3aed]/30 via-[#c026d3]/20 to-[#e50914]/20 border border-purple-400/40 hover:border-purple-300 text-left flex items-center justify-between gap-2 cursor-pointer shrink-0"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] font-black text-white flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span>AI Magic Tools</span>
+              </p>
+              <p className="text-[9.5px] text-purple-200 truncate">
+                Auto Edit • Watermark Remove • AI Effects
+              </p>
+            </div>
+            <span className="text-zinc-300 text-xs font-black">&gt;</span>
+          </button>
+        </aside>
+
+        {/* 4. CENTER 16:9 INTERACTIVE CANVAS MONITOR */}
+        <main className="flex-1 bg-[#08070f] flex flex-col items-center justify-center p-3 sm:p-5 relative min-w-0 overflow-hidden">
+          {!activeMediaItem ? (
+            <div className="text-center space-y-2 text-zinc-400">
+              <Film className="w-10 h-10 mx-auto text-purple-400" />
+              <p className="text-sm font-bold text-white">No Playable Channel Media Found</p>
+              <p className="text-xs">Sync your Google Sheet or add stream URLs in Admin Studio.</p>
+            </div>
+          ) : (
+            <div className="w-full max-w-4xl flex flex-col items-center gap-3">
+              {/* Mobile/Tablet Quick Media Switcher */}
+              <div className="lg:hidden w-full flex items-center gap-2">
+                <select
+                  value={selectedItemId}
+                  onChange={(e) => setSelectedItemId(e.target.value)}
+                  className="flex-1 px-3 py-2 rounded-xl bg-[#141126] border border-white/15 text-xs font-bold text-white outline-none"
+                >
+                  {mediaCatalog.map((m) => (
+                    <option key={m.itemId} value={m.itemId}>
+                      {m.title} ({m.subtitle})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 16:9 Interactive Monitor Frame with White Crop/Transform Corner Handles */}
+              <div
+                className="relative w-full aspect-video bg-black border-2 border-purple-400/75 shadow-[0_24px_70px_rgba(0,0,0,0.9)] overflow-hidden flex items-center justify-center"
+                onPointerMove={(e) => {
+                  if (!isDraggingMask || !maskDragOriginRef.current || !primaryDelogoMask) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const dxPct = ((e.clientX - maskDragOriginRef.current.x) / rect.width) * 100;
+                  const dyPct = ((e.clientY - maskDragOriginRef.current.y) / rect.height) * 100;
+                  updateDraft((prev) => ({
+                    ...prev,
+                    watermarkRemovalMasks: prev.watermarkRemovalMasks.map((m, idx) =>
+                      idx === 0
+                        ? {
+                            ...m,
+                            xPct: Math.max(0, Math.min(95 - m.wPct, Math.round(maskDragOriginRef.current!.maskX + dxPct))),
+                            yPct: Math.max(0, Math.min(95 - m.hPct, Math.round(maskDragOriginRef.current!.maskY + dyPct))),
+                          }
+                        : m
+                    ),
+                  }), false);
+                }}
+                onPointerUp={() => {
+                  setIsDraggingMask(false);
+                  maskDragOriginRef.current = null;
+                }}
+              >
+                {/* 8 White Transform / Crop Corner & Edge Handles */}
+                <span className="pointer-events-none absolute top-1 left-1 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+                <span className="pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+                <span className="pointer-events-none absolute top-1 right-1 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+                <span className="pointer-events-none absolute top-1/2 -translate-y-1/2 left-1 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+                <span className="pointer-events-none absolute top-1/2 -translate-y-1/2 right-1 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+                <span className="pointer-events-none absolute bottom-1 left-1 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+                <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+                <span className="pointer-events-none absolute bottom-1 right-1 w-2.5 h-2.5 bg-white border border-purple-600 z-30" />
+
+                {isVideoTrackHidden ? (
+                  <div className="text-xs text-zinc-500 font-bold flex items-center gap-1.5">
+                    <EyeOff className="w-4 h-4" />
+                    <span>Video Track Hidden</span>
+                  </div>
+                ) : isIframePreview ? (
+                  <iframe
+                    src={resolvedPreviewUrl}
+                    title={activeMediaItem.title}
+                    style={{
+                      filter: activeFilter,
+                      transform: activeTransform.transform,
+                      clipPath: activeTransform.clipPath,
+                      opacity: activeTransform.opacity,
+                    }}
+                    className="w-full h-full border-0"
+                  />
+                ) : (
+                  <video
+                    ref={monitorVideoRef}
+                    poster={activeMediaItem.thumbnailUrl}
+                    playsInline
+                    preload="metadata"
+                    onClick={handleTogglePlay}
+                    onLoadedMetadata={(e) => {
+                      const d = e.currentTarget.duration;
+                      if (Number.isFinite(d) && d > 0) setDuration(d);
+                    }}
+                    onPlay={() => setIsPlaying(true)}
+                    onPause={() => setIsPlaying(false)}
+                    onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+                    style={{
+                      filter: activeFilter,
+                      transform: activeTransform.transform,
+                      clipPath: activeTransform.clipPath,
+                      opacity: activeTransform.opacity,
+                    }}
+                    className="w-full h-full object-contain bg-black cursor-pointer transform-gpu transition-[filter] duration-200"
+                  />
+                )}
+
+                {draftProfile.delogoEnabled && (
+                  <canvas
+                    ref={delogoCanvasRef}
+                    width={320}
+                    height={180}
+                    className="pointer-events-none absolute inset-0 w-full h-full z-15"
+                  />
+                )}
+
+                {/* Draggable Delogo / Watermark Removal Mask Box */}
+                {draftProfile.delogoEnabled && primaryDelogoMask && (
                   <div
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      setSelectedMaskId(mask.id);
-                      dragStateRef.current = {
-                        maskId: mask.id,
-                        mode: 'resize',
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        origX: mask.xPct,
-                        origY: mask.yPct,
-                        origW: mask.wPct,
-                        origH: mask.hPct,
+                      setIsDraggingMask(true);
+                      maskDragOriginRef.current = {
+                        x: e.clientX,
+                        y: e.clientY,
+                        maskX: primaryDelogoMask.xPct,
+                        maskY: primaryDelogoMask.yPct,
                       };
                     }}
-                    className="absolute -bottom-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#ff7a00] border-2 border-white cursor-nwse-resize shadow"
-                    title="Drag to resize mask"
+                    style={{
+                      left: `${primaryDelogoMask.xPct}%`,
+                      top: `${primaryDelogoMask.yPct}%`,
+                      width: `${primaryDelogoMask.wPct}%`,
+                      height: `${primaryDelogoMask.hPct}%`,
+                    }}
+                    className="absolute z-25 border-2 border-dashed border-cyan-300 bg-black/35 backdrop-blur-md rounded flex items-center justify-center cursor-move"
+                    title="Drag to position Watermark Erase Mask"
+                  >
+                    <span className="text-[9px] font-black text-cyan-200 whitespace-nowrap px-1">
+                      🧼 Delogo Mask
+                    </span>
+                  </div>
+                )}
+
+                {/* Overlay Text Layers */}
+                {(draftProfile.textLayers || []).map((layer) => (
+                  <div
+                    key={layer.id}
+                    style={{
+                      left: `${layer.xPct}%`,
+                      top: `${layer.yPct}%`,
+                      color: layer.color,
+                      transform: 'translate(-50%, -50%)',
+                      textShadow: '0 2px 10px rgba(0,0,0,0.9)',
+                    }}
+                    className="pointer-events-none absolute z-20 px-2 py-0.5 text-sm sm:text-base font-black whitespace-nowrap"
+                  >
+                    {layer.text}
+                  </div>
+                ))}
+
+                {(draftProfile.vignette || 0) > 0 && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      background: `radial-gradient(circle, transparent 42%, rgba(0,0,0,${Math.min(
+                        0.9,
+                        (draftProfile.vignette || 0) * 0.85
+                      ).toFixed(2)}) 100%)`,
+                    }}
+                    className="pointer-events-none absolute inset-0 z-10"
                   />
-                </div>
-              );
-            })}
-
-            {/* Brand Watermark Corner Preview */}
-            {draft.brandWatermarkCorner !== 'hidden' && (
-              <div
-                style={{ opacity: draft.brandWatermarkOpacity }}
-                className={`pointer-events-none absolute z-30 ${brandPositionClass}`}
-              >
-                <img
-                  src="/logo-watermark.png"
-                  alt="AsiaFlix Brand Mark"
-                  className={`${brandSizeClass} w-auto object-contain drop-shadow`}
-                />
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Multi-Track Interactive Timeline Scrubber Bar */}
-          <div className="p-2.5 rounded-xl bg-[#10111a] border border-white/10 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-              <div className="flex items-center gap-1.5 font-mono text-zinc-200">
-                <span className="px-1.5 py-0.5 rounded bg-[#ff1e56]/25 text-white font-black">
-                  {timelineTime.toFixed(1)}s / {timelineDuration.toFixed(1)}s
+              {/* Monitor Transport Bar */}
+              <div className="w-full px-3 py-2 rounded-xl bg-[#110e1f] border border-white/10 flex items-center justify-between gap-2 text-xs">
+                <span className="font-mono font-bold text-zinc-300 tabular-nums">
+                  {formatTimeSeconds(currentTime)} / {formatTimeSeconds(duration)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => seekTimelineTo(timelineTime - 0.1)}
-                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
-                >
-                  -0.1s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => seekTimelineTo(timelineTime + 0.1)}
-                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"
-                >
-                  +0.1s
-                </button>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft((p) => ({ ...p, trimStartSec: Number(timelineTime.toFixed(1)) }))
-                  }
-                  className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold cursor-pointer"
-                >
-                  ✂️ Set Start ({draft.trimStartSec.toFixed(1)}s)
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft((p) => ({ ...p, trimEndSec: Number(timelineTime.toFixed(1)) }))
-                  }
-                  className="px-2 py-0.5 rounded bg-red-500/20 border border-red-400/40 text-red-200 font-bold cursor-pointer"
-                >
-                  ✂️ Set End ({draft.trimEndSec > 0 ? `${draft.trimEndSec.toFixed(1)}s` : 'Full'})
-                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleScrub(Math.max(0, currentTime - 5))}
+                    className="w-8 h-8 rounded-lg bg-white/[0.07] hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                    aria-label="Rewind 5 seconds"
+                  >
+                    <SkipBack className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTogglePlay}
+                    className="w-10 h-10 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#e50914] text-white flex items-center justify-center shadow-[0_0_18px_rgba(168,85,247,0.6)] cursor-pointer"
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                  >
+                    {isPlaying ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white ml-0.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScrub(Math.min(duration, currentTime + 5))}
+                    className="w-8 h-8 rounded-lg bg-white/[0.07] hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                    aria-label="Forward 5 seconds"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsMuted((m) => !m)}
+                    className="w-8 h-8 rounded-lg bg-white/[0.07] hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                    aria-label="Mute"
+                  >
+                    {isMuted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => monitorVideoRef.current?.requestFullscreen?.().catch(() => {})}
+                    className="w-8 h-8 rounded-lg bg-white/[0.07] hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                    aria-label="Fullscreen Preview"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, timelineDuration)}
-              step={0.1}
-              value={Math.min(timelineTime, timelineDuration || 1)}
-              onChange={(e) => seekTimelineTo(parseFloat(e.target.value))}
-              className="w-full h-2 accent-[#ff1e56] cursor-pointer"
-              aria-label="Timeline playhead scrubber"
-            />
-            <div className="flex items-center justify-between gap-1 text-[9.5px] text-zinc-400">
-              <span>Speed Curve:</span>
-              <div className="flex flex-wrap gap-1">
-                {SPEED_CURVE_PRESETS.map((spd) => (
+          )}
+        </main>
+
+        {/* 5. RIGHT INSPECTOR PROPERTIES PANEL */}
+        <aside className="hidden md:flex w-80 bg-[#110e1f] border-l border-white/10 flex-col p-4 gap-4 shrink-0 overflow-y-auto">
+          {/* Inspector Sub-Tabs */}
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/45 border border-white/10">
+            {(['video', 'audio', 'effects', 'adjust'] as InspectorTab[]).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setInspectorTab(tab)}
+                className={`py-1.5 rounded-lg text-[11px] font-black capitalize cursor-pointer transition-colors ${
+                  inspectorTab === tab
+                    ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          {inspectorTab === 'video' && (
+            <div className="space-y-4">
+              {/* Transform Section */}
+              <div className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black text-white">Transform</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((p) => ({ ...p, zoom: 1, panX: 0, panY: 0, rotateDeg: 0 }))
+                      }
+                      className="text-zinc-400 hover:text-white cursor-pointer"
+                      title="Reset Transform"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="checkbox"
+                      checked={transformEnabled}
+                      onChange={(e) => setTransformEnabled(e.target.checked)}
+                      className="accent-purple-500 w-4 h-4 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Scale 10% - 300% */}
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-300">
+                    <span>Scale</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {Math.round((draftProfile.zoom || 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={300}
+                    value={Math.round((draftProfile.zoom || 1) * 100)}
+                    onChange={(e) =>
+                      updateDraft((p) => ({ ...p, zoom: Number(e.target.value) / 100 }))
+                    }
+                    className="w-full accent-purple-500 cursor-pointer"
+                  />
+                </div>
+
+                {/* Position X / Y */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 mb-1">Position X</label>
+                    <input
+                      type="number"
+                      min={-50}
+                      max={50}
+                      value={draftProfile.panX || 0}
+                      onChange={(e) =>
+                        updateDraft((p) => ({ ...p, panX: Number(e.target.value) || 0 }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/10 text-xs font-mono text-white outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 mb-1">Position Y</label>
+                    <input
+                      type="number"
+                      min={-50}
+                      max={50}
+                      value={draftProfile.panY || 0}
+                      onChange={(e) =>
+                        updateDraft((p) => ({ ...p, panY: Number(e.target.value) || 0 }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/10 text-xs font-mono text-white outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Rotate -180 to +180 */}
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-300">
+                    <span>Rotate</span>
+                    <span className="font-mono font-bold tabular-nums">{draftProfile.rotateDeg || 0}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    value={draftProfile.rotateDeg || 0}
+                    onChange={(e) =>
+                      updateDraft((p) => ({ ...p, rotateDeg: Number(e.target.value) }))
+                    }
+                    className="w-full accent-purple-500 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Crop Section */}
+              <div className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black text-white flex items-center gap-1.5">
+                    <Crop className="w-3.5 h-3.5 text-purple-300" />
+                    <span>Crop</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={cropEnabled}
+                    onChange={(e) => setCropEnabled(e.target.checked)}
+                    className="accent-purple-500 w-4 h-4 cursor-pointer"
+                  />
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'original', label: 'Free' },
+                      { id: '16:9', label: '16:9' },
+                      { id: '9:16', label: '9:16' },
+                      { id: '1:1', label: '1:1' },
+                    ] as Array<{ id: AspectRatioPreset; label: string }>
+                  ).map((ratio) => (
+                    <button
+                      key={ratio.id}
+                      type="button"
+                      onClick={() => updateDraft((p) => ({ ...p, aspectRatio: ratio.id }))}
+                      className={`py-1.5 rounded-lg text-[10.5px] font-black border cursor-pointer ${
+                        draftProfile.aspectRatio === ratio.id
+                          ? 'bg-purple-600/40 border-purple-400 text-white'
+                          : 'bg-black/40 border-white/10 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {ratio.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Opacity */}
+              <div className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-1.5">
+                <div className="flex justify-between text-xs font-black text-white">
+                  <span>Opacity</span>
+                  <span className="font-mono tabular-nums text-purple-300">
+                    {draftProfile.opacity ?? 100}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={draftProfile.opacity ?? 100}
+                  onChange={(e) =>
+                    updateDraft((p) => ({ ...p, opacity: Number(e.target.value) }))
+                  }
+                  className="w-full accent-purple-500 cursor-pointer"
+                />
+              </div>
+
+              {/* Pro AI Switches */}
+              <div className="space-y-2">
+                <label className="p-3 rounded-xl bg-black/35 border border-white/10 flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>✨ AI Enhance</span>
+                    <Crown className="w-3.5 h-3.5 text-amber-300" />
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draftProfile.aiEnhance)}
+                    onChange={(e) => handleToggleAiEnhance(e.target.checked)}
+                    className="accent-purple-500 w-4 h-4 cursor-pointer"
+                  />
+                </label>
+
+                <label className="p-3 rounded-xl bg-black/35 border border-white/10 flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>🧼 Watermark / BG Remove</span>
+                    <Crown className="w-3.5 h-3.5 text-amber-300" />
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draftProfile.delogoEnabled)}
+                    onChange={(e) => handleToggleDelogo(e.target.checked)}
+                    className="accent-purple-500 w-4 h-4 cursor-pointer"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {inspectorTab === 'audio' && (
+            <div className="space-y-3">
+              <div className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-1.5">
+                <div className="flex justify-between text-xs font-bold">
+                  <span>Audio Gain Boost</span>
+                  <span className="font-mono text-purple-300">{draftProfile.audioGainBoost}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={100}
+                  max={220}
+                  value={draftProfile.audioGainBoost}
+                  onChange={(e) =>
+                    updateDraft((p) => ({ ...p, audioGainBoost: Number(e.target.value) }))
+                  }
+                  className="w-full accent-purple-500"
+                />
+              </div>
+              <div className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-1.5">
+                <div className="flex justify-between text-xs font-bold">
+                  <span>Lip-Sync Offset</span>
+                  <span className="font-mono text-purple-300">{draftProfile.lipSyncOffsetSec.toFixed(1)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={-3}
+                  max={3}
+                  step={0.1}
+                  value={draftProfile.lipSyncOffsetSec}
+                  onChange={(e) =>
+                    updateDraft((p) => ({ ...p, lipSyncOffsetSec: Number(e.target.value) }))
+                  }
+                  className="w-full accent-purple-500"
+                />
+              </div>
+            </div>
+          )}
+
+          {inspectorTab === 'effects' && (
+            <div className="space-y-3">
+              <p className="text-xs font-black text-white">Cinema Color LUTs</p>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'original', label: 'Original' },
+                    { id: 'netflix_warm', label: 'Netflix Warm' },
+                    { id: 'cyber_neon', label: 'Cyber Neon' },
+                    { id: 'kdrama_soft', label: 'K-Drama Soft' },
+                  ] as Array<{ id: LutPreset; label: string }>
+                ).map((lut) => (
                   <button
-                    key={`spd-${spd}`}
+                    key={lut.id}
                     type="button"
-                    onClick={() => setDraft((p) => ({ ...p, speedRate: spd }))}
-                    className={`px-2 py-0.5 rounded font-black border cursor-pointer ${
-                      (draft.speedRate || 1) === spd
-                        ? 'bg-[#e50914] border-[#ff1e56] text-white'
-                        : 'bg-black/40 border-white/10 text-zinc-300'
+                    onClick={() => updateDraft((p) => ({ ...p, lutPreset: lut.id }))}
+                    className={`p-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                      draftProfile.lutPreset === lut.id
+                        ? 'bg-purple-600/35 border-purple-400 text-white'
+                        : 'bg-black/35 border-white/10 text-zinc-400'
                     }`}
                   >
-                    {spd}x
+                    {lut.label}
                   </button>
                 ))}
               </div>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="p-6 rounded-2xl bg-[#10111a] border border-white/10 text-center text-xs text-zinc-400">
-          No playable series, movie, music track, or clip with a live stream URL was found in the catalog yet.
-        </div>
-      )}
-
-      {/* Studio Controls Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        {/* 1. AI Watermark Removal (Delogo Mask Studio) */}
-        <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
-          <div className="flex items-center justify-between">
-            <h5 className="text-xs font-black text-white flex items-center gap-1.5">
-              <Wand2 className="w-3.5 h-3.5 text-[#ff1e56]" />
-              <span>AI Delogo Inpaint Masks ({draft.watermarkRemovalMasks.length})</span>
-            </h5>
-            <button
-              type="button"
-              onClick={() => addWatermarkMaskPreset('Custom Logo Mask', 40, 40, 18, 10)}
-              className="px-2.5 py-1 rounded-lg bg-[#e50914] text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-              <span>Add Box</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => addWatermarkMaskPreset('Top-Right Logo', 78, 3, 19, 9)}
-              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#ff1e56]/20 border border-white/10 text-[10px] font-bold text-zinc-200 cursor-pointer"
-            >
-              ✨ Top-Right
-            </button>
-            <button
-              type="button"
-              onClick={() => addWatermarkMaskPreset('Top-Left Logo', 3, 3, 19, 9)}
-              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#ff1e56]/20 border border-white/10 text-[10px] font-bold text-zinc-200 cursor-pointer"
-            >
-              ✨ Top-Left
-            </button>
-            <button
-              type="button"
-              onClick={() => addWatermarkMaskPreset('Bottom-Right Logo', 76, 86, 21, 10)}
-              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#ff1e56]/20 border border-white/10 text-[10px] font-bold text-zinc-200 cursor-pointer"
-            >
-              ✨ Bottom-Right
-            </button>
-          </div>
-
-          {selectedMask ? (
-            <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 space-y-2 text-[11px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-amber-300">{selectedMask.label || 'Active Mask'}</span>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={selectedMask.mode}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        watermarkRemovalMasks: prev.watermarkRemovalMasks.map((m) =>
-                          m.id === selectedMask.id
-                            ? { ...m, mode: e.target.value as 'inpaint' | 'blur-blend' }
-                            : m
-                        ),
-                      }))
-                    }
-                    className="px-2 py-0.5 rounded bg-[#10111a] border border-white/15 text-[10px] text-white"
-                  >
-                    <option value="inpaint">Smart Color Inpaint</option>
-                    <option value="blur-blend">Frosted Blur-Blend</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraft((prev) => ({
-                        ...prev,
-                        watermarkRemovalMasks: prev.watermarkRemovalMasks.filter(
-                          (m) => m.id !== selectedMask.id
-                        ),
-                      }));
-                      setSelectedMaskId(null);
-                    }}
-                    className="p-1 rounded bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+              <div className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-1.5">
+                <div className="flex justify-between text-xs font-bold">
+                  <span>Cinema Vignette</span>
+                  <span className="font-mono text-purple-300">{Math.round((draftProfile.vignette || 0) * 100)}%</span>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <label className="text-[10px] text-zinc-400">
-                  X: {selectedMask.xPct}%
-                  <input
-                    type="range"
-                    min={0}
-                    max={95}
-                    value={selectedMask.xPct}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        watermarkRemovalMasks: prev.watermarkRemovalMasks.map((m) =>
-                          m.id === selectedMask.id ? { ...m, xPct: Number(e.target.value) } : m
-                        ),
-                      }))
-                    }
-                    className="w-full accent-[#ff1e56]"
-                  />
-                </label>
-                <label className="text-[10px] text-zinc-400">
-                  Y: {selectedMask.yPct}%
-                  <input
-                    type="range"
-                    min={0}
-                    max={95}
-                    value={selectedMask.yPct}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        watermarkRemovalMasks: prev.watermarkRemovalMasks.map((m) =>
-                          m.id === selectedMask.id ? { ...m, yPct: Number(e.target.value) } : m
-                        ),
-                      }))
-                    }
-                    className="w-full accent-[#ff1e56]"
-                  />
-                </label>
-                <label className="text-[10px] text-zinc-400">
-                  Feather: {selectedMask.feather}px
-                  <input
-                    type="range"
-                    min={0}
-                    max={24}
-                    value={selectedMask.feather}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        watermarkRemovalMasks: prev.watermarkRemovalMasks.map((m) =>
-                          m.id === selectedMask.id ? { ...m, feather: Number(e.target.value) } : m
-                        ),
-                      }))
-                    }
-                    className="w-full accent-[#ff7a00]"
-                  />
-                </label>
-              </div>
-            </div>
-          ) : (
-            <p className="text-[11px] text-zinc-500">
-              Drag any added box over a watermark on the live canvas above to patch it cleanly.
-            </p>
-          )}
-        </div>
-
-        {/* 2. Frame Aspect, Crop, Zoom, Pan, Rotate & Flip */}
-        <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h5 className="text-xs font-black text-white flex items-center gap-1.5">
-              <Crop className="w-3.5 h-3.5 text-[#ff7a00]" />
-              <span>Aspect, Zoom, Rotate &amp; Edge Crop</span>
-            </h5>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  setDraft((p) => ({ ...p, rotateDeg: (((p.rotateDeg || 0) + 90 + 180) % 360) - 180 }))
-                }
-                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white flex items-center gap-1 cursor-pointer"
-              >
-                <RotateCw className="w-3 h-3" />
-                <span>+90°</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDraft((p) => ({ ...p, flipH: !p.flipH }))}
-                className={`px-2 py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1 cursor-pointer ${
-                  draft.flipH
-                    ? 'bg-[#ff1e56] border-white/30 text-white'
-                    : 'bg-white/10 border-white/10 text-zinc-200'
-                }`}
-              >
-                <FlipHorizontal2 className="w-3 h-3" />
-                <span>Flip H</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {(['original', '16:9', '21:9', '9:16', '4:3', '1:1'] as AspectRatioPreset[]).map(
-              (ratio) => (
-                <button
-                  key={ratio}
-                  type="button"
-                  onClick={() => setDraft((p) => ({ ...p, aspectRatio: ratio }))}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
-                    draft.aspectRatio === ratio
-                      ? 'bg-[#e50914] border-[#ff1e56] text-white'
-                      : 'bg-black/40 border-white/10 text-zinc-300'
-                  }`}
-                >
-                  {ratio}
-                </button>
-              )
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-zinc-400">
-            <label>
-              Zoom {draft.zoom.toFixed(2)}x
-              <input
-                type="range"
-                min={1}
-                max={3.0}
-                step={0.05}
-                value={draft.zoom}
-                onChange={(e) => setDraft((p) => ({ ...p, zoom: parseFloat(e.target.value) }))}
-                className="w-full accent-[#ff1e56]"
-              />
-            </label>
-            <label>
-              Pan X {draft.panX}%
-              <input
-                type="range"
-                min={-40}
-                max={40}
-                step={1}
-                value={draft.panX}
-                onChange={(e) => setDraft((p) => ({ ...p, panX: parseInt(e.target.value, 10) }))}
-                className="w-full accent-[#ff7a00]"
-              />
-            </label>
-            <label>
-              Pan Y {draft.panY}%
-              <input
-                type="range"
-                min={-40}
-                max={40}
-                step={1}
-                value={draft.panY}
-                onChange={(e) => setDraft((p) => ({ ...p, panY: parseInt(e.target.value, 10) }))}
-                className="w-full accent-[#ff7a00]"
-              />
-            </label>
-            <label>
-              Rotate {draft.rotateDeg || 0}°
-              <input
-                type="range"
-                min={-180}
-                max={180}
-                step={1}
-                value={draft.rotateDeg || 0}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, rotateDeg: parseInt(e.target.value, 10) }))
-                }
-                className="w-full accent-[#ff1e56]"
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-4 gap-2 text-[10px] text-zinc-400">
-            <label>
-              Top {draft.cropTopPct}%
-              <input
-                type="range"
-                min={0}
-                max={25}
-                value={draft.cropTopPct}
-                onChange={(e) => setDraft((p) => ({ ...p, cropTopPct: Number(e.target.value) }))}
-                className="w-full accent-[#e50914]"
-              />
-            </label>
-            <label>
-              Right {draft.cropRightPct}%
-              <input
-                type="range"
-                min={0}
-                max={25}
-                value={draft.cropRightPct}
-                onChange={(e) => setDraft((p) => ({ ...p, cropRightPct: Number(e.target.value) }))}
-                className="w-full accent-[#e50914]"
-              />
-            </label>
-            <label>
-              Bottom {draft.cropBottomPct}%
-              <input
-                type="range"
-                min={0}
-                max={25}
-                value={draft.cropBottomPct}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, cropBottomPct: Number(e.target.value) }))
-                }
-                className="w-full accent-[#e50914]"
-              />
-            </label>
-            <label>
-              Left {draft.cropLeftPct}%
-              <input
-                type="range"
-                min={0}
-                max={25}
-                value={draft.cropLeftPct}
-                onChange={(e) => setDraft((p) => ({ ...p, cropLeftPct: Number(e.target.value) }))}
-                className="w-full accent-[#e50914]"
-              />
-            </label>
-          </div>
-        </div>
-
-        {/* 3. Cinema LUTs, Warmth, Vignette & Text Overlay Layers */}
-        <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
-          <h5 className="text-xs font-black text-white flex items-center gap-1.5">
-            <Sliders className="w-3.5 h-3.5 text-[#ff1e56]" />
-            <span>Cinema LUT Color Grading &amp; Vignette</span>
-          </h5>
-
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                ['original', 'Original'],
-                ['netflix_warm', 'Cinema Warm'],
-                ['cyber_neon', 'Cyber Neon'],
-                ['kdrama_soft', 'K-Drama Soft'],
-              ] as Array<[LutPreset, string]>
-            ).map(([preset, label]) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setDraft((p) => ({ ...p, lutPreset: preset }))}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
-                  draft.lutPreset === preset
-                    ? 'bg-[#ff1e56] border-white/30 text-white'
-                    : 'bg-black/40 border-white/10 text-zinc-300'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10px] text-zinc-400">
-            <label>
-              Bright {draft.brightness.toFixed(2)}
-              <input
-                type="range"
-                min={0.6}
-                max={1.5}
-                step={0.02}
-                value={draft.brightness}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, brightness: parseFloat(e.target.value) }))
-                }
-                className="w-full accent-[#ff1e56]"
-              />
-            </label>
-            <label>
-              Contrast {draft.contrast.toFixed(2)}
-              <input
-                type="range"
-                min={0.6}
-                max={1.6}
-                step={0.02}
-                value={draft.contrast}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, contrast: parseFloat(e.target.value) }))
-                }
-                className="w-full accent-[#ff1e56]"
-              />
-            </label>
-            <label>
-              Sat {draft.saturation.toFixed(2)}
-              <input
-                type="range"
-                min={0.4}
-                max={1.8}
-                step={0.02}
-                value={draft.saturation}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, saturation: parseFloat(e.target.value) }))
-                }
-                className="w-full accent-[#ff7a00]"
-              />
-            </label>
-            <label>
-              Warmth {((draft.warmth || 0) * 100).toFixed(0)}
-              <input
-                type="range"
-                min={-0.5}
-                max={0.5}
-                step={0.05}
-                value={draft.warmth || 0}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, warmth: parseFloat(e.target.value) }))
-                }
-                className="w-full accent-[#ff7a00]"
-              />
-            </label>
-            <label>
-              Vignette {Math.round((draft.vignette || 0) * 100)}%
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={draft.vignette || 0}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, vignette: parseFloat(e.target.value) }))
-                }
-                className="w-full accent-[#e50914]"
-              />
-            </label>
-            <label>
-              Sharp {Math.round(draft.sharpness * 100)}%
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={draft.sharpness}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, sharpness: parseFloat(e.target.value) }))
-                }
-                className="w-full accent-[#ff7a00]"
-              />
-            </label>
-          </div>
-        </div>
-
-        {/* 4. Text Layers, Audio Boost, BGM Ducking & Watermark */}
-        <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h5 className="text-xs font-black text-white flex items-center gap-1.5">
-              <Type className="w-3.5 h-3.5 text-[#ff7a00]" />
-              <span>Text Overlays, Audio &amp; Brand Mark</span>
-            </h5>
-            <button
-              type="button"
-              onClick={addTextOverlayLayer}
-              className="px-2.5 py-1 rounded-lg bg-[#ff1e56] text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-              <span>Add Text Layer</span>
-            </button>
-          </div>
-
-          {selectedTextLayer && (
-            <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 space-y-2 text-[10px]">
-              <div className="flex items-center gap-2">
                 <input
-                  type="text"
-                  value={selectedTextLayer.text}
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round((draftProfile.vignette || 0) * 100)}
                   onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      textLayers: (p.textLayers || []).map((t) =>
-                        t.id === selectedTextLayer.id ? { ...t, text: e.target.value } : t
-                      ),
-                    }))
+                    updateDraft((p) => ({ ...p, vignette: Number(e.target.value) / 100 }))
                   }
-                  className="flex-1 px-2.5 py-1 rounded bg-[#10111a] border border-white/15 text-xs text-white"
+                  className="w-full accent-purple-500"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraft((p) => ({
-                      ...p,
-                      textLayers: (p.textLayers || []).filter((t) => t.id !== selectedTextLayer.id),
-                    }));
-                    setSelectedTextId(null);
-                  }}
-                  className="p-1.5 rounded bg-red-600/20 text-red-400 cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-zinc-400">
-                <label>
-                  X {selectedTextLayer.xPct}%
-                  <input
-                    type="range"
-                    min={10}
-                    max={90}
-                    value={selectedTextLayer.xPct}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        textLayers: (p.textLayers || []).map((t) =>
-                          t.id === selectedTextLayer.id ? { ...t, xPct: Number(e.target.value) } : t
-                        ),
-                      }))
-                    }
-                    className="w-full accent-[#ff1e56]"
-                  />
-                </label>
-                <label>
-                  Y {selectedTextLayer.yPct}%
-                  <input
-                    type="range"
-                    min={10}
-                    max={90}
-                    value={selectedTextLayer.yPct}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        textLayers: (p.textLayers || []).map((t) =>
-                          t.id === selectedTextLayer.id ? { ...t, yPct: Number(e.target.value) } : t
-                        ),
-                      }))
-                    }
-                    className="w-full accent-[#ff7a00]"
-                  />
-                </label>
-                <select
-                  value={selectedTextLayer.fontStyle}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      textLayers: (p.textLayers || []).map((t) =>
-                        t.id === selectedTextLayer.id
-                          ? { ...t, fontStyle: e.target.value as VideoTextOverlayLayer['fontStyle'] }
-                          : t
-                      ),
-                    }))
-                  }
-                  className="px-1.5 py-1 rounded bg-[#10111a] border border-white/15 text-white self-end"
-                >
-                  <option value="cinema">Cinema Serif</option>
-                  <option value="modern">Modern Bold</option>
-                  <option value="serif">Editorial</option>
-                  <option value="neon">Neon Glow</option>
-                </select>
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-2 text-[10px] text-zinc-400">
-            <label>
-              Audio Boost {draft.audioGainBoost}%
-              <input
-                type="range"
-                min={100}
-                max={220}
-                step={5}
-                value={draft.audioGainBoost}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, audioGainBoost: Number(e.target.value) }))
-                }
-                className="w-full accent-[#e50914]"
-              />
-            </label>
-            <label>
-              BGM Duck {draft.bgmDucking ?? 24}%
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={2}
-                value={draft.bgmDucking ?? 24}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, bgmDucking: Number(e.target.value) }))
-                }
-                className="w-full accent-[#ff1e56]"
-              />
-            </label>
-            <label>
-              Lip-Sync {draft.lipSyncOffsetSec > 0 ? '+' : ''}
-              {draft.lipSyncOffsetSec.toFixed(1)}s
-              <input
-                type="range"
-                min={-3}
-                max={3}
-                step={0.1}
-                value={draft.lipSyncOffsetSec}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, lipSyncOffsetSec: parseFloat(e.target.value) }))
-                }
-                className="w-full accent-[#ff7a00]"
-              />
-            </label>
-          </div>
+          {inspectorTab === 'adjust' && (
+            <div className="space-y-3">
+              {[
+                { key: 'brightness' as const, label: 'Brightness', min: 60, max: 150, val: draftProfile.brightness },
+                { key: 'contrast' as const, label: 'Contrast', min: 60, max: 160, val: draftProfile.contrast },
+                { key: 'saturation' as const, label: 'Saturation', min: 40, max: 180, val: draftProfile.saturation },
+              ].map((ctrl) => (
+                <div key={ctrl.key} className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-1.5">
+                  <div className="flex justify-between text-xs font-bold">
+                    <span>{ctrl.label}</span>
+                    <span className="font-mono text-purple-300">{Math.round(ctrl.val * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={ctrl.min}
+                    max={ctrl.max}
+                    value={Math.round(ctrl.val * 100)}
+                    onChange={(e) =>
+                      updateDraft((p) => ({ ...p, [ctrl.key]: Number(e.target.value) / 100 }))
+                    }
+                    className="w-full accent-purple-500"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
 
-          <div className="grid grid-cols-3 gap-2 text-[10px] text-zinc-400 pt-1 border-t border-white/10">
-            <label>
-              Logo Corner
-              <select
-                value={draft.brandWatermarkCorner}
-                onChange={(e) =>
-                  setDraft((p) => ({
-                    ...p,
-                    brandWatermarkCorner: e.target.value as VideoEditProfile['brandWatermarkCorner'],
-                  }))
-                }
-                className="w-full mt-1 px-2 py-1 rounded bg-black/50 border border-white/10 text-white text-[11px]"
-              >
-                <option value="top-right">Top Right</option>
-                <option value="top-left">Top Left</option>
-                <option value="bottom-right">Bottom Right</option>
-                <option value="bottom-left">Bottom Left</option>
-                <option value="hidden">Hidden</option>
-              </select>
-            </label>
-            <label>
-              Logo Size
-              <select
-                value={draft.brandWatermarkSize}
-                onChange={(e) =>
-                  setDraft((p) => ({
-                    ...p,
-                    brandWatermarkSize: e.target.value as 'sm' | 'md' | 'lg',
-                  }))
-                }
-                className="w-full mt-1 px-2 py-1 rounded bg-black/50 border border-white/10 text-white text-[11px]"
-              >
-                <option value="sm">Small</option>
-                <option value="md">Medium</option>
-                <option value="lg">Large</option>
-              </select>
-            </label>
-            <label>
-              Opacity {Math.round(draft.brandWatermarkOpacity * 100)}%
-              <input
-                type="range"
-                min={0.2}
-                max={1}
-                step={0.05}
-                value={draft.brandWatermarkOpacity}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, brandWatermarkOpacity: parseFloat(e.target.value) }))
-                }
-                className="w-full mt-2 accent-[#ff1e56]"
-              />
-            </label>
+          {/* Pinned VIP Pro Unlocked Card */}
+          <div className="mt-auto p-3 rounded-xl bg-gradient-to-r from-amber-500/15 via-purple-600/20 to-pink-600/15 border border-amber-400/40 flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-amber-400/20 flex items-center justify-center shrink-0">
+              <Crown className="w-4 h-4 text-amber-300" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-black text-amber-200 truncate">👑 VIP Pro Unlocked</p>
+              <p className="text-[10px] text-zinc-300 truncate">All Studio Features Active</p>
+            </div>
           </div>
-        </div>
+        </aside>
       </div>
 
-      {/* Saved Edit Profiles Directory */}
-      {savedProfilesList.length > 0 && (
-        <div className="p-3.5 rounded-2xl bg-[#10111a] border border-white/10 space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-black text-white">
-            <Layers className="w-3.5 h-3.5 text-[#ff7a00]" />
-            <span>Saved Edit Profiles ({savedProfilesList.length})</span>
+      {/* 6. BOTTOM MULTI-TRACK VISUAL TIMELINE */}
+      <section className="h-60 bg-[#0d0b18] border-t border-white/10 flex flex-col shrink-0">
+        {/* Timeline Action Toolbar */}
+        <div className="h-10 px-3 sm:px-4 border-b border-white/10 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateDraft((p) => ({ ...p, trimStartSec: Math.round(currentTime) }))}
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Scissors className="w-3.5 h-3.5 text-purple-300" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCycleSpeed}
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Timer className="w-3.5 h-3.5 text-cyan-300" />
+              <span>Speed ({draftProfile.speedRate || 1}x)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectorTab('effects')}
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-pink-300" />
+              <span>Animation</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateDraft((p) => ({ ...p, flipH: !p.flipH }))}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                draftProfile.flipH ? 'bg-purple-600 text-white' : 'bg-white/[0.06] hover:bg-white/15'
+              }`}
+            >
+              <FlipHorizontal2 className="w-3.5 h-3.5" />
+              <span>Flip</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAddTextLayer}
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Duplicate</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateDraft((p) => ({
+                  ...p,
+                  textLayers: (p.textLayers || []).slice(0, -1),
+                }))
+              }
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-red-500/30 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+              <span>Delete</span>
+            </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {savedProfilesList.map((prof) => (
-              <div
-                key={prof.itemId}
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs"
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelectedItemId(prof.itemId)}
-                  className="text-left min-w-0 flex-1 cursor-pointer"
-                >
-                  <div className="font-bold text-white truncate">
-                    {prof.itemTitle || prof.itemId}
-                  </div>
-                  <div className="text-[10px] text-zinc-400">
-                    {prof.aspectRatio} • {prof.speedRate || 1}x • {prof.watermarkRemovalMasks.length} masks
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextMap = deleteVideoEditForItem(prof.itemId);
-                    setSavedEditsMap(nextMap);
-                  }}
-                  className="p-1.5 rounded-lg bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTimelineZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(1))))}
+              className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+              aria-label="Zoom out timeline"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <input
+              type="range"
+              min={0.6}
+              max={2.4}
+              step={0.1}
+              value={timelineZoom}
+              onChange={(e) => setTimelineZoom(Number(e.target.value))}
+              className="w-20 accent-purple-500 cursor-pointer"
+              aria-label="Timeline zoom"
+            />
+            <button
+              type="button"
+              onClick={() => setTimelineZoom((z) => Math.min(2.4, Number((z + 0.2).toFixed(1))))}
+              className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+              aria-label="Zoom in timeline"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setTimelineZoom(1)}
+              className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+              title="Fit Timeline"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
-      )}
+
+        {/* Timecode Ruler + Tracks Container */}
+        <div className="flex-1 overflow-x-auto overflow-y-hidden relative flex flex-col">
+          {/* Draggable Timecode Ruler */}
+          <div
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left - 72) / Math.max(1, rect.width - 72)));
+              handleScrub(ratio * totalDurSec);
+            }}
+            className="h-6 pl-[72px] pr-4 border-b border-white/10 bg-black/40 flex items-center justify-between text-[9.5px] font-mono text-zinc-400 cursor-pointer shrink-0 relative"
+          >
+            {[0, 0.16, 0.33, 0.5, 0.66, 0.83, 1].map((mark) => (
+              <span key={mark} className="tabular-nums">
+                {formatTimeSeconds(Math.round(mark * totalDurSec))}
+              </span>
+            ))}
+          </div>
+
+          {/* Vertical White Playhead Pin & Line */}
+          <div
+            style={{ left: `calc(72px + (100% - 88px) * ${playheadPct / 100})` }}
+            className="pointer-events-none absolute top-0 bottom-0 z-30 w-[2px] bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+          >
+            <div className="-translate-x-[5px] w-3 h-3 bg-white clip-path-polygon rotate-45 -mt-1" />
+          </div>
+
+          {/* 3 Track Lanes */}
+          <div className="flex-1 flex flex-col justify-around p-2 gap-1.5 min-w-[640px]">
+            {/* Track 1: T Text / Overlay Track */}
+            <div className="flex items-center gap-2 h-9">
+              <div className="w-16 flex items-center justify-center gap-1 text-zinc-400 shrink-0">
+                <Type className="w-3.5 h-3.5 text-purple-300" />
+                <span className="text-[10px] font-bold">Text</span>
+              </div>
+              <div className="flex-1 h-full rounded-lg bg-black/35 border border-white/10 px-2 flex items-center gap-2 overflow-hidden">
+                {(draftProfile.textLayers || []).map((layer) => (
+                  <div
+                    key={layer.id}
+                    className="px-2.5 py-1 rounded-md bg-purple-600/35 border border-purple-400/50 text-[10px] font-bold text-white whitespace-nowrap truncate max-w-[180px]"
+                  >
+                    T {layer.text}
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleAddTextLayer}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-300 cursor-pointer shrink-0"
+                >
+                  + Text
+                </button>
+              </div>
+            </div>
+
+            {/* Track 2: Video Filmstrip Track */}
+            <div className="flex items-center gap-2 h-12">
+              <div className="w-16 flex items-center justify-center gap-1.5 text-zinc-400 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsVideoTrackLocked((v) => !v)}
+                  className="hover:text-white cursor-pointer"
+                  title="Lock Video Track"
+                >
+                  {isVideoTrackLocked ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Unlock className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsVideoTrackHidden((v) => !v)}
+                  className="hover:text-white cursor-pointer"
+                  title="Toggle Video Track"
+                >
+                  {isVideoTrackHidden ? <EyeOff className="w-3.5 h-3.5 text-red-400" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              <div className="flex-1 h-full rounded-lg bg-[#161229] border border-purple-500/45 overflow-hidden flex items-center relative">
+                {activeMediaItem && (
+                  <div
+                    style={{ width: `${Math.round(100 * timelineZoom)}%` }}
+                    className="h-full flex items-center shrink-0"
+                  >
+                    {Array.from({ length: 10 }, (_, idx) => (
+                      <div key={idx} className="h-full aspect-video border-r border-white/10 overflow-hidden shrink-0">
+                        <img
+                          src={activeMediaItem.thumbnailUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover opacity-85"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBrowserFilter('videos')}
+                className="w-8 h-full rounded-lg bg-white/[0.06] hover:bg-white/15 border border-white/10 flex items-center justify-center text-white shrink-0 cursor-pointer"
+                title="Select Video Track"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Track 3: Audio Waveform Track */}
+            <div className="flex items-center gap-2 h-11">
+              <div className="w-16 flex items-center justify-center gap-1.5 text-zinc-400 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsAudioTrackLocked((v) => !v)}
+                  className="hover:text-white cursor-pointer"
+                  title="Lock Audio Track"
+                >
+                  {isAudioTrackLocked ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Unlock className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsAudioTrackMuted((v) => !v)}
+                  className="hover:text-white cursor-pointer"
+                  title="Mute Audio Track"
+                >
+                  {isAudioTrackMuted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5 text-cyan-300" />}
+                </button>
+              </div>
+              <div className="flex-1 h-full rounded-lg bg-[#0d1d26] border border-cyan-500/35 px-2 flex items-center gap-[2px] overflow-hidden">
+                {waveformBars.map((barH, idx) => (
+                  <span
+                    key={idx}
+                    style={{ height: `${barH}%` }}
+                    className="flex-1 min-w-[2px] rounded-full bg-gradient-to-t from-cyan-500/70 to-purple-400/90"
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setBrowserFilter('music');
+                  setInspectorTab('audio');
+                }}
+                className="px-2.5 h-full rounded-lg bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/40 text-[10px] font-black text-purple-200 whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add Music</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

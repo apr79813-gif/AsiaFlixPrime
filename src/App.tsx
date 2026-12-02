@@ -46,6 +46,9 @@ import {
   subscribeServiceWorkerUpdate,
   activateWaitingServiceWorkerAndClearUiCache,
   sendBrandedTelegramEpisodePost,
+  sendVegaStyleTelegramReleasePost,
+  markStreamAnnounced,
+  OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
   DEFAULT_STREAM_RELEASE_ID,
   DEFAULT_CHAT_SUPPORT_ID,
   getResolvedStreamReleaseDestination,
@@ -3665,36 +3668,57 @@ export default function App() {
                     const watchUrl = `${OFFICIAL_SITE_URL}${watchPath}`;
                     const bestPosterImg =
                       (epNum && matchedDrama.episodeThumbnails?.[epNum]) ||
-                      matchedDrama.thumbnailUrl ||
                       matchedDrama.heroBanner2 ||
                       matchedDrama.heroBanner ||
+                      matchedDrama.backdrop ||
+                      matchedDrama.thumbnailUrl ||
                       matchedDrama.poster;
-                    void sendBrandedTelegramEpisodePost(
+                    const audioLabelStr = epNotif.audioType || matchedDrama.defaultAudio || 'Hindi Dubbed';
+                    const releasePayload = {
+                      title: matchedDrama.title,
+                      episodeNumber: isFilmPost ? undefined : epNum,
+                      totalEpisodesCount: totalEpsCount,
+                      isMovie: isFilmPost,
+                      isFinalEpisode: !isFilmPost && Boolean(epNum && totalEpsCount > 1 && epNum >= totalEpsCount),
+                      audioLabel: audioLabelStr,
+                      totalEpisodesText:
+                        matchedDrama.details || (isFilmPost ? 'Full Movie' : `${totalEpsCount} Episodes`),
+                      genres:
+                        (matchedDrama.tags && matchedDrama.tags.length > 0
+                          ? matchedDrama.tags.slice(0, 3).join(', ')
+                          : matchedDrama.subCategory || matchedDrama.category) || 'Asian Drama',
+                      ageRating: matchedDrama.ageRating || 'UA 13+',
+                      statusText: isFilmPost
+                        ? 'Full Movie Now Streaming'
+                        : epNum
+                        ? `Now Streaming Ep ${epNum}`
+                        : 'Now Streaming',
+                      storyline: matchedDrama.synopsis,
+                      rating: matchedDrama.rating,
+                      releaseYear: matchedDrama.releaseYear,
+                      imageUrl: bestPosterImg,
+                      watchUrl,
+                    };
+                    // Guaranteed CORS-safe VegaMovies-style release post to @aisaflixprime
+                    void sendVegaStyleTelegramReleasePost(
                       streamDest.token,
-                      streamDest.chatId,
-                      {
-                        title: matchedDrama.title,
-                        episodeNumber: isFilmPost ? undefined : epNum,
-                        totalEpisodesCount: totalEpsCount,
-                        isMovie: isFilmPost,
-                        isFinalEpisode: !isFilmPost && Boolean(epNum && totalEpsCount > 1 && epNum >= totalEpsCount),
-                        audioLabel: epNotif.audioType || matchedDrama.defaultAudio,
-                        totalEpisodesText:
-                          matchedDrama.details || (isFilmPost ? 'Full Movie' : `${totalEpsCount} Episodes`),
-                        genres: matchedDrama.subCategory || matchedDrama.category,
-                        ageRating: matchedDrama.ageRating || 'UA 13+',
-                        statusText: isFilmPost
-                          ? 'Full Movie Now Streaming'
-                          : epNum
-                          ? `Now Streaming Ep ${epNum}`
-                          : 'Now Streaming',
-                        storyline: matchedDrama.synopsis,
-                        rating: matchedDrama.rating,
-                        releaseYear: matchedDrama.releaseYear,
-                        imageUrl: bestPosterImg,
-                        watchUrl,
+                      OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+                      releasePayload
+                    ).then((res) => {
+                      if (res.success) {
+                        const sKey = isFilmPost
+                          ? `${matchedDrama.id}::movie::${audioLabelStr}`
+                          : `${matchedDrama.id}::ep${epNum || 1}::${audioLabelStr}`;
+                        markStreamAnnounced(sKey);
                       }
-                    );
+                    });
+                    // Also forward to custom resolved stream destination if configured separately
+                    if (
+                      streamDest.chatId &&
+                      streamDest.chatId.trim().toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase()
+                    ) {
+                      void sendBrandedTelegramEpisodePost(streamDest.token, streamDest.chatId, releasePayload);
+                    }
                   }
                 }
               }
@@ -5344,6 +5368,7 @@ export default function App() {
           onUpdateAdConfig={handleUpdateAdConfig}
           customApkUrl={customApkUrl}
           onUpdateCustomApkUrl={handleUpdateCustomApkUrl}
+          customLogoUrl={customLogoUrl}
         />
       )}
 

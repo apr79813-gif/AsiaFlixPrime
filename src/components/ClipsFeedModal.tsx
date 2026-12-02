@@ -25,6 +25,7 @@ import {
   resolveExternalAudioStream,
   resolveOkRuOrVkNativeStream,
   resolveUniversalVideoSource,
+  trackStreamNetworkUsageMB,
 } from '../services/vipPlayerHelper';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
@@ -777,11 +778,18 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     }
   };
 
+  const lastReelTimeUpdateRef = useRef<number>(0);
+
   const handleVideoTimeUpdate = () => {
     const vid = videoRef.current;
     if (!vid) return;
     const t = vid.currentTime;
-    setCurrentTime(t);
+    const nowWall = Date.now();
+    const shouldTick = nowWall - lastReelTimeUpdateRef.current >= 250 || vid.paused;
+    if (shouldTick) {
+      lastReelTimeUpdateRef.current = nowWall;
+      setCurrentTime(t);
+    }
 
     if (endOffset > startOffset) {
       const durLimit = vid.duration && vid.duration > 10 ? vid.duration - 4 : endOffset;
@@ -800,8 +808,8 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     }
 
     const aud = audioRef.current;
-    if (aud && extAudioSrc && !extAudioFailed && extAudioReady && isActive && !isPaused && !isPausedExternally) {
-      if (Math.abs(aud.currentTime - t) > 0.38) {
+    if (shouldTick && aud && extAudioSrc && !extAudioFailed && extAudioReady && isActive && !isPaused && !isPausedExternally) {
+      if (Math.abs(aud.currentTime - t) > 0.45) {
         try {
           aud.currentTime = t;
         } catch {
@@ -1382,6 +1390,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           : undefined;
       setReelSpeedMbps(Number(conn?.downlink) || 14.2);
       setReelSessionMb((prev) => prev + 0.16);
+      trackStreamNetworkUsageMB(0.16);
     }, 1000);
     return () => window.clearInterval(timer);
   }, [isOpen, effectiveInstalledApp]);
@@ -1657,7 +1666,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
       {/* Vertical Snap-Scroll Feed (App-Only Video Streaming Gate when on Website) */}
       {!effectiveInstalledApp ? (
         <div className="flex-1 overflow-y-auto pt-16 pb-10 px-4 max-w-2xl mx-auto w-full space-y-5">
-          <div className="p-6 rounded-3xl bg-[#10111a] border border-[#ff1e56]/40 text-center space-y-3 shadow-2xl">
+          <div className="p-6 rounded-3xl bg-white/[0.06] backdrop-blur-xl border border-[#ff1e56]/40 text-center space-y-3 shadow-2xl">
             <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_25px_rgba(229,9,20,0.65)]">
               <Smartphone className="w-7 h-7 text-white" />
             </div>
@@ -1696,7 +1705,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
                   track: clip.audio || 'Hindi Dubbed',
                   clipId: clip.id,
                 })}
-                className="group relative aspect-[9/16] rounded-2xl overflow-hidden bg-[#10111a] border border-white/10 hover:border-[#ff1e56]/60 transition-all"
+                className="group relative aspect-[9/16] rounded-2xl overflow-hidden bg-white/[0.06] backdrop-blur-xl border border-white/10 hover:border-[#ff1e56]/60 transition-all"
               >
                 <img
                   src={clip.poster}

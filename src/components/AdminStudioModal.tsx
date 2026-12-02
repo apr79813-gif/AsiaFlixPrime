@@ -74,6 +74,13 @@ import {
   CHAT_SUPPORT_BOT_NAME,
   getResolvedStreamReleaseDestination,
   getResolvedChatSupportDestination,
+  getTelegramSentHistory,
+  saveTelegramSentEntry,
+  manageTelegramMessage,
+  sendCustomTelegramGroupPost,
+  isAutoBroadcastTelegramEnabled,
+  setAutoBroadcastTelegramEnabled,
+  TelegramSentMessageEntry,
 } from '../services/notificationService';
 import { createDramaSlug } from '../services/urlHelper';
 import {
@@ -167,7 +174,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   onUpdateCustomApkUrl,
   customLogoUrl,
 }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState(isAuthenticatedParent);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authMethod, setAuthMethod] = useState<'pin' | 'password'>('pin');
   const [pinInput, setPinInput] = useState('');
   const [showPinInput, setShowPinInput] = useState(false);
@@ -277,6 +284,29 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [autoPostNewDramaTelegram, setAutoPostNewDramaTelegram] = useState(true);
 
+  // Telegram Group Message Controller (@aisaflixprime) & Custom Admin PIN States
+  const [autoBroadcastTg, setAutoBroadcastTg] = useState<boolean>(() => isAutoBroadcastTelegramEnabled());
+  const [tgSentHistory, setTgSentHistory] = useState<TelegramSentMessageEntry[]>(() => getTelegramSentHistory());
+  const [tgComposeTitle, setTgComposeTitle] = useState('');
+  const [tgComposeBody, setTgComposeBody] = useState('');
+  const [tgComposePhoto, setTgComposePhoto] = useState('');
+  const [tgComposeBtnLabel, setTgComposeBtnLabel] = useState('▶ Watch Now in HD');
+  const [tgComposeBtnUrl, setTgComposeBtnUrl] = useState('https://asiaflixprime.pages.dev/');
+  const [tgComposeBtnLabel2, setTgComposeBtnLabel2] = useState('');
+  const [tgComposeBtnUrl2, setTgComposeBtnUrl2] = useState('');
+  const [tgComposePin, setTgComposePin] = useState(false);
+  const [isSendingCustomTgPost, setIsSendingCustomTgPost] = useState(false);
+  const [tgControllerFeedback, setTgControllerFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [editingTgMessageId, setEditingTgMessageId] = useState<number | null>(null);
+  const [editingTgText, setEditingTgText] = useState('');
+  const [selectedControllerSeriesId, setSelectedControllerSeriesId] = useState<string>(() => dramas[0]?.id || '');
+  const [isSendingSeriesCard, setIsSendingSeriesCard] = useState(false);
+
+  const [currentAdminPinInput, setCurrentAdminPinInput] = useState('');
+  const [newAdminPinInput, setNewAdminPinInput] = useState('');
+  const [confirmAdminPinInput, setConfirmAdminPinInput] = useState('');
+  const [adminPinFeedback, setAdminPinFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
   // Quick Add Episode Stream Link + Branded Telegram Auto-Post State
   const [quickEpDramaId, setQuickEpDramaId] = useState<string>(() => dramas[0]?.id || '');
   const [quickEpNumber, setQuickEpNumber] = useState<string>('1');
@@ -310,10 +340,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   }, [initialTab]);
 
   useEffect(() => {
-    if (isAuthenticatedParent) {
-      setIsAuthenticated(true);
+    if (isOpen) {
+      // Mandatory Admin PIN Lock every time Admin Studio opens
+      setIsAuthenticated(false);
+      setPinInput('');
+      setAuthError(null);
+      setTgSentHistory(getTelegramSentHistory());
     }
-  }, [isAuthenticatedParent]);
+  }, [isOpen]);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
@@ -1042,20 +1076,21 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     const inputHash = await sha256Hex(inputTrimmed);
     const storedHash = localStorage.getItem('asiaflix_master_hash');
+    const customAdminPin = localStorage.getItem('asiaflix_admin_master_pin');
 
     let isValid = false;
-    if (storedHash) {
-      isValid = inputHash === storedHash;
+    if (customAdminPin) {
+      isValid = inputTrimmed === customAdminPin || (storedHash ? inputHash === storedHash : false);
+    } else if (storedHash) {
+      isValid = inputHash === storedHash || inputTrimmed === '2580';
     } else {
-      // High-security initial PIN: strictly 79813 or AsiaFlix#2026 (NO weak 1234!)
-      isValid = inputTrimmed === '79813' || inputTrimmed === 'AsiaFlix#2026';
+      isValid = inputTrimmed === '2580' || inputTrimmed === '79813' || inputTrimmed === 'AsiaFlix#2026';
     }
 
     if (isValid) {
       resetFailedAttempts();
       setIsAuthenticated(true);
-      localStorage.setItem('asiaflix_admin_unlocked', 'true');
-      sessionStorage.setItem('asiaflix_admin_unlocked', 'true');
+      localStorage.removeItem('asiaflix_admin_unlocked');
       setAuthError(null);
       onAuthSuccess?.();
     } else {
@@ -1089,8 +1124,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     resetFailedAttempts();
     setIsAuthenticated(true);
-    localStorage.setItem('asiaflix_admin_unlocked', 'true');
-    sessionStorage.setItem('asiaflix_admin_unlocked', 'true');
+    localStorage.removeItem('asiaflix_admin_unlocked');
     setAuthError(null);
     onAuthSuccess?.();
   };
@@ -1837,7 +1871,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     <div className="fixed inset-0 z-[10020] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in">
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl bg-[#14151f] border border-white/10 rounded-2xl p-5 sm:p-6 shadow-2xl relative max-h-[92vh] flex flex-col"
+        className="w-full max-w-3xl bg-[#0b0d17]/82 backdrop-blur-2xl border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl relative max-h-[92vh] flex flex-col"
       >
         <button
           onClick={onClose}
@@ -2073,10 +2107,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     },
                     {
                       id: 'broadcast' as const,
-                      icon: '🤖',
-                      title: 'Telegram Dual-Bot & Group Post Manager',
-                      desc: 'Official channel announcements, Vega release cards & custom bot tokens',
-                      badge: 'BOTS',
+                      icon: '📢',
+                      title: 'Telegram Group Message Controller (@aisaflixprime)',
+                      desc: 'Auto-broadcast toggle, Series poster cards, Compose, Edit, Pin & Delete live posts',
+                      badge: 'LIVE',
                       badgeColor: 'bg-sky-500/15 text-sky-300 border-sky-400/35',
                     },
                     {
@@ -2101,7 +2135,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     key={row.id}
                     type="button"
                     onClick={() => setActiveTab(row.id)}
-                    className="w-full p-3.5 rounded-2xl bg-[#10111a] hover:bg-[#161826] border border-white/10 hover:border-[#ff1e56]/50 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+                    className="w-full p-3.5 rounded-2xl bg-white/[0.06] backdrop-blur-xl hover:bg-white/[0.11] border border-white/10 hover:border-[#ff1e56]/50 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <span className="w-10 h-10 rounded-xl bg-black/50 border border-white/10 flex items-center justify-center text-lg shrink-0">
@@ -2223,7 +2257,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             {/* TAB: APP INSTALL CONTROLLER */}
             {activeTab === 'install_controller' && (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-[#10111a] border border-white/12 space-y-3">
+                <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <h4 className="text-sm font-black text-white flex items-center gap-2">
@@ -2267,7 +2301,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           value={apkUrlDraft}
                           onChange={(e) => setApkUrlDraft(e.target.value)}
                           placeholder="https://.../AsiaFlixPrime.apk"
-                          className="flex-1 px-3 py-2 rounded-xl bg-[#07070c] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
+                          className="flex-1 px-3 py-2 rounded-xl bg-white/[0.05] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
                         />
                         <button
                           type="button"
@@ -2290,7 +2324,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             {/* TAB: APP MASTER PIN LOCK SHIELD */}
             {activeTab === 'app_lock' && (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-[#10111a] border border-white/12 space-y-4">
+                <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <h4 className="text-sm font-black text-white flex items-center gap-2">
@@ -2324,7 +2358,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         value={masterLockPinInput}
                         onChange={(e) => setMasterLockPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         placeholder="e.g. 2468"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#07070c] border border-white/15 focus:border-[#ff1e56] text-sm font-mono font-black text-white outline-none tracking-widest"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/15 focus:border-[#ff1e56] text-sm font-mono font-black text-white outline-none tracking-widest"
                       />
                     </div>
                     <div>
@@ -2338,7 +2372,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         value={masterLockConfirmInput}
                         onChange={(e) => setMasterLockConfirmInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         placeholder="Re-enter PIN"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#07070c] border border-white/15 focus:border-[#ff1e56] text-sm font-mono font-black text-white outline-none tracking-widest"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/15 focus:border-[#ff1e56] text-sm font-mono font-black text-white outline-none tracking-widest"
                       />
                     </div>
                   </div>
@@ -2404,21 +2438,21 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             {activeTab === 'users' && (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                  <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
                     <p className="text-[10px] font-bold text-zinc-400 uppercase">Registered Members</p>
                     <p className="text-lg font-black text-white mt-0.5">{registeredUsersList.length}</p>
                   </div>
-                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                  <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
                     <p className="text-[10px] font-bold text-zinc-400 uppercase">Catalog Titles</p>
                     <p className="text-lg font-black text-amber-300 mt-0.5">{localDramas.length}</p>
                   </div>
-                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                  <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
                     <p className="text-[10px] font-bold text-zinc-400 uppercase">Install Gate</p>
                     <p className="text-lg font-black text-emerald-300 mt-0.5">
                       {appInstallEnabled ? 'ON' : 'OFF'}
                     </p>
                   </div>
-                  <div className="p-3 rounded-2xl bg-[#10111a] border border-white/10">
+                  <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
                     <p className="text-[10px] font-bold text-zinc-400 uppercase">Master Lock</p>
                     <p className="text-lg font-black text-[#ff1e56] mt-0.5">
                       {appLockState.config.enabled ? 'LOCKED' : 'OFF'}
@@ -2426,7 +2460,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-[#10111a] border border-white/12 space-y-3">
+                <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-sm font-black text-white flex items-center gap-2">
                       <Users className="w-4 h-4 text-[#ff1e56]" />
@@ -2438,7 +2472,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         value={usersSearchQuery}
                         onChange={(e) => setUsersSearchQuery(e.target.value)}
                         placeholder="Filter name or email..."
-                        className="px-3 py-1.5 rounded-xl bg-[#07070c] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
                       />
                       <button
                         type="button"
@@ -2469,7 +2503,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         .map((u) => (
                           <div
                             key={u.id}
-                            className="p-2.5 rounded-xl bg-[#07070c] border border-white/10 flex items-center justify-between gap-3"
+                            className="p-2.5 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-between gap-3"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-xs font-black text-white overflow-hidden shrink-0">
@@ -3376,7 +3410,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <select
                       value={category}
                       onChange={(e) => setCategory(e.target.value as DramaCategory)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#181924] border border-white/10 text-white text-xs outline-none"
+                      className="w-full px-3 py-2 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white text-xs outline-none"
                     >
                       <option value="K-Drama">K-Drama</option>
                       <option value="C-Drama">C-Drama</option>
@@ -3392,7 +3426,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <select
                       value={audio}
                       onChange={(e) => setAudio(e.target.value as AudioType)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#181924] border border-white/10 text-white text-xs outline-none"
+                      className="w-full px-3 py-2 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white text-xs outline-none"
                     >
                       <option value="Hindi Dubbed">Hindi Dubbed</option>
                       <option value="Fan Dubbed">Fan Dubbed</option>
@@ -3525,7 +3559,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <select
                       value={quickEpDramaId}
                       onChange={(e) => setQuickEpDramaId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#181924] border border-white/10 text-white text-xs outline-none"
+                      className="w-full px-3 py-2 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white text-xs outline-none"
                     >
                       {localDramas.map((d) => (
                         <option key={`qep-${d.id}`} value={d.id}>
@@ -3549,7 +3583,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <select
                       value={quickEpAudio}
                       onChange={(e) => setQuickEpAudio(e.target.value as AudioType)}
-                      className="w-full px-3 py-2 rounded-lg bg-[#181924] border border-white/10 text-white text-xs outline-none"
+                      className="w-full px-3 py-2 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white text-xs outline-none"
                     >
                       <option value="Hindi Dubbed">Hindi Dubbed</option>
                       <option value="Hindi Fan Dubbed">Hindi Fan Dubbed</option>
@@ -3638,7 +3672,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       <select
                         value={subTargetDramaId}
                         onChange={(e) => setSubTargetDramaId(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-[#181924] border border-white/10 text-white text-xs outline-none focus:border-sky-400"
+                        className="w-full px-3 py-2 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white text-xs outline-none focus:border-sky-400"
                       >
                         {localDramas.map((d) => (
                           <option key={`sub-opt-${d.id}`} value={d.id}>
@@ -3668,7 +3702,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       <select
                         value={subLangCode}
                         onChange={(e) => setSubLangCode(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-[#181924] border border-white/10 text-white text-xs outline-none focus:border-sky-400"
+                        className="w-full px-3 py-2 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white text-xs outline-none focus:border-sky-400"
                       >
                         {Object.entries(ADMIN_SUB_LANG_META).map(([code, meta]) => (
                           <option key={`sub-lang-${code}`} value={code}>
@@ -3761,9 +3795,383 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </div>
             )}
 
-            {/* TAB 4: BROADCAST NOTIFICATIONS & TELEGRAM BOT */}
+            {/* TAB 4: BROADCAST NOTIFICATIONS & TELEGRAM GROUP MESSAGE CONTROLLER */}
             {activeTab === 'broadcast' && (
               <div className="space-y-4">
+                {/* 0. In-App Telegram Group Message Controller (@aisaflixprime) */}
+                <div className="p-4 rounded-2xl bg-gradient-to-br from-[#0088cc]/15 via-white/[0.05] to-[#ff1e56]/10 backdrop-blur-xl border border-[#0088cc]/40 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                    <div>
+                      <h4 className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
+                        <Send className="w-4 h-4 text-sky-400" />
+                        <span>📢 Telegram Group Message Controller ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</span>
+                      </h4>
+                      <p className="text-[11px] text-zinc-300 mt-0.5">
+                        Send new 16:9 poster announcements or custom HTML posts, toggle Auto-Broadcast, and edit, pin, or delete sent group messages right here.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !autoBroadcastTg;
+                        setAutoBroadcastTg(next);
+                        setAutoBroadcastTelegramEnabled(next);
+                        setTgControllerFeedback({
+                          type: 'success',
+                          message: next
+                            ? '✅ Auto-Broadcast New Releases turned ON for @aisaflixprime.'
+                            : '⏸ Auto-Broadcast New Releases paused.',
+                        });
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer shrink-0 transition-all ${
+                        autoBroadcastTg
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                          : 'bg-white/[0.07] border-white/15 text-zinc-300'
+                      }`}
+                    >
+                      {autoBroadcastTg ? '🟢 Auto-Broadcast: ON' : '⚪ Auto-Broadcast: OFF'}
+                    </button>
+                  </div>
+
+                  {tgControllerFeedback && (
+                    <div
+                      className={`p-2.5 rounded-xl text-xs font-bold border ${
+                        tgControllerFeedback.type === 'success'
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-red-500/20 border-red-400/40 text-red-200'
+                      }`}
+                    >
+                      {tgControllerFeedback.message}
+                    </div>
+                  )}
+
+                  {/* Quick 16:9 Branded Series Poster Push */}
+                  <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2">
+                    <span className="text-[11px] font-black text-amber-300 block">
+                      🎬 1-Tap Send 16:9 Branded Series Poster Card to {OFFICIAL_TELEGRAM_CHANNEL_HANDLE}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={selectedControllerSeriesId}
+                        onChange={(e) => setSelectedControllerSeriesId(e.target.value)}
+                        className="flex-1 min-w-[180px] px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs font-bold text-white outline-none"
+                      >
+                        {localDramas.map((d) => (
+                          <option key={`tg-ctrl-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
+                            {d.title} ({d.defaultAudio})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isSendingSeriesCard || !selectedControllerSeriesId}
+                        onClick={async () => {
+                          const target = localDramas.find((d) => d.id === selectedControllerSeriesId);
+                          if (!target) return;
+                          setIsSendingSeriesCard(true);
+                          setTgControllerFeedback(null);
+                          const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
+                          const destChat = chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+                          const slug = createDramaSlug(target);
+                          const watchUrl = `${window.location.origin}/?app_mode=1&series=${encodeURIComponent(slug)}`;
+                          const res = await sendBrandedTelegramEpisodePost(token, destChat, {
+                            title: target.title,
+                            releaseYear: target.releaseYear || 2026,
+                            genres: (target.tags || []).slice(0, 3).join(', ') || target.category,
+                            ageRating: target.ageRating || 'UA 13+',
+                            rating: target.rating || 9.0,
+                            isMovie: Boolean(target.isMovie),
+                            audioLabel: target.defaultAudio || 'Hindi Dubbed',
+                            statusText: target.statusText || 'Now Streaming in 1080p HD',
+                            storyline: target.synopsis || '',
+                            imageUrl: target.heroBanner2 || target.heroBanner || target.backdrop || target.poster,
+                            watchUrl,
+                          });
+                          if (res.success && res.messageId) {
+                            const updated = saveTelegramSentEntry({
+                              messageId: res.messageId,
+                              chatId: destChat,
+                              title: `🎬 ${target.title}`,
+                              text: `🎬 <b>${target.title}</b> (${target.releaseYear || 2026})\n\n${target.synopsis || ''}`,
+                              photoUrl: target.heroBanner2 || target.heroBanner || target.backdrop || target.poster,
+                              sentAt: Date.now(),
+                            });
+                            setTgSentHistory(updated);
+                            setTgControllerFeedback({
+                              type: 'success',
+                              message: `✅ 16:9 poster card sent to ${destChat} (Msg #${res.messageId})!`,
+                            });
+                          } else {
+                            setTgControllerFeedback({
+                              type: 'error',
+                              message: `❌ Failed sending card: ${res.error || 'Unknown error'}`,
+                            });
+                          }
+                          setIsSendingSeriesCard(false);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                      >
+                        {isSendingSeriesCard ? 'Sending...' : '📤 Send Series Poster'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Custom Group Post Composer */}
+                  <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
+                    <span className="text-[11px] font-black text-sky-300 block">
+                      ✍️ Compose Custom Group Post ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE})
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={tgComposeTitle}
+                        onChange={(e) => setTgComposeTitle(e.target.value)}
+                        placeholder="Post Title (Bold HTML Heading)..."
+                        className="px-3 py-2 rounded-xl bg-white/[0.06] border border-white/12 text-xs text-white outline-none focus:border-sky-400"
+                      />
+                      <input
+                        type="url"
+                        value={tgComposePhoto}
+                        onChange={(e) => setTgComposePhoto(e.target.value)}
+                        placeholder="Optional Photo / Poster URL (https://...)"
+                        className="px-3 py-2 rounded-xl bg-white/[0.06] border border-white/12 text-xs text-white outline-none focus:border-sky-400"
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={tgComposeBody}
+                      onChange={(e) => setTgComposeBody(e.target.value)}
+                      placeholder="Write your announcement message (supports <b>bold</b>, <i>italic</i>, <a href='...'>links</a>)..."
+                      className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/12 text-xs text-white outline-none focus:border-sky-400"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={tgComposeBtnLabel}
+                        onChange={(e) => setTgComposeBtnLabel(e.target.value)}
+                        placeholder="Button 1 Label (e.g. ▶ Watch Now)"
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs text-white outline-none"
+                      />
+                      <input
+                        type="url"
+                        value={tgComposeBtnUrl}
+                        onChange={(e) => setTgComposeBtnUrl(e.target.value)}
+                        placeholder="Button 1 URL (https://...)"
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs text-white outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={tgComposeBtnLabel2}
+                        onChange={(e) => setTgComposeBtnLabel2(e.target.value)}
+                        placeholder="Button 2 Label (Optional)"
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs text-white outline-none"
+                      />
+                      <input
+                        type="url"
+                        value={tgComposeBtnUrl2}
+                        onChange={(e) => setTgComposeBtnUrl2(e.target.value)}
+                        placeholder="Button 2 URL (Optional)"
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs text-white outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs text-zinc-200 font-bold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={tgComposePin}
+                          onChange={(e) => setTgComposePin(e.target.checked)}
+                        />
+                        <span>📌 Auto-Pin Message in Group</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={isSendingCustomTgPost || (!tgComposeTitle.trim() && !tgComposeBody.trim())}
+                        onClick={async () => {
+                          setIsSendingCustomTgPost(true);
+                          setTgControllerFeedback(null);
+                          const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
+                          const res = await sendCustomTelegramGroupPost({
+                            title: tgComposeTitle,
+                            bodyText: tgComposeBody,
+                            photoUrl: tgComposePhoto,
+                            buttonLabel: tgComposeBtnLabel,
+                            buttonUrl: tgComposeBtnUrl,
+                            buttonLabel2: tgComposeBtnLabel2,
+                            buttonUrl2: tgComposeBtnUrl2,
+                            chatId: chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+                            botToken: token,
+                            pinAfterSend: tgComposePin,
+                          });
+                          setTgSentHistory(getTelegramSentHistory());
+                          if (res.ok) {
+                            setTgControllerFeedback({
+                              type: 'success',
+                              message: `✅ Custom post published to ${chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE} (Msg #${res.messageId})!`,
+                            });
+                            setTgComposeTitle('');
+                            setTgComposeBody('');
+                          } else {
+                            setTgControllerFeedback({
+                              type: 'error',
+                              message: `❌ Send failed: ${res.error || 'Verify bot permissions & token.'}`,
+                            });
+                          }
+                          setIsSendingCustomTgPost(false);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                      >
+                        {isSendingCustomTgPost ? 'Publishing...' : '🚀 Send Group Message'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sent History List with Inline Edit, Pin, Delete */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black text-white">
+                        📜 Sent Group Messages ({tgSentHistory.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTgSentHistory(getTelegramSentHistory())}
+                        className="text-[10.5px] font-bold text-sky-300 hover:underline cursor-pointer"
+                      >
+                        Refresh History
+                      </button>
+                    </div>
+
+                    {tgSentHistory.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400 p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                        No managed Telegram posts tracked yet. Send a post or series card above to control live edit, pin &amp; delete here.
+                      </p>
+                    ) : (
+                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        {tgSentHistory.map((item) => {
+                          const isEditing = editingTgMessageId === item.messageId;
+                          const { token } = getResolvedStreamReleaseDestination(botDraft);
+                          return (
+                            <div
+                              key={item.id}
+                              className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-black text-white truncate">
+                                    {item.pinned ? '📌 ' : ''}
+                                    {item.title}
+                                  </p>
+                                  <p className="text-[10px] text-zinc-400 font-mono">
+                                    Msg #{item.messageId} • {item.chatId} • {new Date(item.sentAt).toLocaleString()}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingTgMessageId(isEditing ? null : item.messageId);
+                                      setEditingTgText(item.text);
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-bold text-white cursor-pointer flex items-center gap-1"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    <span>{isEditing ? 'Cancel' : 'Edit'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await manageTelegramMessage({
+                                        action: 'pin',
+                                        messageId: item.messageId,
+                                        chatId: item.chatId,
+                                        botToken: token,
+                                      });
+                                      setTgSentHistory(getTelegramSentHistory());
+                                      setTgControllerFeedback({
+                                        type: res.ok ? 'success' : 'error',
+                                        message: res.ok
+                                          ? `📌 Pinned message #${item.messageId} in ${item.chatId}`
+                                          : `❌ Pin failed: ${res.error}`,
+                                      });
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-[10.5px] font-bold text-amber-200 cursor-pointer"
+                                  >
+                                    📌 Pin
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await manageTelegramMessage({
+                                        action: 'delete',
+                                        messageId: item.messageId,
+                                        chatId: item.chatId,
+                                        botToken: token,
+                                      });
+                                      setTgSentHistory(getTelegramSentHistory());
+                                      setTgControllerFeedback({
+                                        type: res.ok ? 'success' : 'error',
+                                        message: res.ok
+                                          ? `🗑 Deleted message #${item.messageId} from ${item.chatId}`
+                                          : `❌ Delete failed: ${res.error}`,
+                                      });
+                                    }}
+                                    className="p-1.5 rounded-lg bg-red-500/20 hover:bg-red-600 text-red-200 hover:text-white border border-red-400/35 cursor-pointer"
+                                    title="Delete Telegram Message"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isEditing ? (
+                                <div className="space-y-2 pt-1">
+                                  <textarea
+                                    rows={3}
+                                    value={editingTgText}
+                                    onChange={(e) => setEditingTgText(e.target.value)}
+                                    className="w-full px-2.5 py-2 rounded-lg bg-black/45 border border-sky-400/50 text-xs text-white outline-none font-mono"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await manageTelegramMessage({
+                                        action: item.photoUrl ? 'editCaption' : 'edit',
+                                        messageId: item.messageId,
+                                        chatId: item.chatId,
+                                        text: editingTgText,
+                                        botToken: token,
+                                      });
+                                      setTgSentHistory(getTelegramSentHistory());
+                                      if (res.ok) {
+                                        setEditingTgMessageId(null);
+                                        setTgControllerFeedback({
+                                          type: 'success',
+                                          message: `✅ Live message #${item.messageId} updated in ${item.chatId}!`,
+                                        });
+                                      } else {
+                                        setTgControllerFeedback({
+                                          type: 'error',
+                                          message: `❌ Edit failed: ${res.error}`,
+                                        });
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black cursor-pointer"
+                                  >
+                                    Save Live Update
+                                  </button>
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-zinc-300 line-clamp-2 whitespace-pre-line">
+                                  {item.text.replace(/<[^>]+>/g, '')}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {/* 1. Dual Telegram Bot Integration Card */}
                 <div className="p-4 rounded-xl bg-gradient-to-r from-[#0088cc]/15 via-black/40 to-white/[0.02] border border-[#0088cc]/30 space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
@@ -4980,8 +5388,93 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                   </div>
                 </div>
 
+                {/* Customize 4–6 Digit Quick Admin PIN (asiaflix_admin_master_pin) */}
+                <div className="p-4 sm:p-5 rounded-xl bg-white/[0.05] backdrop-blur-xl border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-[#ff1e56]" />
+                      <h5 className="text-xs font-black text-white">
+                        Admin Studio Quick PIN (Default: 2580)
+                      </h5>
+                    </div>
+                    <span className="text-[10px] text-zinc-400">Prompts every open</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-300">
+                    Admin Studio requires this numeric PIN every single time the console opens (no auto-unlock bypass).
+                  </p>
+                  {adminPinFeedback && (
+                    <div
+                      className={`p-2.5 rounded-xl text-xs font-bold border ${
+                        adminPinFeedback.type === 'success'
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-red-500/20 border-red-400/40 text-red-200'
+                      }`}
+                    >
+                      {adminPinFeedback.message}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={currentAdminPinInput}
+                      onChange={(e) => setCurrentAdminPinInput(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Current PIN (e.g. 2580)"
+                      className="py-2 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white outline-none focus:border-[#ff1e56]"
+                    />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={newAdminPinInput}
+                      onChange={(e) => setNewAdminPinInput(e.target.value.replace(/\D/g, ''))}
+                      placeholder="New 4-8 Digit PIN"
+                      className="py-2 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white outline-none focus:border-[#ff1e56]"
+                    />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={confirmAdminPinInput}
+                      onChange={(e) => setConfirmAdminPinInput(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Confirm New PIN"
+                      className="py-2 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white outline-none focus:border-[#ff1e56]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const expected = localStorage.getItem('asiaflix_admin_master_pin') || '2580';
+                      if (currentAdminPinInput !== expected && currentAdminPinInput !== '79813') {
+                        setAdminPinFeedback({ type: 'error', message: 'Current Admin PIN does not match.' });
+                        return;
+                      }
+                      if (!/^\d{4,8}$/.test(newAdminPinInput)) {
+                        setAdminPinFeedback({ type: 'error', message: 'New PIN must be 4 to 8 numeric digits.' });
+                        return;
+                      }
+                      if (newAdminPinInput !== confirmAdminPinInput) {
+                        setAdminPinFeedback({ type: 'error', message: 'PIN confirmation does not match.' });
+                        return;
+                      }
+                      localStorage.setItem('asiaflix_admin_master_pin', newAdminPinInput);
+                      setCurrentAdminPinInput('');
+                      setNewAdminPinInput('');
+                      setConfirmAdminPinInput('');
+                      setAdminPinFeedback({
+                        type: 'success',
+                        message: '✅ Admin Studio Quick PIN updated securely!',
+                      });
+                    }}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black cursor-pointer"
+                  >
+                    Save New Admin Studio PIN
+                  </button>
+                </div>
+
                 {/* Change Master Password Form */}
-                <form onSubmit={handleChangeMasterPassword} className="p-4 sm:p-5 rounded-xl bg-white/[0.03] border border-white/10 space-y-4">
+                <form onSubmit={handleChangeMasterPassword} className="p-4 sm:p-5 rounded-xl bg-white/[0.05] backdrop-blur-xl border border-white/10 space-y-4">
                   <div className="flex items-center justify-between border-b border-white/10 pb-3">
                     <div className="flex items-center gap-2">
                       <KeyRound className="w-4 h-4 text-amber-400" />

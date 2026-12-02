@@ -73,7 +73,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = ({
   return (
     <article
       onClick={() => onSelectDrama(drama)}
-      className={`gpu-card group cursor-pointer flex flex-col bg-[#0b0c14] rounded-xl border border-white/10 hover:border-[#ff1e56]/60 overflow-hidden transition-transform duration-200 active:scale-[0.98] ${
+      className={`gpu-card group cursor-pointer flex flex-col bg-white/[0.05] backdrop-blur-xl rounded-xl border border-white/15 hover:border-[#ff1e56]/60 overflow-hidden transition-transform duration-200 active:scale-[0.98] ${
         inGrid
           ? 'w-full'
           : 'w-[31%] min-w-[116px] max-w-[175px] sm:w-[168px] md:w-[182px] lg:w-[192px] shrink-0 snap-start'
@@ -607,7 +607,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             className={`px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
               isActive
                 ? 'bg-[#e50914] text-white font-bold border-[#e50914] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-                : 'bg-[#0b0c14]/90 text-zinc-200 font-semibold border-white/12 hover:border-[#ff1e56]/40'
+                : 'bg-white/[0.06] backdrop-blur-md text-zinc-200 font-semibold border-white/15 hover:border-[#ff1e56]/40'
             }`}
           >
             {pill.label}
@@ -628,7 +628,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenWatchlist}
-          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-[#0b0c14]/90 text-zinc-200 border-white/12 hover:border-[#ff1e56]/40 transition-all cursor-pointer"
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.06] backdrop-blur-md text-zinc-200 border-white/15 hover:border-[#ff1e56]/40 transition-all cursor-pointer"
         >
           ⭐ {t('myList')}
         </button>
@@ -657,9 +657,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   }, [heroDrama]);
 
   return (
-    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-[#07070c]">
+    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-transparent">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
-      <div className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/95 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
+      <div className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all">
         <header className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3">
           <button
             type="button"
@@ -717,14 +717,14 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               <button
                 type="button"
                 onClick={onResetFilters}
-                className="px-3 py-1.5 rounded-lg bg-[#0b0c14]/90 hover:bg-white/[0.14] text-xs font-bold text-[#ff1e56] border border-white/12 cursor-pointer shrink-0"
+                className="px-3 py-1.5 rounded-lg bg-white/[0.07] backdrop-blur-md hover:bg-white/[0.14] text-xs font-bold text-[#ff1e56] border border-white/15 cursor-pointer shrink-0"
               >
                 Reset
               </button>
             </div>
 
             {filteredDramas.length === 0 ? (
-              <div className="py-16 px-4 text-center rounded-2xl bg-[#0b0c14]/90 border border-white/12 space-y-3">
+              <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/15 space-y-3">
                 <p className="text-sm font-bold text-zinc-200">No titles match this filter.</p>
                 <div className="flex items-center justify-center gap-2">
                   <button
@@ -787,7 +787,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       }
                     }
                   }}
-                  className="aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/10 shadow-2xl bg-[#07070c] select-none"
+                  className="aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-white/[0.04] backdrop-blur-xl select-none"
                 >
                   {/* Strict Phone (16:9 Hero Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
                   <img
@@ -922,7 +922,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 onClick={() =>
                   onSelectDrama(primaryContinueDrama, primaryContinueTs?.ep || 1)
                 }
-                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 hover:border-[#ff1e56]/50 shadow-xl cursor-pointer group transition-all"
+                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 shadow-xl cursor-pointer group transition-all"
               >
                 <div className="relative w-32 sm:w-44 aspect-video rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
                   <img

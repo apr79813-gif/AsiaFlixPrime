@@ -228,6 +228,9 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [customProjectTitle, setCustomProjectTitle] = useState('');
+  const [newTextLayerText, setNewTextLayerText] = useState('AsiaFlix Exclusive ✨');
+  const [newTextLayerColor, setNewTextLayerColor] = useState('#ffffff');
+  const [newTextLayerMotion, setNewTextLayerMotion] = useState<'none' | 'fade' | 'pulse' | 'slide'>('fade');
 
   const [selectedItemId, setSelectedItemId] = useState<string>(() => {
     if (preselectedDramaId) {
@@ -600,10 +603,10 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   return (
     <div
       ref={studioStageRef}
-      className="fixed inset-0 z-[9999] bg-[#090812] text-white flex flex-col select-none overflow-hidden"
+      className="fixed inset-0 z-[9999] bg-[#090814]/88 backdrop-blur-2xl text-white flex flex-col select-none overflow-hidden"
     >
       {/* 1. TOP HEADER BAR */}
-      <header className="h-13 min-h-[52px] px-3 sm:px-4 border-b border-white/10 flex items-center justify-between gap-2 bg-[#0d0b18] shrink-0">
+      <header className="h-13 min-h-[52px] px-3 sm:px-4 border-b border-white/10 flex items-center justify-between gap-2 bg-[#0b0d17]/70 backdrop-blur-xl shrink-0">
         {/* Left Brand & Back */}
         <div className="flex items-center gap-2.5 min-w-0">
           {onClose && (
@@ -736,7 +739,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
       {/* MIDDLE WORKSPACE ROW */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* 2. FAR-LEFT VERTICAL ICON RAIL */}
-        <aside className="w-16 bg-[#0d0b18] border-r border-white/10 flex flex-col items-center py-2.5 gap-1.5 shrink-0 overflow-y-auto no-scrollbar">
+        <aside className="w-16 bg-[#0b0d17]/70 backdrop-blur-xl border-r border-white/10 flex flex-col items-center py-2.5 gap-1.5 shrink-0 overflow-y-auto no-scrollbar">
           {railItems.map((tool) => {
             const active = activeRailTool === tool.id;
             return (
@@ -766,94 +769,482 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           })}
         </aside>
 
-        {/* 3. LEFT-INNER CHANNEL MEDIA BROWSER PANEL */}
-        <aside className="hidden lg:flex w-72 bg-[#110e1f] border-r border-white/10 flex-col p-3 gap-2.5 shrink-0 min-h-0">
-          {/* Filter Tabs */}
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/40 border border-white/10">
-            {(['all', 'videos', 'music', 'clips'] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setBrowserFilter(tab)}
-                className={`py-1 rounded-lg text-[10.5px] font-black capitalize cursor-pointer transition-colors ${
-                  browserFilter === tab
-                    ? 'bg-purple-600 text-white shadow'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
+        {/* 3. LEFT-INNER CONTEXTUAL STUDIO DRAWER (MEDIA + CAPCUT PRO TOOLS) */}
+        <aside className="hidden lg:flex w-72 bg-white/[0.04] backdrop-blur-2xl border-r border-white/10 flex-col p-3 gap-2.5 shrink-0 min-h-0">
+          {activeRailTool === 'media' ? (
+            <>
+              {/* Filter Tabs */}
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/40 border border-white/10">
+                {(['all', 'videos', 'music', 'clips'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setBrowserFilter(tab)}
+                    className={`py-1 rounded-lg text-[10.5px] font-black capitalize cursor-pointer transition-colors ${
+                      browserFilter === tab
+                        ? 'bg-purple-600 text-white shadow'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
 
-          {/* Search */}
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/45 border border-white/10">
-            <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search channel series, ep, music..."
-              className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
-            />
-          </div>
+              {/* Search */}
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/45 border border-white/10">
+                <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search channel series, ep, music..."
+                  className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
+                />
+              </div>
 
-          {/* Select Channel Media Action Header */}
-          <div className="p-2.5 rounded-xl bg-gradient-to-r from-purple-600/20 to-pink-600/10 border border-purple-400/30 flex items-center gap-2">
-            <FolderOpen className="w-4 h-4 text-purple-300 shrink-0" />
-            <div className="min-w-0">
-              <p className="text-[11px] font-black text-white truncate">Select Channel Media</p>
-              <p className="text-[9.5px] text-zinc-400 truncate">
-                {filteredMedia.length} Series, Episodes, Music &amp; Clips
-              </p>
-            </div>
-          </div>
+              {/* Select Channel Media Action Header */}
+              <div className="p-2.5 rounded-xl bg-gradient-to-r from-purple-600/20 to-pink-600/10 border border-purple-400/30 flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-purple-300 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-white truncate">Select Channel Media</p>
+                  <p className="text-[9.5px] text-zinc-400 truncate">
+                    {filteredMedia.length} Series, Episodes, Music &amp; Clips
+                  </p>
+                </div>
+              </div>
 
-          {/* 2-Column 16:9 Thumbnail Grid */}
-          <div className="grid grid-cols-2 gap-2.5 overflow-y-auto flex-1 pr-0.5 content-start">
-            {filteredMedia.map((item) => {
-              const isSelected = activeMediaItem?.itemId === item.itemId;
-              const hasSavedEdit = Boolean(savedEditsMap[item.itemId]);
-              return (
+              {/* 2-Column 16:9 Thumbnail Grid */}
+              <div className="grid grid-cols-2 gap-2.5 overflow-y-auto flex-1 pr-0.5 content-start">
+                {filteredMedia.map((item) => {
+                  const isSelected = activeMediaItem?.itemId === item.itemId;
+                  const hasSavedEdit = Boolean(savedEditsMap[item.itemId]);
+                  return (
+                    <button
+                      key={item.itemId}
+                      type="button"
+                      onClick={() => setSelectedItemId(item.itemId)}
+                      className={`group text-left rounded-xl overflow-hidden border transition-all cursor-pointer bg-black/40 ${
+                        isSelected
+                          ? 'border-purple-400 ring-2 ring-purple-500/40'
+                          : 'border-white/10 hover:border-white/30'
+                      }`}
+                    >
+                      <div className="relative aspect-video w-full bg-zinc-900 overflow-hidden">
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        />
+                        <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 text-[8.5px] font-mono text-white tabular-nums">
+                          {item.durationLabel}
+                        </span>
+                        {isSelected && (
+                          <span className="absolute top-1 left-1 w-4 h-4 rounded-full bg-purple-500 text-white flex items-center justify-center shadow">
+                            <Check className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                        {hasSavedEdit && !isSelected && (
+                          <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-emerald-500/90 text-[8px] font-black text-black">
+                            EDITED
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-1.5">
+                        <p className="text-[10px] font-bold text-white line-clamp-1">{item.title}</p>
+                        <p className="text-[8.5px] text-zinc-400 truncate">{item.subtitle}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <span className="text-xs font-black text-white uppercase tracking-wider">
+                  ✨ {railItems.find((r) => r.id === activeRailTool)?.label || activeRailTool}
+                </span>
                 <button
-                  key={item.itemId}
                   type="button"
-                  onClick={() => setSelectedItemId(item.itemId)}
-                  className={`group text-left rounded-xl overflow-hidden border transition-all cursor-pointer bg-black/40 ${
-                    isSelected
-                      ? 'border-purple-400 ring-2 ring-purple-500/40'
-                      : 'border-white/10 hover:border-white/30'
-                  }`}
+                  onClick={() => setActiveRailTool('media')}
+                  className="px-2 py-1 rounded-lg bg-white/[0.08] hover:bg-white/15 text-[10px] font-bold text-zinc-200 cursor-pointer"
                 >
-                  <div className="relative aspect-video w-full bg-zinc-900 overflow-hidden">
-                    <img
-                      src={item.thumbnailUrl}
-                      alt={item.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    />
-                    <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 text-[8.5px] font-mono text-white tabular-nums">
-                      {item.durationLabel}
-                    </span>
-                    {isSelected && (
-                      <span className="absolute top-1 left-1 w-4 h-4 rounded-full bg-purple-500 text-white flex items-center justify-center shadow">
-                        <Check className="w-2.5 h-2.5" />
-                      </span>
-                    )}
-                    {hasSavedEdit && !isSelected && (
-                      <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-emerald-500/90 text-[8px] font-black text-black">
-                        EDITED
-                      </span>
-                    )}
-                  </div>
-                  <div className="p-1.5">
-                    <p className="text-[10px] font-bold text-white line-clamp-1">{item.title}</p>
-                    <p className="text-[8.5px] text-zinc-400 truncate">{item.subtitle}</p>
-                  </div>
+                  ← Media
                 </button>
-              );
-            })}
-          </div>
+              </div>
+
+              {activeRailTool === 'audio' && (
+                <div className="space-y-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDraft((p) => ({ ...p, audioExtracted: !p.audioExtracted }))
+                    }
+                    className={`w-full py-2.5 px-3 rounded-xl font-black border text-left cursor-pointer ${
+                      draftProfile.audioExtracted
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                        : 'bg-white/[0.05] border-white/10 text-white'
+                    }`}
+                  >
+                    🎵 {draftProfile.audioExtracted ? 'Audio Extracted (Active)' : 'Extract Audio Track'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAudioTrackMuted((m) => !m)}
+                    className="w-full py-2 px-3 rounded-xl bg-white/[0.05] border border-white/10 text-left font-bold text-zinc-200 cursor-pointer"
+                  >
+                    {isAudioTrackMuted ? '🔇 Track Muted (Tap to Unmute)' : '🔊 Original Audio Active'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBrowserFilter('music');
+                      setActiveRailTool('media');
+                    }}
+                    className="w-full py-2 px-3 rounded-xl bg-purple-600/25 border border-purple-400/40 text-purple-200 font-black cursor-pointer"
+                  >
+                    🎶 Browse Channel OST Music
+                  </button>
+                </div>
+              )}
+
+              {activeRailTool === 'text' && (
+                <div className="space-y-2.5 text-xs">
+                  <input
+                    type="text"
+                    value={newTextLayerText}
+                    onChange={(e) => setNewTextLayerText(e.target.value)}
+                    placeholder="Enter caption or title..."
+                    className="w-full px-2.5 py-2 rounded-xl bg-white/[0.06] border border-white/12 text-white outline-none"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    {['#ffffff', '#ff9bb3', '#fbbf24', '#38bdf8', '#ff1e56'].map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => setNewTextLayerColor(col)}
+                        style={{ backgroundColor: col }}
+                        className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                          newTextLayerColor === col ? 'border-white scale-110' : 'border-transparent opacity-70'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(['none', 'fade', 'pulse', 'slide'] as const).map((mot) => (
+                      <button
+                        key={mot}
+                        type="button"
+                        onClick={() => setNewTextLayerMotion(mot)}
+                        className={`py-1 rounded-lg text-[10px] font-black capitalize border cursor-pointer ${
+                          newTextLayerMotion === mot
+                            ? 'bg-purple-600/40 border-purple-400 text-white'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-400'
+                        }`}
+                      >
+                        {mot}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDraft((p) => ({
+                        ...p,
+                        textLayers: [
+                          ...(p.textLayers || []),
+                          {
+                            id: `txt-${Date.now()}`,
+                            text: newTextLayerText.trim() || 'AsiaFlix ✨',
+                            xPct: 50,
+                            yPct: 24 + (((p.textLayers || []).length * 14) % 52),
+                            color: newTextLayerColor,
+                            fontStyle: 'cinema',
+                            motion: newTextLayerMotion,
+                          },
+                        ],
+                      }))
+                    }
+                    className="w-full py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 text-white font-black cursor-pointer"
+                  >
+                    + Add Text Layer
+                  </button>
+                  <div className="space-y-1.5 pt-1">
+                    {(draftProfile.textLayers || []).map((layer) => (
+                      <div
+                        key={layer.id}
+                        className="p-2 rounded-lg bg-white/[0.05] border border-white/10 flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate font-bold" style={{ color: layer.color }}>
+                          {layer.text}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDraft((p) => ({
+                              ...p,
+                              textLayers: (p.textLayers || []).filter((t) => t.id !== layer.id),
+                            }))
+                          }
+                          className="text-red-400 hover:text-red-300 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeRailTool === 'stickers' && (
+                <div className="space-y-2.5 text-xs">
+                  <p className="text-[11px] text-zinc-300">Tap any sticker to stamp onto 16:9 Canvas:</p>
+                  <div className="grid grid-cols-4 gap-2">
+                    {['✨', '🔥', '❤️', '🎬', '👑', '🌸', '⚡', '💯'].map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() =>
+                          updateDraft((p) => ({
+                            ...p,
+                            stickers: [
+                              ...(p.stickers || []),
+                              {
+                                id: `stk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                emoji: em,
+                                xPct: 18 + (((p.stickers || []).length * 17) % 68),
+                                yPct: 22 + (((p.stickers || []).length * 19) % 56),
+                                scale: 1,
+                              },
+                            ],
+                          }))
+                        }
+                        className="py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.15] border border-white/10 text-lg cursor-pointer"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                  {(draftProfile.stickers || []).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => updateDraft((p) => ({ ...p, stickers: [] }))}
+                      className="w-full py-1.5 rounded-lg bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      Clear All Stickers ({draftProfile.stickers?.length})
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {activeRailTool === 'filters' && (
+                <div className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'none', label: 'Natural' },
+                        { id: 'vivid', label: 'Vivid Pop' },
+                        { id: 'teal_orange', label: 'Teal & Orange' },
+                        { id: 'bw_noir', label: 'Noir B&W' },
+                        { id: 'vintage_film', label: 'Vintage Film' },
+                        { id: 'anime_pop', label: 'Anime Pop' },
+                      ] as const
+                    ).map((fp) => (
+                      <button
+                        key={fp.id}
+                        type="button"
+                        onClick={() => updateDraft((p) => ({ ...p, filterPreset: fp.id }))}
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                          (draftProfile.filterPreset || 'none') === fp.id
+                            ? 'bg-purple-600/40 border-purple-400 text-white'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {fp.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-zinc-300">
+                      <span>Filter Intensity</span>
+                      <span className="font-mono">{draftProfile.filterIntensity ?? 100}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={draftProfile.filterIntensity ?? 100}
+                      onChange={(e) =>
+                        updateDraft((p) => ({ ...p, filterIntensity: Number(e.target.value) }))
+                      }
+                      className="w-full accent-purple-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {activeRailTool === 'effects' && (
+                <div className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'none', label: 'Clean' },
+                        { id: 'dream_glow', label: 'Dream Glow' },
+                        { id: 'vhs_retro', label: 'VHS Retro' },
+                        { id: 'film_grain', label: 'Film Grain' },
+                        { id: 'cinema_bloom', label: 'Cinema Bloom' },
+                      ] as const
+                    ).map((ef) => (
+                      <button
+                        key={ef.id}
+                        type="button"
+                        onClick={() => updateDraft((p) => ({ ...p, effectPreset: ef.id }))}
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                          (draftProfile.effectPreset || 'none') === ef.id
+                            ? 'bg-pink-600/35 border-pink-400 text-white'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {ef.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDelogo(!draftProfile.delogoEnabled)}
+                    className={`w-full py-2 px-3 rounded-xl border font-black cursor-pointer ${
+                      draftProfile.delogoEnabled
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                        : 'bg-white/[0.05] border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    🧼 {draftProfile.delogoEnabled ? 'Delogo Mask ON' : 'Enable Delogo Erase Mask'}
+                  </button>
+                </div>
+              )}
+
+              {(activeRailTool === 'overlay' || activeRailTool === 'elements') && (
+                <div className="space-y-2.5 text-xs">
+                  <span className="text-[11px] font-black text-zinc-300 block">Chroma Key &amp; Corner Badge</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['none', 'green', 'blue'] as const).map((ck) => (
+                      <button
+                        key={ck}
+                        type="button"
+                        onClick={() => updateDraft((p) => ({ ...p, chromaKeyColor: ck }))}
+                        className={`py-1.5 rounded-xl border capitalize font-bold cursor-pointer ${
+                          (draftProfile.chromaKeyColor || 'none') === ck
+                            ? 'bg-emerald-500/30 border-emerald-400 text-white'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {ck}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-[11px] font-black text-zinc-300 block pt-1">Watermark Corner</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['top-right', 'top-left', 'bottom-right', 'hidden'] as const).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => updateDraft((p) => ({ ...p, brandWatermarkCorner: c }))}
+                        className={`py-1.5 rounded-xl border text-[10.5px] font-bold cursor-pointer ${
+                          draftProfile.brandWatermarkCorner === c
+                            ? 'bg-purple-600/40 border-purple-400 text-white'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeRailTool === 'transition' && (
+                <div className="space-y-2 text-xs">
+                  <span className="text-[11px] font-black text-zinc-300 block">Clip Transition Preset</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'none', label: 'Cut' },
+                        { id: 'crossfade', label: 'Crossfade' },
+                        { id: 'slide_left', label: 'Slide Left' },
+                        { id: 'zoom_in', label: 'Zoom In' },
+                        { id: 'flash_cut', label: 'Flash Cut' },
+                      ] as const
+                    ).map((tr) => (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        onClick={() => updateDraft((p) => ({ ...p, transitionPreset: tr.id }))}
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                          (draftProfile.transitionPreset || 'none') === tr.id
+                            ? 'bg-purple-600/40 border-purple-400 text-white'
+                            : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {tr.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeRailTool === 'adjust' && (
+                <div className="space-y-2 text-xs">
+                  <p className="text-[11px] text-zinc-300">
+                    Use the right-hand Color Adjust inspector sliders or reset all color grades cleanly:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDraft((p) => ({
+                        ...p,
+                        brightness: 1,
+                        contrast: 1,
+                        saturation: 1,
+                        warmth: 0,
+                        vignette: 0,
+                        sharpness: 0,
+                      }))
+                    }
+                    className="w-full py-2 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 font-bold text-white cursor-pointer"
+                  >
+                    ↺ Reset All Color Adjustments
+                  </button>
+                </div>
+              )}
+
+              {activeRailTool === 'ai' && (
+                <div className="space-y-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAiEnhance(!draftProfile.aiEnhance)}
+                    className={`w-full py-2.5 px-3 rounded-xl border font-black cursor-pointer ${
+                      draftProfile.aiEnhance
+                        ? 'bg-purple-600/35 border-purple-400 text-white'
+                        : 'bg-white/[0.05] border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    ✨ AI 4K Clarity: {draftProfile.aiEnhance ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDraft((p) => ({ ...p, freezeFrameAtSec: Math.round(currentTime) }))
+                    }
+                    className="w-full py-2.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 font-bold text-cyan-200 cursor-pointer"
+                  >
+                    ❄️ Freeze Frame @ {formatTimeSeconds(Math.round(currentTime))}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Pinned AI Magic Tools Card */}
           <button
@@ -879,7 +1270,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
         </aside>
 
         {/* 4. CENTER 16:9 INTERACTIVE CANVAS MONITOR */}
-        <main className="flex-1 bg-[#08070f] flex flex-col items-center justify-center p-3 sm:p-5 relative min-w-0 overflow-hidden">
+        <main className="flex-1 bg-transparent flex flex-col items-center justify-center p-3 sm:p-5 relative min-w-0 overflow-hidden">
           {!activeMediaItem ? (
             <div className="text-center space-y-2 text-zinc-400">
               <Film className="w-10 h-10 mx-auto text-purple-400" />
@@ -1008,7 +1399,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                       width: `${primaryDelogoMask.wPct}%`,
                       height: `${primaryDelogoMask.hPct}%`,
                     }}
-                    className="absolute z-25 border-2 border-dashed border-cyan-300 bg-black/35 backdrop-blur-md rounded flex items-center justify-center cursor-move"
+                    className="absolute z-25 border-2 border-dashed border-cyan-300 bg-cyan-400/10 backdrop-blur-md rounded flex items-center justify-center cursor-move"
                     title="Drag to position Watermark Erase Mask"
                   >
                     <span className="text-[9px] font-black text-cyan-200 whitespace-nowrap px-1">
@@ -1034,6 +1425,22 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                   </div>
                 ))}
 
+                {/* Sticker Emoji Layers */}
+                {(draftProfile.stickers || []).map((stk) => (
+                  <div
+                    key={stk.id}
+                    style={{
+                      left: `${stk.xPct}%`,
+                      top: `${stk.yPct}%`,
+                      transform: `translate(-50%, -50%) scale(${stk.scale || 1})`,
+                      textShadow: '0 2px 12px rgba(0,0,0,0.85)',
+                    }}
+                    className="pointer-events-none absolute z-20 text-2xl sm:text-3xl select-none"
+                  >
+                    {stk.emoji}
+                  </div>
+                ))}
+
                 {(draftProfile.vignette || 0) > 0 && (
                   <div
                     aria-hidden="true"
@@ -1049,7 +1456,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
               </div>
 
               {/* Monitor Transport Bar */}
-              <div className="w-full px-3 py-2 rounded-xl bg-[#110e1f] border border-white/10 flex items-center justify-between gap-2 text-xs">
+              <div className="w-full px-3 py-2 rounded-xl bg-white/[0.06] backdrop-blur-xl border border-white/10 flex items-center justify-between gap-2 text-xs">
                 <span className="font-mono font-bold text-zinc-300 tabular-nums">
                   {formatTimeSeconds(currentTime)} / {formatTimeSeconds(duration)}
                 </span>
@@ -1105,7 +1512,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
         </main>
 
         {/* 5. RIGHT INSPECTOR PROPERTIES PANEL */}
-        <aside className="hidden md:flex w-80 bg-[#110e1f] border-l border-white/10 flex-col p-4 gap-4 shrink-0 overflow-y-auto">
+        <aside className="hidden md:flex w-80 bg-white/[0.04] backdrop-blur-2xl border-l border-white/10 flex-col p-4 gap-4 shrink-0 overflow-y-auto">
           {/* Inspector Sub-Tabs */}
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/45 border border-white/10">
             {(['video', 'audio', 'effects', 'adjust'] as InspectorTab[]).map((tab) => (
@@ -1433,7 +1840,7 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
       </div>
 
       {/* 6. BOTTOM MULTI-TRACK VISUAL TIMELINE */}
-      <section className="h-60 bg-[#0d0b18] border-t border-white/10 flex flex-col shrink-0">
+      <section className="h-60 bg-[#0b0d17]/75 backdrop-blur-2xl border-t border-white/10 flex flex-col shrink-0">
         {/* Timeline Action Toolbar */}
         <div className="h-10 px-3 sm:px-4 border-b border-white/10 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1484,6 +1891,31 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
             >
               <FlipHorizontal2 className="w-3.5 h-3.5" />
               <span>Flip</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateDraft((p) => ({ ...p, rotateDeg: ((p.rotateDeg || 0) + 90) % 360 }))}
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+              <span>Rotate 90°</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateDraft((p) => ({ ...p, audioExtracted: !p.audioExtracted }))}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                draftProfile.audioExtracted ? 'bg-cyan-600/35 text-cyan-200 border border-cyan-400/40' : 'bg-white/[0.06] hover:bg-white/15'
+              }`}
+            >
+              <Music className="w-3.5 h-3.5 text-cyan-300" />
+              <span>Audio</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateDraft((p) => ({ ...p, freezeFrameAtSec: Math.round(currentTime) }))}
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <span>❄️ Freeze</span>
             </button>
             <button
               type="button"

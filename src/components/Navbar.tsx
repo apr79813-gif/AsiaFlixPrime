@@ -175,7 +175,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     ];
 
     return (
-      <header className="sticky top-0 z-50 w-full bg-[#07070c]/90 backdrop-blur-xl border-b border-white/10">
+      <header className="sticky top-0 z-50 w-full bg-white/[0.05] backdrop-blur-2xl border-b border-white/15 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
         {/* Main Native App Top Bar */}
         <div className="max-w-[1440px] mx-auto h-14 px-4 flex items-center justify-between gap-3">
           {/* Left: Official Brand Emblem + Title */}
@@ -306,7 +306,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 bg-[#07070c]/95 backdrop-blur-2xl border-b border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-all">
+    <header className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.4)] transition-all">
       <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2 w-full">
         {/* Brand */}
         <div className="flex items-center gap-2 shrink-0 min-w-0">
@@ -367,7 +367,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             {showVipPopover && (
-              <div className="fixed right-3 top-14 w-72 rounded-2xl bg-[#10121b] border border-amber-400/35 shadow-[0_20px_50px_rgba(0,0,0,0.95)] p-4 z-[60] space-y-3 animate-fade-in">
+              <div className="fixed right-3 top-14 w-72 rounded-2xl bg-[#0e101c]/80 backdrop-blur-2xl border border-amber-400/35 shadow-[0_20px_50px_rgba(0,0,0,0.75)] p-4 z-[60] space-y-3 animate-fade-in">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Trophy className="w-4 h-4 text-amber-400" />

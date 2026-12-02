@@ -50,6 +50,8 @@ import {
 import { AudioType, DramaItem, VipProfile, WatchlistEntry } from '../types/drama';
 import {
   APP_STORAGE_UPDATED_EVENT,
+  APP_THEME_UPDATED_EVENT,
+  AppThemeMode,
   AUTO_SKIP_INTRO_STORAGE_KEY,
   OFFLINE_VAULT_UPDATED_EVENT,
   OFFLINE_ACTIVE_PROGRESS_EVENT,
@@ -67,6 +69,7 @@ import {
   formatTimeSeconds,
   getActiveOfflineTransfers,
   getAppStorageBreakdown,
+  getAppTheme,
   getAutoSkipIntroPref,
   getOfflineDownloads,
   getOfflineDownloadsSync,
@@ -74,6 +77,7 @@ import {
   getWatchTimestamps,
   removeWatchTimestampItem,
   resolveOfflineCachedStream,
+  setAppTheme,
   setAutoSkipIntroPref,
 } from '../services/vipPlayerHelper';
 import { openTelegramDeepLink } from '../services/videoEditsService';
@@ -576,6 +580,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   );
 
   const { lang: appLang, setLang: setAppLang, t } = useAppTranslation();
+  const [appTheme, setAppThemeState] = useState<AppThemeMode>(() => getAppTheme());
+  useEffect(() => {
+    const syncTheme = () => setAppThemeState(getAppTheme());
+    window.addEventListener(APP_THEME_UPDATED_EVENT, syncTheme);
+    return () => window.removeEventListener(APP_THEME_UPDATED_EVENT, syncTheme);
+  }, []);
+  const handleSelectTheme = (mode: AppThemeMode) => {
+    setAppTheme(mode);
+    setAppThemeState(mode);
+  };
   const [isLangPickerOpen, setIsLangPickerOpen] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
     try {
@@ -2475,7 +2489,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Prime Profile Hub"
-      className="fixed inset-0 z-[100] bg-[#07070c] overflow-y-auto pt-0 pb-32"
+      className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-2xl overflow-y-auto pt-0 pb-32"
     >
       <input
         ref={photoInputRef}
@@ -2496,7 +2510,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         {/* SECTION 1: CUSTOM COVER BANNER STRICTLY ON MAIN PROFILE PAGE */}
         {subView === 'main' ? (
           <div className="relative w-full shrink-0">
-            <div className="relative h-56 min-h-[224px] shrink-0 w-full overflow-hidden rounded-b-3xl bg-[#10111a]">
+            <div className="relative h-56 min-h-[224px] shrink-0 w-full overflow-hidden rounded-b-3xl bg-white/[0.05] backdrop-blur-xl">
               {activeCoverBanner && (
                 <img
                   src={activeCoverBanner}
@@ -2588,7 +2602,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
           </div>
         ) : (
-          <div className="sticky top-0 z-30 w-full bg-[#07070c]/95 backdrop-blur-xl border-b border-white/10 px-4 sm:px-6 py-3 flex items-center justify-between gap-2 mb-3">
+          <div className="sticky top-0 z-30 w-full bg-white/[0.06] backdrop-blur-2xl border-b border-white/15 px-4 sm:px-6 py-3 flex items-center justify-between gap-2 mb-3">
             <button
               type="button"
               onClick={() => setSubView('main')}
@@ -2680,7 +2694,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           {subView === 'main' && (
             <>
               {/* Single-Piece 3-Column Stats Bar (Horizontal Icon LEFT + Number & Label RIGHT) */}
-              <div className="rounded-2xl bg-[#10111a]/95 border border-white/10 grid grid-cols-3 divide-x divide-white/10 overflow-hidden shadow-lg">
+              <div className="rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 grid grid-cols-3 divide-x divide-white/15 overflow-hidden shadow-lg">
                 <button
                   type="button"
                   onClick={() => setSubView('history')}
@@ -2866,7 +2880,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onClose();
                     onOpenWatchlist();
                   }}
-                  className="relative p-2.5 sm:p-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                  className="relative p-2.5 sm:p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
                 >
                   <Bookmark className="w-5 h-5 text-[#ff7a00]" />
                   <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
@@ -2880,10 +2894,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSubView('history')}
-                  className="p-2.5 sm:p-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                  className="p-2.5 sm:p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
                 >
                   <History className="w-5 h-5 text-[#ff1e56]" />
-                  <span className="text-[10px] sm:text-xs font-bold text-white leading-tight">
+                  <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
                     {t('continueWatching')}
                   </span>
                 </button>
@@ -2891,7 +2905,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSubView('downloads')}
-                  className="relative p-2.5 sm:p-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                  className="relative p-2.5 sm:p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
                 >
                   <Download className="w-5 h-5 text-[#e50914]" />
                   <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
@@ -2914,7 +2928,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       setSubView('reminders');
                     }
                   }}
-                  className="relative p-2.5 sm:p-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
+                  className="relative p-2.5 sm:p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all"
                 >
                   <Bell className="w-5 h-5 text-[#ff7a00]" />
                   <span className="text-[10.5px] sm:text-xs font-bold text-white leading-tight">
@@ -2929,7 +2943,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
 
               {/* SECTION 3B: REALISTIC 30 GB APP STORAGE & NETWORK DATA MONITOR */}
-              <div className="p-4 rounded-2xl bg-[#10111a]/95 border border-white/10 shadow-lg space-y-3">
+              <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 shadow-lg space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
@@ -3138,7 +3152,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSubView('edit')}
-                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-9 h-9 rounded-xl bg-[#ff1e56]/15 text-[#ff1e56] border border-[#ff1e56]/30 flex items-center justify-center shrink-0">
@@ -3154,10 +3168,73 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
                   </button>
 
+                  {/* 3-Mode App Theme Switcher (Default Glass, Pure OLED Dark, Eye Protect Amber) */}
+                  <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e50914]/20 via-[#ff1e56]/20 to-[#ff7a00]/20 text-[#ff7a00] border border-[#ff1e56]/35 flex items-center justify-center shrink-0">
+                          <Sparkles className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <span className="block text-sm font-bold text-white">🎨 App Theme</span>
+                          <span className="block text-[11px] text-zinc-400">
+                            Switch app surface &amp; night reading filter
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            id: 'default' as AppThemeMode,
+                            label: 'Default',
+                            sub: 'Frosted Glass',
+                            swatch: 'from-[#1a0a1f] via-[#2b0b20] to-[#0f172a]',
+                          },
+                          {
+                            id: 'dark' as AppThemeMode,
+                            label: 'Dark',
+                            sub: 'True OLED',
+                            swatch: 'from-[#020205] via-[#06060b] to-[#000000]',
+                          },
+                          {
+                            id: 'eye-protect' as AppThemeMode,
+                            label: 'Eye Protect',
+                            sub: 'Warm Amber',
+                            swatch: 'from-[#281b0f] via-[#1f160c] to-[#120d06]',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = appTheme === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSelectTheme(opt.id)}
+                            className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
+                              active
+                                ? 'bg-gradient-to-br from-[#e50914]/25 to-[#ff7a00]/20 border-[#ff1e56] shadow-[0_0_18px_rgba(255,30,86,0.3)]'
+                                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/12'
+                            }`}
+                          >
+                            <div className={`w-full h-5 rounded-lg bg-gradient-to-r ${opt.swatch} border border-white/15 flex items-center justify-end px-1.5`}>
+                              {active && <Check className="w-3 h-3 text-amber-300" />}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-black text-white truncate">{opt.label}</div>
+                              <div className="text-[9.5px] text-zinc-400 truncate">{opt.sub}</div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setSubView('security')}
-                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-9 h-9 rounded-xl bg-[#ff7a00]/15 text-[#ff7a00] border border-[#ff7a00]/30 flex items-center justify-center shrink-0">
@@ -3176,7 +3253,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenAppUpdate?.()}
-                    className={`w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${
+                    className={`w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${
                       hasAppUpdate
                         ? 'border-amber-400/40 hover:border-amber-400/70'
                         : 'border-emerald-500/30 hover:border-emerald-400/60'
@@ -3214,7 +3291,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsLangPickerOpen(true)}
-                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-9 h-9 rounded-xl bg-[#ff7a00]/15 text-[#ff7a00] border border-[#ff7a00]/30 flex items-center justify-center shrink-0">
@@ -3237,7 +3314,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleQuickDataSaver}
-                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
@@ -3272,7 +3349,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         onOpenAsiaFlixUse();
                       }
                     }}
-                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff1e56]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-9 h-9 rounded-xl bg-[#e50914]/15 text-[#ff1e56] border border-[#e50914]/30 flex items-center justify-center shrink-0">
@@ -3291,7 +3368,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSubView('about')}
-                    className="w-full px-4 py-3 rounded-2xl bg-[#10111a]/95 border border-white/10 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
+                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-9 h-9 rounded-xl bg-[#ff1e56]/15 text-[#ff7a00] border border-[#ff1e56]/30 flex items-center justify-center shrink-0">

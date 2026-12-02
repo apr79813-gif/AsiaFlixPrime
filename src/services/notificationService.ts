@@ -1281,3 +1281,262 @@ export function sendNativeBrowserNotification(
 export function sendNativePushNotification(title: string, options?: { body?: string; icon?: string; tag?: string }) {
   sendNativeBrowserNotification(title, options?.body, options?.icon, options?.tag);
 }
+
+// --- IN-APP TELEGRAM GROUP MESSAGE CONTROLLER (@aisaflixprime) ---
+export const TELEGRAM_SENT_HISTORY_KEY = 'asiaflix_telegram_sent_history_v1';
+export const AUTO_BROADCAST_TELEGRAM_KEY = 'asiaflix_auto_broadcast_telegram';
+
+export interface TelegramSentMessageEntry {
+  id: string;
+  messageId: number;
+  chatId: string;
+  title: string;
+  text: string;
+  photoUrl?: string;
+  buttonLabel?: string;
+  buttonUrl?: string;
+  buttonLabel2?: string;
+  buttonUrl2?: string;
+  pinned?: boolean;
+  sentAt: number;
+  updatedAt?: number;
+}
+
+export function isAutoBroadcastTelegramEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(AUTO_BROADCAST_TELEGRAM_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setAutoBroadcastTelegramEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(AUTO_BROADCAST_TELEGRAM_KEY, enabled ? 'true' : 'false');
+  } catch {}
+}
+
+export function getTelegramSentHistory(): TelegramSentMessageEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(TELEGRAM_SENT_HISTORY_KEY);
+    const list = raw ? (JSON.parse(raw) as TelegramSentMessageEntry[]) : [];
+    return Array.isArray(list) ? list.sort((a, b) => b.sentAt - a.sentAt) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveTelegramSentEntry(entry: Omit<TelegramSentMessageEntry, 'id'>): TelegramSentMessageEntry[] {
+  const prev = getTelegramSentHistory();
+  const nextItem: TelegramSentMessageEntry = {
+    ...entry,
+    id: `tg-${entry.messageId}-${Date.now()}`,
+  };
+  const next = [nextItem, ...prev.filter((p) => p.messageId !== entry.messageId)].slice(0, 60);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(TELEGRAM_SENT_HISTORY_KEY, JSON.stringify(next));
+    } catch {}
+  }
+  return next;
+}
+
+export function updateTelegramSentEntry(
+  messageId: number,
+  patch: Partial<TelegramSentMessageEntry>
+): TelegramSentMessageEntry[] {
+  const next = getTelegramSentHistory().map((item) =>
+    item.messageId === messageId ? { ...item, ...patch, updatedAt: Date.now() } : item
+  );
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(TELEGRAM_SENT_HISTORY_KEY, JSON.stringify(next));
+    } catch {}
+  }
+  return next;
+}
+
+export function removeTelegramSentEntry(messageId: number): TelegramSentMessageEntry[] {
+  const next = getTelegramSentHistory().filter((item) => item.messageId !== messageId);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(TELEGRAM_SENT_HISTORY_KEY, JSON.stringify(next));
+    } catch {}
+  }
+  return next;
+}
+
+export async function sendCustomTelegramGroupPost(params: {
+  title: string;
+  bodyText: string;
+  photoUrl?: string;
+  buttonLabel?: string;
+  buttonUrl?: string;
+  buttonLabel2?: string;
+  buttonUrl2?: string;
+  chatId?: string;
+  botToken?: string;
+  pinAfterSend?: boolean;
+}): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  const chatId = (params.chatId || '@aisaflixprime').trim() || '@aisaflixprime';
+  const cleanTitle = params.title.trim();
+  const cleanBody = params.bodyText.trim();
+  const combinedHtml = cleanTitle ? `<b>${cleanTitle}</b>\n\n${cleanBody}` : cleanBody;
+
+  const rowButtons: Array<{ text: string; url: string }> = [];
+  if (params.buttonLabel?.trim() && /^https?:\/\//i.test(params.buttonUrl?.trim() || '')) {
+    rowButtons.push({ text: params.buttonLabel.trim(), url: params.buttonUrl!.trim() });
+  }
+  if (params.buttonLabel2?.trim() && /^https?:\/\//i.test(params.buttonUrl2?.trim() || '')) {
+    rowButtons.push({ text: params.buttonLabel2.trim(), url: params.buttonUrl2!.trim() });
+  }
+  const replyMarkup = rowButtons.length > 0 ? { inline_keyboard: [rowButtons] } : undefined;
+
+  try {
+    const proxyResp = await fetch('/api/telegram/release', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: combinedHtml,
+        photoUrl: params.photoUrl?.trim() || undefined,
+        replyMarkup,
+        chatId,
+        botToken: params.botToken?.trim() || undefined,
+      }),
+    });
+    const data = (await proxyResp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      messageId?: number;
+      error?: string;
+    };
+
+    if (data.ok && data.messageId) {
+      let isPinned = false;
+      if (params.pinAfterSend) {
+        const pinRes = await manageTelegramMessage({
+          action: 'pin',
+          chatId,
+          messageId: data.messageId,
+          botToken: params.botToken,
+        });
+        isPinned = pinRes.ok;
+      }
+      saveTelegramSentEntry({
+        messageId: data.messageId,
+        chatId,
+        title: cleanTitle || 'Telegram Post',
+        text: combinedHtml,
+        photoUrl: params.photoUrl?.trim() || undefined,
+        buttonLabel: params.buttonLabel?.trim() || undefined,
+        buttonUrl: params.buttonUrl?.trim() || undefined,
+        buttonLabel2: params.buttonLabel2?.trim() || undefined,
+        buttonUrl2: params.buttonUrl2?.trim() || undefined,
+        pinned: isPinned,
+        sentAt: Date.now(),
+      });
+      return { ok: true, messageId: data.messageId };
+    }
+
+    // Direct fallback if admin supplied their own runtime bot token locally
+    if (params.botToken?.trim()) {
+      const tk = params.botToken.trim();
+      const usePhoto = Boolean(params.photoUrl?.trim() && /^https?:\/\//i.test(params.photoUrl.trim()));
+      const endpoint = usePhoto
+        ? `https://api.telegram.org/bot${tk}/sendPhoto`
+        : `https://api.telegram.org/bot${tk}/sendMessage`;
+      const tgBody = usePhoto
+        ? {
+            chat_id: chatId,
+            photo: params.photoUrl!.trim(),
+            caption: combinedHtml,
+            parse_mode: 'HTML',
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          }
+        : {
+            chat_id: chatId,
+            text: combinedHtml,
+            parse_mode: 'HTML',
+            disable_web_page_preview: false,
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          };
+      const directRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(tgBody),
+      });
+      const directJson = (await directRes.json()) as {
+        ok?: boolean;
+        result?: { message_id?: number };
+        description?: string;
+      };
+      if (directJson.ok && directJson.result?.message_id) {
+        const mid = directJson.result.message_id;
+        saveTelegramSentEntry({
+          messageId: mid,
+          chatId,
+          title: cleanTitle || 'Telegram Post',
+          text: combinedHtml,
+          photoUrl: params.photoUrl?.trim() || undefined,
+          buttonLabel: params.buttonLabel?.trim() || undefined,
+          buttonUrl: params.buttonUrl?.trim() || undefined,
+          pinned: false,
+          sentAt: Date.now(),
+        });
+        return { ok: true, messageId: mid };
+      }
+      return { ok: false, error: directJson.description || 'Failed sending Telegram post.' };
+    }
+
+    return { ok: false, error: data.error || 'Telegram release post failed.' };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Telegram post error.',
+    };
+  }
+}
+
+export async function manageTelegramMessage(params: {
+  action: 'edit' | 'editCaption' | 'pin' | 'delete';
+  messageId: number;
+  chatId?: string;
+  text?: string;
+  replyMarkup?: unknown;
+  botToken?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const chatId = (params.chatId || '@aisaflixprime').trim() || '@aisaflixprime';
+  try {
+    const resp = await fetch('/api/telegram/manage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: params.action,
+        chatId,
+        messageId: params.messageId,
+        text: params.text,
+        replyMarkup: params.replyMarkup,
+        botToken: params.botToken?.trim() || undefined,
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (data.ok) {
+      if (params.action === 'delete') {
+        removeTelegramSentEntry(params.messageId);
+      } else if (params.action === 'pin') {
+        updateTelegramSentEntry(params.messageId, { pinned: true });
+      } else if (params.text !== undefined) {
+        updateTelegramSentEntry(params.messageId, { text: params.text });
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: data.error || 'Telegram manage action failed.' };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Telegram manage request failed.',
+    };
+  }
+}

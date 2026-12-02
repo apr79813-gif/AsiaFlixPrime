@@ -196,24 +196,20 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
     <div
       style={{
         position: 'absolute',
-        top: '14px',
-        right: '18px',
+        top: '12px',
+        right: '14px',
         zIndex: 28,
         pointerEvents: 'none',
-        background: 'transparent',
-        border: 'none',
-        boxShadow: 'none',
-        backdropFilter: 'none',
       }}
       className="select-none"
     >
       <style>{`
         @keyframes afpWatermarkFloat3D {
           0%, 100% {
-            transform: perspective(700px) translateY(-2px) rotateY(-4deg) scale(1);
+            transform: perspective(700px) translateY(-1px) rotateY(-3deg) scale(1);
           }
           50% {
-            transform: perspective(700px) translateY(2px) rotateY(4deg) scale(1.03);
+            transform: perspective(700px) translateY(1px) rotateY(3deg) scale(1.025);
           }
         }
         @keyframes afpWatermarkShimmer {
@@ -221,10 +217,10 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
             transform: translateX(-160%) skewX(-24deg);
             opacity: 0;
           }
-          18% {
+          20% {
             opacity: 0.9;
           }
-          52% {
+          55% {
             transform: translateX(220%) skewX(-24deg);
             opacity: 0;
           }
@@ -236,13 +232,9 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
       `}</style>
       <div
         style={{
-          background: 'transparent',
-          border: 'none',
-          boxShadow: 'none',
-          backdropFilter: 'none',
           animation: 'afpWatermarkFloat3D 4.4s ease-in-out infinite',
         }}
-        className="relative"
+        className="relative inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-white/[0.11] backdrop-blur-md border border-white/25 shadow-[0_6px_22px_rgba(0,0,0,0.45),0_0_18px_rgba(255,42,133,0.28)] overflow-hidden"
       >
         <img
           src={src}
@@ -251,43 +243,29 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
           style={{
             background: 'transparent',
             mixBlendMode: 'screen',
-            border: 'none',
-            boxShadow: 'none',
-            backdropFilter: 'none',
-            opacity: 0.95,
             filter:
-              'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
+              'url(#asiaflix-remove-black) drop-shadow(0 0 10px rgba(255,42,133,0.75))',
           }}
-          className="h-[46px] md:h-[68px] lg:h-[74px] w-auto object-contain block"
+          className="h-[22px] sm:h-[28px] lg:h-[32px] w-auto object-contain block shrink-0"
         />
-        {/* Alpha-masked diagonal light-shimmer gleaming strictly over opaque logo contours */}
+        <div className="flex items-baseline gap-1 leading-none pr-0.5">
+          <span className="text-[11px] sm:text-[13px] font-black tracking-tight text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+            AsiaFlix
+          </span>
+          <span className="px-1.5 py-0.5 rounded-md bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-white shadow-[0_0_10px_rgba(229,9,20,0.65)]">
+            PRIME
+          </span>
+        </div>
+        {/* Diagonal crystalline sheen */}
         <div
           aria-hidden="true"
           style={{
-            WebkitMaskImage: `url("${src}")`,
-            maskImage: `url("${src}")`,
-            WebkitMaskSize: 'contain',
-            maskSize: 'contain',
-            WebkitMaskRepeat: 'no-repeat',
-            maskRepeat: 'no-repeat',
-            WebkitMaskPosition: 'center',
-            maskPosition: 'center',
-            background: 'transparent',
-            border: 'none',
-            boxShadow: 'none',
-            backdropFilter: 'none',
+            background:
+              'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.55) 48%, rgba(255,184,0,0.35) 56%, transparent 85%)',
+            animation: 'afpWatermarkShimmer 4.5s ease-in-out infinite',
           }}
-          className="pointer-events-none absolute inset-0 overflow-hidden"
-        >
-          <div
-            style={{
-              background:
-                'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.75) 48%, rgba(255,184,0,0.45) 56%, transparent 85%)',
-              animation: 'afpWatermarkShimmer 4.5s ease-in-out infinite',
-            }}
-            className="absolute inset-y-0 -left-1/3 w-[65%]"
-          />
-        </div>
+          className="pointer-events-none absolute inset-y-0 -left-1/3 w-[65%]"
+        />
       </div>
     </div>
   );
@@ -379,27 +357,27 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       oscWarm.stop(start + 0.32);
     };
 
-    // Velvety theater heartbeat double-pulse at 0.12s & 0.44s
-    triggerHeartbeatPulse(0.12, 0.85, 0.52);
-    triggerHeartbeatPulse(0.44, 1.0, 1.45);
+    // Velvety theater heartbeat double-pulse at 0.1s & 0.36s
+    triggerHeartbeatPulse(0.1, 0.85, 0.48);
+    triggerHeartbeatPulse(0.36, 1.0, 1.25);
 
-    // Crystal Harp & Orchestra Strings Maj9 Swell (C4, E4, G4, B4, D5) -> 1200 Hz LP + -12 dB Stereo Hall Reverb
-    const chordStart = t0 + 0.65;
-    const chordEnd = t0 + 8.85;
+    // Crystal Harp & Orchestra Strings Maj9 Swell synced cleanly inside 5.0-second intro window
+    const chordStart = t0 + 0.5;
+    const chordEnd = t0 + 4.95;
 
     const padBus = ctx.createGain();
     padBus.gain.setValueAtTime(0.0001, chordStart);
-    padBus.gain.linearRampToValueAtTime(0.12, chordStart + 0.9);
-    padBus.gain.linearRampToValueAtTime(0.28, t0 + 4.1);
-    padBus.gain.linearRampToValueAtTime(0.20, t0 + 7.2);
+    padBus.gain.linearRampToValueAtTime(0.16, chordStart + 0.65);
+    padBus.gain.linearRampToValueAtTime(0.28, t0 + 2.4);
+    padBus.gain.linearRampToValueAtTime(0.18, t0 + 4.0);
     padBus.gain.exponentialRampToValueAtTime(0.0001, chordEnd);
 
     const padLowPass = ctx.createBiquadFilter();
     padLowPass.type = 'lowpass';
     padLowPass.Q.value = 1.1;
-    padLowPass.frequency.setValueAtTime(420, chordStart);
-    padLowPass.frequency.exponentialRampToValueAtTime(1200, t0 + 3.8);
-    padLowPass.frequency.linearRampToValueAtTime(1150, t0 + 8.4);
+    padLowPass.frequency.setValueAtTime(480, chordStart);
+    padLowPass.frequency.exponentialRampToValueAtTime(1280, t0 + 2.2);
+    padLowPass.frequency.linearRampToValueAtTime(1120, t0 + 4.7);
 
     // Smooth Stereo Hall Reverb (-12 dB wet bus = 0.251 gain)
     const wetGain = ctx.createGain();
@@ -475,43 +453,43 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       strTriA.stop(chordEnd + 0.05);
       strTriB.stop(chordEnd + 0.05);
 
-      // Crystal Harp arpeggio plucks ascending across C4 -> E4 -> G4 -> B4 -> D5
-      const pluckStart = t0 + 1.05 + idx * 0.38;
+    // Crystal Harp arpeggio plucks ascending
+      const pluckStart = t0 + 0.72 + idx * 0.24;
       const harpOsc = ctx.createOscillator();
       harpOsc.type = 'sine';
       harpOsc.frequency.setValueAtTime(freq * 2, pluckStart);
       const harpGain = ctx.createGain();
       harpGain.gain.setValueAtTime(0.0001, pluckStart);
       harpGain.gain.linearRampToValueAtTime(0.09, pluckStart + 0.018);
-      harpGain.gain.exponentialRampToValueAtTime(0.0001, pluckStart + 2.4);
+      harpGain.gain.exponentialRampToValueAtTime(0.0001, pluckStart + 1.8);
       harpOsc.connect(harpGain);
       harpGain.connect(padLowPass);
       harpOsc.start(pluckStart);
-      harpOsc.stop(pluckStart + 2.45);
+      harpOsc.stop(pluckStart + 1.85);
     });
 
-    // Velvety crystal shimmer resolve at 7.9s -> 9.1s
+    // Velvety crystal shimmer resolve at 3.8s -> 4.95s
     [523.25, 783.99, 1174.66].forEach((freq, i) => {
       if (!ctx || !masterGain) return;
-      const start = t0 + 7.85 + i * 0.1;
+      const start = t0 + 3.85 + i * 0.08;
       const bell = ctx.createOscillator();
       bell.type = 'sine';
       bell.frequency.setValueAtTime(freq, start);
       const bellGain = ctx.createGain();
       bellGain.gain.setValueAtTime(0.0001, start);
-      bellGain.gain.linearRampToValueAtTime(0.065, start + 0.08);
-      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.25);
+      bellGain.gain.linearRampToValueAtTime(0.065, start + 0.06);
+      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.0);
       bell.connect(bellGain);
       bellGain.connect(padLowPass);
       bell.start(start);
-      bell.stop(start + 1.3);
+      bell.stop(start + 1.05);
     });
 
     const autoCloseId = window.setTimeout(() => {
       if (!stopped && ctx && ctx.state !== 'closed') {
         ctx.close().catch(() => {});
       }
-    }, 9600);
+    }, 5400);
     activeTimers.push(autoCloseId);
   } catch {
     // WebAudio blocked or unsupported — fail silently
@@ -596,8 +574,8 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       onCompleteRef.current();
     };
 
-    const TOTAL_INTRO_SEC = 9.2;
-    const hardTimeoutId = window.setTimeout(finish, 9200);
+    const TOTAL_INTRO_SEC = 5.0;
+    const hardTimeoutId = window.setTimeout(finish, 5000);
 
     const renderFrame = (now: number) => {
       const t = Math.min(TOTAL_INTRO_SEC, (now - startMs) / 1000);
@@ -627,39 +605,35 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
           const cy = h * 0.5;
           const minDim = Math.min(w, h);
 
-          // Additive cinema light blending
           ctx.globalCompositeOperation = 'lighter';
 
-          // PHASE 1 (0.0s - 2.3s): 3D Crimson-Gold Anamorphic Flare & Warp-Speed Ribbon Convergence
-          if (t < 2.5) {
-            const p1 = Math.min(1, t / 2.2);
-            const fade1 = t > 1.85 ? Math.max(0, 1 - (t - 1.85) / 0.65) : 1;
-            const flareSweepX = cx + (p1 - 0.45) * w * 0.72;
+          // PHASE 1 (0.0s - 1.5s): 3D Crimson-Orange Energy Flare Convergence
+          if (t < 1.65) {
+            const p1 = Math.min(1, t / 1.45);
+            const fade1 = t > 1.15 ? Math.max(0, 1 - (t - 1.15) / 0.5) : 1;
+            const flareSweepX = cx + (p1 - 0.48) * w * 0.78;
 
-            const coreR = Math.max(2, minDim * (0.08 + Math.sin(p1 * Math.PI * 0.75) * 0.36));
+            const coreR = Math.max(2, minDim * (0.09 + Math.sin(p1 * Math.PI * 0.75) * 0.34));
             const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
-            coreGrad.addColorStop(
-              0,
-              `rgba(255, 250, 240, ${0.82 * fade1 * Math.sin(Math.min(1, p1 * 1.15) * Math.PI)})`
-            );
-            coreGrad.addColorStop(0.24, `rgba(255, 184, 0, ${0.46 * fade1})`);
-            coreGrad.addColorStop(0.55, `rgba(229, 9, 20, ${0.46 * fade1})`);
+            coreGrad.addColorStop(0, `rgba(255, 250, 240, ${0.84 * fade1})`);
+            coreGrad.addColorStop(0.26, `rgba(255, 136, 0, ${0.52 * fade1})`);
+            coreGrad.addColorStop(0.58, `rgba(229, 9, 20, ${0.48 * fade1})`);
             coreGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
             ctx.fillStyle = coreGrad;
             ctx.fillRect(0, 0, w, h);
 
-            const barW = w * (0.48 + p1 * 0.52);
-            const barH = Math.max(3 * dpr, minDim * 0.032 * (1 - p1 * 0.25));
+            const barW = w * (0.52 + p1 * 0.48);
+            const barH = Math.max(3 * dpr, minDim * 0.03 * (1 - p1 * 0.25));
             const flareGrad = ctx.createLinearGradient(
               flareSweepX - barW * 0.5,
               cy,
               flareSweepX + barW * 0.5,
               cy
             );
-            flareGrad.addColorStop(0, 'rgba(255, 184, 0, 0)');
-            flareGrad.addColorStop(0.35, `rgba(255, 122, 0, ${0.45 * fade1})`);
+            flareGrad.addColorStop(0, 'rgba(255, 122, 0, 0)');
+            flareGrad.addColorStop(0.35, `rgba(255, 122, 0, ${0.52 * fade1})`);
             flareGrad.addColorStop(0.5, `rgba(255, 255, 255, ${0.9 * fade1})`);
-            flareGrad.addColorStop(0.65, `rgba(255, 30, 86, ${0.52 * fade1})`);
+            flareGrad.addColorStop(0.65, `rgba(255, 30, 86, ${0.55 * fade1})`);
             flareGrad.addColorStop(1, 'rgba(229, 9, 20, 0)');
 
             ctx.save();
@@ -670,20 +644,18 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
             ctx.restore();
           }
 
-          // PHASE 2 (0.8s - 8.4s): 3D Crimson-Gold "A" Cinema Prism + Volumetric Golden-Rose Rays + Warp Ribbons
-          if (t >= 0.8 && t < 8.6) {
-            const enter2 = Math.min(1, (t - 0.8) / 0.9);
-            const exit2 = t > 7.4 ? Math.max(0, 1 - (t - 7.4) / 1.2) : 1;
+          // PHASE 2 (0.45s - 4.85s): 3D Liquid-Glass Play Ribbon & Crimson-Orange Energy Waves
+          if (t >= 0.45 && t < 4.95) {
+            const enter2 = Math.min(1, (t - 0.45) / 0.65);
+            const exit2 = t > 4.05 ? Math.max(0, 1 - (t - 4.05) / 0.9) : 1;
             const alpha2 = enter2 * exit2;
-            const pulse = 0.86 + 0.14 * Math.sin(t * 2.4);
+            const pulse = 0.88 + 0.12 * Math.sin(t * 3.1);
 
-            // Ambient golden-rose backdrop glow
-            const innerAuraR = Math.max(0, minDim * 0.02);
-            const outerAuraR = Math.max(innerAuraR + 2, minDim * 0.64);
-            const auraGrad = ctx.createRadialGradient(cx, cy, innerAuraR, cx, cy, outerAuraR);
-            auraGrad.addColorStop(0, `rgba(255, 30, 86, ${0.36 * alpha2 * pulse})`);
-            auraGrad.addColorStop(0.38, `rgba(229, 9, 20, ${0.28 * alpha2 * pulse})`);
-            auraGrad.addColorStop(0.7, `rgba(255, 184, 0, ${0.14 * alpha2})`);
+            const outerAuraR = Math.max(6, minDim * 0.62);
+            const auraGrad = ctx.createRadialGradient(cx, cy, minDim * 0.02, cx, cy, outerAuraR);
+            auraGrad.addColorStop(0, `rgba(255, 30, 86, ${0.38 * alpha2 * pulse})`);
+            auraGrad.addColorStop(0.4, `rgba(255, 122, 0, ${0.26 * alpha2 * pulse})`);
+            auraGrad.addColorStop(0.74, `rgba(229, 9, 20, ${0.14 * alpha2})`);
             auraGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
             ctx.fillStyle = auraGrad;
             ctx.fillRect(0, 0, w, h);
@@ -691,75 +663,46 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
             ctx.save();
             ctx.translate(cx, cy);
 
-            // Volumetric golden-rose rays rotating behind prism
-            for (let b = 0; b < 14; b++) {
-              const angle = (b / 14) * Math.PI * 2 + t * 0.14;
-              const rayLen = minDim * (0.58 + (b % 3) * 0.14);
-              const raySpread = minDim * (0.044 + (b % 2) * 0.022);
-              ctx.save();
-              ctx.rotate(angle);
-              const rayGrad = ctx.createLinearGradient(0, 0, rayLen, 0);
-              rayGrad.addColorStop(
-                0,
-                b % 2 === 0
-                  ? `rgba(255, 184, 0, ${0.22 * alpha2 * pulse})`
-                  : `rgba(255, 30, 86, ${0.22 * alpha2 * pulse})`
-              );
-              rayGrad.addColorStop(0.55, `rgba(229, 9, 20, ${0.09 * alpha2})`);
-              rayGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
-              ctx.fillStyle = rayGrad;
+            // Liquid-glass sinusoidal crimson-orange energy ribbons sweeping behind emblem
+            for (let waveIdx = 0; waveIdx < 3; waveIdx++) {
               ctx.beginPath();
-              ctx.moveTo(0, 0);
-              ctx.lineTo(rayLen, -raySpread);
-              ctx.lineTo(rayLen, raySpread);
-              ctx.closePath();
-              ctx.fill();
-              ctx.restore();
-            }
-
-            // Warp-speed light ribbons spiraling toward center
-            for (let r = 0; r < 10; r++) {
-              const ribAngle = (r / 10) * Math.PI * 2 + t * 0.42;
-              const ribProg = ((t * 0.65 + r * 0.17) % 1);
-              const rOuter = minDim * (0.78 - ribProg * 0.56);
-              const rInner = Math.max(minDim * 0.08, rOuter - minDim * 0.22);
-              ctx.strokeStyle =
-                r % 2 === 0
-                  ? `rgba(255, 184, 0, ${0.38 * alpha2 * (1 - ribProg * 0.4)})`
-                  : `rgba(255, 30, 86, ${0.42 * alpha2 * (1 - ribProg * 0.4)})`;
-              ctx.lineWidth = Math.max(1.2, 2.2 * dpr * (1 - ribProg * 0.5));
-              ctx.beginPath();
-              ctx.moveTo(Math.cos(ribAngle) * rOuter, Math.sin(ribAngle) * rOuter * 0.62);
-              ctx.lineTo(
-                Math.cos(ribAngle + 0.18) * rInner,
-                Math.sin(ribAngle + 0.18) * rInner * 0.62
-              );
+              const amp = minDim * (0.065 + waveIdx * 0.022);
+              const freq = 0.008 + waveIdx * 0.0025;
+              const phaseShift = t * (2.6 + waveIdx * 0.55) + waveIdx * 1.4;
+              for (let x = -w * 0.55; x <= w * 0.55; x += Math.max(12, w * 0.03)) {
+                const y =
+                  Math.sin(x * freq + phaseShift) * amp * Math.cos(t * 0.9 + waveIdx) +
+                  (waveIdx - 1) * minDim * 0.05;
+                if (x === -w * 0.55) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              const ribGrad = ctx.createLinearGradient(-w * 0.5, 0, w * 0.5, 0);
+              ribGrad.addColorStop(0, 'rgba(229, 9, 20, 0)');
+              ribGrad.addColorStop(0.3, `rgba(255, 30, 86, ${0.42 * alpha2})`);
+              ribGrad.addColorStop(0.5, `rgba(255, 138, 0, ${0.55 * alpha2})`);
+              ribGrad.addColorStop(0.7, `rgba(255, 255, 255, ${0.32 * alpha2})`);
+              ribGrad.addColorStop(1, 'rgba(255, 122, 0, 0)');
+              ctx.strokeStyle = ribGrad;
+              ctx.lineWidth = Math.max(2, (3.2 - waveIdx * 0.6) * dpr);
               ctx.stroke();
             }
 
-            // 3D Crimson-Gold "A" Cinema Prism faceted outline subtly rotating behind official emblem
-            const prismScale = minDim * 0.24 * (0.94 + 0.06 * Math.sin(t * 1.6));
-            const rotTilt = Math.sin(t * 0.9) * 0.22;
-            const prismFade = t < 3.6 ? Math.min(1, (t - 0.8) / 1.0) * 0.55 : Math.max(0.18, 0.55 - (t - 3.6) * 0.08);
+            // 3D Frosted Liquid-Glass Play Triangle Prism orbiting behind logo
+            const prismScale = minDim * 0.23 * (0.95 + 0.05 * Math.sin(t * 2.2));
+            const rotTilt = Math.sin(t * 1.35) * 0.28;
             ctx.save();
             ctx.scale(Math.cos(rotTilt), 1);
-            ctx.strokeStyle = `rgba(255, 196, 70, ${prismFade * alpha2})`;
-            ctx.lineWidth = Math.max(1.5, 2.4 * dpr);
+            ctx.strokeStyle = `rgba(255, 255, 255, ${0.42 * alpha2})`;
+            ctx.lineWidth = Math.max(1.8, 2.6 * dpr);
             ctx.beginPath();
-            ctx.moveTo(0, -prismScale);
-            ctx.lineTo(prismScale * 0.86, prismScale * 0.82);
-            ctx.lineTo(prismScale * 0.44, prismScale * 0.82);
-            ctx.lineTo(0, -prismScale * 0.18);
-            ctx.lineTo(-prismScale * 0.44, prismScale * 0.82);
-            ctx.lineTo(-prismScale * 0.86, prismScale * 0.82);
+            ctx.moveTo(-prismScale * 0.58, -prismScale * 0.72);
+            ctx.lineTo(prismScale * 0.82, 0);
+            ctx.lineTo(-prismScale * 0.58, prismScale * 0.72);
             ctx.closePath();
             ctx.stroke();
-            // Crossbar facet
-            ctx.strokeStyle = `rgba(255, 30, 86, ${prismFade * 0.9 * alpha2})`;
-            ctx.beginPath();
-            ctx.moveTo(-prismScale * 0.42, prismScale * 0.34);
-            ctx.lineTo(prismScale * 0.42, prismScale * 0.34);
-            ctx.stroke();
+
+            ctx.fillStyle = `rgba(255, 94, 58, ${0.14 * alpha2})`;
+            ctx.fill();
             ctx.restore();
 
             ctx.restore();
@@ -786,30 +729,30 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
     };
   }, []);
 
-  // Smooth ~9.2s Cinema Timeline (Prism emergence -> Emblem showcase -> Seamless zoom-fade reveal)
+  // Crisp 5.0-Second 3D Liquid-Glass Intro Timeline
   let logoOpacity = 0;
   let logoScale = 0.84;
   let logoTiltY = 0;
   let overlayOpacity = 1;
 
-  if (elapsedSec < 2.2) {
-    const emerge = Math.max(0, Math.min(1, (elapsedSec - 0.15) / 1.3));
+  if (elapsedSec < 1.1) {
+    const emerge = Math.max(0, Math.min(1, (elapsedSec - 0.1) / 0.9));
     const eased = 1 - Math.pow(1 - emerge, 3);
     logoOpacity = 0.2 + eased * 0.8;
-    logoScale = 0.82 + eased * 0.12;
-    logoTiltY = (1 - eased) * -8;
-  } else if (elapsedSec < 7.3) {
-    const p2 = (elapsedSec - 2.2) / 5.1;
+    logoScale = 0.82 + eased * 0.16;
+    logoTiltY = (1 - eased) * -10;
+  } else if (elapsedSec < 4.0) {
+    const p2 = (elapsedSec - 1.1) / 2.9;
     const smooth2 = 1 - Math.pow(1 - p2, 2);
     logoOpacity = 1;
-    logoScale = 0.94 + smooth2 * 0.12;
-    logoTiltY = Math.sin(p2 * Math.PI * 1.4) * 4;
+    logoScale = 0.98 + smooth2 * 0.08;
+    logoTiltY = Math.sin(p2 * Math.PI * 1.3) * 4;
   } else {
-    const p3 = Math.min(1, (elapsedSec - 7.3) / 1.9);
+    const p3 = Math.min(1, (elapsedSec - 4.0) / 1.0);
     const easedZoom = 1 - Math.pow(1 - p3, 2);
-    logoScale = 1.06 + easedZoom * 2.1;
-    logoOpacity = Math.max(0, 1 - p3 * 1.08);
-    const fadeP = Math.max(0, Math.min(1, (elapsedSec - 7.7) / 1.5));
+    logoScale = 1.06 + easedZoom * 1.45;
+    logoOpacity = Math.max(0, 1 - p3 * 1.1);
+    const fadeP = Math.max(0, Math.min(1, (elapsedSec - 4.25) / 0.75));
     overlayOpacity = 1 - fadeP;
   }
 
@@ -821,13 +764,16 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         position: 'absolute',
         inset: 0,
         zIndex: 40,
-        background: '#020205',
+        background:
+          'radial-gradient(circle at 50% 45%, rgba(28, 12, 24, 0.86), rgba(4, 5, 12, 0.94))',
+        backdropFilter: 'blur(26px)',
+        WebkitBackdropFilter: 'blur(26px)',
         overflow: 'hidden',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         opacity: overlayOpacity,
-        transition: 'opacity 180ms ease-out',
+        transition: 'opacity 160ms ease-out',
       }}
       className="select-none"
     >
@@ -903,7 +849,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
                 }}
                 className="object-contain block"
               />
-              {elapsedSec >= 2.0 && elapsedSec < 7.3 && (
+              {elapsedSec >= 1.1 && elapsedSec < 4.2 && (
                 <div
                   aria-hidden="true"
                   style={{
@@ -922,23 +868,23 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
                     style={{
                       background:
                         'linear-gradient(105deg, transparent 10%, rgba(255,255,255,0.95) 48%, rgba(255,184,0,0.6) 56%, transparent 88%)',
-                      animation: 'afpIntroBeamSweep 2.1s ease-in-out infinite',
+                      animation: 'afpIntroBeamSweep 1.8s ease-in-out infinite',
                     }}
                     className="absolute inset-y-0 -left-1/3 w-[65%]"
                   />
                 </div>
               )}
             </div>
-            {elapsedSec >= 2.5 && elapsedSec < 7.4 && (
+            {elapsedSec >= 1.2 && elapsedSec < 4.3 && (
               <div
-                style={{ opacity: Math.min(1, (elapsedSec - 2.5) / 0.7) }}
+                style={{ opacity: Math.min(1, (elapsedSec - 1.2) / 0.55) }}
                 className="mt-4 flex flex-col items-center gap-1 text-center"
               >
                 <span className="font-['Cinzel_Decorative',serif] text-xs sm:text-sm font-bold uppercase tracking-[0.42em] text-transparent bg-clip-text bg-gradient-to-r from-[#ffd66b] via-white to-[#ff6b8b] drop-shadow-[0_2px_12px_rgba(229,9,20,0.75)]">
                   ASIAFLIX PRIME
                 </span>
-                <span className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.34em] text-amber-200/75">
-                  ORIGINAL CINEMA PRESENTATION
+                <span className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.34em] text-amber-200/80">
+                  3D LIQUID-GLASS CINEMA
                 </span>
               </div>
             )}
@@ -946,8 +892,8 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         );
       })()}
 
-      {/* Sleek Glass Skip Intro Pill after 1.2s */}
-      {elapsedSec >= 1.2 && (
+      {/* Sleek Glass Skip Intro Pill after 0.8s */}
+      {elapsedSec >= 0.8 && (
         <button
           type="button"
           onClick={(e) => {
@@ -1010,7 +956,7 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
     <div
       onClick={finishSplash}
       role="presentation"
-      className={`fixed inset-0 z-[120] bg-[#000000] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[460ms] ease-out ${
+      className={`fixed inset-0 z-[120] bg-gradient-to-br from-[#070914] via-[#120714] to-[#05060c] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[460ms] ease-out ${
         phase === 'exit'
           ? 'opacity-0 scale-[1.14] pointer-events-none'
           : 'opacity-100 scale-100'

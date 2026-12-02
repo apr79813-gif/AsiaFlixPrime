@@ -68,6 +68,9 @@ import {
   parseSheetMusicVideosCell,
   resolveSubtitleLangMeta,
   isExternalAudioFileUrl,
+  getAppTheme,
+  applyAppThemeToDom,
+  APP_THEME_UPDATED_EVENT,
 } from './services/vipPlayerHelper';
 import { 
   fetchDramasFromSupabase, 
@@ -167,6 +170,13 @@ const detectInstalledAppMode = (): boolean => {
 };
 
 export default function App() {
+  useEffect(() => {
+    applyAppThemeToDom(getAppTheme());
+    const onThemeChange = () => applyAppThemeToDom(getAppTheme());
+    window.addEventListener(APP_THEME_UPDATED_EVENT, onThemeChange);
+    return () => window.removeEventListener(APP_THEME_UPDATED_EVENT, onThemeChange);
+  }, []);
+
   // --- GOOGLE SHEETS DYNAMIC URL STATE ---
   const [googleSheetUrl, setGoogleSheetUrl] = useState<string>(() => {
     return localStorage.getItem('asiaflix_google_sheet_url_v4') || SHEET_CSV_URL;
@@ -1409,13 +1419,12 @@ export default function App() {
     return [];
   });
 
-  // --- ADMIN AUTH STATE (Persistent across session & localStorage) ---
+  // --- ADMIN AUTH STATE (Session-only; Admin modal ALWAYS prompts for PIN on open) ---
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
-    return (
-      sessionStorage.getItem('asiaflix_admin_session') === 'true' ||
-      sessionStorage.getItem('asiaflix_admin_unlocked') === 'true' ||
-      localStorage.getItem('asiaflix_admin_unlocked') === 'true'
-    );
+    try {
+      localStorage.removeItem('asiaflix_admin_unlocked');
+    } catch {}
+    return sessionStorage.getItem('asiaflix_admin_session') === 'true';
   });
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
     if (typeof window === 'undefined') return 'admin';
@@ -1428,9 +1437,7 @@ export default function App() {
     setIsAdminAuthenticated(true);
     setAdminViewMode('admin');
     sessionStorage.setItem('asiaflix_admin_session', 'true');
-    sessionStorage.setItem('asiaflix_admin_unlocked', 'true');
     sessionStorage.setItem('asiaflix_admin_view_mode', 'admin');
-    localStorage.setItem('asiaflix_admin_unlocked', 'true');
   };
 
   const handleAdminAuthLogout = () => {
@@ -4513,7 +4520,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen bg-[#08080c] text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full ${
+      className={`min-h-screen bg-transparent text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full ${
         appLockState.isLocked && !isAdminOpen ? 'overflow-hidden max-h-screen' : ''
       }`}
     >
@@ -4526,7 +4533,7 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* 1.8s Native OTT App Launch Splash Screen (Installed App Mode Only) */}
+      {/* 5s Native OTT App Launch Splash Screen (Installed App Mode Only) */}
       {isInstalledApp && showAppSplash && (
         <AppLaunchSplash
           logoUrl={customLogoUrl}
@@ -4542,7 +4549,7 @@ export default function App() {
       />
 
       {selectedDrama && (
-        <div className={isMiniPlayer ? '' : 'w-full min-w-full min-h-screen bg-[#050508] relative z-50'}>
+        <div className={isMiniPlayer ? '' : 'w-full min-w-full min-h-screen bg-transparent relative z-50'}>
           <DramaDetailModal
             drama={selectedDrama}
             allDramas={dramas}
@@ -4729,7 +4736,7 @@ export default function App() {
 
               {/* App-Exclusive: "Resume Watching" Floating Mini-Bar */}
               {latestResumeItem && !isResumeBarDismissed && (
-                <div className="fixed bottom-[74px] lg:bottom-6 left-3 right-3 sm:left-auto sm:right-6 sm:w-[340px] z-[35] rounded-2xl bg-[#10121c]/95 backdrop-blur-xl border border-[#e50914]/50 shadow-[0_12px_35px_rgba(0,0,0,0.85)] p-2.5 flex items-center gap-2.5">
+                <div className="fixed bottom-[74px] lg:bottom-6 left-3 right-3 sm:left-auto sm:right-6 sm:w-[340px] z-[35] rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-[#ff1e56]/45 shadow-[0_12px_35px_rgba(0,0,0,0.65)] p-2.5 flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -5370,7 +5377,7 @@ export default function App() {
           heroBanners={heroBanners}
           onUpdateHeroBanners={setHeroBanners}
           initialTab={adminInitialTab}
-          isAuthenticatedParent={isAdminAuthenticated}
+          isAuthenticatedParent={false}
           onAuthSuccess={handleAdminAuthSuccess}
           onAuthLogout={handleAdminAuthLogout}
           googleSheetUrl={googleSheetUrl}
@@ -5395,7 +5402,7 @@ export default function App() {
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-[#111218] rounded-2xl border border-white/15 shadow-[0_25px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[85vh] animate-slide-down"
+            className="w-full max-w-2xl bg-white/[0.07] backdrop-blur-2xl rounded-2xl border border-white/15 shadow-[0_25px_60px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col max-h-[85vh] animate-slide-down"
           >
             {/* Search Input Bar */}
             <div className="p-4 border-b border-white/10 flex items-center gap-3 bg-white/[0.03]">

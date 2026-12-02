@@ -149,7 +149,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           }
         }
       }}
-      className="relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/10 shadow-2xl flex items-end md:items-center bg-[#07070c]"
+      className="relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/15 shadow-2xl flex items-end md:items-center bg-white/[0.04] backdrop-blur-xl"
     >
       {/* Responsive 16:9 Phone (Hero Banner 2) vs 21:9 Laptop (Hero Banner) */}
       <div className="absolute inset-0 z-0">

@@ -872,12 +872,9 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // 0. Server-side Subtitle / Caption Translation Proxy (/api/translate)
-  app.post('/api/translate', async (req: Request, res: Response) => {
+  // 0. Server-side Subtitle / Caption Translation Proxy (/api/translate — supports GET & POST)
+  const handleTranslate = async (text: string, targetLang: string, res: Response) => {
     try {
-      const body = req.body || {};
-      const text = typeof body.text === 'string' ? body.text : '';
-      const targetLang = typeof body.targetLang === 'string' ? body.targetLang.trim() : '';
       if (!text || !targetLang) {
         res.status(400).json({ error: 'Missing text or targetLang' });
         return;
@@ -901,6 +898,115 @@ async function startServer(): Promise<void> {
       res.json({ ok: true, translatedText });
     } catch {
       res.status(500).json({ error: 'Translate proxy failed' });
+    }
+  };
+
+  app.get('/api/translate', async (req: Request, res: Response) => {
+    const text = typeof req.query.text === 'string' ? req.query.text : '';
+    const targetLang = typeof req.query.targetLang === 'string' ? req.query.targetLang.trim() : '';
+    await handleTranslate(text, targetLang, res);
+  });
+
+  app.post('/api/translate', async (req: Request, res: Response) => {
+    const body = req.body || {};
+    const text = typeof body.text === 'string' ? body.text : '';
+    const targetLang = typeof body.targetLang === 'string' ? body.targetLang.trim() : '';
+    await handleTranslate(text, targetLang, res);
+  });
+
+  // 0B. Telegram Group Message Controller Proxy (/api/telegram/manage — edit, pin, delete)
+  app.post('/api/telegram/manage', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        action?: 'edit' | 'editCaption' | 'pin' | 'delete';
+        chatId?: string;
+        messageId?: number | string;
+        text?: string;
+        replyMarkup?: unknown;
+        disableNotification?: boolean;
+        botToken?: string;
+      };
+
+      const token =
+        (typeof body.botToken === 'string' && body.botToken.trim()) ||
+        (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+      if (!token) {
+        res.status(503).json({
+          ok: false,
+          error: 'TELEGRAM_BOT_TOKEN is not configured on the server.',
+        });
+        return;
+      }
+
+      const chatId = (body.chatId || '@aisaflixprime').trim() || '@aisaflixprime';
+      const messageId = Number(body.messageId);
+      if (!Number.isFinite(messageId) || messageId <= 0) {
+        res.status(400).json({ ok: false, error: 'Valid numeric messageId is required.' });
+        return;
+      }
+
+      const action = body.action || 'edit';
+      let tgMethod = 'editMessageText';
+      const payload: Record<string, unknown> = {
+        chat_id: chatId,
+        message_id: messageId,
+      };
+
+      if (action === 'editCaption') {
+        tgMethod = 'editMessageCaption';
+        payload.caption = String(body.text || '').trim();
+        payload.parse_mode = 'HTML';
+        if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
+      } else if (action === 'pin') {
+        tgMethod = 'pinChatMessage';
+        payload.disable_notification = Boolean(body.disableNotification ?? true);
+      } else if (action === 'delete') {
+        tgMethod = 'deleteMessage';
+      } else {
+        tgMethod = 'editMessageText';
+        payload.text = String(body.text || '').trim();
+        payload.parse_mode = 'HTML';
+        payload.disable_web_page_preview = false;
+        if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
+      }
+
+      const tgResp = await fetch(`https://api.telegram.org/bot${token}/${tgMethod}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const tgJson = (await tgResp.json()) as { ok?: boolean; description?: string };
+
+      // Auto fallback to editMessageCaption if user tried editMessageText on a photo post
+      if (!tgJson.ok && action === 'edit' && /message has no text|there is no text/i.test(tgJson.description || '')) {
+        const capPayload: Record<string, unknown> = {
+          chat_id: chatId,
+          message_id: messageId,
+          caption: String(body.text || '').trim(),
+          parse_mode: 'HTML',
+          ...(body.replyMarkup ? { reply_markup: body.replyMarkup } : {}),
+        };
+        const capResp = await fetch(`https://api.telegram.org/bot${token}/editMessageCaption`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(capPayload),
+        });
+        const capJson = (await capResp.json()) as { ok?: boolean; description?: string };
+        if (capJson.ok) {
+          res.json({ ok: true, method: 'editMessageCaption' });
+          return;
+        }
+        res.status(502).json({ ok: false, error: capJson.description || 'Failed editing Telegram caption.' });
+        return;
+      }
+
+      if (tgJson.ok) {
+        res.json({ ok: true, method: tgMethod });
+        return;
+      }
+      res.status(502).json({ ok: false, error: tgJson.description || 'Telegram manage action failed.' });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Telegram manage proxy error.' });
     }
   });
 
@@ -1390,9 +1496,10 @@ async function startServer(): Promise<void> {
     res.status(204).end();
   });
 
-  app.get('/api/okru-proxy', async (req: Request, res: Response) => {
+  const handleOkruProxy = async (req: Request, res: Response) => {
     const rawTarget = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     const ckToken = typeof req.query.ck === 'string' ? req.query.ck.trim() : '';
+    const isDownloadMode = req.query.mode === 'download';
     const refParam = typeof req.query.ref === 'string' && req.query.ref.trim() ? req.query.ref.trim() : 'https://ok.ru/';
 
     if (!rawTarget || rawTarget.length > 2500) {
@@ -1402,7 +1509,7 @@ async function startServer(): Promise<void> {
 
     try {
       const parsed = await assertSafePublicUrl(rawTarget);
-      if (!isAllowedMediaProxyHost(parsed.hostname)) {
+      if (!isDownloadMode && !isAllowedMediaProxyHost(parsed.hostname)) {
         res.status(403).send('Forbidden media host');
         return;
       }
@@ -1410,7 +1517,9 @@ async function startServer(): Promise<void> {
       const headers: Record<string, string> = {
         'User-Agent': OKRU_DESKTOP_UA,
         Accept: '*/*',
-        Referer: refParam,
+        ...(parsed.hostname.includes('ok.ru') || parsed.hostname.includes('okcdn') || parsed.hostname.includes('vk')
+          ? { Referer: refParam }
+          : {}),
       };
       const rangeHeader = req.headers.range;
       if (rangeHeader) headers.Range = rangeHeader;
@@ -1423,7 +1532,11 @@ async function startServer(): Promise<void> {
         }
       }
 
-      const upstream = await fetch(parsed.toString(), { headers, redirect: 'follow' });
+      const upstream = await fetch(parsed.toString(), {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers,
+        redirect: 'follow',
+      });
       if (!upstream.ok && upstream.status !== 206) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.status(upstream.status).send(`Upstream error (${upstream.status})`);
@@ -1500,7 +1613,10 @@ async function startServer(): Promise<void> {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.status(502).send('Blocked or unreachable media stream');
     }
-  });
+  };
+
+  app.get('/api/okru-proxy', handleOkruProxy);
+  app.head('/api/okru-proxy', handleOkruProxy);
 
   // 2D. Dynamic Live Deployment Version & Auto-Updating APK Bridge
   app.get('/api/version', (_req: Request, res: Response) => {

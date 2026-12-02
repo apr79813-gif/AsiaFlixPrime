@@ -119,8 +119,8 @@ const LANGUAGE_VOICE_BANKS: Record<
   { male: [string, string, string]; female: [string, string, string]; langTag: string }
 > = {
   hi: {
-    male: ['hi-IN-MadhurNeural', 'en-IN-PrabhatNeural', 'hi-IN-MadhurNeural'],
-    female: ['hi-IN-SwaraNeural', 'en-IN-NeerjaNeural', 'hi-IN-SwaraNeural'],
+    male: ['hi-IN-MadhurNeural', 'hi-IN-MadhurNeural', 'hi-IN-MadhurNeural'],
+    female: ['hi-IN-SwaraNeural', 'hi-IN-SwaraNeural', 'hi-IN-SwaraNeural'],
     langTag: 'hi-IN',
   },
   en: {
@@ -547,12 +547,12 @@ function isNonSpeechCaption(text: string): boolean {
   return cleaned.length < 2;
 }
 
-// Persistent IndexedDB Fan Dub Vault v3 + Per-Episode Store v4 + Auto Subtitle Vault
+// Persistent IndexedDB Fan Dub Vault v3 + Per-Episode Store v5 + Auto Subtitle Vault
 const TTS_IDB_NAME = 'AsiaFlixFanDubVault_v3';
 const TTS_IDB_STORE = 'fandub_cues';
-const EPISODE_DUB_IDB_NAME = 'AsiaFlixEpisodeAudioStore_v4';
+const EPISODE_DUB_IDB_NAME = 'AsiaFlixEpisodeAudioStore_v5';
 const EPISODE_DUB_IDB_STORE = 'episode_dubs';
-const EPISODE_DUB_LS_KEY = 'asiaflix_episode_dubs_v4_idx';
+const EPISODE_DUB_LS_KEY = 'asiaflix_episode_dubs_v5_idx';
 const AUTO_SUB_IDB_NAME = 'AsiaFlixAutoSubtitleVault';
 const AUTO_SUB_IDB_STORE = 'auto_subtitles';
 const AUTO_SUB_LS_KEY = 'asiaflix_auto_subtitle_vault_v1';
@@ -1070,8 +1070,13 @@ export class SubtitleVoiceEngine {
   }
 
   private getVoiceForProfile(profileId: ProfileId): string {
+    const isHindiMode = this.activeRawLangCode === 'hinglish' || this.activeLangCode === 'hi';
     const bank = LANGUAGE_VOICE_BANKS[this.activeLangCode] || LANGUAGE_VOICE_BANKS.hi;
-    if (this.voicePersona === 'male') return bank.male[0];
+    const pickMale = (idx: number) =>
+      isHindiMode ? 'hi-IN-MadhurNeural' : bank.male[idx] || bank.male[0];
+    const pickFemale = (idx: number) =>
+      isHindiMode ? 'hi-IN-SwaraNeural' : bank.female[idx] || bank.female[0];
+    if (this.voicePersona === 'male') return pickMale(0);
     if (this.voicePersona === 'deep_male' || this.voicePersona === 'Emperor' || this.voicePersona === 'Palace_Guard') {
       return bank.male[2] || bank.male[0];
     }
@@ -1804,10 +1809,19 @@ export class SubtitleVoiceEngine {
     const hasDevanagari = /[\u0900-\u097F]/.test(clean);
     const englishWordCount = (clean.match(/\b[a-zA-Z]{2,}\b/g) || []).length;
 
-    if (wantsHindiOrHinglish && !hasDevanagari && englishWordCount >= 2) {
+    if (wantsHindiOrHinglish && !hasDevanagari && englishWordCount >= 1) {
       const cKey = `${this.activeRawLangCode}:${clean}`;
       const hit = this.translatedLineCache.get(cKey);
       if (hit) return hit;
+
+      const formatResult = (hiText: string): string => {
+        const finalLine =
+          this.activeRawLangCode === 'hinglish' ? convertToNaturalHinglish(hiText) : hiText;
+        this.translatedLineCache.set(cKey, finalLine);
+        return finalLine;
+      };
+
+      // Tier 1: Server translation proxy (/api/translate GET)
       try {
         const res = await fetch(
           `/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`
@@ -1815,15 +1829,33 @@ export class SubtitleVoiceEngine {
         if (res.ok) {
           const data = (await res.json()) as { translatedText?: string };
           const hiText = (data?.translatedText || '').trim();
-          if (hiText) {
-            const finalLine =
-              this.activeRawLangCode === 'hinglish' ? convertToNaturalHinglish(hiText) : hiText;
-            this.translatedLineCache.set(cKey, finalLine);
-            return finalLine;
+          if (hiText && (/[\u0900-\u097F]/.test(hiText) || hiText.toLowerCase() !== clean.toLowerCase())) {
+            return formatResult(hiText);
           }
         }
       } catch {
-        // Fallback to local conversion below
+        // Fall through to direct browser Google GTX call
+      }
+
+      // Tier 2: Direct browser Google GTX fallback so English subtitles ALWAYS translate to Hindi/Hinglish
+      try {
+        const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&q=${encodeURIComponent(
+          clean.slice(0, 2000)
+        )}`;
+        const gtxRes = await fetch(gtxUrl);
+        if (gtxRes.ok) {
+          const data = (await gtxRes.json()) as unknown[];
+          const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
+          const hiText = sentences
+            .map((s) => (typeof s?.[0] === 'string' ? s[0] : ''))
+            .join('')
+            .trim();
+          if (hiText) {
+            return formatResult(hiText);
+          }
+        }
+      } catch {
+        // Final fallback below
       }
     }
     return this.activeRawLangCode === 'hinglish' ? convertToNaturalHinglish(clean) : clean;

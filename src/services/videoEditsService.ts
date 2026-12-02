@@ -67,6 +67,19 @@ export interface VideoEditProfile {
   brandWatermarkCorner: 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left' | 'hidden';
   brandWatermarkSize: 'sm' | 'md' | 'lg';
   brandWatermarkOpacity: number; // 0.2 .. 1.0
+  // Expanded CapCut / Canva Pro Tool Properties
+  filterPreset?: 'none' | 'vivid' | 'teal_orange' | 'bw_noir' | 'vintage_film' | 'anime_pop';
+  filterIntensity?: number; // 0 .. 100
+  effectPreset?: 'none' | 'dream_glow' | 'vhs_retro' | 'film_grain' | 'cinema_bloom';
+  chromaKeyColor?: 'none' | 'green' | 'blue';
+  chromaKeyTolerance?: number; // 0 .. 100
+  transitionPreset?: 'none' | 'crossfade' | 'slide_left' | 'zoom_in' | 'flash_cut';
+  titlePreset?: string;
+  animationIn?: 'none' | 'fade_in' | 'zoom_in' | 'slide_up';
+  animationOut?: 'none' | 'fade_out' | 'zoom_out';
+  freezeFrameAtSec?: number | null;
+  audioExtracted?: boolean;
+  stickers?: Array<{ id: string; emoji: string; xPct: number; yPct: number; scale?: number }>;
   updatedAt: number;
 }
 
@@ -102,6 +115,18 @@ export const DEFAULT_VIDEO_EDIT_PROFILE: Omit<VideoEditProfile, 'itemId' | 'upda
   brandWatermarkCorner: 'top-right',
   brandWatermarkSize: 'md',
   brandWatermarkOpacity: 0.92,
+  filterPreset: 'none',
+  filterIntensity: 100,
+  effectPreset: 'none',
+  chromaKeyColor: 'none',
+  chromaKeyTolerance: 40,
+  transitionPreset: 'none',
+  titlePreset: '',
+  animationIn: 'none',
+  animationOut: 'none',
+  freezeFrameAtSec: null,
+  audioExtracted: false,
+  stickers: [],
 };
 
 export function loadAllVideoEdits(): Record<string, VideoEditProfile> {
@@ -222,6 +247,19 @@ export function buildVideoEditCssFilter(edit: VideoEditProfile | null | undefine
     parts.push(`hue-rotate(${Math.max(-24, Math.round(warmthVal * 32))}deg)`);
   }
   if (extra) parts.push(extra);
+  if (edit.filterPreset && edit.filterPreset !== 'none') {
+    const k = Math.max(0.2, Math.min(1, (edit.filterIntensity ?? 100) / 100));
+    if (edit.filterPreset === 'vivid') parts.push(`saturate(${(1 + 0.45 * k).toFixed(2)}) contrast(${(1 + 0.14 * k).toFixed(2)})`);
+    else if (edit.filterPreset === 'teal_orange') parts.push(`contrast(${(1 + 0.16 * k).toFixed(2)}) saturate(${(1 + 0.22 * k).toFixed(2)}) hue-rotate(${Math.round(-8 * k)}deg)`);
+    else if (edit.filterPreset === 'bw_noir') parts.push(`grayscale(${k.toFixed(2)}) contrast(${(1 + 0.28 * k).toFixed(2)})`);
+    else if (edit.filterPreset === 'vintage_film') parts.push(`sepia(${(0.45 * k).toFixed(2)}) contrast(${(1 + 0.08 * k).toFixed(2)})`);
+    else if (edit.filterPreset === 'anime_pop') parts.push(`saturate(${(1 + 0.55 * k).toFixed(2)}) brightness(${(1 + 0.07 * k).toFixed(2)})`);
+  }
+  if (edit.effectPreset && edit.effectPreset !== 'none') {
+    if (edit.effectPreset === 'dream_glow') parts.push('brightness(1.07) saturate(1.12) contrast(0.95)');
+    else if (edit.effectPreset === 'vhs_retro') parts.push('contrast(1.18) saturate(1.25) sepia(0.18)');
+    else if (edit.effectPreset === 'cinema_bloom') parts.push('brightness(1.05) contrast(1.12)');
+  }
   if ((edit.sharpness || 0) > 0.15) {
     parts.push('url(#asiaflix-ultra-sharp)');
   }
@@ -291,15 +329,13 @@ export function paintDelogoOverlay(
 
   ctx.clearRect(0, 0, w, h);
 
-  // Offscreen scratch buffer for clean neighbor sampling without self-contamination
   const scratchW = Math.min(320, w);
   const scratchH = Math.min(180, h);
   try {
-    // Draw media frame at low-res offscreen first or directly per mask
     const temp = document.createElement('canvas');
     temp.width = scratchW;
     temp.height = scratchH;
-    const tCtx = temp.getContext('2d');
+    const tCtx = temp.getContext('2d', { willReadFrequently: true });
     if (!tCtx) return;
 
     tCtx.drawImage(mediaEl, 0, 0, scratchW, scratchH);
@@ -310,81 +346,78 @@ export function paintDelogoOverlay(
       const mw = Math.max(8, Math.min(w - mx, (mask.wPct / 100) * w));
       const mh = Math.max(8, Math.min(h - my, (mask.hPct / 100) * h));
 
-      const sx = Math.max(0, Math.floor((mask.xPct / 100) * scratchW));
-      const sy = Math.max(0, Math.floor((mask.yPct / 100) * scratchH));
-      const sw = Math.max(4, Math.min(scratchW - sx, Math.ceil((mask.wPct / 100) * scratchW)));
-      const sh = Math.max(4, Math.min(scratchH - sy, Math.ceil((mask.hPct / 100) * scratchH)));
+      const sx = Math.max(1, Math.floor((mask.xPct / 100) * scratchW));
+      const sy = Math.max(1, Math.floor((mask.yPct / 100) * scratchH));
+      const sw = Math.max(4, Math.min(scratchW - sx - 1, Math.ceil((mask.wPct / 100) * scratchW)));
+      const sh = Math.max(4, Math.min(scratchH - sy - 1, Math.ceil((mask.hPct / 100) * scratchH)));
 
-      // Sample thin perimeter pixels around the mask box and interpolate smoothly
-      const sampleRing = (rx: number, ry: number, rw: number, rh: number): [number, number, number] => {
-        try {
-          const data = tCtx.getImageData(
-            Math.max(0, Math.min(scratchW - 1, rx)),
-            Math.max(0, Math.min(scratchH - 1, ry)),
-            Math.max(1, rw),
-            Math.max(1, rh)
-          ).data;
-          let r = 0;
-          let g = 0;
-          let b = 0;
-          const count = Math.max(1, data.length / 4);
-          for (let i = 0; i < data.length; i += 4) {
-            r += data[i];
-            g += data[i + 1];
-            b += data[i + 2];
-          }
-          return [Math.round(r / count), Math.round(g / count), Math.round(b / count)];
-        } catch {
-          return [16, 16, 22];
-        }
+      // Multi-ring pixel-by-pixel perimeter color interpolation across mask interior (no solid dark block!)
+      const frameData = tCtx.getImageData(0, 0, scratchW, scratchH).data;
+      const samplePx = (px: number, py: number): [number, number, number] => {
+        const cx = Math.max(0, Math.min(scratchW - 1, Math.round(px)));
+        const cy = Math.max(0, Math.min(scratchH - 1, Math.round(py)));
+        const off = (cy * scratchW + cx) * 4;
+        return [frameData[off], frameData[off + 1], frameData[off + 2]];
       };
 
-      const topC = sampleRing(sx, Math.max(0, sy - 4), sw, 3);
-      const botC = sampleRing(sx, Math.min(scratchH - 4, sy + sh + 1), sw, 3);
-      const leftC = sampleRing(Math.max(0, sx - 4), sy, 3, sh);
-      const rightC = sampleRing(Math.min(scratchW - 4, sx + sw + 1), sy, 3, sh);
+      const patchCanvas = document.createElement('canvas');
+      patchCanvas.width = sw;
+      patchCanvas.height = sh;
+      const pCtx = patchCanvas.getContext('2d');
+      if (pCtx) {
+        const patchImg = pCtx.createImageData(sw, sh);
+        const out = patchImg.data;
+        const rxTop = Math.max(0, sy - 2);
+        const rxBot = Math.min(scratchH - 1, sy + sh + 1);
+        const rxLeft = Math.max(0, sx - 2);
+        const rxRight = Math.min(scratchW - 1, sx + sw + 1);
+
+        for (let y = 0; y < sh; y++) {
+          const v = sh > 1 ? y / (sh - 1) : 0.5;
+          const leftC = samplePx(rxLeft, sy + y);
+          const rightC = samplePx(rxRight, sy + y);
+          for (let x = 0; x < sw; x++) {
+            const u = sw > 1 ? x / (sw - 1) : 0.5;
+            const topC = samplePx(sx + x, rxTop);
+            const botC = samplePx(sx + x, rxBot);
+
+            // Inverse-distance weighting to all 4 nearest perimeter edges
+            const wL = 1 / Math.max(0.08, u);
+            const wR = 1 / Math.max(0.08, 1 - u);
+            const wT = 1 / Math.max(0.08, v);
+            const wB = 1 / Math.max(0.08, 1 - v);
+            const wSum = wL + wR + wT + wB;
+
+            const r = Math.round((leftC[0] * wL + rightC[0] * wR + topC[0] * wT + botC[0] * wB) / wSum);
+            const g = Math.round((leftC[1] * wL + rightC[1] * wR + topC[1] * wT + botC[1] * wB) / wSum);
+            const b = Math.round((leftC[2] * wL + rightC[2] * wR + topC[2] * wT + botC[2] * wB) / wSum);
+
+            // Feathered alpha at perimeter edges so border blends seamlessly into video
+            const edgeDist = Math.min(u, 1 - u, v, 1 - v);
+            const alpha = edgeDist < 0.14 ? Math.round((edgeDist / 0.14) * 255) : 255;
+            const idx = (y * sw + x) * 4;
+            out[idx] = r;
+            out[idx + 1] = g;
+            out[idx + 2] = b;
+            out[idx + 3] = alpha;
+          }
+        }
+        pCtx.putImageData(patchImg, 0, 0);
+      }
 
       ctx.save();
-      const feather = Math.max(2, Math.min(20, mask.feather || 8));
-      const radius = Math.min(12, mw * 0.2, mh * 0.2);
-
+      const feather = Math.max(2, Math.min(20, mask.feather || 10));
+      const radius = Math.min(14, mw * 0.22, mh * 0.22);
       ctx.beginPath();
       ctx.roundRect(mx, my, mw, mh, radius);
       ctx.clip();
-
-      if (mask.mode === 'blur-blend') {
-        ctx.filter = `blur(${Math.max(10, feather + 4)}px) brightness(0.95)`;
-        ctx.drawImage(
-          temp,
-          Math.max(0, sx - 4),
-          Math.max(0, sy - 4),
-          Math.min(scratchW, sw + 8),
-          Math.min(scratchH, sh + 8),
-          mx - 6,
-          my - 6,
-          mw + 12,
-          mh + 12
-        );
-        ctx.filter = 'none';
-      }
-
-      // Bilinear gradient from top-left-right-bottom border colors
-      const vGrad = ctx.createLinearGradient(mx, my, mx, my + mh);
-      vGrad.addColorStop(0, `rgba(${topC[0]}, ${topC[1]}, ${topC[2]}, ${mask.mode === 'inpaint' ? 0.96 : 0.45})`);
-      vGrad.addColorStop(1, `rgba(${botC[0]}, ${botC[1]}, ${botC[2]}, ${mask.mode === 'inpaint' ? 0.96 : 0.45})`);
-      ctx.fillStyle = vGrad;
-      ctx.fillRect(mx, my, mw, mh);
-
-      const hGrad = ctx.createLinearGradient(mx, my, mx + mw, my);
-      hGrad.addColorStop(0, `rgba(${leftC[0]}, ${leftC[1]}, ${leftC[2]}, 0.55)`);
-      hGrad.addColorStop(0.5, 'rgba(0,0,0,0)');
-      hGrad.addColorStop(1, `rgba(${rightC[0]}, ${rightC[1]}, ${rightC[2]}, 0.55)`);
-      ctx.fillStyle = hGrad;
-      ctx.fillRect(mx, my, mw, mh);
+      ctx.filter = `blur(${Math.max(4, Math.round(feather * 0.65))}px)`;
+      ctx.drawImage(patchCanvas, mx - 2, my - 2, mw + 4, mh + 4);
+      ctx.filter = 'none';
       ctx.restore();
     }
   } catch {
-    // Cross-origin video frames without CORS fall back cleanly to frosted backdrop mask boxes in JSX
+    // Cross-origin video frames without CORS fall back cleanly to feathered backdrop-filter blur in JSX
   }
 }
 

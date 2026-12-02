@@ -37,7 +37,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     return (
       <nav
         aria-label="App Navigation Bar"
-        className="fixed bottom-0 left-0 right-0 z-[250] bg-[#07080e]/95 backdrop-blur-2xl border-t border-white/10 px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),8px)] grid grid-cols-5 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.85)]"
+        className="fixed bottom-0 left-0 right-0 z-[250] bg-white/[0.06] backdrop-blur-2xl border-t border-white/15 px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),8px)] grid grid-cols-5 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.45)]"
       >
         <button
           type="button"
@@ -128,7 +128,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   return (
     <aside
       aria-label="Quick Navigation Dock"
-      className="fixed bottom-6 right-5 z-40 p-1.5 rounded-2xl bg-[#0b0c14]/95 backdrop-blur-2xl border-2 border-[#e50914]/60 shadow-[0_12px_40px_rgba(229,9,20,0.5)] flex items-center gap-2"
+      className="fixed bottom-6 right-5 z-40 p-1.5 rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-white/20 shadow-[0_12px_40px_rgba(229,9,20,0.35)] flex items-center gap-2"
     >
       <button
         onClick={onGoHome}

@@ -267,7 +267,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   return (
     <section
       aria-label="Video engagement & comments"
-      className="bg-[#0a0b12] border-t border-white/10 px-3 sm:px-4 py-3 space-y-3"
+      className="bg-white/[0.03] backdrop-blur-2xl border-t border-white/15 px-3 sm:px-4 py-3 space-y-3"
     >
       {/* YouTube-Style Horizontal Action Bar */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
@@ -356,7 +356,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
 
       {/* Expandable Interactive Comments Section */}
       {commentsOpen && (
-        <div className="rounded-2xl bg-[#10111a]/95 border border-white/10 p-3 sm:p-3.5 space-y-3">
+        <div className="rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.32)] p-3 sm:p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
               <span>Comments</span>
@@ -386,7 +386,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
               onChange={(e) => setCommentText(e.target.value)}
               placeholder={`Comment as ${activeProfileMeta.username}...`}
               maxLength={240}
-              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-black/50 border border-white/10 focus:border-[#ff1e56] text-xs text-white placeholder-zinc-500 outline-none"
+              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-white/[0.06] backdrop-blur-md border border-white/15 focus:border-[#ff1e56] text-xs text-white placeholder-zinc-400 outline-none"
             />
             <button
               type="submit"
@@ -467,7 +467,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
                           value={replyText}
                           onChange={(e) => setReplyText(e.target.value)}
                           placeholder={`Reply to ${c.username || c.author}...`}
-                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-black/50 border border-white/10 text-[11px] text-white outline-none focus:border-[#ff1e56]"
+                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/15 text-[11px] text-white outline-none focus:border-[#ff1e56]"
                         />
                         <button
                           type="button"

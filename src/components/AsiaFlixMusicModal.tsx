@@ -38,6 +38,7 @@ import {
   resolveOkRuOrVkNativeStream,
   getDynamicVideoEngagement,
   formatCompactMetric,
+  trackStreamNetworkUsageMB,
 } from '../services/vipPlayerHelper';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
@@ -69,6 +70,9 @@ interface AsiaFlixMusicModalProps {
 interface KineticCue extends SubtitleCue {
   mode: 'verse' | 'chorus';
   focusWord: string;
+  animClass: 'afp-lyric-typing' | 'afp-lyric-swipe' | 'afp-lyric-smoke' | 'afp-lyric-glow' | 'afp-lyric-wave';
+  lyricColor: string;
+  cueFont: string;
 }
 
 type MusicFilterTab = 'All' | 'Hindi OST' | 'K-Drama OST' | 'Fan Favorite';
@@ -100,6 +104,26 @@ function classifyKineticCues(rawCues: SubtitleCue[], totalDurationSec: number, i
     if (key) freqMap.set(key, (freqMap.get(key) || 0) + 1);
   });
 
+  const tSeriesAnims = [
+    'afp-lyric-typing',
+    'afp-lyric-swipe',
+    'afp-lyric-smoke',
+    'afp-lyric-glow',
+    'afp-lyric-wave',
+  ] as const;
+  const chorusColors = ['#ff2a6d', '#fbbf24', '#ff6b35', '#38bdf8'];
+  const verseColors = ['#ffffff', '#e2e8f0', '#fbcfe8'];
+  const chorusFonts = [
+    '"Cormorant Garamond", "Playfair Display", Georgia, serif',
+    '"Playfair Display", "Cormorant Garamond", Georgia, serif',
+    '"Cinzel", "Cormorant Garamond", Georgia, serif',
+  ];
+  const verseFonts = [
+    '"Montserrat", "Plus Jakarta Sans", sans-serif',
+    '"Plus Jakarta Sans", "Inter", sans-serif',
+    '"Outfit", "Montserrat", sans-serif',
+  ];
+
   return baseCues.map((c, idx) => {
     const clean = c.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     const key = clean.toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]+/g, '');
@@ -112,11 +136,23 @@ function classifyKineticCues(rawCues: SubtitleCue[], totalDurationSec: number, i
     const words = clean.split(/\s+/).filter(Boolean);
     const longestWord =
       words.reduce((best, cur) => (cur.length >= best.length ? cur : best), words[0] || '') || clean;
+    const animClass = tSeriesAnims[idx % tSeriesAnims.length];
+    const lyricColor =
+      mode === 'chorus'
+        ? chorusColors[idx % chorusColors.length]
+        : verseColors[idx % verseColors.length];
+    const cueFont =
+      mode === 'chorus'
+        ? chorusFonts[idx % chorusFonts.length]
+        : verseFonts[idx % verseFonts.length];
     return {
       ...c,
       text: clean,
       mode,
       focusWord: longestWord.toUpperCase(),
+      animClass,
+      lyricColor,
+      cueFont,
     };
   });
 }
@@ -331,6 +367,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       const mbps = Number(conn?.downlink) || 12.4;
       setNetworkDownlinkMbps(mbps);
       setSessionDataMb((prev) => prev + 0.14);
+      trackStreamNetworkUsageMB(0.14);
     }, 1000);
     return () => window.clearInterval(t);
   }, [isOpen, viewMode, isPlaying]);
@@ -572,7 +609,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     if (!vid || !aud || !resolvedAudioSrc) return;
     const lipOffset = activeEditProfile?.lipSyncOffsetSec || 0;
     const targetAudTime = Math.max(0, vid.currentTime + lipOffset);
-    if (Math.abs(aud.currentTime - targetAudTime) > 0.25) {
+    if (Math.abs(aud.currentTime - targetAudTime) > 0.45) {
       try {
         aud.currentTime = targetAudTime;
       } catch {}
@@ -684,10 +721,10 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Music Studio"
-      className="fixed inset-0 z-[104] bg-[#07070c] text-white overflow-y-auto flex flex-col"
+      className="fixed inset-0 z-[104] bg-[#070811]/75 backdrop-blur-2xl text-white overflow-y-auto flex flex-col"
     >
       {/* Top Studio Header */}
-      <header className="sticky top-0 z-40 h-14 px-3 sm:px-6 bg-[#07070c]/95 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+      <header className="sticky top-0 z-40 h-14 px-3 sm:px-6 bg-[#0b0d17]/70 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           {viewMode === 'watch' && (
             <button
@@ -756,7 +793,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
         </div>
 
         {allMusicVideos.length === 0 ? (
-          <div className="p-10 rounded-3xl bg-[#10111a] border border-white/10 text-center space-y-3 my-8">
+          <div className="p-10 rounded-3xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-center space-y-3 my-8">
             <div className="w-16 h-16 mx-auto rounded-2xl bg-[#e50914]/15 border border-[#ff1e56]/40 flex items-center justify-center">
               <Disc3 className="w-8 h-8 text-[#ff1e56] animate-spin" style={{ animationDuration: '5s' }} />
             </div>
@@ -780,7 +817,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       className={`px-3.5 py-1.5 rounded-full text-xs font-black border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                         active
                           ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.4)]'
-                          : 'bg-[#10111a] hover:bg-[#171926] text-zinc-300 border-white/10'
+                          : 'bg-white/[0.06] backdrop-blur-xl hover:bg-white/[0.12] text-zinc-300 border-white/10'
                       }`}
                     >
                       {tab}
@@ -794,7 +831,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
             </div>
 
             {filteredMusic.length === 0 ? (
-              <div className="p-8 rounded-2xl bg-[#10111a] border border-white/10 text-center text-sm text-zinc-400">
+              <div className="p-8 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-center text-sm text-zinc-400">
                 No music videos match &quot;{searchQuery || filterTab}&quot;.
               </div>
             ) : (
@@ -814,7 +851,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       key={track.id}
                       type="button"
                       onClick={() => handleSelectSongFromCatalog({ track, drama })}
-                      className="group text-left rounded-2xl bg-[#10111a]/90 hover:bg-[#161826] border border-white/10 hover:border-[#ff1e56]/60 p-3 transition-all cursor-pointer space-y-3 shadow-lg hover:shadow-[0_14px_34px_rgba(229,9,20,0.2)]"
+                      className="group text-left rounded-2xl bg-white/[0.06] backdrop-blur-xl hover:bg-white/[0.12] border border-white/10 hover:border-[#ff1e56]/60 p-3 transition-all cursor-pointer space-y-3 shadow-lg hover:shadow-[0_14px_34px_rgba(229,9,20,0.2)]"
                     >
                       <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-zinc-900 border border-white/10">
                         <img
@@ -987,8 +1024,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           if (hasPlaybackStartedRef.current && midBufferTimerRef.current === null) {
                             midBufferTimerRef.current = window.setTimeout(() => {
                               midBufferTimerRef.current = null;
-                              const v = videoRef.current;
-                              if (v && !v.paused && v.readyState < 3) {
+                               const v = videoRef.current;
+                              if (v && !v.paused && v.readyState < 2) {
                                 setIsBuffering(true);
                               }
                             }, 1850);
@@ -999,7 +1036,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             midBufferTimerRef.current = window.setTimeout(() => {
                               midBufferTimerRef.current = null;
                               const v = videoRef.current;
-                              if (v && !v.paused && v.readyState < 3) {
+                              if (v && !v.paused && v.readyState < 2) {
                                 setIsBuffering(true);
                               }
                             }, 1850);
@@ -1049,10 +1086,10 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             setIsBuffering(false);
                             setIsLoadingStream(false);
                           }
-                          syncAudioWithVideo();
                           const nowMs = Date.now();
                           if (nowMs - lastTimeCommitMsRef.current >= 250 || vid.paused) {
                             lastTimeCommitMsRef.current = nowMs;
+                            syncAudioWithVideo();
                             setCurrentTime(ct);
                           }
                         }}
@@ -1142,26 +1179,23 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         className={`pointer-events-none absolute z-25 flex flex-col gap-0.5 transition-all duration-500 bg-transparent ${activeLyricPlacement.zoneClass}`}
                       >
                         {showBrandTagForKineticCue && (
-                          <span className="text-[9px] leading-none opacity-40 font-normal tracking-wider text-[#d4dae4]">
-                            AsiaFlix Prime
+                          <span className="text-[9px] leading-none opacity-65 font-semibold tracking-wider text-amber-200/90">
+                            AsiaFlix Prime • Music
                           </span>
                         )}
                         <p
-                          key={`lyric-${activeKineticCue.id}`}
+                          key={`lyric-${activeKineticCue.id}-${activeKineticCue.animClass}`}
                           style={{
-                            fontFamily: trackLyricFont,
-                            fontWeight: 300,
-                            textShadow: '0 2px 6px rgba(0, 0, 0, 0.85)',
+                            fontFamily: activeKineticCue.cueFont || trackLyricFont,
+                            fontWeight: activeKineticCue.mode === 'chorus' ? 700 : 500,
+                            textShadow:
+                              activeKineticCue.mode === 'chorus'
+                                ? `0 3px 14px rgba(0, 0, 0, 0.92), 0 0 18px ${activeKineticCue.lyricColor}55`
+                                : '0 2px 8px rgba(0, 0, 0, 0.9)',
                             background: 'transparent',
-                            color:
-                              activeKineticCue.id % 3 === 0
-                                ? '#a8b0be'
-                                : activeKineticCue.id % 2 === 0
-                                ? '#d4dae4'
-                                : '#ffffff',
-                            opacity: 0.78,
+                            color: activeKineticCue.lyricColor,
                           }}
-                          className={`${activeLyricPlacement.sizeClass} font-light tracking-wide leading-snug`}
+                          className={`${activeLyricPlacement.sizeClass} ${activeKineticCue.animClass} tracking-wide leading-snug italic sm:not-italic`}
                         >
                           {activeKineticCue.text}
                         </p>
@@ -1172,9 +1206,9 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     {drmShield.isRecordingPromptOpen && !drmShield.isQuotaExhausted && (
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute inset-0 z-[88] bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center select-none"
+                        className="absolute inset-0 z-[88] bg-black/75 backdrop-blur-xl flex flex-col items-center justify-center p-5 text-center select-none"
                       >
-                        <div className="max-w-md w-full rounded-2xl bg-[#10111a] border border-[#ff1e56]/55 p-5 space-y-3">
+                        <div className="max-w-md w-full rounded-2xl bg-[#0b0d17]/80 backdrop-blur-2xl border border-[#ff1e56]/55 p-5 space-y-3">
                           <Camera className="w-7 h-7 text-[#ff1e56] mx-auto" />
                           <h4 className="text-sm font-black text-white">
                             🎥 Screen Recording Detected — Daily Support Quota
@@ -1331,7 +1365,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
               )}
 
               {/* DIRECTLY BELOW VIDEO PLAYER (YOUTUBE LAYOUT): Song Title, Series Badge & Credits */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#10111a] border border-white/10 space-y-3">
+              <div className="p-4 sm:p-5 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#e50914]/25 to-[#ff7a00]/25 border border-[#ff1e56]/40 text-[10px] font-black uppercase text-amber-300">
@@ -1432,7 +1466,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       className={`w-full p-2.5 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
                         isActive
                           ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/15 border-[#ff1e56]/70 shadow-[0_0_20px_rgba(229,9,20,0.3)]'
-                          : 'bg-[#10111a] hover:bg-[#171926] border-white/10'
+                          : 'bg-white/[0.06] backdrop-blur-xl hover:bg-white/[0.12] border-white/10'
                       }`}
                     >
                       <div className="relative w-28 aspect-video rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">

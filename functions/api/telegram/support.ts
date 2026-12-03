@@ -4,7 +4,10 @@ interface Env {
   TELEGRAM_BACKUP_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKENS?: string;
   TELEGRAM_SUPPORT_CHAT_ID?: string;
+  RENDER_BOT_URL?: string;
 }
+
+const DEFAULT_RENDER_BOT_URL = 'https://asiaflix-bot.onrender.com';
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
@@ -30,6 +33,39 @@ const collectSupportTokens = (bodyToken: unknown, env: Env): string[] => {
   }
   return valid;
 };
+
+async function relaySupportViaRenderBot(
+  env: Env,
+  chatId: string,
+  text: string
+): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  const baseUrl = (env.RENDER_BOT_URL || DEFAULT_RENDER_BOT_URL).replace(/\/+$/, '');
+  const routes = [`${baseUrl}/announce-support`, `${baseUrl}/api/telegram/support`];
+  let lastError = 'Render bot support relay unreachable.';
+  for (const route of routes) {
+    try {
+      const resp = await fetch(route, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId, text }),
+      });
+      const json = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        success?: boolean;
+        messageId?: number;
+        message_id?: number;
+        error?: string;
+      };
+      if (resp.ok && (json.ok || json.success)) {
+        return { ok: true, messageId: json.messageId ?? json.message_id };
+      }
+      if (json.error) lastError = json.error;
+    } catch {
+      // try next relay route
+    }
+  }
+  return { ok: false, error: lastError };
+}
 
 export const onRequestPost = async (context: { request: Request; env: Env }) => {
   try {
@@ -65,9 +101,13 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       return Response.json({ ok: false, error: 'Invalid Telegram chatId format.' }, { status: 400 });
     }
     if (candidateTokens.length === 0) {
+      const relayRes = await relaySupportViaRenderBot(context.env, chatId, text);
+      if (relayRes.ok) {
+        return Response.json({ ok: true, messageId: relayRes.messageId, relayedViaRender: true });
+      }
       return Response.json(
-        { ok: false, error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN).' },
-        { status: 503 }
+        { ok: false, error: relayRes.error || 'Telegram Bot tokens unavailable and Render relay failed.' },
+        { status: 502 }
       );
     }
 
@@ -97,7 +137,12 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         // try next failover token
       }
     }
-    return Response.json({ ok: false, error: lastError }, { status: 502 });
+
+    const relayFallback = await relaySupportViaRenderBot(context.env, chatId, text);
+    if (relayFallback.ok) {
+      return Response.json({ ok: true, messageId: relayFallback.messageId, relayedViaRender: true });
+    }
+    return Response.json({ ok: false, error: lastError || relayFallback.error }, { status: 502 });
   } catch {
     return Response.json({ ok: false, error: 'Telegram support proxy error.' }, { status: 500 });
   }

@@ -749,6 +749,63 @@ async function startServer(): Promise<void> {
     return valid;
   };
 
+  const DEFAULT_RENDER_BOT_URL = 'https://asiaflix-bot.onrender.com';
+
+  const resolveRenderBotBaseUrl = async (): Promise<string> => {
+    const raw = (process.env.RENDER_BOT_URL || DEFAULT_RENDER_BOT_URL).trim().replace(/\/+$/, '');
+    if (raw === DEFAULT_RENDER_BOT_URL) return raw;
+    try {
+      await assertSafePublicUrl(raw);
+      return raw;
+    } catch {
+      return DEFAULT_RENDER_BOT_URL;
+    }
+  };
+
+  const relayToRenderBot = async (
+    routeSuffixes: string[],
+    payload: Record<string, unknown>
+  ): Promise<{
+    ok: boolean;
+    messageId?: number;
+    messageIds?: Array<{ chatId: string; messageId?: number }>;
+    results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
+    error?: string;
+  }> => {
+    const baseUrl = await resolveRenderBotBaseUrl();
+    let lastErr = 'Live Render Telegram bot relay unreachable.';
+    for (const suffix of routeSuffixes) {
+      try {
+        const resp = await fetch(`${baseUrl}${suffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          success?: boolean;
+          messageId?: number;
+          message_id?: number;
+          messageIds?: Array<{ chatId: string; messageId?: number }>;
+          results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
+          error?: string;
+        };
+        if (resp.ok && (data.ok || data.success)) {
+          return {
+            ok: true,
+            messageId: data.messageId ?? data.message_id,
+            messageIds: data.messageIds,
+            results: data.results,
+          };
+        }
+        if (data.error) lastErr = data.error;
+      } catch {
+        // try next relay route
+      }
+    }
+    return { ok: false, error: lastErr };
+  };
+
   // Unified Telegram Proxy: Private Support / Drama Request Group (-1004303101631)
   app.post('/api/telegram/support', async (req: Request, res: Response) => {
     try {
@@ -784,9 +841,17 @@ async function startServer(): Promise<void> {
         return;
       }
       if (candidateTokens.length === 0) {
-        res.status(503).json({
+        const relay = await relayToRenderBot(['/announce-support', '/api/telegram/support'], {
+          chatId,
+          text,
+        });
+        if (relay.ok) {
+          res.json({ ok: true, messageId: relay.messageId, relayed: true });
+          return;
+        }
+        res.status(502).json({
           ok: false,
-          error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN).',
+          error: relay.error || 'Live Render Telegram bot relay could not deliver the support message.',
         });
         return;
       }
@@ -818,7 +883,15 @@ async function startServer(): Promise<void> {
           // try next failover token
         }
       }
-      res.status(502).json({ ok: false, error: lastError });
+      const relay = await relayToRenderBot(['/announce-support', '/api/telegram/support'], {
+        chatId,
+        text,
+      });
+      if (relay.ok) {
+        res.json({ ok: true, messageId: relay.messageId, relayed: true });
+        return;
+      }
+      res.status(502).json({ ok: false, error: lastError || relay.error });
     } catch {
       res.status(500).json({ ok: false, error: 'Telegram support proxy error.' });
     }
@@ -876,13 +949,6 @@ async function startServer(): Promise<void> {
         res.status(400).json({ ok: false, error: 'No valid Telegram release channel/chat ID provided.' });
         return;
       }
-      if (candidateTokens.length === 0) {
-        res.status(503).json({
-          ok: false,
-          error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN / TELEGRAM_BACKUP_BOT_TOKEN).',
-        });
-        return;
-      }
 
       const replyMarkup = body.replyMarkup && typeof body.replyMarkup === 'object' ? body.replyMarkup : undefined;
       const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
@@ -892,6 +958,34 @@ async function startServer(): Promise<void> {
           : typeof body.photoUrl === 'string'
           ? body.photoUrl.trim()
           : '';
+
+      if (candidateTokens.length === 0) {
+        const relay = await relayToRenderBot(['/announce-stream', '/api/telegram/release'], {
+          chatId: targetChatIds[0],
+          chatIds: targetChatIds,
+          caption,
+          text: caption,
+          imageBase64,
+          imageUrl,
+          photoUrl: imageUrl,
+          replyMarkup,
+        });
+        if (relay.ok) {
+          res.json({
+            ok: true,
+            messageId: relay.messageId,
+            messageIds: relay.messageIds,
+            results: relay.results,
+            relayed: true,
+          });
+          return;
+        }
+        res.status(502).json({
+          ok: false,
+          error: relay.error || 'Live Render Telegram bot relay could not deliver the release announcement.',
+        });
+        return;
+      }
 
       let imageBin: Buffer | null = null;
       if (imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
@@ -1012,9 +1106,30 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      const relay = await relayToRenderBot(['/announce-stream', '/api/telegram/release'], {
+        chatId: targetChatIds[0],
+        chatIds: targetChatIds,
+        caption,
+        text: caption,
+        imageBase64,
+        imageUrl,
+        photoUrl: imageUrl,
+        replyMarkup,
+      });
+      if (relay.ok) {
+        res.json({
+          ok: true,
+          messageId: relay.messageId,
+          messageIds: relay.messageIds,
+          results: relay.results,
+          relayed: true,
+        });
+        return;
+      }
+
       res.status(502).json({
         ok: false,
-        error: results[0]?.error || 'Telegram release post failed across all targets.',
+        error: results[0]?.error || relay.error || 'Telegram release post failed across all targets.',
         results,
       });
     } catch {
@@ -1079,13 +1194,6 @@ async function startServer(): Promise<void> {
       };
 
       const candidateTokens = collectTelegramTokens(body.botToken, false);
-      if (candidateTokens.length === 0) {
-        res.status(503).json({
-          ok: false,
-          error: 'TELEGRAM_BOT_TOKEN is not configured on the server.',
-        });
-        return;
-      }
 
       const rawTargets: string[] = [];
       if (Array.isArray(body.chatIds)) {
@@ -1111,6 +1219,25 @@ async function startServer(): Promise<void> {
 
       const action = body.action || 'edit';
       const cleanText = String(body.text || '').trim();
+      if (candidateTokens.length === 0) {
+        const relay = await relayToRenderBot(['/manage-message', '/api/telegram/manage'], {
+          action,
+          chatId: targetChats[0],
+          chatIds: targetChats,
+          messageId,
+          text: cleanText,
+          replyMarkup: body.replyMarkup,
+        });
+        if (relay.ok) {
+          res.json({ ok: true, method: action, chatId: targetChats[0], relayed: true });
+          return;
+        }
+        res.status(502).json({
+          ok: false,
+          error: relay.error || 'Live Render Telegram bot relay could not complete manage action.',
+        });
+        return;
+      }
       let lastError = 'Telegram manage action failed.';
 
       for (const chatId of targetChats) {
@@ -1179,7 +1306,20 @@ async function startServer(): Promise<void> {
         }
       }
 
-      res.status(502).json({ ok: false, error: lastError });
+      const relay = await relayToRenderBot(['/manage-message', '/api/telegram/manage'], {
+        action,
+        chatId: targetChats[0],
+        chatIds: targetChats,
+        messageId,
+        text: cleanText,
+        replyMarkup: body.replyMarkup,
+      });
+      if (relay.ok) {
+        res.json({ ok: true, method: action, chatId: targetChats[0], relayed: true });
+        return;
+      }
+
+      res.status(502).json({ ok: false, error: lastError || relay.error });
     } catch {
       res.status(500).json({ ok: false, error: 'Telegram manage proxy error.' });
     }

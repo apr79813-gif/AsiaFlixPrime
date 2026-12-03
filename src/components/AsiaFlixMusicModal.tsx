@@ -573,8 +573,20 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
         return Math.min(94, prev + stepSize);
       });
     }, stepMs);
-    return () => window.clearInterval(timer);
-  }, [isLoadingStream, isBuffering, activeTrack?.id]);
+    const watchdog = window.setInterval(() => {
+      const vid = videoRef.current;
+      if (vid && vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
+        clearMidBufferTimer();
+        setLoadPercent(100);
+        setIsLoadingStream(false);
+        setIsBuffering(false);
+      }
+    }, 250);
+    return () => {
+      window.clearInterval(timer);
+      window.clearInterval(watchdog);
+    };
+  }, [isLoadingStream, isBuffering, activeTrack?.id, clearMidBufferTimer]);
 
   useEffect(() => {
     const vid = videoRef.current;
@@ -760,7 +772,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Music Studio"
-      className="fixed inset-0 z-[104] bg-[#070811]/75 backdrop-blur-2xl text-white overflow-y-auto flex flex-col"
+      onWheel={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-[104] bg-[#070811]/75 backdrop-blur-2xl text-white overflow-y-auto overscroll-contain touch-pan-y flex flex-col"
     >
       {/* Clean 3-Part Glass Top Studio Header */}
       <header className="sticky top-0 z-40 h-13 px-3 sm:px-6 bg-white/[0.06] backdrop-blur-2xl border-b border-white/10 grid grid-cols-3 items-center gap-2 shrink-0">
@@ -954,7 +967,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
             {/* LEFT / MAIN COLUMN: 16:9 Player + Title + Engagement Bar + Comments */}
             <div className="lg:col-span-8 space-y-4">
               {!effectiveInstalledApp && (
-                <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-[#ff1e56]/35 shadow-2xl flex items-center justify-center">
+                <div className="afp-keep-dark relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-[#ff1e56]/35 shadow-2xl flex items-center justify-center">
                   <img
                     src={activeTrack.thumbnailUrl || activeDrama?.backdrop || activeDrama?.poster}
                     alt={activeTrack.songTitle}
@@ -1002,7 +1015,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                   onPointerMove={revealPlayerControlsTemporarily}
                   onTouchStart={revealPlayerControlsTemporarily}
                   onClick={revealPlayerControlsTemporarily}
-                  className={`relative overflow-hidden bg-black border border-white/15 shadow-[0_20px_70px_rgba(0,0,0,0.9)] group select-none flex items-center justify-center ${
+                  className={`afp-keep-dark relative overflow-hidden bg-black border border-white/15 shadow-[0_20px_70px_rgba(0,0,0,0.9)] group select-none flex items-center justify-center ${
                     isFullscreen ? 'w-screen h-screen rounded-none' : 'w-full aspect-video rounded-2xl'
                   }`}
                 >
@@ -1130,7 +1143,12 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             handleNextPrevTrack(1);
                             return;
                           }
-                          if (vid.readyState >= 2) {
+                          if (vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
+                            clearMidBufferTimer();
+                            setLoadPercent(100);
+                            setIsBuffering(false);
+                            setIsLoadingStream(false);
+                          } else if (vid.readyState >= 2) {
                             clearMidBufferTimer();
                             setIsBuffering(false);
                             setIsLoadingStream(false);
@@ -1164,17 +1182,19 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/45" />
 
-                    {/* Auto-Hiding Tiny Frosted-Glass Live Network Speed Pill */}
-                    <div
-                      className={`pointer-events-none absolute top-2.5 left-3 z-30 text-[9px] px-2 py-0.5 bg-black/20 backdrop-blur-sm border border-white/10 rounded-full text-white/65 flex items-center gap-1 font-medium tabular-nums transition-opacity duration-300 ${
-                        playerControlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
-                      }`}
-                    >
-                      <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>{(networkDownlinkMbps / 8).toFixed(1)} MB/s</span>
-                      <span className="opacity-50">•</span>
-                      <span>{sessionDataMb.toFixed(1)} MB</span>
-                    </div>
+                    {/* Auto-Hiding Tiny Frosted-Glass Live Network Speed Pill (Admin Only) */}
+                    {isAdminAuthenticated && (
+                      <div
+                        className={`pointer-events-none absolute top-2.5 left-3 z-30 text-[9px] px-2 py-0.5 bg-black/20 backdrop-blur-sm border border-white/10 rounded-full text-white/65 flex items-center gap-1 font-medium tabular-nums transition-opacity duration-300 ${
+                          playerControlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      >
+                        <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse" />
+                        <span>{(networkDownlinkMbps / 8).toFixed(1)} MB/s</span>
+                        <span className="opacity-50">•</span>
+                        <span>{sessionDataMb.toFixed(1)} MB</span>
+                      </div>
+                    )}
 
                     {drmShield.isTimerRunning && !canBypassCaptureProtection && (
                       <div className="pointer-events-none absolute top-3 right-3 z-40 px-2.5 py-1 rounded-full bg-red-950/90 border border-[#ff1e56]/70 text-white text-[10px] font-black flex items-center gap-1.5 tabular-nums">
@@ -1380,7 +1400,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {!canBypassCaptureProtection && (
+                            {isAdminAuthenticated && !canBypassCaptureProtection && (
                               <button
                                 type="button"
                                 onClick={() => drmShield.triggerSupportRecordMode()}

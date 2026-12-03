@@ -756,6 +756,20 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     }
   }, [isMuted]);
 
+  useEffect(() => {
+    if (!isActive || resolvedType !== 'video') return;
+    if (!isBuffering && hasVideoFrame) return;
+    const watchdog = window.setInterval(() => {
+      const vid = videoRef.current;
+      if (vid && vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
+        setLoadPercent(100);
+        setHasVideoFrame(true);
+        setIsBuffering(false);
+      }
+    }, 250);
+    return () => window.clearInterval(watchdog);
+  }, [isActive, resolvedType, isBuffering, hasVideoFrame]);
+
   const handleVideoLoadedMetadata = () => {
     const vid = videoRef.current;
     if (!vid) return;
@@ -784,6 +798,11 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     const vid = videoRef.current;
     if (!vid) return;
     const t = vid.currentTime;
+    if (vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
+      setLoadPercent(100);
+      setHasVideoFrame(true);
+      setIsBuffering(false);
+    }
     const nowWall = Date.now();
     const shouldTick = nowWall - lastReelTimeUpdateRef.current >= 250 || vid.paused;
     if (shouldTick) {
@@ -1590,7 +1609,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           e.preventDefault();
         }
       }}
-      className="fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden"
+      className="afp-keep-dark fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden"
     >
       <style>{`
         @keyframes afpClipLogoGlide {
@@ -1636,14 +1655,14 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         <div className="flex items-center gap-2 pointer-events-auto">
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/55 backdrop-blur-xl border border-[#ff1e56]/40 text-white">
             <Clapperboard className="w-3.5 h-3.5 text-[#ff1e56]" />
-            <span className="text-xs sm:text-sm font-black tracking-tight">🎬 Reels</span>
+            <span className="text-xs sm:text-sm font-black tracking-tight">🎬 Clips</span>
             {showAdminClipCount && (
               <span className="text-[10px] font-bold text-amber-300 ml-1">
                 [Admin: {visibleClips.length} Clips]
               </span>
             )}
           </div>
-          {effectiveInstalledApp && (
+          {isAdminAuthenticated && effectiveInstalledApp && (
             <div className="bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/80 font-medium tabular-nums">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               <span>{(reelSpeedMbps / 8).toFixed(1)} MB/s</span>
@@ -1665,7 +1684,10 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
 
       {/* Vertical Snap-Scroll Feed (App-Only Video Streaming Gate when on Website) */}
       {!effectiveInstalledApp ? (
-        <div className="flex-1 overflow-y-auto pt-16 pb-10 px-4 max-w-2xl mx-auto w-full space-y-5">
+        <div
+          onWheel={(e) => e.stopPropagation()}
+          className="flex-1 overflow-y-auto overscroll-contain touch-pan-y pt-16 pb-10 px-4 max-w-2xl mx-auto w-full space-y-5"
+        >
           <div className="p-6 rounded-3xl bg-white/[0.06] backdrop-blur-xl border border-[#ff1e56]/40 text-center space-y-3 shadow-2xl">
             <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_25px_rgba(229,9,20,0.65)]">
               <Smartphone className="w-7 h-7 text-white" />
@@ -1744,7 +1766,8 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className="flex-1 w-full h-full snap-y snap-mandatory overflow-y-scroll no-scrollbar"
+          onWheel={(e) => e.stopPropagation()}
+          className="flex-1 w-full h-full snap-y snap-mandatory overflow-y-scroll overscroll-contain touch-pan-y no-scrollbar"
         >
           {visibleClips.map((clip, idx) => {
             const drama = dramaById.get(clip.dramaId);

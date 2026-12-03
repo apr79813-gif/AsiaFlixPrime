@@ -278,6 +278,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerServiceWorker();
 }
 
+export const OFFICIAL_RENDER_BOT_URL = 'https://asiaflix-bot.onrender.com';
 export const DEFAULT_STREAM_RELEASE_ID = '@aisaflixprime';
 export const DEFAULT_CHAT_SUPPORT_ID = '-1004303101631';
 export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
@@ -291,6 +292,50 @@ export const OFFICIAL_RELEASE_CHAT_IDS = [
   OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
   OFFICIAL_MAIN_CHANNEL_ID,
 ];
+
+async function relayToRenderTelegram(
+  routeSuffixes: string[],
+  payload: Record<string, unknown>
+): Promise<{
+  ok: boolean;
+  messageId?: number;
+  messageIds?: Array<{ chatId: string; messageId?: number }>;
+  results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
+  error?: string;
+}> {
+  const base = OFFICIAL_RENDER_BOT_URL.replace(/\/+$/, '');
+  let lastError = 'Live Render Telegram bot relay unavailable.';
+  for (const suffix of routeSuffixes) {
+    try {
+      const resp = await fetch(`${base}${suffix}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        success?: boolean;
+        messageId?: number;
+        message_id?: number;
+        messageIds?: Array<{ chatId: string; messageId?: number }>;
+        results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
+        error?: string;
+      };
+      if (resp.ok && (json.ok || json.success)) {
+        return {
+          ok: true,
+          messageId: json.messageId ?? json.message_id,
+          messageIds: json.messageIds,
+          results: json.results,
+        };
+      }
+      if (json.error) lastError = json.error;
+    } catch {
+      // try next Render relay route
+    }
+  }
+  return { ok: false, error: lastError };
+}
 
 function isEmptyOrSpamTelegramText(raw: string): boolean {
   const clean = (raw || '').trim();
@@ -383,16 +428,30 @@ export async function sendSupportOrRequestTelegramMessage(
       return { success: true, messageId: data.messageId };
     }
     if (!token) {
+      const relay = await relayToRenderTelegram(['/announce-support', '/api/telegram/support'], {
+        chatId,
+        text: cleanText,
+      });
+      if (relay.ok) {
+        return { success: true, messageId: relay.messageId };
+      }
       return {
         success: false,
-        error: data.error || `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+        error: relay.error || data.error || `Unable to deliver message to ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
       };
     }
   } catch {
     if (!token) {
+      const relay = await relayToRenderTelegram(['/announce-support', '/api/telegram/support'], {
+        chatId,
+        text: cleanText,
+      });
+      if (relay.ok) {
+        return { success: true, messageId: relay.messageId };
+      }
       return {
         success: false,
-        error: `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+        error: relay.error || `Unable to reach Telegram relay for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
       };
     }
   }
@@ -400,9 +459,16 @@ export async function sendSupportOrRequestTelegramMessage(
   if (token) {
     return sendTelegramBroadcast(token, chatId, cleanText);
   }
+  const finalRelay = await relayToRenderTelegram(['/announce-support', '/api/telegram/support'], {
+    chatId,
+    text: cleanText,
+  });
+  if (finalRelay.ok) {
+    return { success: true, messageId: finalRelay.messageId };
+  }
   return {
     success: false,
-    error: `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+    error: finalRelay.error || `Unable to deliver message to ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
   };
 }
 
@@ -476,11 +542,47 @@ export async function sendTelegramBroadcast(
       };
     }
     if (!cleanToken) {
-      return { success: false, error: proxyData.error || 'Telegram server broadcast failed.' };
+      const relay = await relayToRenderTelegram(
+        isSupportDestination
+          ? ['/announce-support', '/api/telegram/support']
+          : ['/announce-stream', '/api/telegram/release'],
+        proxyBody
+      );
+      if (relay.ok) {
+        return {
+          success: true,
+          messageId: relay.messageId,
+          messageIds: relay.messageIds,
+          results: relay.results,
+        };
+      }
+      return { success: false, error: relay.error || proxyData.error || 'Telegram broadcast relay failed.' };
     }
   } catch {
     if (!cleanToken) {
-      return { success: false, error: 'Network error reaching Telegram broadcast proxy.' };
+      const relay = await relayToRenderTelegram(
+        isSupportDestination
+          ? ['/announce-support', '/api/telegram/support']
+          : ['/announce-stream', '/api/telegram/release'],
+        isSupportDestination
+          ? { chatId: cleanChannel, text }
+          : {
+              chatId: cleanChannel,
+              chatIds: resolveReleaseTargetChatIds(cleanChannel),
+              caption: text,
+              text,
+              ...(replyMarkup ? { replyMarkup } : {}),
+            }
+      );
+      if (relay.ok) {
+        return {
+          success: true,
+          messageId: relay.messageId,
+          messageIds: relay.messageIds,
+          results: relay.results,
+        };
+      }
+      return { success: false, error: relay.error || 'Network error reaching Telegram broadcast relay.' };
     }
   }
 
@@ -942,11 +1044,43 @@ export async function sendBrandedTelegramEpisodePost(
         };
       }
       if (!cleanToken) {
-        return { success: false, error: proxyData.error || 'Telegram release proxy failed.' };
+        const relay = await relayToRenderTelegram(['/announce-stream', '/api/telegram/release'], {
+          chatId: primaryTarget,
+          chatIds: targetChatIds,
+          caption,
+          imageBase64,
+          imageUrl: payload.imageUrl,
+          replyMarkup: replyMarkupObj,
+        });
+        if (relay.ok) {
+          return {
+            success: true,
+            messageId: relay.messageId,
+            messageIds: relay.messageIds,
+            results: relay.results,
+          };
+        }
+        return { success: false, error: relay.error || proxyData.error || 'Telegram release relay failed.' };
       }
     } catch {
       if (!cleanToken) {
-        return { success: false, error: 'Network error reaching Telegram release proxy.' };
+        const relay = await relayToRenderTelegram(['/announce-stream', '/api/telegram/release'], {
+          chatId: primaryTarget,
+          chatIds: targetChatIds,
+          caption,
+          imageBase64,
+          imageUrl: payload.imageUrl,
+          replyMarkup: replyMarkupObj,
+        });
+        if (relay.ok) {
+          return {
+            success: true,
+            messageId: relay.messageId,
+            messageIds: relay.messageIds,
+            results: relay.results,
+          };
+        }
+        return { success: false, error: relay.error || 'Network error reaching Telegram release relay.' };
       }
     }
 
@@ -1251,11 +1385,43 @@ export async function sendVegaStyleTelegramReleasePost(
         };
       }
       if (!cleanToken) {
-        return { success: false, error: proxyData.error || 'Telegram release proxy failed.' };
+        const relay = await relayToRenderTelegram(['/announce-stream', '/api/telegram/release'], {
+          chatId: primaryTarget,
+          chatIds: targetChatIds,
+          caption,
+          imageBase64,
+          imageUrl: payload.imageUrl,
+          replyMarkup: replyMarkupObj,
+        });
+        if (relay.ok) {
+          return {
+            success: true,
+            messageId: relay.messageId,
+            messageIds: relay.messageIds,
+            results: relay.results,
+          };
+        }
+        return { success: false, error: relay.error || proxyData.error || 'Telegram release relay failed.' };
       }
     } catch {
       if (!cleanToken) {
-        return { success: false, error: 'Network error reaching Telegram release proxy.' };
+        const relay = await relayToRenderTelegram(['/announce-stream', '/api/telegram/release'], {
+          chatId: primaryTarget,
+          chatIds: targetChatIds,
+          caption,
+          imageBase64,
+          imageUrl: payload.imageUrl,
+          replyMarkup: replyMarkupObj,
+        });
+        if (relay.ok) {
+          return {
+            success: true,
+            messageId: relay.messageId,
+            messageIds: relay.messageIds,
+            results: relay.results,
+          };
+        }
+        return { success: false, error: relay.error || 'Network error reaching Telegram release relay.' };
       }
     }
 
@@ -1653,7 +1819,55 @@ export async function sendCustomTelegramGroupPost(params: {
       return { ok: false, error: directJson.description || 'Failed sending Telegram post.' };
     }
 
-    return { ok: false, error: data.error || 'Telegram release post failed.' };
+    // Failover to live Render bot relay if server proxy tokens are unset or failed
+    const relayPayload = {
+      caption: combinedHtml,
+      text: combinedHtml,
+      imageUrl: cleanPhoto,
+      photoUrl: cleanPhoto,
+      replyMarkup,
+      chatId: primaryChat,
+      chatIds: targetChatIds,
+    };
+    const relay = await relayToRenderTelegram(['/announce-stream', '/api/telegram/release'], relayPayload);
+    if (relay.ok && relay.messageId) {
+      const deliveredPairs =
+        Array.isArray(relay.messageIds) && relay.messageIds.length > 0
+          ? relay.messageIds
+          : [{ chatId: primaryChat, messageId: relay.messageId }];
+      let isPinned = false;
+      if (params.pinAfterSend) {
+        for (const pair of deliveredPairs) {
+          if (!pair.messageId) continue;
+          const pinRes = await manageTelegramMessage({
+            action: 'pin',
+            chatId: pair.chatId,
+            messageId: pair.messageId,
+            botToken: params.botToken,
+          });
+          if (pinRes.ok) isPinned = true;
+        }
+      }
+      for (const pair of deliveredPairs) {
+        if (!pair.messageId) continue;
+        saveTelegramSentEntry({
+          messageId: pair.messageId,
+          chatId: pair.chatId,
+          title: cleanTitle || 'Telegram Post',
+          text: combinedHtml,
+          photoUrl: cleanPhoto,
+          buttonLabel: params.buttonLabel?.trim() || undefined,
+          buttonUrl: params.buttonUrl?.trim() || undefined,
+          buttonLabel2: params.buttonLabel2?.trim() || undefined,
+          buttonUrl2: params.buttonUrl2?.trim() || undefined,
+          pinned: isPinned,
+          sentAt: Date.now(),
+        });
+      }
+      return { ok: true, messageId: relay.messageId, messageIds: relay.messageIds };
+    }
+
+    return { ok: false, error: relay.error || data.error || 'Telegram release post failed.' };
   } catch (err) {
     return {
       ok: false,
@@ -1703,11 +1917,47 @@ export async function manageTelegramMessage(params: {
       }
       return { ok: true };
     }
-    return { ok: false, error: data.error || 'Telegram manage action failed.' };
+    const relay = await relayToRenderTelegram(['/manage-message', '/api/telegram/manage'], {
+      action: params.action,
+      chatId,
+      chatIds: targetChatIds,
+      messageId: params.messageId,
+      text: params.text,
+      replyMarkup: params.replyMarkup,
+    });
+    if (relay.ok) {
+      if (params.action === 'delete') {
+        removeTelegramSentEntry(params.messageId);
+      } else if (params.action === 'pin') {
+        updateTelegramSentEntry(params.messageId, { pinned: true });
+      } else if (params.text !== undefined) {
+        updateTelegramSentEntry(params.messageId, { text: params.text });
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: relay.error || data.error || 'Telegram manage action failed.' };
   } catch (err) {
+    const relay = await relayToRenderTelegram(['/manage-message', '/api/telegram/manage'], {
+      action: params.action,
+      chatId,
+      chatIds: targetChatIds,
+      messageId: params.messageId,
+      text: params.text,
+      replyMarkup: params.replyMarkup,
+    });
+    if (relay.ok) {
+      if (params.action === 'delete') {
+        removeTelegramSentEntry(params.messageId);
+      } else if (params.action === 'pin') {
+        updateTelegramSentEntry(params.messageId, { pinned: true });
+      } else if (params.text !== undefined) {
+        updateTelegramSentEntry(params.messageId, { text: params.text });
+      }
+      return { ok: true };
+    }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Telegram manage request failed.',
+      error: err instanceof Error ? err.message : relay.error || 'Telegram manage request failed.',
     };
   }
 }

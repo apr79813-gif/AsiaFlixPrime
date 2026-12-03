@@ -1389,13 +1389,15 @@ export class SubtitleVoiceEngine {
       this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
       this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.04);
       this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.05);
+      // Leave attachedVideo.volume untouched at 1.0 when WebAudio graph controls BGM bed
       try {
-        this.attachedVideo.muted = false;
-        this.attachedVideo.volume = Math.max(0.75, this.originalVideoVolume || 1);
+        this.attachedVideo.dataset.afpInternalDuck = '0';
+        if (this.attachedVideo.muted) this.attachedVideo.muted = false;
       } catch {}
     } else {
-      // Non-CORS fallback: mute original voice completely during active dub speech so two voices NEVER clash
+      // Non-CORS fallback: mute original voice completely during active dub speech while tagging afpInternalDuck so UI slider stays locked at 100%
       try {
+        this.attachedVideo.dataset.afpInternalDuck = '1';
         this.attachedVideo.muted = false;
         this.attachedVideo.volume = speakingNow ? 0.0 : 0.18;
       } catch {}
@@ -1420,7 +1422,15 @@ export class SubtitleVoiceEngine {
     }
     if (this.attachedVideo && !this.isExternalAudioMode) {
       try {
-        this.attachedVideo.volume = Math.max(0.25, this.originalVideoVolume || 1);
+        const vid = this.attachedVideo;
+        if (vid.dataset.afpInternalDuck === '1') {
+          vid.volume = Math.max(0.25, this.originalVideoVolume || 1);
+          queueMicrotask(() => {
+            try {
+              vid.dataset.afpInternalDuck = '0';
+            } catch {}
+          });
+        }
       } catch {}
     }
   }
@@ -1432,7 +1442,9 @@ export class SubtitleVoiceEngine {
     this.queuedCueKeys.clear();
     this.ensureAudioContext();
     if (this.attachedVideo && !this.isExternalAudioMode) {
-      this.originalVideoVolume = this.attachedVideo.volume || 1;
+      if (this.attachedVideo.dataset.afpInternalDuck !== '1') {
+        this.originalVideoVolume = this.attachedVideo.volume || 1;
+      }
     }
     this.applyBgmDucking(false);
     const lookaheadStart =
@@ -1800,17 +1812,22 @@ export class SubtitleVoiceEngine {
       () => fetch(`/api/neural-tts?${qsBase.toString()}&provider=gtx`),
     ];
 
-    for (const doFetch of attempts) {
-      try {
-        const resp = await doFetch();
-        if (!resp.ok) continue;
-        const arr = await resp.arrayBuffer();
-        if (arr.byteLength > 0) {
-          const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
-          return { bytes: arr, usedGtxFallback: providerHeader === 'gtx' };
+    for (let pass = 0; pass < 2; pass++) {
+      for (const doFetch of attempts) {
+        try {
+          const resp = await doFetch();
+          if (!resp.ok) continue;
+          const arr = await resp.arrayBuffer();
+          if (arr.byteLength > 0) {
+            const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
+            return { bytes: arr, usedGtxFallback: providerHeader === 'gtx' };
+          }
+        } catch {
+          // try next endpoint silently
         }
-      } catch {
-        // try next endpoint
+      }
+      if (pass === 0) {
+        await new Promise<void>((r) => setTimeout(r, 450));
       }
     }
     return null;
@@ -1834,41 +1851,46 @@ export class SubtitleVoiceEngine {
         return finalLine;
       };
 
-      // Tier 1: Server translation proxy (/api/translate GET)
-      try {
-        const res = await fetch(
-          `/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`
-        );
-        if (res.ok) {
-          const data = (await res.json()) as { translatedText?: string };
-          const hiText = (data?.translatedText || '').trim();
-          if (hiText && (/[\u0900-\u097F]/.test(hiText) || hiText.toLowerCase() !== clean.toLowerCase())) {
-            return formatResult(hiText);
+      for (let retry = 0; retry < 2; retry++) {
+        // Tier 1: Server translation proxy (/api/translate GET)
+        try {
+          const res = await fetch(
+            `/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`
+          );
+          if (res.ok) {
+            const data = (await res.json()) as { translatedText?: string };
+            const hiText = (data?.translatedText || '').trim();
+            if (hiText && (/[\u0900-\u097F]/.test(hiText) || hiText.toLowerCase() !== clean.toLowerCase())) {
+              return formatResult(hiText);
+            }
           }
+        } catch {
+          // Fall through to direct browser Google GTX call
         }
-      } catch {
-        // Fall through to direct browser Google GTX call
-      }
 
-      // Tier 2: Direct browser Google GTX fallback so English/non-Hindi subtitles ALWAYS translate to Hindi/Hinglish
-      try {
-        const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&q=${encodeURIComponent(
-          clean.slice(0, 2000)
-        )}`;
-        const gtxRes = await fetch(gtxUrl);
-        if (gtxRes.ok) {
-          const data = (await gtxRes.json()) as unknown[];
-          const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
-          const hiText = sentences
-            .map((s) => (typeof s?.[0] === 'string' ? s[0] : ''))
-            .join('')
-            .trim();
-          if (hiText) {
-            return formatResult(hiText);
+        // Tier 2: Direct browser Google GTX fallback so English/non-Hindi subtitles ALWAYS translate to Hindi/Hinglish
+        try {
+          const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&q=${encodeURIComponent(
+            clean.slice(0, 2000)
+          )}`;
+          const gtxRes = await fetch(gtxUrl);
+          if (gtxRes.ok) {
+            const data = (await gtxRes.json()) as unknown[];
+            const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
+            const hiText = sentences
+              .map((s) => (typeof s?.[0] === 'string' ? s[0] : ''))
+              .join('')
+              .trim();
+            if (hiText) {
+              return formatResult(hiText);
+            }
           }
+        } catch {
+          // Retry once silently
         }
-      } catch {
-        // Final fallback below
+        if (retry === 0) {
+          await new Promise<void>((r) => setTimeout(r, 250));
+        }
       }
     }
     return this.activeRawLangCode === 'hinglish' ? convertToNaturalHinglish(clean) : clean;
@@ -2058,7 +2080,7 @@ export class SubtitleVoiceEngine {
         Number.isFinite(currentVidTime) &&
         cue &&
         cue.end > 0 &&
-        currentVidTime > cue.end + 4.5
+        currentVidTime > cue.end + 0.35
       ) {
         this.turnQueue.shift();
         continue;
@@ -2146,8 +2168,11 @@ export class SubtitleVoiceEngine {
         const targetRate = requiredRate * this.videoPlaybackRate;
 
         const isGtxMaleShift = usedGtxFallback && profile.gender === 'M';
-        const isGtxDeepShift = usedGtxFallback && turn.profileId === 'Deep_Male_Char';
-        const isGtxExplicitChild = usedGtxFallback && this.voicePersona === 'child';
+        const isGtxDeepShift =
+          usedGtxFallback &&
+          (turn.profileId === 'Deep_Male_Char' || turn.profileId === 'Emperor' || this.voicePersona === 'deep_male');
+        const isYouthOrChild =
+          turn.profileId === 'Child_Char' || this.voicePersona === 'child';
 
         const effectiveRate = Math.min(1.15 * Math.max(1, this.videoPlaybackRate), Math.max(1.0, targetRate));
         source.playbackRate.value = effectiveRate;
@@ -2158,8 +2183,10 @@ export class SubtitleVoiceEngine {
             ? -140
             : isGtxMaleShift
             ? -90
-            : isGtxExplicitChild
-            ? 85
+            : isYouthOrChild
+            ? usedGtxFallback
+              ? 85
+              : 55
             : Math.max(-90, Math.min(65, profile.detuneCents));
           source.detune.value = personaDetune + emotionCents;
         }
@@ -2167,13 +2194,27 @@ export class SubtitleVoiceEngine {
         const itemGain = ctx.createGain();
         itemGain.gain.value = Math.min(1.38, turn.volumeMult);
 
-        if (isGtxMaleShift || isGtxDeepShift) {
+        if (isGtxMaleShift || isGtxDeepShift || turn.profileId === 'Emperor') {
           const maleFormantShelf = ctx.createBiquadFilter();
           maleFormantShelf.type = 'lowshelf';
-          maleFormantShelf.frequency.value = isGtxDeepShift ? 145 : 165;
-          maleFormantShelf.gain.value = isGtxDeepShift ? 5 : 3.5;
+          maleFormantShelf.frequency.value = isGtxDeepShift || turn.profileId === 'Emperor' ? 145 : 165;
+          maleFormantShelf.gain.value = isGtxDeepShift || turn.profileId === 'Emperor' ? 5 : 3.5;
           source.connect(maleFormantShelf);
           maleFormantShelf.connect(itemGain);
+          itemGain.connect(gain);
+        } else if (isYouthOrChild) {
+          const childWarmth = ctx.createBiquadFilter();
+          childWarmth.type = 'peaking';
+          childWarmth.frequency.value = 420;
+          childWarmth.Q.value = 0.9;
+          childWarmth.gain.value = 2.8;
+          const childSoften = ctx.createBiquadFilter();
+          childSoften.type = 'highshelf';
+          childSoften.frequency.value = 5200;
+          childSoften.gain.value = -2.5;
+          source.connect(childWarmth);
+          childWarmth.connect(childSoften);
+          childSoften.connect(itemGain);
           itemGain.connect(gain);
         } else {
           source.connect(itemGain);

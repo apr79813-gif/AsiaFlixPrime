@@ -1549,7 +1549,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Welcome Back - AsiaFlix Prime"
-        className="fixed inset-0 z-[105] bg-[#050509] overflow-y-auto"
+        onWheel={(e) => e.stopPropagation()}
+        className="fixed inset-0 z-[105] bg-[#050509] overflow-y-auto overscroll-contain touch-pan-y"
       >
         <input
           ref={photoInputRef}
@@ -2489,7 +2490,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Prime Profile Hub"
-      className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-2xl overflow-y-auto pt-0 pb-32"
+      onWheel={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-2xl overflow-y-auto overscroll-contain touch-pan-y pt-0 pb-32"
     >
       <input
         ref={photoInputRef}
@@ -2510,7 +2512,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         {/* SECTION 1: CUSTOM COVER BANNER STRICTLY ON MAIN PROFILE PAGE */}
         {subView === 'main' ? (
           <div className="relative w-full shrink-0">
-            <div className="relative h-56 min-h-[224px] shrink-0 w-full overflow-hidden rounded-b-3xl bg-white/[0.05] backdrop-blur-xl">
+            <div className="afp-keep-dark relative h-56 min-h-[224px] shrink-0 w-full overflow-hidden rounded-b-3xl bg-[#0b0d17] backdrop-blur-xl">
               {activeCoverBanner && (
                 <img
                   src={activeCoverBanner}
@@ -3189,20 +3191,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           {
                             id: 'default' as AppThemeMode,
                             label: 'Default',
-                            sub: 'Frosted Glass',
-                            swatch: 'from-[#1a0a1f] via-[#2b0b20] to-[#0f172a]',
+                            sub: 'Clean White',
+                            swatch: 'from-[#ffffff] via-[#f1f5f9] to-[#e2e8f0]',
                           },
                           {
                             id: 'dark' as AppThemeMode,
                             label: 'Dark',
-                            sub: 'True OLED',
+                            sub: 'Classic Black',
                             swatch: 'from-[#020205] via-[#06060b] to-[#000000]',
                           },
                           {
                             id: 'eye-protect' as AppThemeMode,
                             label: 'Eye Protect',
                             sub: 'Warm Amber',
-                            swatch: 'from-[#281b0f] via-[#1f160c] to-[#120d06]',
+                            swatch: 'from-[#f5ebd6] via-[#ebd7b0] to-[#d4a559]',
                           },
                         ] as const
                       ).map((opt) => {

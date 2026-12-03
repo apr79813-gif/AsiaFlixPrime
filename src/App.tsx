@@ -4667,6 +4667,41 @@ export default function App() {
     };
   }, []);
 
+  const hasBlockingModalOpen = Boolean(
+    (selectedDrama && !isMiniPlayer) ||
+      isWatchlistOpen ||
+      isNotificationsOpen ||
+      isRequestOpen ||
+      isSupportOpen ||
+      isArcadeOpen ||
+      isAdminOpen ||
+      isInstantSearchOpen ||
+      isAppDrawerOpen ||
+      isClipsOpen ||
+      isMusicOpen ||
+      isAsiaFlixUseOpen ||
+      isProfileModalOpen ||
+      isFirstTimeProfileGateOpen ||
+      isAppDownloadModalOpen ||
+      isAppUpdateModalOpen ||
+      isAdminModeSwitcherOpen ||
+      rouletteState.isOpen ||
+      isBirthdayModalOpen ||
+      (appLockState.isLocked && !isAdminOpen)
+  );
+
+  useEffect(() => {
+    if (!hasBlockingModalOpen) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [hasBlockingModalOpen]);
+
   return (
     <div
       className={`min-h-screen bg-transparent text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full ${
@@ -5514,7 +5549,8 @@ export default function App() {
       {isInstantSearchOpen && (
         <div 
           onClick={() => setIsInstantSearchOpen(false)}
-          className="fixed inset-0 z-50 flex items-start justify-center p-4 sm:p-6 pt-16 sm:pt-20 bg-black/85 backdrop-blur-md animate-fade-in"
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-50 flex items-start justify-center p-4 sm:p-6 pt-16 sm:pt-20 bg-black/85 backdrop-blur-md overscroll-contain animate-fade-in"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
@@ -5714,7 +5750,10 @@ export default function App() {
                   </div>
 
                   {/* Instant Results List */}
-                  <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                  <div
+                    onWheel={(e) => e.stopPropagation()}
+                    className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-2"
+                  >
                     {matchingResults.length === 0 ? (
                       <div className="py-12 text-center text-zinc-400">
                         <p className="text-sm font-bold text-zinc-300">
@@ -5849,7 +5888,8 @@ export default function App() {
       {appInstallEnabled && isAppDownloadModalOpen && (
         <div
           onClick={() => setIsAppDownloadModalOpen(false)}
-          className="fixed inset-0 z-[85] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in overflow-y-auto"
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[85] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in overflow-y-auto overscroll-contain touch-pan-y"
           role="dialog"
           aria-modal="true"
           aria-label="Download Official AsiaFlix Prime App"
@@ -6204,7 +6244,8 @@ export default function App() {
       {isAdminModeSwitcherOpen && isAdminAuthenticated && (
         <div
           onClick={() => setIsAdminModeSwitcherOpen(false)}
-          className="fixed inset-0 z-[10010] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[10010] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label="Select View Mode"
@@ -6312,7 +6353,8 @@ export default function App() {
           onClick={() => {
             if (!isAppUpdating) setIsAppUpdateModalOpen(false);
           }}
-          className="fixed inset-0 z-[98] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[98] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label="New Update Available!"

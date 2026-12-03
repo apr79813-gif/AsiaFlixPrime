@@ -799,7 +799,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       }
                     }
                   }}
-                  className="aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-white/[0.04] backdrop-blur-xl select-none"
+                  className="afp-hero-stage aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
                 >
                   {/* Strict Phone (16:9 Hero Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
                   <img
@@ -852,7 +852,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       )}
                     </div>
 
-                  <h1 className="text-xl sm:text-3xl md:text-4xl font-extrabold leading-tight tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] line-clamp-2 no-underline mt-1">
+                  <h1
+                    className={`text-xl sm:text-3xl md:text-4xl leading-[1.08] line-clamp-2 no-underline mt-1 ${getPosterTitleStyleClass(
+                      heroDrama
+                    )}`}
+                  >
                     {heroDrama.title}
                   </h1>
 

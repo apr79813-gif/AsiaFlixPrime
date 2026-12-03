@@ -179,7 +179,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     ];
 
     return (
-      <header className="sticky top-0 z-50 w-full bg-white/[0.05] backdrop-blur-2xl border-b border-white/15 shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
+      <header className="sticky top-0 z-50 w-full bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_8px_30px_rgba(0,0,0,0.28)]">
         {/* Main Native App Top Bar */}
         <div className="max-w-[1440px] mx-auto h-14 px-4 flex items-center justify-between gap-3">
           {/* Left: Official Brand Emblem + Title */}
@@ -198,10 +198,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 referrerPolicy="no-referrer"
                 style={{
                   filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-                  mixBlendMode: 'screen',
                   background: 'transparent',
                 }}
-                className="w-9 h-9 object-contain shrink-0"
+                className="afp-brand-logo w-9 h-9 object-contain shrink-0"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -314,7 +313,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.4)] transition-all">
+    <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_10px_30px_rgba(0,0,0,0.28)] transition-all">
       <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2 w-full">
         {/* Brand */}
         <div className="flex items-center gap-2 shrink-0 min-w-0">
@@ -326,10 +325,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 referrerPolicy="no-referrer"
                 style={{
                   filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-                  mixBlendMode: 'screen',
                   background: 'transparent',
                 }}
-                className="w-full h-full shrink-0 object-contain group-hover:scale-105 transition-transform"
+                className="afp-brand-logo w-full h-full shrink-0 object-contain group-hover:scale-105 transition-transform"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">
@@ -476,8 +474,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Google Sheet Live Sync Pill */}
-          {onRefreshSheet && (
+          {/* Google Sheet Live Sync Pill (Admin Only) */}
+          {isAdminAuthenticated && onRefreshSheet && (
             <button
               onClick={onRefreshSheet}
               disabled={isSheetSyncing}

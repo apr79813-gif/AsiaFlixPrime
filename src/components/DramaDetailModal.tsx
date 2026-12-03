@@ -1172,7 +1172,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [activeEditProfile?.watermarkRemovalMasks, isStreamUnlocked, effectiveInstalledApp, activeStreamEp]);
 
-  // Network-adaptive Loading 1%..100% progress sweep while main stream loads or buffers
+  // Network-adaptive Loading 1%..100% progress sweep + 250ms watchdog to immediately clear stuck Loading overlays once playing
   useEffect(() => {
     if (!isVideoLoading && !isMidStreamBuffering) {
       setLoadPercent(100);
@@ -1189,8 +1189,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const timer = window.setInterval(() => {
       setLoadPercent((prev) => (prev >= 94 ? 94 : Math.min(94, prev + stepSize)));
     }, stepMs);
-    return () => window.clearInterval(timer);
-  }, [isVideoLoading, isMidStreamBuffering, activeStreamEp, drama?.id]);
+    const watchdog = window.setInterval(() => {
+      const vid = videoRef.current;
+      if (vid && vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
+        clearMidBufferTimer();
+        setLoadPercent(100);
+        setIsVideoLoading(false);
+        setIsMidStreamBuffering(false);
+        setIsVideoFrameReady(true);
+      }
+    }, 250);
+    return () => {
+      window.clearInterval(timer);
+      window.clearInterval(watchdog);
+    };
+  }, [isVideoLoading, isMidStreamBuffering, activeStreamEp, drama?.id, clearMidBufferTimer]);
 
   useEffect(() => {
     voiceEngineRef.current?.setPlaybackRate(effectivePlaybackRate);
@@ -2803,7 +2816,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       showHudFeedback(`🎙️ ${option.label} AI Dub Active • Original BGM Preserved`);
     } catch {
       setIsAiDubLoading(false);
-      showHudFeedback(`⚠️ Could not initialize ${option.label} AI Dub`);
     }
   };
 
@@ -2936,7 +2948,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           if (!cancelled) {
             setParsedSubCues([]);
             setIsSubLoading(false);
-            showHudFeedback('⚠️ Unable to load subtitle track');
           }
         });
       return () => {
@@ -4155,7 +4166,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         onContextMenu={(e) => {
           if (!effectiveCaptureBypass) e.preventDefault();
         }}
-        className={`drm-protected-stage bg-black relative overflow-hidden flex items-center justify-center select-none ${
+        className={`drm-protected-stage afp-keep-dark bg-black relative overflow-hidden flex items-center justify-center select-none ${
           isFullscreenActive ? 'w-full h-full aspect-video' : 'aspect-video w-full'
         }`}
       >
@@ -5059,6 +5070,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     vid.volume = 0;
                     return;
                   }
+                  if (vid.dataset.afpInternalDuck === '1' || isSubtitleAudioOn) {
+                    return;
+                  }
                   setAudioVolume(vid.volume);
                   setIsAudioMuted(vid.muted);
                   if (audioRef.current) {
@@ -5108,7 +5122,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       }
                     }
                   }
-                  if (vid.currentTime > 0 && vid.readyState >= 2) {
+                  if (vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
                     clearMidBufferTimer();
                     setLoadPercent(100);
                     setIsVideoFrameReady(true);
@@ -5622,15 +5636,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         <span className="text-[10.5px] sm:text-[11px] font-mono font-bold text-white/95 tabular-nums whitespace-nowrap">
                           {formatTimeSeconds(currentVideoTime)} / {formatTimeSeconds(videoDuration)}
                         </span>
-                        <span
-                          title="Live stream throughput & session data usage"
-                          className="hidden sm:inline-flex items-center gap-1 text-[9px] px-2 py-0.5 bg-black/20 backdrop-blur-sm border border-white/10 rounded-full text-white/65 font-medium tabular-nums whitespace-nowrap"
-                        >
-                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                          <span>{liveDownlinkMbs.toFixed(1)} MB/s</span>
-                          <span className="text-white/35">•</span>
-                          <span>{sessionDataMb.toFixed(1)} MB</span>
-                        </span>
+                        {isAdmin && (
+                          <span
+                            title="Live stream throughput & session data usage"
+                            className="hidden sm:inline-flex items-center gap-1 text-[9px] px-2 py-0.5 bg-black/20 backdrop-blur-sm border border-white/10 rounded-full text-white/65 font-medium tabular-nums whitespace-nowrap"
+                          >
+                            <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                            <span>{liveDownlinkMbs.toFixed(1)} MB/s</span>
+                            <span className="text-white/35">•</span>
+                            <span>{sessionDataMb.toFixed(1)} MB</span>
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -6009,10 +6025,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     </button>
                   )}
                 </div>
-                <p className="text-[10px] text-zinc-400 leading-snug">
-                  Silences original vocal dialogue while preserving soft OST/BGM (18% idle / 8% ducking) + Studio AI Voices.
-                </p>
-                {fanDubVaultProgress.totalCues > 0 && (
+                {isAdmin && (
+                  <p className="text-[10px] text-zinc-400 leading-snug">
+                    Silences original vocal dialogue while preserving soft OST/BGM (18% idle / 8% ducking) + Studio AI Voices.
+                  </p>
+                )}
+                {isAdmin && fanDubVaultProgress.totalCues > 0 && (
                   <div className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-[10px] font-bold text-emerald-300 flex items-center justify-between gap-2">
                     <span>
                       💾 Fan Dub Audio Vault: Stored ({fanDubVaultProgress.storedCount}/{fanDubVaultProgress.totalCues} Dialogues Ready)
@@ -6021,36 +6039,67 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 )}
                 <div className="space-y-1.5 py-1">
                   <span className="text-[10px] font-bold text-zinc-400 block">
-                    15-Character Studio AI Voice Persona (Zero Reload):
+                    {isAdmin ? '15-Character Studio AI Voice Persona (Zero Reload):' : 'Voice Persona:'}
                   </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5">
-                    {(
-                      [
-                        { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (15 Cast)' },
-                        ...STUDIO_15_PERSONAS.map((pid) => ({
-                          id: pid as VoicePersonaMode,
-                          label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
-                        })),
-                      ] as const
-                    ).map((vp) => (
-                      <button
-                        key={`aud-vp-${vp.id}`}
-                        type="button"
-                        onClick={() => {
-                          setVoicePersona(vp.id);
-                          voiceEngineRef.current?.setVoicePersona(vp.id);
-                          showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
-                        }}
-                        className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
-                          voicePersona === vp.id
-                            ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
-                            : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
-                        }`}
-                      >
-                        {vp.label}
-                      </button>
-                    ))}
-                  </div>
+                  {isAdmin ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5">
+                      {(
+                        [
+                          { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (15 Cast)' },
+                          ...STUDIO_15_PERSONAS.map((pid) => ({
+                            id: pid as VoicePersonaMode,
+                            label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
+                          })),
+                        ] as const
+                      ).map((vp) => (
+                        <button
+                          key={`aud-vp-${vp.id}`}
+                          type="button"
+                          onClick={() => {
+                            setVoicePersona(vp.id);
+                            voiceEngineRef.current?.setVoicePersona(vp.id);
+                            showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
+                          }}
+                          className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
+                            voicePersona === vp.id
+                              ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
+                              : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
+                          }`}
+                        >
+                          {vp.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'auto' as VoicePersonaMode, label: 'Auto' },
+                          { id: 'male' as VoicePersonaMode, label: 'Male' },
+                          { id: 'female' as VoicePersonaMode, label: 'Female' },
+                          { id: 'child' as VoicePersonaMode, label: 'Child' },
+                          { id: 'deep_male' as VoicePersonaMode, label: 'Deep' },
+                        ] as const
+                      ).map((vp) => (
+                        <button
+                          key={`aud-vp-${vp.id}`}
+                          type="button"
+                          onClick={() => {
+                            setVoicePersona(vp.id);
+                            voiceEngineRef.current?.setVoicePersona(vp.id);
+                            showHudFeedback(`🎙️ Voice: ${vp.label}`);
+                          }}
+                          className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
+                            voicePersona === vp.id
+                              ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
+                              : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
+                          }`}
+                        >
+                          {vp.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {AI_DUB_AUDIO_TRACKS.map((aiTrack) => {
@@ -6430,36 +6479,67 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </div>
                   <div className="space-y-1.5">
                     <span className="text-[10px] font-bold text-zinc-400 block">
-                      15-Character Studio AI Voice Persona:
+                      {isAdmin ? '15-Character Studio AI Voice Persona:' : 'Voice Persona:'}
                     </span>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5">
-                      {(
-                        [
-                          { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (15 Cast)' },
-                          ...STUDIO_15_PERSONAS.map((pid) => ({
-                            id: pid as VoicePersonaMode,
-                            label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
-                          })),
-                        ] as const
-                      ).map((vp) => (
-                        <button
-                          key={`cap-vp-${vp.id}`}
-                          type="button"
-                          onClick={() => {
-                            setVoicePersona(vp.id);
-                            voiceEngineRef.current?.setVoicePersona(vp.id);
-                            showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
-                          }}
-                          className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
-                            voicePersona === vp.id
-                              ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
-                              : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
-                          }`}
-                        >
-                          {vp.label}
-                        </button>
-                      ))}
-                    </div>
+                    {isAdmin ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5">
+                        {(
+                          [
+                            { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (15 Cast)' },
+                            ...STUDIO_15_PERSONAS.map((pid) => ({
+                              id: pid as VoicePersonaMode,
+                              label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
+                            })),
+                          ] as const
+                        ).map((vp) => (
+                          <button
+                            key={`cap-vp-${vp.id}`}
+                            type="button"
+                            onClick={() => {
+                              setVoicePersona(vp.id);
+                              voiceEngineRef.current?.setVoicePersona(vp.id);
+                              showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
+                              voicePersona === vp.id
+                                ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
+                                : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
+                            }`}
+                          >
+                            {vp.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'auto' as VoicePersonaMode, label: 'Auto' },
+                            { id: 'male' as VoicePersonaMode, label: 'Male' },
+                            { id: 'female' as VoicePersonaMode, label: 'Female' },
+                            { id: 'child' as VoicePersonaMode, label: 'Child' },
+                            { id: 'deep_male' as VoicePersonaMode, label: 'Deep' },
+                          ] as const
+                        ).map((vp) => (
+                          <button
+                            key={`cap-vp-${vp.id}`}
+                            type="button"
+                            onClick={() => {
+                              setVoicePersona(vp.id);
+                              voiceEngineRef.current?.setVoicePersona(vp.id);
+                              showHudFeedback(`🎙️ Voice: ${vp.label}`);
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
+                              voicePersona === vp.id
+                                ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
+                                : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
+                            }`}
+                          >
+                            {vp.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -8697,10 +8777,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           ? { transform: `translate3d(${miniPlayerOffset.x}px, ${miniPlayerOffset.y}px, 0)` }
           : undefined
       }
+      onWheel={(e) => {
+        if (!isMiniPlayer) e.stopPropagation();
+      }}
       className={
         isMiniPlayer
           ? 'fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-[65] w-60 sm:w-72 rounded-2xl border-2 border-[#e50914] bg-[#0b0d17]/65 backdrop-blur-2xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden text-white touch-none'
-          : `relative w-full min-w-full min-h-screen text-white flex flex-col animate-fade-in transition-colors duration-300 ${
+          : `relative w-full min-w-full min-h-screen overscroll-contain text-white flex flex-col animate-fade-in transition-colors duration-300 ${
               isLightsOff && isPlayerActive ? 'bg-black' : 'bg-transparent'
             }`
       }
@@ -9079,10 +9162,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           <span className="px-2.5 py-0.5 rounded-lg bg-[#f59e0b]/15 border border-[#f59e0b]/40 text-[10px] font-black text-amber-300 uppercase tracking-wider shrink-0">
                             {activeAudioBadgeText}
                           </span>
-                          <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-black uppercase tracking-wider shrink-0">
-                            <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                            <span>PRIVACY SHIELD</span>
-                          </span>
+                          {isAdmin && (
+                            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-black uppercase tracking-wider shrink-0">
+                              <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                              <span>PRIVACY SHIELD</span>
+                            </span>
+                          )}
                           {watchPartyRoom && (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#ff1e56]/25 border border-[#ff1e56]/50 text-pink-200 text-[10px] font-black uppercase tracking-wider shrink-0 animate-pulse">
                               <span>👯‍♂️ PARTY #{watchPartyRoom}</span>
@@ -9191,29 +9276,33 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                               </>
                             )}
                           </button>
-                          <button
-                            onClick={() => setIsStudioToolsOpen((prev) => !prev)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                              isStudioToolsOpen || hasActiveStudioEffects
-                                ? 'bg-gradient-to-r from-amber-500/25 to-red-500/25 border-amber-400/60 text-amber-200 shadow-[0_0_15px_rgba(245,158,11,0.3)]'
-                                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-100'
-                            }`}
-                          >
-                            <Sliders className="w-3.5 h-3.5 text-amber-400" />
-                            <span>✨ VIP Studio Deck {isStudioToolsOpen ? '▴' : '▾'}</span>
-                            {hasActiveStudioEffects && (
-                              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                            )}
-                          </button>
+                          {isAdmin && (
+                            <button
+                              onClick={() => setIsStudioToolsOpen((prev) => !prev)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                                isStudioToolsOpen || hasActiveStudioEffects
+                                  ? 'bg-gradient-to-r from-amber-500/25 to-red-500/25 border-amber-400/60 text-amber-200 shadow-[0_0_15px_rgba(245,158,11,0.3)]'
+                                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-zinc-100'
+                              }`}
+                            >
+                              <Sliders className="w-3.5 h-3.5 text-amber-400" />
+                              <span>✨ VIP Studio Deck {isStudioToolsOpen ? '▴' : '▾'}</span>
+                              {hasActiveStudioEffects && (
+                                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                              )}
+                            </button>
+                          )}
                         </div>
 
-                        <span className="text-[11px] font-semibold text-zinc-400">
-                          {activeQualityMeta.shortBadge} • Speed {playbackSpeed}x
-                        </span>
+                        {isAdmin && (
+                          <span className="text-[11px] font-semibold text-zinc-400">
+                            {activeQualityMeta.shortBadge} • Speed {playbackSpeed}x
+                          </span>
+                        )}
                       </div>
 
-                      {/* EXPANDABLE 4-TAB VIP STUDIO DECK (EQ / Loop / Vault / Watch Party) */}
-                      {isStudioToolsOpen && renderStudioToolsDeck()}
+                      {/* EXPANDABLE 4-TAB VIP STUDIO DECK (EQ / Loop / Vault / Watch Party — Admin Only) */}
+                      {isAdmin && isStudioToolsOpen && renderStudioToolsDeck()}
 
                       {/* Honest 1-line Cloud Embed Mode helper whenever stream is a third-party iframe */}
                       {resolvedPlayerSource?.type === 'iframe' && (

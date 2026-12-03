@@ -3961,23 +3961,38 @@ export function setAutoSkipIntroPref(enabled: boolean): void {
 export function getPosterTitleStyleClass(drama?: Partial<DramaItem> | { category?: string; subCategory?: string; title?: string; tags?: string[] } | null): string {
   const haystack = `${drama?.category || ''} ${drama?.subCategory || ''} ${(drama?.tags || []).join(' ')} ${drama?.title || ''}`.toLowerCase();
 
-  // 1) Royal / Historical / Fantasy / Wuxia / Xianxia / Costume
-  if (/(historical|palace|royal|sageuk|wuxia|xianxia|fantasy|dynasty|king|queen|emperor|crown|sword|magic|demon|immortal|period)/i.test(haystack)) {
-    return "font-['Cinzel_Decorative','Playfair_Display',serif] uppercase tracking-[0.07em] font-black text-transparent bg-clip-text bg-gradient-to-b from-[#fff8dc] via-[#fbd36b] to-[#c98a1c] drop-shadow-[0_4px_18px_rgba(245,158,11,0.58)]";
+  // 1) Royal / Historical / Fantasy / Wuxia / Xianxia / Costume -> Cinzel Decorative / Cinzel
+  if (/(historical|palace|royal|sageuk|wuxia|xianxia|fantasy|dynasty|king|queen|emperor|crown|sword|magic|demon|immortal|period|legend|throne)/i.test(haystack)) {
+    return "font-['Cinzel_Decorative','Cinzel','Playfair_Display',serif] uppercase tracking-[0.07em] font-black text-transparent bg-clip-text bg-gradient-to-b from-[#fff8dc] via-[#fbd36b] to-[#c98a1c] drop-shadow-[0_4px_18px_rgba(245,158,11,0.58)]";
   }
 
-  // 2) Romance / Melodrama / Musical / Emotional Love Story
-  if (/(romance|melodrama|love|heart|wedding|kiss|first\s+love|bride|affair|sweet|flower|ost|music)/i.test(haystack)) {
-    return "font-['Playfair_Display',Georgia,serif] italic font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-white via-[#ffe4ec] to-[#ffb3c6] drop-shadow-[0_4px_18px_rgba(255,30,86,0.55)]";
+  // 2) Sci-Fi / Cyberpunk / Tech / Space / Supernatural Neon -> Orbitron
+  if (/(sci-fi|scifi|cyber|space|future|ai\b|robot|quantum|alien|neon|matrix|game|time\s*travel|multiverse)/i.test(haystack)) {
+    return "font-['Orbitron','Outfit',sans-serif] uppercase font-black tracking-[0.07em] text-transparent bg-clip-text bg-gradient-to-r from-[#e0f2fe] via-[#ffffff] to-[#7dd3fc] drop-shadow-[0_4px_20px_rgba(56,189,248,0.65)]";
   }
 
-  // 3) Action / Thriller / Crime / Mystery / Sci-Fi / Revenge / Noir
-  if (/(action|thriller|crime|mystery|revenge|killer|detective|cop|mafia|gang|war|dark|horror|zombie|spy|sci-fi|noir|blood|shadow)/i.test(haystack)) {
-    return "font-['Outfit','Plus_Jakarta_Sans',sans-serif] uppercase font-black tracking-[0.1em] text-transparent bg-clip-text bg-gradient-to-b from-white via-zinc-100 to-zinc-400 drop-shadow-[0_4px_20px_rgba(229,9,20,0.72)]";
+  // 3) Action / Thriller / Crime / Revenge / War / Noir -> Bebas Neue
+  if (/(action|thriller|crime|mystery|revenge|killer|detective|cop|mafia|gang|war|dark|horror|zombie|spy|noir|blood|shadow|heist|fight)/i.test(haystack)) {
+    return "font-['Bebas_Neue','Outfit',sans-serif] uppercase font-normal tracking-[0.08em] text-transparent bg-clip-text bg-gradient-to-b from-white via-zinc-100 to-[#fda4af] drop-shadow-[0_4px_20px_rgba(229,9,20,0.75)]";
   }
 
-  // 4) Modern Youth / Comedy / Office / Family / Default Pop Poster
-  return "font-['Outfit','Plus_Jakarta_Sans',sans-serif] font-black tracking-tight text-white drop-shadow-[0_4px_18px_rgba(255,30,86,0.55)]";
+  // 4) Romance / Melodrama / Musical / Emotional Love Story -> Cormorant Garamond
+  if (/(romance|melodrama|love|heart|wedding|kiss|first\s+love|bride|affair|sweet|flower|ost|music|destiny|crush)/i.test(haystack)) {
+    return "font-['Cormorant_Garamond','Playfair_Display',Georgia,serif] italic font-bold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-white via-[#ffe4ec] to-[#ffb3c6] drop-shadow-[0_4px_18px_rgba(255,30,86,0.58)]";
+  }
+
+  // 5) Indian / Bollywood / Hindi / Festive / Epic -> Yatra One
+  if (/(bollywood|hindi|desi|indian|sultan|raja|maharaja|ishq|pyaar|dil|mumbai|family\s+saga)/i.test(haystack)) {
+    return "font-['Yatra_One','Playfair_Display',serif] font-normal tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-[#fff7ed] via-[#fed7aa] to-[#f59e0b] drop-shadow-[0_4px_18px_rgba(245,158,11,0.58)]";
+  }
+
+  // 6) Youth / Comedy / Campus / Idol / Pop -> Righteous
+  if (/(comedy|youth|school|campus|idol|pop|slice\s*of\s*life|office|rom-com|romcom|friends|summer)/i.test(haystack)) {
+    return "font-['Righteous','Outfit',sans-serif] font-normal tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-white via-[#fff1f2] to-[#fecdd3] drop-shadow-[0_4px_18px_rgba(255,30,86,0.55)]";
+  }
+
+  // 7) Classic Editorial Drama / Default Official Key-Art -> Abril Fatface
+  return "font-['Abril_Fatface','Playfair_Display',serif] font-normal tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-white via-[#f8fafc] to-[#e2e8f0] drop-shadow-[0_4px_18px_rgba(229,9,20,0.5)]";
 }
 
 // ============================================================
@@ -4566,8 +4581,11 @@ export function getAppTheme(): AppThemeMode {
 export function applyAppThemeToDom(theme: AppThemeMode): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.classList.remove('theme-default', 'theme-dark', 'theme-eye-protect');
+  root.classList.remove('theme-default', 'theme-dark', 'theme-eye-protect', 'dark');
   root.classList.add(`theme-${theme}`);
+  if (theme === 'dark') {
+    root.classList.add('dark');
+  }
 }
 
 export function setAppTheme(theme: AppThemeMode): void {

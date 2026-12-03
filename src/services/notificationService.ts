@@ -832,13 +832,27 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillText(bottomBadge, 61, 533);
 
   ctx.textBaseline = 'alphabetic';
-  ctx.font = '900 48px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = '900 40px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.shadowColor = 'rgba(0,0,0,0.92)';
   ctx.shadowBlur = 14;
-  const rawCleanTitle = stripRawMediaUrls(payload.title) || payload.title;
-  const cleanTitle = rawCleanTitle.length > 36 ? `${rawCleanTitle.slice(0, 35)}…` : rawCleanTitle;
-  ctx.fillText(cleanTitle, 42, 616);
+
+  const epStr = String(payload.episodeNumber || '').trim();
+  let statusBannerText = '--- E P I S O D E   0 1 ---';
+  if (isFilmPost || epStr.toLowerCase().includes('movie')) {
+    statusBannerText = '--- F U L L   M O V I E ---';
+  } else if (isFinal || epStr.toLowerCase().includes('complete') || epStr.toLowerCase().includes('final')) {
+    statusBannerText = '--- C O M P L E T E ---';
+  } else if (epStr.includes('-')) {
+    const cleanRange = epStr.replace(/[^0-9-]/g, '').split('-').map(n => n.padStart(2, '0')).join(' - ');
+    statusBannerText = `--- E P I S O D E   ${cleanRange} ---`;
+  } else {
+    const matchNum = epStr.match(/(\d+)/);
+    const numPad = matchNum ? matchNum[1].padStart(2, '0') : '01';
+    statusBannerText = `--- E P I S O D E   ${numPad} ---`;
+  }
+
+  ctx.fillText(statusBannerText, 42, 616);
 
   ctx.shadowBlur = 0;
   ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -1199,10 +1213,13 @@ export async function sendVegaStyleTelegramReleasePost(
 ): Promise<TelegramBroadcastResult> {
   const cleanToken = (botToken || '').trim();
   const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
-  const safeTitle = stripRawMediaUrls(payload.title) || payload.title;
-  const safeGenres = stripRawMediaUrls(payload.genres) || 'Drama, Thriller, Romance';
+  const rawTitle = stripRawMediaUrls(payload.title) || payload.title;
+  const safeTitle = escapeTelegramHtml(rawTitle.replace(/\s*\((\d{4})\)(?:\s*\(\1\))+/g, ' ($1)').replace(/\s*\(\d{4}\)$/, ''));
+  const rawGenres = stripRawMediaUrls(payload.genres) || 'Drama, Romance';
+  const top2Genres = rawGenres.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 2).join(', ');
+  const safeGenres = escapeTelegramHtml(top2Genres || 'Drama, Romance');
   const safeRating = stripRawMediaUrls(payload.ageRating) || 'UA 13+';
-  const yearTag = payload.releaseYear ? ` (${escapeTelegramHtml(String(payload.releaseYear))})` : '';
+  const yearTag = payload.releaseYear && !rawTitle.includes(String(payload.releaseYear)) ? ` (${escapeTelegramHtml(String(payload.releaseYear))})` : '';
   const epNumRaw = payload.episodeNumber ? String(payload.episodeNumber) : '';
   const isFinal =
     !payload.isMovie &&
@@ -1220,22 +1237,32 @@ export async function sendVegaStyleTelegramReleasePost(
   const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
   const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
 
+  const rawStory = stripRawMediaUrls(payload.storyline) || '';
+  const shortStory = rawStory.length > 110 ? `${rawStory.slice(0, 107).trim()}...` : rawStory;
+
   const captionLines = [
     `🏡 <b>Series Details</b>`,
-    `🎥 <b>Title:</b> ${escapeTelegramHtml(safeTitle)}${yearTag}`,
+    `🎥 <b>Title:</b> ${safeTitle}${yearTag}`,
     payload.isMovie ? `⚪ <b>Format:</b> Full Movie 1080p` : `⚪ <b>Season:</b> 01`,
     `⏹️ <b>Episode:</b> ${epLabel}`,
     `🔊 <b>Languages:</b> ${audioLine}`,
     `💿 <b>Quality:</b> 1080p FHD WEB-DL x264 • ⭐ ${escapeTelegramHtml(String(payload.rating || '9.2'))} • ${escapeTelegramHtml(safeRating)}`,
-    `🏷 <b>Genres:</b> ${escapeTelegramHtml(safeGenres)}`,
+    `🏷 <b>Genres:</b> ${safeGenres}`,
+  ];
+
+  if (shortStory) {
+    captionLines.push('', `<i>${escapeTelegramHtml(shortStory)}</i>`);
+  }
+
+  captionLines.push(
     '',
     `⏹️ <b>CLICK TO WATCH IN APP &amp; DOWNLOAD 📁</b>`,
     `🔗 <b>Direct Watch:</b> <a href="${escapeTelegramHtml(payload.watchUrl)}">${escapeTelegramHtml(payload.watchUrl)}</a>`,
     `📲 <b>Install Official App:</b> <a href="${escapeTelegramHtml(installUrl)}">${escapeTelegramHtml(installUrl)}</a>`,
     '',
     `📢 <b>Official Channel:</b> <a href="${channelUrl}">${channelUrl}</a>`,
-    `👑 <b>VIP Group:</b> <a href="${vipGroupUrl}">${vipGroupUrl}</a>`,
-  ];
+    `👑 <b>VIP Group:</b> <a href="${vipGroupUrl}">${vipGroupUrl}</a>`
+  );
 
   const caption = captionLines.join('\n');
   const replyMarkupObj = {

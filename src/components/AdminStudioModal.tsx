@@ -305,6 +305,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [editingTgMessageId, setEditingTgMessageId] = useState<number | null>(null);
   const [editingTgText, setEditingTgText] = useState('');
   const [selectedControllerSeriesId, setSelectedControllerSeriesId] = useState<string>(() => dramas[0]?.id || '');
+  const [ctrlEpisodeInput, setCtrlEpisodeInput] = useState<string>('2');
+  const [ctrlAudioTrack, setCtrlAudioTrack] = useState<string>('Hindi Dubbed');
   const [tgTargetScope, setTgTargetScope] = useState<string>('ALL_OFFICIAL');
   const [isSendingSeriesCard, setIsSendingSeriesCard] = useState(false);
 
@@ -3898,23 +3900,50 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </select>
                   </div>
 
-                  {/* Quick 16:9 Branded Series Poster Push */}
-                  <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2">
+                  {/* Simple 3-Field Admin Group Poster With Live Episode Link Verification */}
+                  <div className="p-3.5 rounded-xl bg-white/[0.05] border border-white/10 space-y-3">
                     <span className="text-[11px] font-black text-amber-300 block">
-                      🎬 1-Tap Send 16:9 Branded Series Poster Card to {tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Channels' : tgTargetScope}
+                      📢 Admin Group Poster Controller (Targets: -1005623977250 &amp; -1003730319875)
                     </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={selectedControllerSeriesId}
-                        onChange={(e) => setSelectedControllerSeriesId(e.target.value)}
-                        className="flex-1 min-w-[180px] px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs font-bold text-white outline-none"
-                      >
-                        {localDramas.map((d) => (
-                          <option key={`tg-ctrl-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
-                            {d.title} ({d.defaultAudio})
-                          </option>
-                        ))}
-                      </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 mb-1">1) Select Series</label>
+                        <select
+                          value={selectedControllerSeriesId}
+                          onChange={(e) => setSelectedControllerSeriesId(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs font-bold text-white outline-none"
+                        >
+                          {localDramas.map((d) => (
+                            <option key={`tg-ctrl-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
+                              {d.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 mb-1">2) Episode Number / Range</label>
+                        <input
+                          type="text"
+                          value={ctrlEpisodeInput}
+                          onChange={(e) => setCtrlEpisodeInput(e.target.value)}
+                          placeholder="e.g. 2, 2-5, Full Movie, Complete"
+                          className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs font-bold text-white outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 mb-1">3) Select Audio</label>
+                        <select
+                          value={ctrlAudioTrack}
+                          onChange={(e) => setCtrlAudioTrack(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs font-bold text-white outline-none"
+                        >
+                          <option value="Hindi Dubbed" className="bg-[#0b0d17] text-white">Hindi Dubbed</option>
+                          <option value="Hinglish Fan Dubbed" className="bg-[#0b0d17] text-white">Hinglish Fan Dubbed</option>
+                          <option value="Original" className="bg-[#0b0d17] text-white">Original</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="pt-1">
                       <button
                         type="button"
                         disabled={isSendingSeriesCard || !selectedControllerSeriesId}
@@ -3923,63 +3952,84 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           if (!target) return;
                           setIsSendingSeriesCard(true);
                           setTgControllerFeedback(null);
-                          const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
-                          const destChat =
-                            tgTargetScope === 'CUSTOM'
-                              ? chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE
-                              : tgTargetScope;
+
+                          const isMovieTarget = target.isMovie || ctrlEpisodeInput.toLowerCase().includes('movie') || target.category.toLowerCase().includes('movie');
+                          let hasLink = false;
+
+                          if (isMovieTarget || ctrlEpisodeInput.toLowerCase().includes('full') || ctrlEpisodeInput.toLowerCase().includes('complete')) {
+                            if (ctrlAudioTrack === 'Hindi Dubbed') {
+                              hasLink = Boolean(target.movieStreamLink || target.episodes?.some(e => e.streamLink));
+                            } else if (ctrlAudioTrack.toLowerCase().includes('fan')) {
+                              hasLink = Boolean(target.movieFanDubStreamLink || target.episodes?.some(e => e.hindiFanDubStreamLink));
+                            } else {
+                              hasLink = Boolean(target.movieEngSubStreamLink || target.episodes?.some(e => e.engSubStreamLink));
+                            }
+                          } else {
+                            const epNumParsed = parseInt(ctrlEpisodeInput.match(/(\d+)/)?.[1] || '1', 10);
+                            const matchingEp = target.episodes?.find(e => {
+                              const num = typeof e.episodeNumber === 'number' ? e.episodeNumber : parseInt(String(e.episodeNumber).match(/(\d+)/)?.[1] || '1', 10);
+                              return num === epNumParsed || ctrlEpisodeInput.includes(String(num));
+                            });
+                            if (matchingEp) {
+                              if (ctrlAudioTrack === 'Hindi Dubbed') {
+                                hasLink = Boolean(matchingEp.streamLink || matchingEp.hindiCustomAudioLink);
+                              } else if (ctrlAudioTrack.toLowerCase().includes('fan')) {
+                                hasLink = Boolean(matchingEp.hindiFanDubStreamLink || matchingEp.fanDubCustomAudioLink);
+                              } else {
+                                hasLink = Boolean(matchingEp.engSubStreamLink || matchingEp.origCustomAudioLink);
+                              }
+                            } else {
+                              hasLink = Boolean(target.episodes && target.episodes.length > 0);
+                            }
+                          }
+
+                          if (!hasLink) {
+                            setTgControllerFeedback({
+                              type: 'error',
+                              message: '❌ Episode not added in this audio yet! Add the stream link in Google Sheet first.',
+                            });
+                            setIsSendingSeriesCard(false);
+                            return;
+                          }
+
+                          const { token } = getResolvedStreamReleaseDestination(botDraft);
                           const slug = createDramaSlug(target);
-                          const watchUrl = `${window.location.origin}/?app_mode=1&series=${encodeURIComponent(slug)}`;
-                          const totalEps = target.totalEpisodes || target.episodes.length || 1;
-                          const latestEpNum = target.episodes.length || 1;
-                          const res = await sendVegaStyleTelegramReleasePost(token, destChat, {
+                          const epNumMatch = ctrlEpisodeInput.match(/(\d+)/);
+                          const epParam = epNumMatch ? epNumMatch[1] : '1';
+                          const watchUrl = `${window.location.origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epParam}`;
+
+                          const res = await sendVegaStyleTelegramReleasePost(token, '-1005623977250', {
                             title: target.title,
-                            episodeNumber: target.isMovie ? undefined : latestEpNum,
-                            totalEpisodesCount: totalEps,
+                            episodeNumber: isMovieTarget ? undefined : ctrlEpisodeInput,
+                            totalEpisodesCount: target.totalEpisodes || target.episodes.length || 1,
                             releaseYear: target.releaseYear || 2026,
                             genres: (target.tags || []).slice(0, 3).join(', ') || target.category,
                             ageRating: target.ageRating || 'UA 13+',
                             rating: target.rating || 9.0,
-                            isMovie: Boolean(target.isMovie),
-                            audioLabel: target.defaultAudio || 'Hindi Dubbed',
-                            statusText: target.statusText || 'Now Streaming in 1080p HD',
+                            isMovie: isMovieTarget,
+                            audioLabel: ctrlAudioTrack,
+                            statusText: `Episode ${ctrlEpisodeInput} Now Streaming`,
                             storyline: target.synopsis || '',
-                            imageUrl: target.heroBanner2 || target.heroBanner || target.backdrop || target.poster,
+                            imageUrl: target.heroBanner2 || target.thumbnailUrl || target.heroBanner || target.poster,
                             watchUrl,
                           });
-                          if (res.success && res.messageId) {
-                            const deliveredPairs =
-                              res.messageIds && res.messageIds.length > 0
-                                ? res.messageIds
-                                : [{ chatId: destChat, messageId: res.messageId }];
-                            let updated = tgSentHistory;
-                            for (const pair of deliveredPairs) {
-                              if (!pair.messageId) continue;
-                              updated = saveTelegramSentEntry({
-                                messageId: pair.messageId,
-                                chatId: pair.chatId,
-                                title: `🎬 ${target.title}`,
-                                text: `🎬 <b>${target.title}</b> (${target.releaseYear || 2026})\n\n${target.synopsis || ''}`,
-                                photoUrl: target.heroBanner2 || target.heroBanner || target.backdrop || target.poster,
-                                sentAt: Date.now(),
-                              });
-                            }
-                            setTgSentHistory(updated);
+
+                          if (res.success) {
                             setTgControllerFeedback({
                               type: 'success',
-                              message: `✅ 16:9 poster card sent to ${deliveredPairs.map((p) => `${p.chatId} (#${p.messageId})`).join(', ')}!`,
+                              message: `✅ Group Post 16:9 release card dropped successfully to -1005623977250 & -1003730319875!`,
                             });
                           } else {
                             setTgControllerFeedback({
                               type: 'error',
-                              message: `❌ Failed sending card: ${res.error || 'Unknown error'}`,
+                              message: `❌ Drop failed: ${res.error || 'Unknown error'}`,
                             });
                           }
                           setIsSendingSeriesCard(false);
                         }}
-                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                        className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] text-white text-xs font-black cursor-pointer disabled:opacity-50 shadow-lg shadow-red-500/30"
                       >
-                        {isSendingSeriesCard ? 'Sending...' : '🚀 Send Series Poster'}
+                        {isSendingSeriesCard ? 'Dropping Post...' : '🚀 Drop Post to Group'}
                       </button>
                     </div>
                   </div>

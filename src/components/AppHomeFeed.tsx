@@ -799,19 +799,19 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       }
                     }
                   }}
-                  className="afp-hero-stage min-h-[235px] sm:min-h-0 aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
+                  className="afp-hero-stage aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
                 >
-                  {/* Strict Phone (16:9 Hero Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
+                  {/* Strict Phone (16:9 Hero Banner 2 / Home Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
                   <img
                     key={activeSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + (activeSlide.backdropUrl2 || activeSlide.backdropUrl)}
                     src={
                       isPhoneViewport
                         ? activeSlide.backdropUrl2?.trim() ||
                           heroDrama.heroBanner2?.trim() ||
+                          heroDrama.thumbnailUrl?.trim() ||
                           activeSlide.backdropUrl?.trim() ||
                           heroDrama.heroBanner?.trim() ||
                           heroDrama.backdrop?.trim() ||
-                          heroDrama.thumbnailUrl?.trim() ||
                           heroDrama.poster
                         : activeSlide.backdropUrl?.trim() ||
                           heroDrama.heroBanner?.trim() ||
@@ -823,9 +823,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     }
                     alt={activeSlide.title}
                     referrerPolicy="no-referrer"
-                    className={`absolute inset-0 w-full h-full ${
-                      isPhoneViewport ? 'object-fill sm:object-cover object-center' : 'object-cover object-center'
-                    } transition-all duration-700`}
+                    className="absolute inset-0 w-full h-full object-cover object-center transition-all duration-700"
                   />
 
                   {/* Smooth Dark Gradient ONLY on Left 50% and Bottom 35% (Right Faces Stay Bright) */}

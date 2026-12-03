@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { DramaItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
+import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
 import { INITIAL_DRAMAS, INITIAL_NOTIFICATIONS, INITIAL_TICKETS, INITIAL_HERO_BANNERS } from './data/initialCatalog';
 import { SakuraCanvas, ParticleMode } from './components/SakuraCanvas';
 import { MarqueeNotice } from './components/MarqueeNotice';
@@ -92,6 +92,7 @@ import {
   parseAsiaFlixUseApkUrl,
   parseAsiaFlixUseCell,
   parseHeroBanner2Cell,
+  parseGroupPostCell,
 } from './services/supabaseService';
 import {
   isRunningInInstalledApp,
@@ -2121,13 +2122,61 @@ export default function App() {
   };
 
   // Helper to parse multi-line or single episode links + Es1/Es2/Es3 stream links from T1/T2/T3 columns
+  const parseTitleSeasonInfo = (
+    rawTitle: string,
+    rawSeasonCell?: string
+  ): { baseTitle: string; seasonNumber: number; hasExplicitSeason: boolean } => {
+    const trimmed = (rawTitle || '').trim();
+    const yearMatches = trimmed.match(/\(\s*(?:19|20)\d{2}\s*\)/g);
+    const trailingYear = yearMatches && yearMatches.length > 0 ? yearMatches[yearMatches.length - 1] : '';
+    let working = trimmed.replace(/\(\s*(?:19|20)\d{2}\s*\)/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    let extractedSeason: number | null = null;
+
+    const seasonMatch = working.match(/(?:^|[\s\-:|–—(,]+)(?:season\s*[-_:]?\s*0?(\d{1,2})|s\s*0?(\d{1,2}))\s*\)?$/i);
+    if (seasonMatch) {
+      const candidate = parseInt(seasonMatch[1] || seasonMatch[2], 10);
+      if (!Number.isNaN(candidate) && candidate >= 1 && candidate <= 30) {
+        extractedSeason = candidate;
+        working = working
+          .slice(0, seasonMatch.index)
+          .replace(/[\s\-:|–—(]+$/, '')
+          .trim();
+      }
+    }
+
+    let colSeason: number | null = null;
+    if (rawSeasonCell && rawSeasonCell.trim()) {
+      const colMatch = rawSeasonCell.trim().match(/(?:season|s)?\s*0?(\d{1,2})/i);
+      if (colMatch) {
+        const parsedCol = parseInt(colMatch[1], 10);
+        if (!Number.isNaN(parsedCol) && parsedCol >= 1 && parsedCol <= 30) {
+          colSeason = parsedCol;
+        }
+      }
+    }
+
+    const finalSeason = colSeason ?? extractedSeason ?? 1;
+    const hasExplicitSeason = colSeason !== null || extractedSeason !== null;
+    const baseWithoutYear = working || trimmed;
+    const baseTitle = trailingYear && !/\(\s*(?:19|20)\d{2}\s*\)/.test(baseWithoutYear)
+      ? `${baseWithoutYear} ${trailingYear}`.trim()
+      : baseWithoutYear;
+
+    return {
+      baseTitle,
+      seasonNumber: finalSeason,
+      hasExplicitSeason,
+    };
+  };
+
   const parseTrackEpisodesAndStreams = (
     rawText: string,
     audio: AudioType,
     dramaId: string,
     cleanTitle: string,
     isFilm: boolean,
-    detailsRaw?: string
+    detailsRaw?: string,
+    defaultSeasonNumber = 1
   ): { episodes: EpisodeItem[]; movieStreamUrl?: string } => {
     if (!rawText || !rawText.trim()) return { episodes: [] };
 
@@ -2135,6 +2184,7 @@ export default function App() {
     const isT1 = audio === 'Hindi Dubbed';
     const isT2 = audio === 'Hindi Fan Dubbed' || audio === 'Fan Dubbed';
     const isT3 = audio === 'Original / Eng Sub';
+    const audioKey = audio.replace(/[^a-z0-9]/gi, '');
 
     const assignStream = (ep: EpisodeItem, url: string) => {
       if (!url) return;
@@ -2143,21 +2193,26 @@ export default function App() {
       else if (isT3) ep.engSubStreamLink = url;
     };
 
-    // 1. Extract numbered Es1, Es2, Es 1, ES1, Es-1, Stream1, Stream 1 links across entire cell
-    const streamMap = new Map<number, string>();
-    const numberedStreamRegex = /\b(?:es|stream)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    const makeStreamKey = (sNum: number, epNum: number) => `${sNum}:${epNum}`;
+
+    // 1. Extract numbered Es1, S2 Ep 1, S2 Es1, Stream 1 links across entire cell
+    const streamMap = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+    const numberedStreamRegex =
+      /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
     let sm: RegExpExecArray | null;
     while ((sm = numberedStreamRegex.exec(rawText)) !== null) {
-      const epNum = parseInt(sm[1], 10);
-      const sUrl = normalizeDirectMediaUrl(sm[2]);
-      if (!Number.isNaN(epNum) && sUrl && !streamMap.has(epNum)) {
-        streamMap.set(epNum, sUrl);
+      const sNum = sm[1] ? Math.max(1, parseInt(sm[1], 10)) : defaultSeasonNumber;
+      const epNum = parseInt(sm[2], 10);
+      const sUrl = normalizeDirectMediaUrl(sm[3]);
+      const k = makeStreamKey(sNum, epNum);
+      if (!Number.isNaN(epNum) && sUrl && !streamMap.has(k)) {
+        streamMap.set(k, { seasonNumber: sNum, epNum, url: sUrl });
       }
     }
 
     // 2. Extract unnumbered single-cell / movie stream link (e.g. "Es = https://..." or "Stream: https://...")
     const textWithoutNumberedStreams = rawText.replace(
-      /\b(?:es|stream)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+      /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
       ' '
     );
     const unnumberedStreamMatch = textWithoutNumberedStreams.match(
@@ -2171,7 +2226,7 @@ export default function App() {
     rawLines.forEach((line, idx) => {
       // Strip Es/Stream clauses from line before extracting Telegram URL so Es URLs are never misread as Telegram URLs
       const lineForTelegram = line
-        .replace(/\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
+        .replace(/(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
         .trim();
 
       if (!lineForTelegram) return;
@@ -2182,7 +2237,16 @@ export default function App() {
       const isTelegramUrl = /(?:t\.me|telegram\.me|telegram\.dog)\//i.test(rawMatchedUrl);
       const url = isTelegramUrl ? rawMatchedUrl : normalizeDirectMediaUrl(rawMatchedUrl);
 
-      // Match explicit episode range or episode number (e.g. "Ep 1-3", "Episodes 7-10", "Ep 4", "Part 2", "E05")
+      // Extract optional season prefix like S2 Ep 1, Season 2 Ep 3, S02 = ...
+      const lineSeasonMatch = lineForTelegram.match(/\b(?:season|s)\s*0?(\d{1,2})\b/i);
+      const epSeason = lineSeasonMatch
+        ? Math.max(1, parseInt(lineSeasonMatch[1], 10))
+        : defaultSeasonNumber;
+      const seasonPrefixTag = epSeason > 1 || /\b(?:season|s)\s*0?\d+\b/i.test(lineForTelegram)
+        ? `s${epSeason}-`
+        : '';
+
+      // Match explicit episode range or episode number (e.g. "S2 Ep 1-3", "Ep 1-3", "Episodes 7-10", "Ep 4", "Part 2", "E05")
       const rangeMatch =
         lineForTelegram.match(/(?:ep|episode|part|e)\s*[:=\.\-]?\s*(\d+\s*-\s*\d+)/i) ||
         lineForTelegram.match(/^(\d+\s*-\s*\d+)\s*[:=\.\-]/);
@@ -2193,10 +2257,11 @@ export default function App() {
       if (rangeMatch) {
         const epRange = rangeMatch[1].replace(/\s+/g, '');
         const newEp: EpisodeItem = {
-          id: `ep-${dramaId}-${audio.replace(/[^a-z0-9]/gi, '')}-${epRange}`,
+          id: `ep-${dramaId}-${seasonPrefixTag}${audioKey}-${epRange}`,
           episodeNumber: epRange,
-          title: `${cleanTitle} — Episodes ${epRange} (${audioLabel})`,
+          title: `${cleanTitle} — ${epSeason > 1 ? `S${epSeason} ` : ''}Episodes ${epRange} (${audioLabel})`,
           audio,
+          seasonNumber: epSeason,
           telegramUrl: isTelegramUrl ? url : '',
           duration: detailsRaw || (isFilm ? 'Full Movie' : '1080p FHD'),
           quality: '1080p FHD',
@@ -2208,10 +2273,13 @@ export default function App() {
       } else if (singleMatch) {
         const epNum = parseInt(singleMatch[1], 10);
         const newEp: EpisodeItem = {
-          id: `ep-${dramaId}-${audio.replace(/[^a-z0-9]/gi, '')}-${epNum}`,
+          id: `ep-${dramaId}-${seasonPrefixTag}${audioKey}-${epNum}`,
           episodeNumber: epNum,
-          title: isFilm ? `${cleanTitle} (1080p FHD Movie)` : `${cleanTitle} — Episode ${epNum} (${audioLabel})`,
+          title: isFilm
+            ? `${cleanTitle} (1080p FHD Movie)`
+            : `${cleanTitle} — ${epSeason > 1 ? `S${epSeason} ` : ''}Episode ${epNum} (${audioLabel})`,
           audio,
+          seasonNumber: epSeason,
           telegramUrl: isTelegramUrl ? url : '',
           duration: detailsRaw || (isFilm ? 'Full Movie' : '1080p FHD'),
           quality: '1080p FHD',
@@ -2220,28 +2288,30 @@ export default function App() {
         };
         if (!isTelegramUrl) {
           assignStream(newEp, url);
-          if (!streamMap.has(epNum)) streamMap.set(epNum, url);
+          const k = makeStreamKey(epSeason, epNum);
+          if (!streamMap.has(k)) streamMap.set(k, { seasonNumber: epSeason, epNum, url });
         }
         episodes.push(newEp);
       } else {
-        // Direct link without explicit Ep label (e.g. "https://t.me/c/..." or direct video link) -> Master Pack / Full Series / Movie
+        // Direct link without explicit Ep label (e.g. "S2 = https://..." or "https://t.me/c/...")
         const telegramOnlyLineCount = rawLines.filter(
           (l) =>
             l
-              .replace(/\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
+              .replace(/(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
               .match(/https?:\/\/[^\s"',|<>]+/) !== null
         ).length;
         const isMulti = telegramOnlyLineCount > 1;
         const fallbackEp = isFilm ? 'Full Movie' : isMulti ? idx + 1 : 'Full Series Batch';
         const newEp: EpisodeItem = {
-          id: `ep-${dramaId}-${audio.replace(/[^a-z0-9]/gi, '')}-${isMulti ? idx + 1 : 'batch'}`,
+          id: `ep-${dramaId}-${seasonPrefixTag}${audioKey}-${isMulti ? idx + 1 : 'batch'}`,
           episodeNumber: fallbackEp,
           title: isFilm
             ? `${cleanTitle} (1080p FHD Movie)`
             : isMulti
-            ? `${cleanTitle} — Episode ${idx + 1} (${audioLabel})`
-            : `${cleanTitle} — Full Series Batch (${audioLabel})`,
+            ? `${cleanTitle} — ${epSeason > 1 ? `S${epSeason} ` : ''}Episode ${idx + 1} (${audioLabel})`
+            : `${cleanTitle} — ${epSeason > 1 ? `Season ${epSeason} ` : ''}Full Series Batch (${audioLabel})`,
           audio,
+          seasonNumber: epSeason,
           telegramUrl: isTelegramUrl ? url : '',
           duration: detailsRaw || (isFilm ? 'Full Movie' : '1080p FHD'),
           quality: '1080p FHD',
@@ -2251,26 +2321,31 @@ export default function App() {
         if (!isTelegramUrl) {
           assignStream(newEp, url);
           const epIdxNum = isFilm ? 1 : isMulti ? idx + 1 : 1;
-          if (!streamMap.has(epIdxNum)) streamMap.set(epIdxNum, url);
+          const k = makeStreamKey(epSeason, epIdxNum);
+          if (!streamMap.has(k)) streamMap.set(k, { seasonNumber: epSeason, epNum: epIdxNum, url });
         }
         episodes.push(newEp);
       }
     });
 
-    // 3. Merge Es<N> stream links into matching episodes or create stream-only episode entries
-    streamMap.forEach((sUrl, epNum) => {
+    // 3. Merge Es<N> stream links into matching episodes (respecting seasonNumber) or create stream-only episode entries
+    streamMap.forEach(({ seasonNumber: sNum, epNum, url: sUrl }) => {
       const targetEp =
-        episodes.find((ep) => ep.episodeNumber === epNum) ||
+        episodes.find((ep) => ep.episodeNumber === epNum && (ep.seasonNumber || defaultSeasonNumber) === sNum) ||
         (isFilm && epNum === 1 && episodes.length === 1 ? episodes[0] : undefined);
 
       if (targetEp) {
         assignStream(targetEp, sUrl);
       } else {
+        const prefixTag = sNum > 1 ? `s${sNum}-` : '';
         const newEp: EpisodeItem = {
-          id: `ep-${dramaId}-${audio.replace(/[^a-z0-9]/gi, '')}-${epNum}`,
+          id: `ep-${dramaId}-${prefixTag}${audioKey}-${epNum}`,
           episodeNumber: epNum,
-          title: isFilm ? `${cleanTitle} (1080p FHD Movie)` : `${cleanTitle} — Episode ${epNum} (${audioLabel})`,
+          title: isFilm
+            ? `${cleanTitle} (1080p FHD Movie)`
+            : `${cleanTitle} — ${sNum > 1 ? `S${sNum} ` : ''}Episode ${epNum} (${audioLabel})`,
           audio,
+          seasonNumber: sNum,
           telegramUrl: '',
           duration: detailsRaw || (isFilm ? 'Full Movie' : '1080p FHD'),
           quality: '1080p FHD',
@@ -2290,10 +2365,11 @@ export default function App() {
         assignStream(targetEp, unnumberedStreamUrl);
       } else {
         const newEp: EpisodeItem = {
-          id: `ep-${dramaId}-${audio.replace(/[^a-z0-9]/gi, '')}-${isFilm ? 'movie' : '1'}`,
+          id: `ep-${dramaId}-${audioKey}-${isFilm ? 'movie' : '1'}`,
           episodeNumber: isFilm ? 'Full Movie' : 1,
           title: isFilm ? `${cleanTitle} (1080p FHD Movie)` : `${cleanTitle} — Episode 1 (${audioLabel})`,
           audio,
+          seasonNumber: defaultSeasonNumber,
           telegramUrl: '',
           duration: detailsRaw || (isFilm ? 'Full Movie' : '1080p FHD'),
           quality: '1080p FHD',
@@ -2305,8 +2381,10 @@ export default function App() {
       }
     }
 
-    // 5. Sort numeric episodes cleanly in ascending order
+    // 5. Sort by season then ascending episode number
     episodes.sort((a, b) => {
+      const sDiff = (a.seasonNumber || 1) - (b.seasonNumber || 1);
+      if (sDiff !== 0) return sDiff;
       const aNum = typeof a.episodeNumber === 'number' ? a.episodeNumber : parseInt(String(a.episodeNumber), 10);
       const bNum = typeof b.episodeNumber === 'number' ? b.episodeNumber : parseInt(String(b.episodeNumber), 10);
       if (!Number.isNaN(aNum) && !Number.isNaN(bNum)) return aNum - bNum;
@@ -2317,8 +2395,8 @@ export default function App() {
 
     const movieStreamUrl =
       unnumberedStreamUrl ||
-      streamMap.get(1) ||
-      (isFilm ? Array.from(streamMap.values())[0] : undefined);
+      streamMap.get(makeStreamKey(defaultSeasonNumber, 1))?.url ||
+      (isFilm ? Array.from(streamMap.values())[0]?.url : undefined);
 
     return { episodes, movieStreamUrl };
   };
@@ -2438,12 +2516,19 @@ export default function App() {
       const scheduleIdx = findHeaderCol([(h) => h.includes('schedule') || h.includes('shedule')]);
       const statusIdx = findHeaderCol([(h) => h === 'status' || h.includes('status')]);
       const bannerIdx = findHeaderCol([
-        (h) => h === 'hero banner' || h === 'banner',
-        (h) => (h.includes('hero banner') || h.includes('banner')) && !h.includes('2') && !h.includes('mobile') && !h.includes('phone'),
+        (h) => h === 'hero banner' || h === 'home banner' || h === 'banner',
+        (h) => (h.includes('hero banner') || h.includes('home banner') || h.includes('banner')) && !h.includes('2') && !h.includes('mobile') && !h.includes('phone') && !h.includes('group'),
       ]);
       const banner2Idx = findHeaderCol([
-        (h) => h === 'hero banner 2' || h === 'herobanner2' || h === 'mobile banner' || h === 'phone banner' || h === 'banner 2' || h === 'banner2',
-        (h) => (h.includes('hero banner') || h.includes('banner')) && (h.includes('2') || h.includes('mobile') || h.includes('phone')),
+        (h) => h === 'hero banner 2' || h === 'home banner 2' || h === 'herobanner2' || h === 'homebanner2' || h === 'mobile banner' || h === 'phone banner' || h === 'banner 2' || h === 'banner2',
+        (h) => (h.includes('hero banner') || h.includes('home banner') || h.includes('banner')) && (h.includes('2') || h.includes('mobile') || h.includes('phone')),
+      ]);
+      const groupPostIdx = findHeaderCol([
+        (h) => h === 'group post' || h === 'grouppost' || h === 'group poster' || h === 'telegram poster' || h === 'telegram post',
+        (h) => h.includes('group post') || h.includes('grouppost') || h.includes('group poster'),
+      ]);
+      const seasonIdx = findHeaderCol([
+        (h) => h === 'season' || h === 'seasons' || h === 'season no' || h === 'season number',
       ]);
       const directorIdx = findHeaderCol([
         (h) => h === 'director' || h === 'created by' || h === 'filmmaker',
@@ -2543,8 +2628,16 @@ export default function App() {
         const title = row[titleIdx >= 0 ? titleIdx : 0];
         if (!title || !title.trim()) continue;
 
-        const cleanTitle = title.trim();
-        const normalizedKey = cleanTitle.toLowerCase().replace(/\s*\(\d{4}\)/g, '').replace(/[^a-z0-9]/g, ' ').trim();
+        const rawTitleClean = title.trim();
+        const rawSeasonCell = seasonIdx >= 0 ? row[seasonIdx]?.trim() || '' : '';
+        const titleSeasonInfo = parseTitleSeasonInfo(rawTitleClean, rawSeasonCell);
+        const cleanTitle = titleSeasonInfo.hasExplicitSeason ? titleSeasonInfo.baseTitle : rawTitleClean;
+        const rowSeasonNumber = titleSeasonInfo.seasonNumber;
+        const normalizedKey = titleSeasonInfo.baseTitle
+          .toLowerCase()
+          .replace(/\s*\(\d{4}\)/g, '')
+          .replace(/[^a-z0-9]/g, ' ')
+          .trim();
         const dramaId = `sheet-${normalizedKey.replace(/\s+/g, '-')}`;
 
         // Extract Telegram 1, 2, 3
@@ -2668,6 +2761,7 @@ export default function App() {
         const rawBannerCell = bannerIdx >= 0 ? row[bannerIdx]?.trim() || '' : '';
         const rawBannerVal = rawBannerCell.toLowerCase();
         const rawBanner2Cell = banner2Idx >= 0 ? row[banner2Idx]?.trim() || '' : '';
+        const rawGroupPostCell = groupPostIdx >= 0 ? row[groupPostIdx]?.trim() || '' : '';
         const rawHeroBannerUrl = rawBannerVal.startsWith('http')
           ? normalizeSheetThumbnailUrl(rawBannerCell) || rawBannerCell
           : undefined;
@@ -2675,6 +2769,7 @@ export default function App() {
         const rawHeroBanner2Url = parsedHeroBanner2
           ? normalizeSheetThumbnailUrl(parsedHeroBanner2) || parsedHeroBanner2
           : undefined;
+        const rawGroupPostUrl = parseGroupPostCell(rawGroupPostCell);
         const directorVal = directorIdx >= 0 ? row[directorIdx]?.trim() || '' : '';
         const isBannerRow = rawBannerVal === 'yes' || 
           rawBannerVal === 'true' || 
@@ -2764,13 +2859,13 @@ export default function App() {
 
         // Parse multi-line or single episode links + Es1/Es2/Es3 stream links from all 3 columns
         const hindiParsed = hasHindiHttp
-          ? parseTrackEpisodesAndStreams(tHindi, 'Hindi Dubbed', dramaId, cleanTitle, isFilm, detailsRaw)
+          ? parseTrackEpisodesAndStreams(tHindi, 'Hindi Dubbed', dramaId, cleanTitle, isFilm, detailsRaw, rowSeasonNumber)
           : { episodes: [] };
         const fanParsed = hasFanDubHttp
-          ? parseTrackEpisodesAndStreams(tFanDub, 'Hindi Fan Dubbed', dramaId, cleanTitle, isFilm, detailsRaw)
+          ? parseTrackEpisodesAndStreams(tFanDub, 'Hindi Fan Dubbed', dramaId, cleanTitle, isFilm, detailsRaw, rowSeasonNumber)
           : { episodes: [] };
         const origParsed = hasOrigHttp
-          ? parseTrackEpisodesAndStreams(tOrig, 'Original / Eng Sub', dramaId, cleanTitle, isFilm, detailsRaw)
+          ? parseTrackEpisodesAndStreams(tOrig, 'Original / Eng Sub', dramaId, cleanTitle, isFilm, detailsRaw, rowSeasonNumber)
           : { episodes: [] };
 
         const hindiEpisodes = hindiParsed.episodes;
@@ -3183,9 +3278,35 @@ export default function App() {
           }
         );
 
+        // Build current row's season metadata snapshot
+        const resolvedPosterUrl = (poster && poster.startsWith('http')) ? poster : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700';
+        const resolvedBackdropUrl = rawHeroBannerUrl || ((poster && poster.startsWith('http')) ? poster : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200');
+        const currentRowSeasonItem: DramaSeasonItem = {
+          seasonNumber: rowSeasonNumber,
+          label: `Season ${rowSeasonNumber}`,
+          title: rawTitleClean,
+          releaseYear,
+          poster: poster && poster.startsWith('http') ? poster : undefined,
+          backdrop: rawHeroBannerUrl || (poster && poster.startsWith('http') ? poster : undefined),
+          heroBanner: rawHeroBannerUrl,
+          heroBanner2: rawHeroBanner2Url,
+          groupPostUrl: rawGroupPostUrl,
+          thumbnailUrl: parsedDefaultThumbnail,
+          synopsis: synopsisVal || undefined,
+          totalEpisodes: plannedTotal > 0 ? plannedTotal : parsedEpisodes.length || undefined,
+          statusText: statusText || undefined,
+          details: detailsRaw || undefined,
+          schedule: scheduleRaw || undefined,
+          telegramUrl: primaryLink,
+          episodes: [...parsedEpisodes],
+        };
+
         // If title already seen in another row
         if (parsedDramasMap.has(dramaId)) {
           const prev = parsedDramasMap.get(dramaId)!;
+          if (titleSeasonInfo.hasExplicitSeason) {
+            prev.title = titleSeasonInfo.baseTitle;
+          }
           if (hasHindiHttp && !prev.telegramHindi) prev.telegramHindi = tHindi;
           if (hasFanDubHttp && !prev.telegramFanDub) prev.telegramFanDub = tFanDub;
           if (hasOrigHttp && !prev.telegramOrig) prev.telegramOrig = tOrig;
@@ -3198,6 +3319,9 @@ export default function App() {
           }
           if (rawHeroBanner2Url && !prev.heroBanner2) {
             prev.heroBanner2 = rawHeroBanner2Url;
+          }
+          if (rawGroupPostUrl && !prev.groupPostUrl) {
+            prev.groupPostUrl = rawGroupPostUrl;
           }
           if (directorVal && !prev.director) {
             prev.director = directorVal;
@@ -3261,8 +3385,8 @@ export default function App() {
               if (ep.subtitleLink && !existing.subtitleLink) existing.subtitleLink = ep.subtitleLink;
             }
           });
-          // Cross-row single-video sharing: if any track added custom audio across merged rows, share matching episode video stream
-          const sharedVideoByEp = new Map<number, string>();
+          // Cross-row single-video sharing: scoped by (seasonNumber + epNum) so S1 and S2 never cross-borrow streams
+          const sharedVideoByEp = new Map<string, string>();
           prev.episodes.forEach((ep) => {
             const epNum =
               typeof ep.episodeNumber === 'number'
@@ -3270,9 +3394,10 @@ export default function App() {
                 : ep.episodeNumber === 'Full Movie'
                 ? 1
                 : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
+            const sKey = `${ep.seasonNumber || 1}:${epNum}`;
             const candidateVid = ep.engSubStreamLink || ep.streamLink || ep.hindiFanDubStreamLink;
-            if (epNum > 0 && candidateVid && !sharedVideoByEp.has(epNum)) {
-              sharedVideoByEp.set(epNum, candidateVid);
+            if (epNum > 0 && candidateVid && !sharedVideoByEp.has(sKey)) {
+              sharedVideoByEp.set(sKey, candidateVid);
             }
           });
           prev.episodes.forEach((ep) => {
@@ -3282,7 +3407,8 @@ export default function App() {
                 : ep.episodeNumber === 'Full Movie'
                 ? 1
                 : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
-            const sharedVid = epNum > 0 ? sharedVideoByEp.get(epNum) : undefined;
+            const sKey = `${ep.seasonNumber || 1}:${epNum}`;
+            const sharedVid = epNum > 0 ? sharedVideoByEp.get(sKey) : undefined;
             if (ep.audio === 'Hindi Dubbed' && ep.hindiCustomAudioLink && !ep.streamLink) {
               ep.streamLink = sharedVid || ep.hindiCustomAudioLink;
               if (!prev.availableAudios.includes('Hindi Dubbed')) prev.availableAudios.push('Hindi Dubbed');
@@ -3362,9 +3488,76 @@ export default function App() {
             prevPlannedTotal,
             Boolean(prev.isMovie)
           );
+          // Consolidate seasons list cleanly across merged rows
+          const mergedSeasons: DramaSeasonItem[] = prev.seasons && prev.seasons.length > 0
+            ? [...prev.seasons]
+            : [
+                {
+                  seasonNumber: prev.seasonNumber || 1,
+                  label: `Season ${prev.seasonNumber || 1}`,
+                  title: prev.title,
+                  releaseYear: prev.releaseYear,
+                  poster: prev.poster,
+                  backdrop: prev.backdrop,
+                  heroBanner: prev.heroBanner,
+                  heroBanner2: prev.heroBanner2,
+                  groupPostUrl: prev.groupPostUrl,
+                  thumbnailUrl: prev.thumbnailUrl,
+                  synopsis: prev.synopsis,
+                  totalEpisodes: prev.totalEpisodes,
+                  statusText: prev.statusText,
+                  details: prev.details,
+                  schedule: prev.schedule,
+                  telegramUrl: prev.telegramUrl,
+                  episodes: prev.episodes.filter((e) => (e.seasonNumber || prev.seasonNumber || 1) === (prev.seasonNumber || 1)),
+                },
+              ];
+          const existingSeasonIdx = mergedSeasons.findIndex((s) => s.seasonNumber === rowSeasonNumber);
+          if (existingSeasonIdx >= 0) {
+            const prevS = mergedSeasons[existingSeasonIdx];
+            const epMap = new Map(prevS.episodes.map((e) => [e.id, e]));
+            currentRowSeasonItem.episodes.forEach((ep) => {
+              if (!epMap.has(ep.id)) prevS.episodes.push(ep);
+            });
+            if (currentRowSeasonItem.poster && !prevS.poster) prevS.poster = currentRowSeasonItem.poster;
+            if (currentRowSeasonItem.heroBanner && !prevS.heroBanner) prevS.heroBanner = currentRowSeasonItem.heroBanner;
+            if (currentRowSeasonItem.heroBanner2 && !prevS.heroBanner2) prevS.heroBanner2 = currentRowSeasonItem.heroBanner2;
+            if (currentRowSeasonItem.groupPostUrl && !prevS.groupPostUrl) prevS.groupPostUrl = currentRowSeasonItem.groupPostUrl;
+            if (currentRowSeasonItem.synopsis && !prevS.synopsis) prevS.synopsis = currentRowSeasonItem.synopsis;
+          } else {
+            mergedSeasons.push(currentRowSeasonItem);
+          }
+          mergedSeasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+          prev.seasons = mergedSeasons;
+
           // Move duplicate drama to the latest position in the map
           parsedDramasMap.delete(dramaId);
           parsedDramasMap.set(dramaId, prev);
+          if (isBannerRow) {
+            const existingBannerIdx = parsedHeroBanners.findIndex((b) => b.dramaId === prev.id);
+            const updatedBanner: HeroBannerSlide = {
+              id: `banner-${dramaId}`,
+              title: prev.title,
+              backdropUrl: rawHeroBannerUrl || prev.heroBanner || prev.backdrop,
+              backdropUrl2: rawHeroBanner2Url || prev.heroBanner2,
+              posterUrl: prev.poster,
+              audio: prev.defaultAudio,
+              category: prev.category,
+              releaseYear: prev.releaseYear,
+              rating: prev.rating,
+              scheduleInfo: prev.details || prev.schedule || '1080p FHD',
+              synopsis: prev.synopsis,
+              badge: prev.subCategory || '🔥 VIP PICK',
+              telegramUrl: prev.telegramUrl,
+              isActive: true,
+              dramaId: prev.id,
+            };
+            if (existingBannerIdx >= 0) {
+              parsedHeroBanners[existingBannerIdx] = updatedBanner;
+            } else {
+              parsedHeroBanners.push(updatedBanner);
+            }
+          }
           continue;
         }
 
@@ -3412,10 +3605,18 @@ export default function App() {
           ageRating: ageRating || undefined,
           subCategory: effectiveSubCategory || undefined,
           rating: ratingVal || 9.2,
-          poster: (poster && poster.startsWith('http')) ? poster : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700',
-          backdrop: rawHeroBannerUrl || ((poster && poster.startsWith('http')) ? poster : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200'),
+          poster: resolvedPosterUrl,
+          backdrop: resolvedBackdropUrl,
           heroBanner: rawHeroBannerUrl,
           heroBanner2: rawHeroBanner2Url,
+          groupPostUrl: rawGroupPostUrl,
+          seasonNumber: rowSeasonNumber,
+          seasons: [
+            {
+              ...currentRowSeasonItem,
+              episodes: [...dramaEpisodes],
+            },
+          ],
           director: directorVal || undefined,
           thumbnailUrl: parsedDefaultThumbnail,
           episodeThumbnails: parsedEpisodeThumbnails,
@@ -3484,6 +3685,44 @@ export default function App() {
           });
         }
       }
+
+      // Normalize multi-season entries for dramas using inline S1/S2 episode prefixes or multiple consolidated rows
+      parsedDramasMap.forEach((dramaObj) => {
+        const epSeasonSet = new Set<number>();
+        dramaObj.episodes.forEach((ep) => {
+          epSeasonSet.add(ep.seasonNumber || 1);
+        });
+        const existingSeasonsMap = new Map<number, DramaSeasonItem>(
+          (dramaObj.seasons || []).map((s) => [s.seasonNumber, s])
+        );
+        epSeasonSet.forEach((sNum) => {
+          const matchingEps = dramaObj.episodes.filter((ep) => (ep.seasonNumber || 1) === sNum);
+          const existingS = existingSeasonsMap.get(sNum);
+          if (existingS) {
+            existingS.episodes = matchingEps.length > 0 ? matchingEps : existingS.episodes;
+          } else {
+            existingSeasonsMap.set(sNum, {
+              seasonNumber: sNum,
+              label: `Season ${sNum}`,
+              title: dramaObj.title,
+              releaseYear: dramaObj.releaseYear,
+              poster: dramaObj.poster,
+              backdrop: dramaObj.backdrop,
+              heroBanner: dramaObj.heroBanner,
+              heroBanner2: dramaObj.heroBanner2,
+              groupPostUrl: dramaObj.groupPostUrl,
+              thumbnailUrl: dramaObj.thumbnailUrl,
+              synopsis: dramaObj.synopsis,
+              totalEpisodes: matchingEps.length || dramaObj.totalEpisodes,
+              episodes: matchingEps,
+            });
+          }
+        });
+        const sortedSeasons = Array.from(existingSeasonsMap.values()).sort(
+          (a, b) => a.seasonNumber - b.seasonNumber
+        );
+        dramaObj.seasons = sortedSeasons.length > 1 ? sortedSeasons : undefined;
+      });
 
       if (asiaFlixUseIdx >= 0) {
         const seenUseUrls = new Set<string>();

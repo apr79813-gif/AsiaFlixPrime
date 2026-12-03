@@ -43,6 +43,7 @@ export interface EpisodeItem {
   duration?: string;
   quality?: string;
   thumbnailUrl?: string;
+  seasonNumber?: number;
   isMerged?: boolean;
   format?: 'single' | 'batch' | 'merged' | 'movie';
 }
@@ -105,6 +106,26 @@ export interface VipProfile {
   updatedAt: number;
 }
 
+export interface DramaSeasonItem {
+  seasonNumber: number;
+  label: string;
+  title?: string;
+  releaseYear?: number;
+  poster?: string;
+  backdrop?: string;
+  heroBanner?: string;
+  heroBanner2?: string;
+  groupPostUrl?: string;
+  thumbnailUrl?: string;
+  synopsis?: string;
+  totalEpisodes?: number;
+  statusText?: string;
+  details?: string;
+  schedule?: string;
+  telegramUrl?: string;
+  episodes: EpisodeItem[];
+}
+
 export interface DramaItem {
   id: string;
   title: string;
@@ -118,6 +139,9 @@ export interface DramaItem {
   backdrop: string;
   heroBanner?: string;
   heroBanner2?: string;
+  groupPostUrl?: string;
+  seasonNumber?: number;
+  seasons?: DramaSeasonItem[];
   director?: string;
   thumbnailUrl?: string;
   episodeThumbnails?: Record<number, string>;

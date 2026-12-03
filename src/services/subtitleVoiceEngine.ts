@@ -211,16 +211,12 @@ export interface AiDubAudioTrackOption {
 }
 
 export const AI_DUB_AUDIO_TRACKS: AiDubAudioTrackOption[] = [
-  { code: 'hi', langTag: 'hi-IN', gtxCode: 'hi', label: '🇮🇳 Hindi (AI Voice + Original BGM)', shortLabel: '🇮🇳 Hindi AI Dub' },
-  { code: 'hinglish', langTag: 'hi-IN', gtxCode: 'hi', label: '🇮🇳 Hinglish (Natural Hindi + English)', shortLabel: '🇮🇳 Hinglish AI Dub' },
+  { code: 'hinglish', langTag: 'hi-IN', gtxCode: 'hi', label: '🇮🇳 Hinglish (Default Audio + Subtitle Cues)', shortLabel: '🇮🇳 Hinglish' },
   { code: 'en', langTag: 'en-US', gtxCode: 'en', label: '🇬🇧 English (AI Voice + Original BGM)', shortLabel: '🇬🇧 English AI Dub' },
   { code: 'ta', langTag: 'ta-IN', gtxCode: 'ta', label: '🇮🇳 Tamil (AI Voice + Original BGM)', shortLabel: '🇮🇳 Tamil AI Dub' },
   { code: 'te', langTag: 'te-IN', gtxCode: 'te', label: '🇮🇳 Telugu (AI Voice + Original BGM)', shortLabel: '🇮🇳 Telugu AI Dub' },
   { code: 'bn', langTag: 'bn-IN', gtxCode: 'bn', label: '🇧🇩 Bengali (AI Voice + Original BGM)', shortLabel: '🇧🇩 Bengali AI Dub' },
-  { code: 'ur', langTag: 'ur-PK', gtxCode: 'ur', label: '🇵🇰 Urdu (AI Voice + Original BGM)', shortLabel: '🇵🇰 Urdu AI Dub' },
-  { code: 'mr', langTag: 'mr-IN', gtxCode: 'mr', label: '🇮🇳 Marathi (AI Voice + Original BGM)', shortLabel: '🇮🇳 Marathi AI Dub' },
-  { code: 'bho', langTag: 'hi-IN', gtxCode: 'bho', label: '🇮🇳 Bhojpuri / Maithili (AI Voice + Original BGM)', shortLabel: '🇮🇳 Bhojpuri AI Dub' },
-  { code: 'ko', langTag: 'ko-KR', gtxCode: 'ko', label: '🇰🇷 Korean / 🇯🇵 Japanese (AI Voice + Original BGM)', shortLabel: '🇰🇷 Korean AI Dub' },
+  { code: 'ur', langTag: 'ur-PK', gtxCode: 'ur', label: '🇵🇰 Urdu (AI Voice + Original BGM)', shortLabel: '🇮🇳 Urdu AI Dub' },
 ];
 
 interface DialogueTurn {

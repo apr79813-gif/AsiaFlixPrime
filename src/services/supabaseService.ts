@@ -96,6 +96,21 @@ export function parseHeroBanner2Cell(rawCell: string): string | undefined {
   return normalizeUniversalAssetUrl(rawUrl) || rawUrl;
 }
 
+export function parseGroupPostCell(rawCell: string): string | undefined {
+  const trimmed = (rawCell || '').trim();
+  if (!trimmed) return undefined;
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  if (!urlMatch) return undefined;
+  const rawUrl = urlMatch[0].replace(/[,;]+$/, '');
+  const driveFileMatch =
+    rawUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+    rawUrl.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:.*&)?id=([a-zA-Z0-9_-]+)/i);
+  if (driveFileMatch) {
+    return `https://drive.google.com/thumbnail?id=${driveFileMatch[1]}&sz=w1600`;
+  }
+  return normalizeUniversalAssetUrl(rawUrl) || rawUrl;
+}
+
 export interface SupabaseTitleRow {
   id: string;
   title: string;

@@ -195,9 +195,16 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
   const safeSrc = (src || '').trim() || OFFICIAL_WATERMARK_LOGO_URL;
   return (
     <div
-      className="pointer-events-none select-none absolute top-2.5 right-3 z-[28]"
+      className="pointer-events-none select-none absolute top-2.5 right-3 z-[28] flex items-center gap-2"
       aria-hidden="true"
     >
+      <style>{`
+        @keyframes afpOrbitalLogoSpin {
+          0% { transform: rotate(0deg) translateY(-1px) rotate(0deg); }
+          50% { transform: rotate(180deg) translateY(-3px) rotate(-180deg); }
+          100% { transform: rotate(360deg) translateY(-1px) rotate(-360deg); }
+        }
+      `}</style>
       <img
         src={safeSrc}
         alt={alt}
@@ -206,9 +213,13 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
           background: 'transparent',
           mixBlendMode: 'screen',
           filter: 'url(#asiaflix-remove-black)',
+          animation: 'afpOrbitalLogoSpin 6s linear infinite',
         }}
-        className="w-12 sm:w-14 h-auto object-contain opacity-75 pointer-events-none select-none block"
+        className="w-10 sm:w-12 h-auto object-contain pointer-events-none select-none block"
       />
+      <span className="text-white text-xs font-bold tracking-wider drop-shadow-md select-none">
+        AsiaFlix Prime
+      </span>
     </div>
   );
 };

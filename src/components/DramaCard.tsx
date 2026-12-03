@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DramaItem, AudioType } from '../types/drama';
-import { Play, Bookmark, BookmarkCheck, Star, Send } from 'lucide-react';
+import { Play, Bookmark, BookmarkCheck, Star, Send, Film } from 'lucide-react';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { getTrackEpisodeCounts } from '../services/scheduleHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
@@ -656,14 +656,28 @@ export const DramaCard: React.FC<DramaCardProps> = ({
         </div>
 
         {/* Row 4: Bottom Action Buttons */}
-        <div className={`grid grid-cols-2 mt-auto pt-2 ${effectiveIsPhone ? 'gap-3' : 'gap-2'}`}>
+        <div className={`grid grid-cols-3 mt-auto pt-2 ${effectiveIsPhone ? 'gap-2' : 'gap-1.5'}`}>
           <button
             onClick={() => onSelect(drama)}
             className={`w-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-center transition-all flex items-center justify-center cursor-pointer ${
-              effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-bold'
+              effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[15px] font-black' : 'py-1.5 px-1 rounded-lg text-[11px] font-bold'
             }`}
           >
             <span>{isMovie ? 'Details' : 'Episodes'}</span>
+          </button>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(drama);
+            }}
+            className={`w-full bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 text-center transition-all flex items-center justify-center gap-1 cursor-pointer ${
+              effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[14px] font-black' : 'py-1.5 px-1 rounded-lg text-[10.5px] font-extrabold'
+            }`}
+            title="Play 25s 16:9 Highlight Clip from t=135s"
+          >
+            <Film className={effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} />
+            <span className="truncate">🎬 Preview</span>
           </button>
 
           {primaryTelegram ? (
@@ -672,24 +686,24 @@ export const DramaCard: React.FC<DramaCardProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className={`w-full bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-center shadow-[0_0_12px_rgba(229,9,20,0.4)] hover:shadow-[0_0_16px_rgba(229,9,20,0.65)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
-                effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
+              className={`w-full bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-center shadow-[0_0_12px_rgba(229,9,20,0.4)] transition-all flex items-center justify-center gap-1 truncate cursor-pointer ${
+                effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[15px] font-black' : 'py-1.5 px-1 rounded-lg text-[11px] font-black'
               }`}
               title="Stream / Open Telegram Link"
             >
-              <Send className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} shrink-0`} />
-              <span className="truncate">{isMovie ? 'Movie' : 'Stream'}</span>
+              <Send className={effectiveIsPhone ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5'} />
+              <span className="truncate">Stream</span>
             </a>
           ) : (
             <button
               onClick={() => onSelect(drama)}
-              className={`w-full bg-[#e50914] hover:bg-[#f6121d] text-white text-center shadow-[0_0_14px_rgba(229,9,20,0.45)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
-                effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
+              className={`w-full bg-[#e50914] hover:bg-[#f6121d] text-white text-center shadow-[0_0_14px_rgba(229,9,20,0.45)] transition-all flex items-center justify-center gap-1 truncate cursor-pointer ${
+                effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[15px] font-black' : 'py-1.5 px-1 rounded-lg text-[11px] font-black'
               }`}
               title="Watch Online in HD Cinema Player"
             >
-              <Play className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} fill-white shrink-0`} />
-              <span className="truncate">Watch HD</span>
+              <Play className={effectiveIsPhone ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5'} fill-white />
+              <span className="truncate">Watch</span>
             </button>
           )}
         </div>

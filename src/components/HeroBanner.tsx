@@ -149,18 +149,16 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           }
         }
       }}
-      className="afp-hero-stage relative overflow-hidden w-full min-h-[235px] sm:min-h-0 aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/15 shadow-2xl flex items-end md:items-center bg-[#07070c] backdrop-blur-xl"
+      className="afp-hero-stage relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/15 shadow-2xl flex items-end md:items-center bg-[#07070c] backdrop-blur-xl"
     >
-      {/* Responsive 16:9 Phone (Hero Banner 2) vs 21:9 Laptop (Hero Banner) */}
+      {/* Responsive 16:9 Phone (Hero Banner 2 / Home Banner 2) vs 21:9 Laptop (Hero Banner) */}
       <div className="absolute inset-0 z-0">
         <img
           key={currentSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + resolvedBannerImg}
           src={resolvedBannerImg}
           alt={currentSlide.title}
           referrerPolicy="no-referrer"
-          className={`w-full h-full ${
-            isPhoneViewport ? 'object-fill sm:object-cover object-center' : 'object-cover object-center'
-          } transition-all duration-1000`}
+          className="w-full h-full object-cover object-center transition-all duration-1000"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-[#07070c]/95 via-[#07070c]/55 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#07070c] via-[#07070c]/35 to-transparent" />

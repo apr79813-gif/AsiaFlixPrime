@@ -334,7 +334,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                   🎈
                 </span>
               )}
-              <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 md:w-3 md:h-3 bg-emerald-500 rounded-full border-2 border-[#08080c]" title="Network Active" />
+              {isAdminAuthenticated && (
+                <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 md:w-3 md:h-3 bg-emerald-500 rounded-full border-2 border-[#08080c]" title="Network Active" />
+              )}
             </div>
             <div className="shrink-0 whitespace-nowrap flex flex-col justify-center">
               <div className="flex items-center gap-1.5 leading-none whitespace-nowrap">
@@ -348,10 +350,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               <p className="hidden sm:flex text-[9px] font-bold text-zinc-400 tracking-wider items-center gap-1 mt-0.5 leading-none">
                 PRIVATE VIP NETWORK 🐰
               </p>
-              <div className="flex items-center gap-1 mt-0.5 leading-none">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[9px] text-emerald-400 font-bold tracking-tight">VIP Network Live</span>
-              </div>
+              {isAdminAuthenticated && (
+                <div className="flex items-center gap-1 mt-0.5 leading-none">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-[9px] text-emerald-400 font-bold tracking-tight">VIP Network Live</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -500,13 +504,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               }`}
               title={hasAppUpdate ? 'New Update Available!' : 'App Updated — Check Sync Status'}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#ff1e56]' : 'text-emerald-400'}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#ff1e56]' : 'text-zinc-300'}`} />
               <span>{t('appUpdate')}</span>
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  hasAppUpdate ? 'bg-[#ff1e56] animate-ping' : 'bg-emerald-400'
-                }`}
-              />
+              {hasAppUpdate && (
+                <span className="w-2 h-2 rounded-full bg-[#ff1e56] animate-ping" />
+              )}
             </button>
           )}
 

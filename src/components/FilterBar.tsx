@@ -208,7 +208,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           {onSurpriseMe && (
             <button
               onClick={onSurpriseMe}
-              className="bg-gradient-to-r from-[#e50914] to-[#f59e0b] hover:from-[#f6121d] hover:to-amber-400 text-white font-black px-4 py-2 rounded-xl text-xs sm:text-sm shadow-[0_0_20px_rgba(229,9,20,0.4)] hover:scale-105 active:scale-95 transition-all cursor-pointer border border-amber-300/40 whitespace-nowrap"
+              className="bg-white/[0.06] hover:bg-white/[0.12] text-gray-300 hover:text-white font-semibold px-4 py-2 rounded-xl text-xs sm:text-sm hover:scale-105 active:scale-95 transition-all cursor-pointer border border-white/10 backdrop-blur-md whitespace-nowrap"
               title="Spin the Drama Roulette & Watch a Top-Rated Pick!"
             >
               🎲 Surprise Me

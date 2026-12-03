@@ -52,6 +52,7 @@ import {
   DEFAULT_STREAM_RELEASE_ID,
   DEFAULT_CHAT_SUPPORT_ID,
   getResolvedStreamReleaseDestination,
+  setupTelegramWebhook,
 } from './services/notificationService';
 import { getTrackEpisodeCounts, formatPermanentTimestamp } from './services/scheduleHelper';
 import { createDramaSlug, getDramaWatchPath, isMovieContent, parseDeepLinkFromLocation } from './services/urlHelper';
@@ -68,9 +69,7 @@ import {
   parseSheetMusicVideosCell,
   resolveSubtitleLangMeta,
   isExternalAudioFileUrl,
-  getAppTheme,
   applyAppThemeToDom,
-  APP_THEME_UPDATED_EVENT,
 } from './services/vipPlayerHelper';
 import { 
   fetchDramasFromSupabase, 
@@ -171,10 +170,16 @@ const detectInstalledAppMode = (): boolean => {
 
 export default function App() {
   useEffect(() => {
-    applyAppThemeToDom(getAppTheme());
-    const onThemeChange = () => applyAppThemeToDom(getAppTheme());
-    window.addEventListener(APP_THEME_UPDATED_EVENT, onThemeChange);
-    return () => window.removeEventListener(APP_THEME_UPDATED_EVENT, onThemeChange);
+    applyAppThemeToDom('dark');
+    if (
+      typeof window !== 'undefined' &&
+      window.location.protocol === 'https:' &&
+      !/localhost|127\.0\.0\.1/i.test(window.location.hostname) &&
+      !sessionStorage.getItem('asiaflix_tg_webhook_bound_v1')
+    ) {
+      sessionStorage.setItem('asiaflix_tg_webhook_bound_v1', '1');
+      void setupTelegramWebhook();
+    }
   }, []);
 
   // --- GOOGLE SHEETS DYNAMIC URL STATE ---

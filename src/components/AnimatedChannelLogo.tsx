@@ -205,7 +205,7 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
         style={{
           background: 'transparent',
           mixBlendMode: 'screen',
-          filter: 'url(#asiaflix-remove-black) drop-shadow(0 2px 8px rgba(0,0,0,0.65))',
+          filter: 'url(#asiaflix-remove-black)',
         }}
         className="w-12 sm:w-14 h-auto object-contain opacity-75 pointer-events-none select-none block"
       />

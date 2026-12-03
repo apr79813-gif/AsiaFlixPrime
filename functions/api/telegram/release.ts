@@ -1,14 +1,13 @@
 interface Env {
   TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_REQUEST_BOT_TOKEN?: string;
+  TELEGRAM_AGENT_BOT_TOKEN?: string;
   TELEGRAM_STREAM_BOT_TOKEN?: string;
   TELEGRAM_BACKUP_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKENS?: string;
   TELEGRAM_STREAM_CHAT_ID?: string;
   TELEGRAM_MAIN_CHANNEL_ID?: string;
-  RENDER_BOT_URL?: string;
 }
-
-const DEFAULT_RENDER_BOT_URL = 'https://asiaflix-bot.onrender.com';
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
@@ -19,8 +18,10 @@ const collectCandidateTokens = (bodyToken: unknown, env: Env): string[] => {
     .map((t) => t.trim());
   const rawList = [
     typeof bodyToken === 'string' ? bodyToken.trim() : '',
+    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_STREAM_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_AGENT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
     ...extraTokens,
   ];
@@ -69,50 +70,11 @@ const collectTargetChatIds = (body: Record<string, unknown>, env: Env): string[]
   return valid;
 };
 
-async function relayReleaseViaRenderBot(
-  env: Env,
-  payload: Record<string, unknown>
-): Promise<{
-  ok: boolean;
-  messageId?: number;
-  messageIds?: Array<{ chatId: string; messageId?: number }>;
-  results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
-  error?: string;
-}> {
-  const baseUrl = (env.RENDER_BOT_URL || DEFAULT_RENDER_BOT_URL).replace(/\/+$/, '');
-  const candidateRoutes = [`${baseUrl}/announce-stream`, `${baseUrl}/api/telegram/release`];
-  let lastErr = 'Render bot relay unreachable.';
-  for (const route of candidateRoutes) {
-    try {
-      const resp = await fetch(route, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const json = (await resp.json().catch(() => ({}))) as {
-        ok?: boolean;
-        success?: boolean;
-        messageId?: number;
-        message_id?: number;
-        messageIds?: Array<{ chatId: string; messageId?: number }>;
-        results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
-        error?: string;
-      };
-      if (resp.ok && (json.ok || json.success)) {
-        return {
-          ok: true,
-          messageId: json.messageId ?? json.message_id,
-          messageIds: json.messageIds,
-          results: json.results,
-        };
-      }
-      if (json.error) lastErr = json.error;
-    } catch {
-      // try next relay route
-    }
-  }
-  return { ok: false, error: lastErr };
-}
+const toWsrv16x9Url = (rawUrl: string): string => {
+  if (!rawUrl || !/^https:\/\//i.test(rawUrl)) return rawUrl;
+  if (rawUrl.includes('wsrv.nl')) return rawUrl;
+  return `https://wsrv.nl/?url=${encodeURIComponent(rawUrl)}&w=1280&h=720&fit=cover&output=jpg`;
+};
 
 async function postReleaseToSingleTarget(
   token: string,
@@ -144,33 +106,36 @@ async function postReleaseToSingleTarget(
         return { ok: true, messageId: data.result?.message_id };
       }
     } catch {
-      // fall through to URL / text fallback
+      // fall through to wsrv.nl URL / text fallback
     }
   }
 
   if (imageUrl && /^https:\/\//i.test(imageUrl)) {
-    try {
-      const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          photo: imageUrl,
-          caption: caption.slice(0, 1024),
-          parse_mode: 'HTML',
-          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-        }),
-      });
-      const data = (await tgResp.json()) as {
-        ok?: boolean;
-        result?: { message_id?: number };
-        description?: string;
-      };
-      if (data.ok) {
-        return { ok: true, messageId: data.result?.message_id };
+    const candidatePhotos = Array.from(new Set([toWsrv16x9Url(imageUrl), imageUrl]));
+    for (const photoCandidate of candidatePhotos) {
+      try {
+        const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            photo: photoCandidate,
+            caption: caption.slice(0, 1024),
+            parse_mode: 'HTML',
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          }),
+        });
+        const data = (await tgResp.json()) as {
+          ok?: boolean;
+          result?: { message_id?: number };
+          description?: string;
+        };
+        if (data.ok) {
+          return { ok: true, messageId: data.result?.message_id };
+        }
+      } catch {
+        // try next URL variant
       }
-    } catch {
-      // fall through to sendMessage fallback
     }
   }
 
@@ -215,6 +180,15 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     if (targetChatIds.length === 0) {
       return Response.json({ ok: false, error: 'No valid Telegram release channel/chat ID provided.' }, { status: 400 });
     }
+    if (candidateTokens.length === 0) {
+      return Response.json(
+        {
+          ok: false,
+          error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+        },
+        { status: 500 }
+      );
+    }
 
     const replyMarkup = body.replyMarkup && typeof body.replyMarkup === 'object' ? body.replyMarkup : undefined;
     const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
@@ -224,30 +198,6 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         : typeof body.photoUrl === 'string'
         ? body.photoUrl.trim()
         : '';
-
-    const relayPayload: Record<string, unknown> = {
-      chatId: targetChatIds[0],
-      chatIds: targetChatIds,
-      caption,
-      text: caption,
-      ...(imageUrl ? { imageUrl, photoUrl: imageUrl } : {}),
-      ...(imageBase64 ? { imageBase64 } : {}),
-      ...(replyMarkup ? { replyMarkup } : {}),
-    };
-
-    if (candidateTokens.length === 0) {
-      const relayRes = await relayReleaseViaRenderBot(context.env, relayPayload);
-      if (relayRes.ok) {
-        return Response.json({ ...relayRes, relayedViaRender: true });
-      }
-      return Response.json(
-        {
-          ok: false,
-          error: relayRes.error || 'Telegram Bot tokens are unavailable on server and Render bot relay failed.',
-        },
-        { status: 502 }
-      );
-    }
 
     let imageBin: Uint8Array | null = null;
     if (imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
@@ -288,15 +238,10 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       });
     }
 
-    const relayFallback = await relayReleaseViaRenderBot(context.env, relayPayload);
-    if (relayFallback.ok) {
-      return Response.json({ ...relayFallback, relayedViaRender: true });
-    }
-
     return Response.json(
       {
         ok: false,
-        error: results[0]?.error || relayFallback.error || 'Telegram release post failed across all targets.',
+        error: results[0]?.error || 'Telegram release post failed across all targets.',
         results,
       },
       { status: 502 }

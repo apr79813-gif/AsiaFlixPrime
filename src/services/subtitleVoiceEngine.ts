@@ -1241,6 +1241,10 @@ export class SubtitleVoiceEngine {
         lGain.gain.value = 1.0;
         const rInvert = ctx.createGain();
         rInvert.gain.value = -1.0;
+        const rGain = ctx.createGain();
+        rGain.gain.value = 1.0;
+        const lInvert = ctx.createGain();
+        lInvert.gain.value = -1.0;
         const sideGain = ctx.createGain();
         sideGain.gain.value = 0.72;
         this.splitterNode = splitter;
@@ -1248,14 +1252,16 @@ export class SubtitleVoiceEngine {
         this.invertLeftGain = lGain;
         this.invertRightGain = rInvert;
 
-        // Stereo (L - R) into left output & (R - L) / ambient bed into right output cancels panned-center dialogue
+        // Stereo (L - R) into left output & (R - L) into right output cancels panned-center dialogue on BOTH channels while keeping stereo BGM
         srcNode.connect(splitter);
         splitter.connect(lGain, 0);
         splitter.connect(rInvert, 1);
         lGain.connect(merger, 0, 0);
         rInvert.connect(merger, 0, 0);
-        splitter.connect(merger, 1, 1);
-        lGain.connect(merger, 0, 1);
+        splitter.connect(rGain, 1);
+        splitter.connect(lInvert, 0);
+        rGain.connect(merger, 0, 1);
+        lInvert.connect(merger, 0, 1);
         merger.connect(sideGain);
 
         const nLow = ctx.createBiquadFilter();
@@ -1370,7 +1376,7 @@ export class SubtitleVoiceEngine {
       this.duckHoldTimer = null;
     }
 
-    // Silence original speech vocals while keeping BGM audible (side L-R + deep vocal notches when CORS-safe)
+    // Silence original speech vocals while keeping BGM audible (side L-R / R-L + deep vocal notches when CORS-safe)
     const hasGraph = this.ensureVideoBgmGraph();
 
     if (
@@ -1381,7 +1387,7 @@ export class SubtitleVoiceEngine {
       this.videoGainNode
     ) {
       const now = this.audioCtx.currentTime;
-      const targetGain = speakingNow ? 0.32 : 0.38;
+      const targetGain = speakingNow ? 0.34 : 0.40;
       const notchDepth = speakingNow ? -28 : -20;
       if (this.vocalNotchLow) this.vocalNotchLow.gain.setTargetAtTime(notchDepth, now, 0.03);
       if (this.vocalNotchMid) this.vocalNotchMid.gain.setTargetAtTime(notchDepth, now, 0.03);
@@ -1389,10 +1395,11 @@ export class SubtitleVoiceEngine {
       this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
       this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.04);
       this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.05);
-      // Leave attachedVideo.volume untouched at 1.0 when WebAudio graph controls BGM bed
+      // Lock attachedVideo.volume at 1.0 (100%) when WebAudio graph controls BGM bed
       try {
         this.attachedVideo.dataset.afpInternalDuck = '0';
         if (this.attachedVideo.muted) this.attachedVideo.muted = false;
+        if (this.attachedVideo.volume < 0.99) this.attachedVideo.volume = 1.0;
       } catch {}
     } else {
       // Non-CORS fallback: mute original voice completely during active dub speech while tagging afpInternalDuck so UI slider stays locked at 100%

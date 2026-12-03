@@ -2,14 +2,13 @@ interface CfPagesContext {
   request: Request;
   env: {
     TELEGRAM_BOT_TOKEN?: string;
+    TELEGRAM_REQUEST_BOT_TOKEN?: string;
+    TELEGRAM_AGENT_BOT_TOKEN?: string;
     TELEGRAM_STREAM_BOT_TOKEN?: string;
     TELEGRAM_BACKUP_BOT_TOKEN?: string;
     TELEGRAM_BOT_TOKENS?: string;
-    RENDER_BOT_URL?: string;
   };
 }
-
-const DEFAULT_RENDER_BOT_URL = 'https://asiaflix-bot.onrender.com';
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
@@ -20,8 +19,10 @@ const collectCandidateTokens = (bodyToken: unknown, env: CfPagesContext['env']):
     .map((t) => t.trim());
   const rawList = [
     typeof bodyToken === 'string' ? bodyToken.trim() : '',
+    (env?.TELEGRAM_REQUEST_BOT_TOKEN || '').trim(),
     (env?.TELEGRAM_BOT_TOKEN || '').trim(),
     (env?.TELEGRAM_STREAM_BOT_TOKEN || '').trim(),
+    (env?.TELEGRAM_AGENT_BOT_TOKEN || '').trim(),
     (env?.TELEGRAM_BACKUP_BOT_TOKEN || '').trim(),
     ...extraTokens,
   ];
@@ -35,38 +36,6 @@ const collectCandidateTokens = (bodyToken: unknown, env: CfPagesContext['env']):
   }
   return valid;
 };
-
-async function relayManageViaRenderBot(
-  env: CfPagesContext['env'],
-  payload: Record<string, unknown>
-): Promise<{ ok: boolean; method?: string; chatId?: string; error?: string }> {
-  const baseUrl = (env?.RENDER_BOT_URL || DEFAULT_RENDER_BOT_URL).replace(/\/+$/, '');
-  const routes = [`${baseUrl}/manage-message`, `${baseUrl}/api/telegram/manage`];
-  let lastError = 'Render bot manage relay unreachable.';
-  for (const route of routes) {
-    try {
-      const resp = await fetch(route, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const json = (await resp.json().catch(() => ({}))) as {
-        ok?: boolean;
-        success?: boolean;
-        method?: string;
-        chatId?: string;
-        error?: string;
-      };
-      if (resp.ok && (json.ok || json.success)) {
-        return { ok: true, method: json.method || 'renderRelay', chatId: json.chatId };
-      }
-      if (json.error) lastError = json.error;
-    } catch {
-      // try next relay route
-    }
-  }
-  return { ok: false, error: lastError };
-}
 
 async function manageSingleMessage(
   token: string,
@@ -147,6 +116,15 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     };
 
     const candidateTokens = collectCandidateTokens(body.botToken, context.env);
+    if (candidateTokens.length === 0) {
+      return Response.json(
+        {
+          ok: false,
+          error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+        },
+        { status: 500 }
+      );
+    }
 
     const rawTargets: string[] = [];
     if (Array.isArray(body.chatIds)) {
@@ -170,32 +148,6 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
 
     const action = body.action || 'edit';
     const text = String(body.text || '').trim();
-    const relayPayload: Record<string, unknown> = {
-      action,
-      chatId: targetChats[0],
-      chatIds: targetChats,
-      messageId,
-      text,
-      ...(body.replyMarkup ? { replyMarkup: body.replyMarkup } : {}),
-      ...(body.disableNotification !== undefined ? { disableNotification: body.disableNotification } : {}),
-    };
-
-    if (candidateTokens.length === 0) {
-      const relayRes = await relayManageViaRenderBot(context.env, relayPayload);
-      if (relayRes.ok) {
-        return Response.json({
-          ok: true,
-          method: relayRes.method,
-          chatId: relayRes.chatId || targetChats[0],
-          relayedViaRender: true,
-        });
-      }
-      return Response.json(
-        { ok: false, error: relayRes.error || 'Telegram Bot tokens unavailable and Render relay failed.' },
-        { status: 502 }
-      );
-    }
-
     let lastError = 'Telegram manage action failed.';
 
     for (const chatId of targetChats) {
@@ -216,17 +168,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       }
     }
 
-    const relayFallback = await relayManageViaRenderBot(context.env, relayPayload);
-    if (relayFallback.ok) {
-      return Response.json({
-        ok: true,
-        method: relayFallback.method,
-        chatId: relayFallback.chatId || targetChats[0],
-        relayedViaRender: true,
-      });
-    }
-
-    return Response.json({ ok: false, error: lastError || relayFallback.error }, { status: 502 });
+    return Response.json({ ok: false, error: lastError }, { status: 502 });
   } catch {
     return Response.json({ ok: false, error: 'Telegram manage proxy error.' }, { status: 500 });
   }

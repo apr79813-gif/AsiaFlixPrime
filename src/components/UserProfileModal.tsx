@@ -50,8 +50,6 @@ import {
 import { AudioType, DramaItem, VipProfile, WatchlistEntry } from '../types/drama';
 import {
   APP_STORAGE_UPDATED_EVENT,
-  APP_THEME_UPDATED_EVENT,
-  AppThemeMode,
   AUTO_SKIP_INTRO_STORAGE_KEY,
   OFFLINE_VAULT_UPDATED_EVENT,
   OFFLINE_ACTIVE_PROGRESS_EVENT,
@@ -69,7 +67,6 @@ import {
   formatTimeSeconds,
   getActiveOfflineTransfers,
   getAppStorageBreakdown,
-  getAppTheme,
   getAutoSkipIntroPref,
   getOfflineDownloads,
   getOfflineDownloadsSync,
@@ -77,7 +74,6 @@ import {
   getWatchTimestamps,
   removeWatchTimestampItem,
   resolveOfflineCachedStream,
-  setAppTheme,
   setAutoSkipIntroPref,
 } from '../services/vipPlayerHelper';
 import { openTelegramDeepLink } from '../services/videoEditsService';
@@ -580,16 +576,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   );
 
   const { lang: appLang, setLang: setAppLang, t } = useAppTranslation();
-  const [appTheme, setAppThemeState] = useState<AppThemeMode>(() => getAppTheme());
-  useEffect(() => {
-    const syncTheme = () => setAppThemeState(getAppTheme());
-    window.addEventListener(APP_THEME_UPDATED_EVENT, syncTheme);
-    return () => window.removeEventListener(APP_THEME_UPDATED_EVENT, syncTheme);
-  }, []);
-  const handleSelectTheme = (mode: AppThemeMode) => {
-    setAppTheme(mode);
-    setAppThemeState(mode);
-  };
   const [isLangPickerOpen, setIsLangPickerOpen] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
     try {
@@ -1550,7 +1536,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         aria-modal="true"
         aria-label="Welcome Back - AsiaFlix Prime"
         onWheel={(e) => e.stopPropagation()}
-        className="fixed inset-0 z-[105] bg-[#050509] overflow-y-auto overscroll-contain touch-pan-y"
+        className="fixed inset-0 z-[105] bg-[#050509] overflow-y-auto overscroll-contain touch-pan-y pb-28 lg:pb-0"
       >
         <input
           ref={photoInputRef}
@@ -3169,69 +3155,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </div>
                     <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
                   </button>
-
-                  {/* 3-Mode App Theme Switcher (Default Glass, Pure OLED Dark, Eye Protect Amber) */}
-                  <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e50914]/20 via-[#ff1e56]/20 to-[#ff7a00]/20 text-[#ff7a00] border border-[#ff1e56]/35 flex items-center justify-center shrink-0">
-                          <Sparkles className="w-4 h-4" />
-                        </span>
-                        <div>
-                          <span className="block text-sm font-bold text-white">🎨 App Theme</span>
-                          <span className="block text-[11px] text-zinc-400">
-                            Switch app surface &amp; night reading filter
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          {
-                            id: 'default' as AppThemeMode,
-                            label: 'Default',
-                            sub: 'Clean White',
-                            swatch: 'from-[#ffffff] via-[#f1f5f9] to-[#e2e8f0]',
-                          },
-                          {
-                            id: 'dark' as AppThemeMode,
-                            label: 'Dark',
-                            sub: 'Classic Black',
-                            swatch: 'from-[#020205] via-[#06060b] to-[#000000]',
-                          },
-                          {
-                            id: 'eye-protect' as AppThemeMode,
-                            label: 'Eye Protect',
-                            sub: 'Warm Amber',
-                            swatch: 'from-[#f5ebd6] via-[#ebd7b0] to-[#d4a559]',
-                          },
-                        ] as const
-                      ).map((opt) => {
-                        const active = appTheme === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => handleSelectTheme(opt.id)}
-                            className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
-                              active
-                                ? 'bg-gradient-to-br from-[#e50914]/25 to-[#ff7a00]/20 border-[#ff1e56] shadow-[0_0_18px_rgba(255,30,86,0.3)]'
-                                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/12'
-                            }`}
-                          >
-                            <div className={`w-full h-5 rounded-lg bg-gradient-to-r ${opt.swatch} border border-white/15 flex items-center justify-end px-1.5`}>
-                              {active && <Check className="w-3 h-3 text-amber-300" />}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-[11px] font-black text-white truncate">{opt.label}</div>
-                              <div className="text-[9.5px] text-zinc-400 truncate">{opt.sub}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
 
                   <button
                     type="button"

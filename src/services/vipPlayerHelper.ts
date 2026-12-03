@@ -4565,35 +4565,27 @@ export function toggleCommentLikeByMe(commentId: string): boolean {
   }
 }
 
-export type AppThemeMode = 'default' | 'dark' | 'eye-protect';
+export type AppThemeMode = 'dark';
 export const APP_THEME_STORAGE_KEY = 'asiaflix_app_theme_v1';
 export const APP_THEME_UPDATED_EVENT = 'asiaflix-theme-updated';
 
 export function getAppTheme(): AppThemeMode {
-  if (typeof window === 'undefined') return 'default';
-  try {
-    const raw = localStorage.getItem(APP_THEME_STORAGE_KEY);
-    if (raw === 'dark' || raw === 'eye-protect' || raw === 'default') return raw;
-  } catch {}
-  return 'default';
+  return 'dark';
 }
 
-export function applyAppThemeToDom(theme: AppThemeMode): void {
+export function applyAppThemeToDom(_theme?: AppThemeMode): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.classList.remove('theme-default', 'theme-dark', 'theme-eye-protect', 'dark');
-  root.classList.add(`theme-${theme}`);
-  if (theme === 'dark') {
-    root.classList.add('dark');
-  }
+  root.classList.remove('theme-default', 'theme-eye-protect');
+  root.classList.add('dark');
 }
 
-export function setAppTheme(theme: AppThemeMode): void {
+export function setAppTheme(_theme: AppThemeMode): void {
   if (typeof window !== 'undefined') {
     try {
-      localStorage.setItem(APP_THEME_STORAGE_KEY, theme);
+      localStorage.removeItem(APP_THEME_STORAGE_KEY);
     } catch {}
-    applyAppThemeToDom(theme);
-    window.dispatchEvent(new CustomEvent(APP_THEME_UPDATED_EVENT, { detail: theme }));
+    applyAppThemeToDom('dark');
+    window.dispatchEvent(new CustomEvent(APP_THEME_UPDATED_EVENT, { detail: 'dark' }));
   }
 }

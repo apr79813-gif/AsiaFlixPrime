@@ -149,7 +149,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           }
         }
       }}
-      className="afp-hero-stage relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/15 shadow-2xl flex items-end md:items-center bg-[#07070c] backdrop-blur-xl"
+      className="afp-hero-stage relative overflow-hidden w-full min-h-[235px] sm:min-h-0 aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/15 shadow-2xl flex items-end md:items-center bg-[#07070c] backdrop-blur-xl"
     >
       {/* Responsive 16:9 Phone (Hero Banner 2) vs 21:9 Laptop (Hero Banner) */}
       <div className="absolute inset-0 z-0">
@@ -262,7 +262,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
           {/* Official Series Poster Logo Typography */}
           <h1
-            className={`text-xl sm:text-3xl md:text-5xl leading-[1.08] line-clamp-2 text-balance mb-1.5 sm:mb-2.5 max-w-[85%] sm:max-w-[62%] no-underline ${getPosterTitleStyleClass(
+            className={`text-xl sm:text-3xl md:text-5xl leading-[1.08] line-clamp-2 text-balance mb-1.5 sm:mb-2.5 max-w-[88%] sm:max-w-[62%] no-underline ${getPosterTitleStyleClass(
               associatedDrama || currentSlide
             )}`}
           >

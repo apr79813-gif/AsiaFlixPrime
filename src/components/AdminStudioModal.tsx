@@ -84,6 +84,7 @@ import {
   sendCustomTelegramGroupPost,
   isAutoBroadcastTelegramEnabled,
   setAutoBroadcastTelegramEnabled,
+  setupTelegramWebhook,
   TelegramSentMessageEntry,
 } from '../services/notificationService';
 import { createDramaSlug } from '../services/urlHelper';
@@ -3815,27 +3816,46 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         Send new 16:9 poster announcements or custom HTML posts, toggle Auto-Broadcast, and edit, pin, or delete sent group messages right here.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !autoBroadcastTg;
-                        setAutoBroadcastTg(next);
-                        setAutoBroadcastTelegramEnabled(next);
-                        setTgControllerFeedback({
-                          type: 'success',
-                          message: next
-                            ? '✅ Auto-Broadcast New Releases turned ON for @aisaflixprime.'
-                            : '⏸ Auto-Broadcast New Releases paused.',
-                        });
-                      }}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer shrink-0 transition-all ${
-                        autoBroadcastTg
-                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                          : 'bg-white/[0.07] border-white/15 text-zinc-300'
-                      }`}
-                    >
-                      {autoBroadcastTg ? '🟢 Auto-Broadcast: ON' : '⚪ Auto-Broadcast: OFF'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setTgControllerFeedback(null);
+                          const { token } = getResolvedStreamReleaseDestination(botDraft);
+                          const hookRes = await setupTelegramWebhook(token);
+                          setTgControllerFeedback({
+                            type: hookRes.ok ? 'success' : 'error',
+                            message: hookRes.ok
+                              ? `✅ Built-in webhook bound directly to ${hookRes.webhookUrl} (${hookRes.boundCount || 1} bot active — zero external server required).`
+                              : `⚠️ Webhook bind failed: ${hookRes.error || 'Ensure TELEGRAM_BOT_TOKEN is configured in server environment secrets.'}`,
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-[11px] font-black text-white cursor-pointer transition-all"
+                      >
+                        🔗 Bind Bot Webhook
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !autoBroadcastTg;
+                          setAutoBroadcastTg(next);
+                          setAutoBroadcastTelegramEnabled(next);
+                          setTgControllerFeedback({
+                            type: 'success',
+                            message: next
+                              ? '✅ Auto-Broadcast New Releases turned ON for @aisaflixprime.'
+                              : '⏸ Auto-Broadcast New Releases paused.',
+                          });
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer shrink-0 transition-all ${
+                          autoBroadcastTg
+                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                            : 'bg-white/[0.07] border-white/15 text-zinc-300'
+                        }`}
+                      >
+                        {autoBroadcastTg ? '🟢 Auto-Broadcast: ON' : '⚪ Auto-Broadcast: OFF'}
+                      </button>
+                    </div>
                   </div>
 
                   {tgControllerFeedback && (
@@ -3910,8 +3930,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               : tgTargetScope;
                           const slug = createDramaSlug(target);
                           const watchUrl = `${window.location.origin}/?app_mode=1&series=${encodeURIComponent(slug)}`;
-                          const res = await sendBrandedTelegramEpisodePost(token, destChat, {
+                          const totalEps = target.totalEpisodes || target.episodes.length || 1;
+                          const latestEpNum = target.episodes.length || 1;
+                          const res = await sendVegaStyleTelegramReleasePost(token, destChat, {
                             title: target.title,
+                            episodeNumber: target.isMovie ? undefined : latestEpNum,
+                            totalEpisodesCount: totalEps,
                             releaseYear: target.releaseYear || 2026,
                             genres: (target.tags || []).slice(0, 3).join(', ') || target.category,
                             ageRating: target.ageRating || 'UA 13+',
@@ -3953,9 +3977,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           }
                           setIsSendingSeriesCard(false);
                         }}
-                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] text-white text-xs font-black cursor-pointer disabled:opacity-50"
                       >
-                        {isSendingSeriesCard ? 'Sending...' : '📤 Send Series Poster'}
+                        {isSendingSeriesCard ? 'Sending...' : '🚀 Send Series Poster'}
                       </button>
                     </div>
                   </div>

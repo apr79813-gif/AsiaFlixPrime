@@ -10,7 +10,6 @@ import {
   Play,
   Share2,
   ShieldAlert,
-  Smartphone,
   Sparkles,
   Volume2,
   VolumeX,
@@ -30,11 +29,9 @@ import {
 import {
   VIDEO_EDITS_UPDATED_EVENT,
   VideoEditProfile,
-  buildAppDeepLink,
   buildVideoEditCssFilter,
   buildVideoTransformStyle,
   getVideoEditForItem,
-  isRunningInInstalledApp,
   paintDelogoOverlay,
 } from '../services/videoEditsService';
 import { getDramaWatchPath, isMovieContent } from '../services/urlHelper';
@@ -1383,10 +1380,9 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   isAdminAuthenticated = false,
   canBypassCaptureProtection = isAdminAuthenticated,
   showAdminClipCount = isAdminAuthenticated,
-  isInstalledApp,
-  onRequestInstallApp,
+  isInstalledApp: _isInstalledApp,
+  onRequestInstallApp: _onRequestInstallApp,
 }) => {
-  const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
@@ -1401,7 +1397,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   const [reelSpeedMbps, setReelSpeedMbps] = useState(14.2);
 
   useEffect(() => {
-    if (!isOpen || !effectiveInstalledApp) return;
+    if (!isOpen) return;
     const timer = window.setInterval(() => {
       const conn =
         typeof navigator !== 'undefined'
@@ -1412,7 +1408,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
       trackStreamNetworkUsageMB(0.16);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [isOpen, effectiveInstalledApp]);
+  }, [isOpen]);
 
   const dramaById = useMemo(() => {
     const map = new Map<string, DramaItem>();
@@ -1662,7 +1658,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
               </span>
             )}
           </div>
-          {isAdminAuthenticated && effectiveInstalledApp && (
+          {isAdminAuthenticated && (
             <div className="bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/80 font-medium tabular-nums">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               <span>{(reelSpeedMbps / 8).toFixed(1)} MB/s</span>
@@ -1682,72 +1678,8 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         </button>
       </div>
 
-      {/* Vertical Snap-Scroll Feed (App-Only Video Streaming Gate when on Website) */}
-      {!effectiveInstalledApp ? (
-        <div
-          onWheel={(e) => e.stopPropagation()}
-          className="flex-1 overflow-y-auto overscroll-contain touch-pan-y pt-16 pb-10 px-4 max-w-2xl mx-auto w-full space-y-5"
-        >
-          <div className="p-6 rounded-3xl bg-white/[0.06] backdrop-blur-xl border border-[#ff1e56]/40 text-center space-y-3 shadow-2xl">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_25px_rgba(229,9,20,0.65)]">
-              <Smartphone className="w-7 h-7 text-white" />
-            </div>
-            <h2 className="text-lg font-black text-white">AsiaFlix Reels Stream Exclusively in the App</h2>
-            <p className="text-xs text-zinc-300 leading-relaxed max-w-md mx-auto">
-              Browse reel highlights below and tap any scene to open it instantly in the installed <strong>AsiaFlix Prime App</strong> with HD playback &amp; zero buffering.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-              <a
-                href={buildAppDeepLink({ clipId: visibleClips[0]?.id || 'reels' })}
-                onClick={() => onRequestInstallApp?.()}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-xs font-black shadow-lg inline-flex items-center gap-1.5"
-              >
-                <Play className="w-3.5 h-3.5 fill-white" />
-                <span>Open Reels in App</span>
-              </a>
-              {onRequestInstallApp && typeof window !== 'undefined' && localStorage.getItem('asiaflix_install_enabled') !== 'false' && (
-                <button
-                  type="button"
-                  onClick={onRequestInstallApp}
-                  className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold cursor-pointer"
-                >
-                  📲 Install App
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {visibleClips.slice(0, 12).map((clip) => (
-              <a
-                key={`web-reel-${clip.id}`}
-                href={buildAppDeepLink({
-                  dramaId: clip.dramaId,
-                  epNum: clip.episodeNumber || 1,
-                  track: clip.audio || 'Hindi Dubbed',
-                  clipId: clip.id,
-                })}
-                className="group relative aspect-[9/16] rounded-2xl overflow-hidden bg-white/[0.06] backdrop-blur-xl border border-white/10 hover:border-[#ff1e56]/60 transition-all"
-              >
-                <img
-                  src={clip.poster}
-                  alt={clip.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
-                <div className="absolute inset-x-2.5 bottom-2.5 space-y-1">
-                  <span className="inline-block px-2 py-0.5 rounded bg-[#e50914] text-white text-[9px] font-black">
-                    📲 App Stream
-                  </span>
-                  <p className="text-xs font-black text-white line-clamp-1">{clip.title}</p>
-                  <p className="text-[10px] text-zinc-300 truncate">{clip.label || 'Highlight Reel'}</p>
-                </div>
-              </a>
-            ))}
-          </div>
-        </div>
-      ) : visibleClips.length === 0 ? (
+      {/* Vertical Snap-Scroll Feed */}
+      {visibleClips.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-3">
           <Sparkles className="w-10 h-10 text-[#ff1e56]" />
           <h3 className="text-lg font-black text-white">No Playable Clips Ready Yet</h3>

@@ -173,7 +173,7 @@ function formatDramaTitleWithYear(dramaTitle: string, releaseYear?: number | str
   const yr = releaseYear ? String(releaseYear).trim() : '';
   if (!yr) return cleanTitle;
   const escapedYr = yr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (new RegExp(`\\(\\s*${escapedYr}\\s*\\)`).test(cleanTitle)) {
+  if (new RegExp(`\\(\\s*${escapedYr}\\s*\\)`).test(cleanTitle) || /\(\s*(?:19|20)\d{2}\s*\)$/.test(cleanTitle)) {
     return cleanTitle;
   }
   return `${cleanTitle} (${yr})`;
@@ -412,7 +412,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   }, [isOpen, viewMode, isPlaying]);
 
   const drmShield = useDrmCaptureShield({
-    active: isOpen && viewMode === 'watch' && effectiveInstalledApp && !isIframeMode && isPlaying,
+    active: isOpen && viewMode === 'watch' && !isIframeMode && isPlaying,
     isAdminBypass: canBypassCaptureProtection,
     videoRef,
     audioRef,
@@ -421,7 +421,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   // Live Canvas Delogo Inpainting Loop when watermarkRemovalMasks exist
   useEffect(() => {
     const masks = activeEditProfile?.watermarkRemovalMasks;
-    if (!isOpen || viewMode !== 'watch' || !effectiveInstalledApp || !masks || masks.length === 0) {
+    if (!isOpen || viewMode !== 'watch' || !masks || masks.length === 0) {
       if (delogoCanvasRef.current) {
         const ctx = delogoCanvasRef.current.getContext('2d');
         ctx?.clearRect(0, 0, delogoCanvasRef.current.width, delogoCanvasRef.current.height);
@@ -446,11 +446,11 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     };
     rafId = window.requestAnimationFrame(renderMask);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isOpen, viewMode, effectiveInstalledApp, activeEditProfile?.watermarkRemovalMasks, activeTrack?.id]);
+  }, [isOpen, viewMode, activeEditProfile?.watermarkRemovalMasks, activeTrack?.id]);
 
   // Resolve video FIRST cleanly without blocking on external audio or subtitles!
   useEffect(() => {
-    if (!isOpen || viewMode !== 'watch' || !activeTrack || !effectiveInstalledApp) return;
+    if (!isOpen || viewMode !== 'watch' || !activeTrack) return;
     let cancelled = false;
     setIsLoadingStream(true);
     setIsBuffering(false);
@@ -518,7 +518,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, viewMode, activeTrack?.id, effectiveInstalledApp]);
+  }, [isOpen, viewMode, activeTrack?.id]);
 
   // Attach HLS / MP4 src to <video> and start immediately
   useEffect(() => {
@@ -856,7 +856,9 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
             </div>
             <h2 className="text-lg font-black text-white">No Music Videos Added Yet</h2>
             <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto leading-relaxed">
-              Add <code className="text-amber-300 font-mono">AFM1(Song Title) = https://...</code> inside your Google Sheet&apos;s Clips column, with matching <code className="text-amber-300 font-mono">AFM1 = ...</code> in Audio, Thumbnail &amp; Subtitle columns to unlock Kinetic Lyric Videos here.
+              {isAdminAuthenticated
+                ? 'Add AFM1(Song Title) = https://... inside your Google Sheet Clips column with matching Audio, Thumbnail & Subtitle columns to unlock Kinetic Lyric Videos.'
+                : 'New official drama soundtracks & lyric videos will appear here shortly.'}
             </p>
           </div>
         ) : viewMode === 'catalog' || !activeTrack ? (
@@ -966,49 +968,6 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* LEFT / MAIN COLUMN: 16:9 Player + Title + Engagement Bar + Comments */}
             <div className="lg:col-span-8 space-y-4">
-              {!effectiveInstalledApp && (
-                <div className="afp-keep-dark relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-[#ff1e56]/35 shadow-2xl flex items-center justify-center">
-                  <img
-                    src={activeTrack.thumbnailUrl || activeDrama?.backdrop || activeDrama?.poster}
-                    alt={activeTrack.songTitle}
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover opacity-45 scale-105"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/65 to-black/40" />
-                  <div className="relative z-10 max-w-md px-5 py-6 text-center space-y-3">
-                    <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_24px_rgba(229,9,20,0.65)]">
-                      <Smartphone className="w-6 h-6 text-white" />
-                    </div>
-                    <h3 className="text-base sm:text-lg font-black text-white leading-snug">
-                      {activeTrack.songTitle}
-                    </h3>
-                    <p className="text-xs text-zinc-300 leading-relaxed">
-                      1080p Music Videos &amp; Kinetic Lyric OSTs stream exclusively inside the official <strong>AsiaFlix Prime App</strong>.
-                    </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <a
-                        href={buildAppDeepLink({ musicId: activeTrack.id })}
-                        onClick={() => onRequestInstallApp?.()}
-                        className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-xs font-black shadow-lg inline-flex items-center gap-1.5"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-white" />
-                        <span>Open in App to Stream OST</span>
-                      </a>
-                      {appInstallEnabled && onRequestInstallApp && (
-                        <button
-                          type="button"
-                          onClick={onRequestInstallApp}
-                          className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold cursor-pointer"
-                        >
-                          📲 Install App
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {effectiveInstalledApp && (
                 <div
                   ref={playerShellRef}
                   onMouseMove={revealPlayerControlsTemporarily}
@@ -1080,24 +1039,30 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         }}
                         onWaiting={() => {
                           const v = videoRef.current;
-                          if (v && v.readyState < 3) {
+                          if (v && v.readyState < 3 && !v.paused) {
                             clearMidBufferTimer();
-                            bufferingPausedRef.current = true;
-                            v.pause();
                             audioRef.current?.pause();
-                            setLoadPercent((p) => (p >= 98 || p <= 1 ? 12 : p));
-                            setIsBuffering(true);
+                            midBufferTimerRef.current = window.setTimeout(() => {
+                              const vidNow = videoRef.current;
+                              if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                                setLoadPercent((p) => (p >= 98 || p <= 1 ? 18 : p));
+                                setIsBuffering(true);
+                              }
+                            }, 450);
                           }
                         }}
                         onStalled={() => {
                           const v = videoRef.current;
-                          if (v && v.readyState < 3) {
+                          if (v && v.readyState < 3 && !v.paused) {
                             clearMidBufferTimer();
-                            bufferingPausedRef.current = true;
-                            v.pause();
                             audioRef.current?.pause();
-                            setLoadPercent((p) => (p >= 98 || p <= 1 ? 12 : p));
-                            setIsBuffering(true);
+                            midBufferTimerRef.current = window.setTimeout(() => {
+                              const vidNow = videoRef.current;
+                              if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                                setLoadPercent((p) => (p >= 98 || p <= 1 ? 18 : p));
+                                setIsBuffering(true);
+                              }
+                            }, 550);
                           }
                         }}
                         onSeeking={() => {
@@ -1197,7 +1162,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     )}
 
                     {drmShield.isTimerRunning && !canBypassCaptureProtection && (
-                      <div className="pointer-events-none absolute top-3 right-3 z-40 px-2.5 py-1 rounded-full bg-red-950/90 border border-[#ff1e56]/70 text-white text-[10px] font-black flex items-center gap-1.5 tabular-nums">
+                      <div className="pointer-events-none absolute top-12 right-3 z-40 px-2.5 py-1 rounded-full bg-red-950/90 border border-[#ff1e56]/70 text-white text-[10px] font-black flex items-center gap-1.5 tabular-nums">
                         <span className="w-2 h-2 rounded-full bg-[#ff1e56] animate-ping" />
                         <span>🔴 REC Support Quota: {drmShield.formattedRemaining}</span>
                       </div>
@@ -1435,7 +1400,6 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     )}
                   </div>
                 </div>
-              )}
 
               {/* DIRECTLY BELOW VIDEO PLAYER (YOUTUBE LAYOUT): Song Title, Series Badge & Credits */}
               <div className="p-4 sm:p-5 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 space-y-3">
@@ -1463,11 +1427,21 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             onClose();
                             onOpenDrama(activeDrama);
                           }}
-                          className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[11px] font-black inline-flex items-center gap-1 shadow cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] text-white text-[11px] font-black inline-flex items-center gap-1 shadow cursor-pointer"
                         >
                           <Film className="w-3 h-3" />
                           <span>Open Series ↗</span>
                         </button>
+                      )}
+                      {appInstallEnabled && !effectiveInstalledApp && (
+                        <a
+                          href={buildAppDeepLink({ musicId: activeTrack.id })}
+                          onClick={() => onRequestInstallApp?.()}
+                          className="px-2.5 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-zinc-200 text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <Smartphone className="w-3 h-3" />
+                          <span>📲 Open in AsiaFlix Prime App</span>
+                        </a>
                       )}
                     </div>
                   </div>

@@ -686,19 +686,78 @@ async function startServer(): Promise<void> {
   const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
   const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
 
-  // Unified Single-Bot Telegram Proxy: Private Support / Drama Request Group (-1004303101631)
+  const collectTelegramTokens = (bodyToken: unknown, preferSupport = false): string[] => {
+    const extraTokens = (process.env.TELEGRAM_BOT_TOKENS || '')
+      .split(/[\s,;]+/)
+      .map((t) => t.trim());
+    const rawList = preferSupport
+      ? [
+          typeof bodyToken === 'string' ? bodyToken.trim() : '',
+          process.env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() || '',
+          process.env.TELEGRAM_BOT_TOKEN?.trim() || '',
+          process.env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
+          ...extraTokens,
+        ]
+      : [
+          typeof bodyToken === 'string' ? bodyToken.trim() : '',
+          process.env.TELEGRAM_BOT_TOKEN?.trim() || '',
+          process.env.TELEGRAM_STREAM_BOT_TOKEN?.trim() || '',
+          process.env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
+          ...extraTokens,
+        ];
+    const seen = new Set<string>();
+    const valid: string[] = [];
+    for (const tk of rawList) {
+      if (tk && isValidBotTokenFormat(tk) && !seen.has(tk)) {
+        seen.add(tk);
+        valid.push(tk);
+      }
+    }
+    return valid;
+  };
+
+  const collectReleaseChatIds = (body: Record<string, unknown>): string[] => {
+    const rawTargets: string[] = [];
+    if (Array.isArray(body.chatIds)) {
+      for (const item of body.chatIds) {
+        if (typeof item === 'string') {
+          item.split(',').forEach((s) => rawTargets.push(s.trim()));
+        }
+      }
+    }
+    if (typeof body.chatId === 'string' && body.chatId.trim()) {
+      body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
+    }
+    if (rawTargets.length === 0) {
+      const envChat = (process.env.TELEGRAM_STREAM_CHAT_ID || '').trim();
+      const envMain = (process.env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
+      const defaults = envChat
+        ? envChat.split(',').map((s) => s.trim())
+        : ['-1005623977250', '@aisaflixprime', envMain];
+      rawTargets.push(...defaults);
+    }
+    const seen = new Set<string>();
+    const valid: string[] = [];
+    for (const raw of rawTargets) {
+      if (!raw || raw === '9127939787' || raw === '-1004303101631') continue;
+      const key = raw.toLowerCase();
+      if (isValidChatIdFormat(raw) && !seen.has(key)) {
+        seen.add(key);
+        valid.push(raw);
+      }
+    }
+    return valid;
+  };
+
+  // Unified Telegram Proxy: Private Support / Drama Request Group (-1004303101631)
   app.post('/api/telegram/support', async (req: Request, res: Response) => {
     try {
-      const body = req.body || {};
+      const body = (req.body || {}) as Record<string, unknown>;
       const text = typeof body.text === 'string' ? body.text.trim().slice(0, 4000) : '';
       const rawChat = typeof body.chatId === 'string' ? body.chatId.trim() : '';
       const chatId = rawChat || process.env.TELEGRAM_SUPPORT_CHAT_ID?.trim() || '-1004303101631';
-      const token = (
-        (typeof body.botToken === 'string' ? body.botToken.trim() : '') ||
-        process.env.TELEGRAM_BOT_TOKEN?.trim() ||
-        process.env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() ||
-        ''
-      );
+      const candidateTokens = collectTelegramTokens(body.botToken, true);
+
       const isEmptyRequestSpam =
         !text ||
         /^request\s*:\s*["'""']*\s*$/i.test(text) ||
@@ -708,16 +767,23 @@ async function startServer(): Promise<void> {
         res.status(400).json({ ok: false, error: 'Meaningful message text is required.' });
         return;
       }
-      // Strictly never leak support/request messages into public @aisaflixprime channel
-      if (chatId.toLowerCase() === '@aisaflixprime' || chatId === '9127939787') {
-        res.status(403).json({ ok: false, error: 'Support messages cannot be posted to the public stream channel.' });
+      // Strictly never leak support/request messages into public stream channels
+      const lowerChat = chatId.toLowerCase();
+      if (
+        lowerChat === '@aisaflixprime' ||
+        lowerChat === 'https://t.me/aisaflixprime' ||
+        chatId === '9127939787' ||
+        chatId === '-1005623977250' ||
+        chatId === '-1003730319875'
+      ) {
+        res.status(403).json({ ok: false, error: 'Support messages cannot be posted to public stream channels.' });
         return;
       }
       if (!isValidChatIdFormat(chatId)) {
         res.status(400).json({ ok: false, error: 'Invalid Telegram chatId format.' });
         return;
       }
-      if (!isValidBotTokenFormat(token)) {
+      if (candidateTokens.length === 0) {
         res.status(503).json({
           ok: false,
           error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN).',
@@ -725,22 +791,34 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text,
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        }),
-      });
-      const data = (await tgResp.json()) as { ok?: boolean; result?: { message_id?: number }; description?: string };
-      if (data.ok) {
-        res.json({ ok: true, messageId: data.result?.message_id });
-        return;
+      let lastError = 'Telegram support send failed.';
+      for (const token of candidateTokens) {
+        try {
+          const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text,
+              parse_mode: 'HTML',
+              disable_web_page_preview: true,
+            }),
+          });
+          const data = (await tgResp.json()) as {
+            ok?: boolean;
+            result?: { message_id?: number };
+            description?: string;
+          };
+          if (data.ok) {
+            res.json({ ok: true, messageId: data.result?.message_id });
+            return;
+          }
+          lastError = data.description || lastError;
+        } catch {
+          // try next failover token
+        }
       }
-      res.status(502).json({ ok: false, error: data.description || 'Telegram support send failed.' });
+      res.status(502).json({ ok: false, error: lastError });
     } catch {
       res.status(500).json({ ok: false, error: 'Telegram support proxy error.' });
     }
@@ -776,97 +854,169 @@ async function startServer(): Promise<void> {
     res.status(200).json({ ok: true, received: true });
   });
 
-  // Unified Single-Bot Telegram Proxy: Public Stream Release 16:9 Branded Poster Bot (@aisaflixprime)
+  // Multi-Target & Multi-Token Failover Telegram Proxy: Public Stream Releases
   app.post('/api/telegram/release', async (req: Request, res: Response) => {
     try {
-      const body = req.body || {};
-      const caption = typeof body.caption === 'string' ? body.caption.trim().slice(0, 1024) : '';
-      const rawChat = typeof body.chatId === 'string' ? body.chatId.trim() : '';
-      const chatId = rawChat || process.env.TELEGRAM_STREAM_CHAT_ID?.trim() || '@aisaflixprime';
-      const token = (
-        (typeof body.botToken === 'string' ? body.botToken.trim() : '') ||
-        process.env.TELEGRAM_BOT_TOKEN?.trim() ||
-        process.env.TELEGRAM_STREAM_BOT_TOKEN?.trim() ||
-        ''
-      );
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawCaption =
+        typeof body.caption === 'string' && body.caption.trim()
+          ? body.caption.trim()
+          : typeof body.text === 'string'
+          ? body.text.trim()
+          : '';
+      const caption = rawCaption.slice(0, 4096);
+      const targetChatIds = collectReleaseChatIds(body);
+      const candidateTokens = collectTelegramTokens(body.botToken, false);
+
       if (!caption) {
-        res.status(400).json({ ok: false, error: 'Release caption is required.' });
+        res.status(400).json({ ok: false, error: 'Release caption or text is required.' });
         return;
       }
-      if (!isValidChatIdFormat(chatId)) {
-        res.status(400).json({ ok: false, error: 'Invalid Telegram channel/chat ID format.' });
+      if (targetChatIds.length === 0) {
+        res.status(400).json({ ok: false, error: 'No valid Telegram release channel/chat ID provided.' });
         return;
       }
-      if (!isValidBotTokenFormat(token)) {
+      if (candidateTokens.length === 0) {
         res.status(503).json({
           ok: false,
-          error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN).',
+          error: 'Telegram Bot token is not configured on the server (TELEGRAM_BOT_TOKEN / TELEGRAM_BACKUP_BOT_TOKEN).',
         });
         return;
       }
 
       const replyMarkup = body.replyMarkup && typeof body.replyMarkup === 'object' ? body.replyMarkup : undefined;
       const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
-      const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+      const imageUrl =
+        typeof body.imageUrl === 'string' && body.imageUrl.trim()
+          ? body.imageUrl.trim()
+          : typeof body.photoUrl === 'string'
+          ? body.photoUrl.trim()
+          : '';
 
+      let imageBin: Buffer | null = null;
       if (imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
         const b64 = imageBase64.split(',')[1] || '';
-        const bin = Buffer.from(b64, 'base64');
-        const form = new FormData();
-        form.append('chat_id', chatId);
-        form.append('photo', new Blob([bin], { type: 'image/png' }), 'asiaflix-stream-poster.png');
-        form.append('caption', caption);
-        form.append('parse_mode', 'HTML');
-        if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+        imageBin = Buffer.from(b64, 'base64');
+      }
 
-        const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-          method: 'POST',
-          body: form,
-        });
-        const data = (await tgResp.json()) as { ok?: boolean; result?: { message_id?: number }; description?: string };
-        if (data.ok) {
-          res.json({ ok: true, messageId: data.result?.message_id });
-          return;
+      let safeImageUrl = '';
+      if (imageUrl && /^https:\/\//i.test(imageUrl)) {
+        try {
+          await assertSafePublicUrl(imageUrl);
+          safeImageUrl = imageUrl;
+        } catch {
+          safeImageUrl = '';
         }
       }
 
-      if (imageUrl && /^https:\/\//i.test(imageUrl)) {
-        await assertSafePublicUrl(imageUrl);
-        const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      const postSingleTarget = async (
+        token: string,
+        chatId: string
+      ): Promise<{ ok: boolean; messageId?: number; error?: string }> => {
+        if (imageBin && imageBin.length > 0) {
+          try {
+            const form = new FormData();
+            form.append('chat_id', chatId);
+            form.append('photo', new Blob([Uint8Array.from(imageBin)], { type: 'image/png' }), 'asiaflix-stream-poster.png');
+            form.append('caption', caption.slice(0, 1024));
+            form.append('parse_mode', 'HTML');
+            if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+
+            const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+              method: 'POST',
+              body: form,
+            });
+            const data = (await tgResp.json()) as {
+              ok?: boolean;
+              result?: { message_id?: number };
+              description?: string;
+            };
+            if (data.ok) {
+              return { ok: true, messageId: data.result?.message_id };
+            }
+          } catch {
+            // fall through to URL / text fallbacks
+          }
+        }
+
+        if (safeImageUrl) {
+          try {
+            const tgResp = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: chatId,
+                photo: safeImageUrl,
+                caption: caption.slice(0, 1024),
+                parse_mode: 'HTML',
+                ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+              }),
+            });
+            const data = (await tgResp.json()) as {
+              ok?: boolean;
+              result?: { message_id?: number };
+              description?: string;
+            };
+            if (data.ok) {
+              return { ok: true, messageId: data.result?.message_id };
+            }
+          } catch {
+            // fall through to sendMessage fallback
+          }
+        }
+
+        const msgResp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             chat_id: chatId,
-            photo: imageUrl,
-            caption,
+            text: caption.slice(0, 4096),
             parse_mode: 'HTML',
+            disable_web_page_preview: false,
             ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           }),
         });
-        const data = (await tgResp.json()) as { ok?: boolean; result?: { message_id?: number }; description?: string };
-        if (data.ok) {
-          res.json({ ok: true, messageId: data.result?.message_id });
-          return;
+        const msgData = (await msgResp.json()) as {
+          ok?: boolean;
+          result?: { message_id?: number };
+          description?: string;
+        };
+        if (msgData.ok) {
+          return { ok: true, messageId: msgData.result?.message_id };
         }
+        return { ok: false, error: msgData.description || 'Telegram release post failed.' };
+      };
+
+      const results: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }> = [];
+      for (const chatId of targetChatIds) {
+        let outcome: { ok: boolean; messageId?: number; error?: string } = {
+          ok: false,
+          error: 'All configured bot tokens failed for target.',
+        };
+        for (const token of candidateTokens) {
+          const attempt = await postSingleTarget(token, chatId);
+          outcome = attempt;
+          if (attempt.ok) break;
+        }
+        results.push({ chatId, ...outcome });
       }
 
-      const msgResp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: caption,
-          parse_mode: 'HTML',
-          disable_web_page_preview: false,
-          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-        }),
-      });
-      const msgData = (await msgResp.json()) as { ok?: boolean; result?: { message_id?: number }; description?: string };
-      if (msgData.ok) {
-        res.json({ ok: true, messageId: msgData.result?.message_id });
+      const succeeded = results.filter((r) => r.ok);
+      if (succeeded.length > 0) {
+        res.json({
+          ok: true,
+          messageId: succeeded[0].messageId,
+          messageIds: succeeded.map((s) => ({ chatId: s.chatId, messageId: s.messageId })),
+          results,
+        });
         return;
       }
-      res.status(502).json({ ok: false, error: msgData.description || 'Telegram release post failed.' });
+
+      res.status(502).json({
+        ok: false,
+        error: results[0]?.error || 'Telegram release post failed across all targets.',
+        results,
+      });
     } catch {
       res.status(500).json({ ok: false, error: 'Telegram release proxy error.' });
     }
@@ -914,12 +1064,13 @@ async function startServer(): Promise<void> {
     await handleTranslate(text, targetLang, res);
   });
 
-  // 0B. Telegram Group Message Controller Proxy (/api/telegram/manage — edit, pin, delete)
+  // 0B. Telegram Group Message Controller Proxy (/api/telegram/manage — edit, pin, delete with multi-token failover)
   app.post('/api/telegram/manage', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as {
         action?: 'edit' | 'editCaption' | 'pin' | 'delete';
         chatId?: string;
+        chatIds?: string[];
         messageId?: number | string;
         text?: string;
         replyMarkup?: unknown;
@@ -927,10 +1078,8 @@ async function startServer(): Promise<void> {
         botToken?: string;
       };
 
-      const token =
-        (typeof body.botToken === 'string' && body.botToken.trim()) ||
-        (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-      if (!token) {
+      const candidateTokens = collectTelegramTokens(body.botToken, false);
+      if (candidateTokens.length === 0) {
         res.status(503).json({
           ok: false,
           error: 'TELEGRAM_BOT_TOKEN is not configured on the server.',
@@ -938,7 +1087,22 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const chatId = (body.chatId || '@aisaflixprime').trim() || '@aisaflixprime';
+      const rawTargets: string[] = [];
+      if (Array.isArray(body.chatIds)) {
+        body.chatIds.forEach((c) => typeof c === 'string' && c.split(',').forEach((s) => rawTargets.push(s.trim())));
+      }
+      if (typeof body.chatId === 'string' && body.chatId.trim()) {
+        body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
+      }
+      if (rawTargets.length === 0) {
+        rawTargets.push('@aisaflixprime');
+      }
+      const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
+      if (targetChats.length === 0) {
+        res.status(400).json({ ok: false, error: 'Valid Telegram chatId is required.' });
+        return;
+      }
+
       const messageId = Number(body.messageId);
       if (!Number.isFinite(messageId) || messageId <= 0) {
         res.status(400).json({ ok: false, error: 'Valid numeric messageId is required.' });
@@ -946,65 +1110,76 @@ async function startServer(): Promise<void> {
       }
 
       const action = body.action || 'edit';
-      let tgMethod = 'editMessageText';
-      const payload: Record<string, unknown> = {
-        chat_id: chatId,
-        message_id: messageId,
-      };
+      const cleanText = String(body.text || '').trim();
+      let lastError = 'Telegram manage action failed.';
 
-      if (action === 'editCaption') {
-        tgMethod = 'editMessageCaption';
-        payload.caption = String(body.text || '').trim();
-        payload.parse_mode = 'HTML';
-        if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
-      } else if (action === 'pin') {
-        tgMethod = 'pinChatMessage';
-        payload.disable_notification = Boolean(body.disableNotification ?? true);
-      } else if (action === 'delete') {
-        tgMethod = 'deleteMessage';
-      } else {
-        tgMethod = 'editMessageText';
-        payload.text = String(body.text || '').trim();
-        payload.parse_mode = 'HTML';
-        payload.disable_web_page_preview = false;
-        if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
-      }
+      for (const chatId of targetChats) {
+        for (const token of candidateTokens) {
+          let tgMethod = 'editMessageText';
+          const payload: Record<string, unknown> = {
+            chat_id: chatId,
+            message_id: messageId,
+          };
 
-      const tgResp = await fetch(`https://api.telegram.org/bot${token}/${tgMethod}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const tgJson = (await tgResp.json()) as { ok?: boolean; description?: string };
+          if (action === 'editCaption') {
+            tgMethod = 'editMessageCaption';
+            payload.caption = cleanText;
+            payload.parse_mode = 'HTML';
+            if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
+          } else if (action === 'pin') {
+            tgMethod = 'pinChatMessage';
+            payload.disable_notification = Boolean(body.disableNotification ?? true);
+          } else if (action === 'delete') {
+            tgMethod = 'deleteMessage';
+          } else {
+            tgMethod = 'editMessageText';
+            payload.text = cleanText;
+            payload.parse_mode = 'HTML';
+            payload.disable_web_page_preview = false;
+            if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
+          }
 
-      // Auto fallback to editMessageCaption if user tried editMessageText on a photo post
-      if (!tgJson.ok && action === 'edit' && /message has no text|there is no text/i.test(tgJson.description || '')) {
-        const capPayload: Record<string, unknown> = {
-          chat_id: chatId,
-          message_id: messageId,
-          caption: String(body.text || '').trim(),
-          parse_mode: 'HTML',
-          ...(body.replyMarkup ? { reply_markup: body.replyMarkup } : {}),
-        };
-        const capResp = await fetch(`https://api.telegram.org/bot${token}/editMessageCaption`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(capPayload),
-        });
-        const capJson = (await capResp.json()) as { ok?: boolean; description?: string };
-        if (capJson.ok) {
-          res.json({ ok: true, method: 'editMessageCaption' });
-          return;
+          try {
+            const tgResp = await fetch(`https://api.telegram.org/bot${token}/${tgMethod}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const tgJson = (await tgResp.json()) as { ok?: boolean; description?: string };
+
+            if (!tgJson.ok && action === 'edit' && /message has no text|there is no text/i.test(tgJson.description || '')) {
+              const capResp = await fetch(`https://api.telegram.org/bot${token}/editMessageCaption`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  chat_id: chatId,
+                  message_id: messageId,
+                  caption: cleanText,
+                  parse_mode: 'HTML',
+                  ...(body.replyMarkup ? { reply_markup: body.replyMarkup } : {}),
+                }),
+              });
+              const capJson = (await capResp.json()) as { ok?: boolean; description?: string };
+              if (capJson.ok) {
+                res.json({ ok: true, method: 'editMessageCaption', chatId });
+                return;
+              }
+              lastError = capJson.description || lastError;
+              continue;
+            }
+
+            if (tgJson.ok) {
+              res.json({ ok: true, method: tgMethod, chatId });
+              return;
+            }
+            lastError = tgJson.description || lastError;
+          } catch {
+            // try next token
+          }
         }
-        res.status(502).json({ ok: false, error: capJson.description || 'Failed editing Telegram caption.' });
-        return;
       }
 
-      if (tgJson.ok) {
-        res.json({ ok: true, method: tgMethod });
-        return;
-      }
-      res.status(502).json({ ok: false, error: tgJson.description || 'Telegram manage action failed.' });
+      res.status(502).json({ ok: false, error: lastError });
     } catch {
       res.status(500).json({ ok: false, error: 'Telegram manage proxy error.' });
     }

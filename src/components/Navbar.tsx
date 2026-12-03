@@ -64,6 +64,8 @@ interface NavbarProps {
   activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule') => void;
   isUserBirthdayToday?: boolean;
+  isMusicOpen?: boolean;
+  isRouletteOpen?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -98,6 +100,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   isInstalledApp = false,
   onOpenAppMenu,
   onOpenAsiaFlixUse,
+  isMusicOpen = false,
+  isRouletteOpen = false,
   onOpenAppUpdate,
   hasAppUpdate = false,
   activeAppQuickChip = 'all',
@@ -292,10 +296,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={onSurpriseMe}
-                className="px-3.5 py-1.5 rounded-full text-xs font-black whitespace-nowrap shrink-0 border border-amber-400/45 bg-gradient-to-r from-amber-500/20 to-[#e50914]/25 hover:from-amber-500/35 hover:to-[#e50914]/40 text-amber-200 flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.25)]"
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border flex items-center gap-1.5 transition-all cursor-pointer ${
+                  isRouletteOpen
+                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+                    : 'bg-white/[0.06] border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+                }`}
                 title="Spin VIP Drama Roulette"
               >
-                <Dices className="w-3.5 h-3.5 text-amber-300" />
+                <Dices className="w-3.5 h-3.5" />
                 <span>Surprise Me</span>
               </button>
             )}
@@ -658,7 +666,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={onOpenMusic}
-              className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#ff1e56]/20 to-[#ff7a00]/20 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_12px_rgba(255,30,86,0.25)] transition-all cursor-pointer"
+              className={`px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                isMusicOpen
+                  ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+                  : 'bg-white/[0.04] border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+              }`}
               title="Open AsiaFlix Music OST Studio"
             >
               🎵 {t('asiaflixMusic')}
@@ -667,7 +679,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={onOpenWatchlist}
-            className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 border-white/10 transition-all cursor-pointer"
+            className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.04] hover:bg-white/[0.12] text-gray-300 hover:text-white border-white/10 transition-all cursor-pointer"
           >
             ⭐ {t('myList')}
           </button>
@@ -675,10 +687,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={onSurpriseMe}
-              className="px-3 py-1 rounded-full text-[11px] sm:text-xs font-black whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/25 to-[#ff7a00]/25 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_14px_rgba(255,30,86,0.3)] inline-flex items-center gap-1 transition-all cursor-pointer"
+              className={`px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 border inline-flex items-center gap-1 transition-all cursor-pointer ${
+                isRouletteOpen
+                  ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+                  : 'bg-white/[0.04] border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+              }`}
               title="Play a surprise top-rated series or movie"
             >
-              <Dices className="w-3.5 h-3.5 text-[#ff7a00]" />
+              <Dices className="w-3.5 h-3.5" />
               <span>🎲 {t('surpriseMe')}</span>
             </button>
           )}

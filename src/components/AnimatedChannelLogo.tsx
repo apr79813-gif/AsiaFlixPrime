@@ -192,81 +192,23 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
   src,
   alt = 'AsiaFlix Prime',
 }) => {
+  const safeSrc = (src || '').trim() || OFFICIAL_WATERMARK_LOGO_URL;
   return (
     <div
-      style={{
-        position: 'absolute',
-        top: '12px',
-        right: '14px',
-        zIndex: 28,
-        pointerEvents: 'none',
-      }}
-      className="select-none"
+      className="pointer-events-none select-none absolute top-2.5 right-3 z-[28]"
+      aria-hidden="true"
     >
-      <style>{`
-        @keyframes afpWatermarkFloat3D {
-          0%, 100% {
-            transform: perspective(700px) translateY(-1px) rotateY(-3deg) scale(1);
-          }
-          50% {
-            transform: perspective(700px) translateY(1px) rotateY(3deg) scale(1.025);
-          }
-        }
-        @keyframes afpWatermarkShimmer {
-          0% {
-            transform: translateX(-160%) skewX(-24deg);
-            opacity: 0;
-          }
-          20% {
-            opacity: 0.9;
-          }
-          55% {
-            transform: translateX(220%) skewX(-24deg);
-            opacity: 0;
-          }
-          100% {
-            transform: translateX(220%) skewX(-24deg);
-            opacity: 0;
-          }
-        }
-      `}</style>
-      <div
+      <img
+        src={safeSrc}
+        alt={alt}
+        referrerPolicy="no-referrer"
         style={{
-          animation: 'afpWatermarkFloat3D 4.4s ease-in-out infinite',
+          background: 'transparent',
+          mixBlendMode: 'screen',
+          filter: 'url(#asiaflix-remove-black) drop-shadow(0 2px 8px rgba(0,0,0,0.65))',
         }}
-        className="relative inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-white/[0.11] backdrop-blur-md border border-white/25 shadow-[0_6px_22px_rgba(0,0,0,0.45),0_0_18px_rgba(255,42,133,0.28)] overflow-hidden"
-      >
-        <img
-          src={src}
-          alt={alt}
-          referrerPolicy="no-referrer"
-          style={{
-            background: 'transparent',
-            mixBlendMode: 'screen',
-            filter:
-              'url(#asiaflix-remove-black) drop-shadow(0 0 10px rgba(255,42,133,0.75))',
-          }}
-          className="h-[22px] sm:h-[28px] lg:h-[32px] w-auto object-contain block shrink-0"
-        />
-        <div className="flex items-baseline gap-1 leading-none pr-0.5">
-          <span className="text-[11px] sm:text-[13px] font-black tracking-tight text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-            AsiaFlix
-          </span>
-          <span className="px-1.5 py-0.5 rounded-md bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-white shadow-[0_0_10px_rgba(229,9,20,0.65)]">
-            PRIME
-          </span>
-        </div>
-        {/* Diagonal crystalline sheen */}
-        <div
-          aria-hidden="true"
-          style={{
-            background:
-              'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.55) 48%, rgba(255,184,0,0.35) 56%, transparent 85%)',
-            animation: 'afpWatermarkShimmer 4.5s ease-in-out infinite',
-          }}
-          className="pointer-events-none absolute inset-y-0 -left-1/3 w-[65%]"
-        />
-      </div>
+        className="w-12 sm:w-14 h-auto object-contain opacity-75 pointer-events-none select-none block"
+      />
     </div>
   );
 };

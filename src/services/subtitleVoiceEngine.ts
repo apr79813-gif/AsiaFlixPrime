@@ -54,43 +54,42 @@ export const STUDIO_15_PERSONAS: ProfileId[] = [
 ];
 
 export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
-  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 0.99, basePitch: 1.03, detuneCents: 15, gender: 'F' },
-  Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.96, basePitch: 0.87, detuneCents: -165, gender: 'M' },
-  Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.97, detuneCents: -15, gender: 'M' },
-  Young_Concubine: { id: 'Young_Concubine', label: 'Young Concubine / Maiden', voice: 'hi-IN-SwaraNeural', baseRate: 1.05, basePitch: 1.11, detuneCents: 95, gender: 'F' },
-  Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.95, basePitch: 0.89, detuneCents: -135, gender: 'M' },
-  Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 1.01, basePitch: 0.93, detuneCents: -65, gender: 'M' },
-  Lady_In_Waiting: { id: 'Lady_In_Waiting', label: 'Lady-in-Waiting / Friend', voice: 'en-IN-NeerjaNeural', baseRate: 1.06, basePitch: 1.07, detuneCents: 55, gender: 'F' },
-  Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 1.07, basePitch: 1.04, detuneCents: 45, gender: 'M' },
-  Queen_Dowager: { id: 'Queen_Dowager', label: 'Queen Dowager / Matriarch', voice: 'en-IN-NeerjaNeural', baseRate: 0.94, basePitch: 0.94, detuneCents: -85, gender: 'F' },
-  Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 1.03, basePitch: 0.95, detuneCents: -35, gender: 'M' },
-  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.01, basePitch: 1.02, detuneCents: -10, gender: 'F' },
-  Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 1.08, basePitch: 1.0, detuneCents: 20, gender: 'M' },
-  Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 1.05, basePitch: 0.85, detuneCents: -195, gender: 'M' },
-  Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant', voice: 'hi-IN-SwaraNeural', baseRate: 1.09, basePitch: 1.14, detuneCents: 135, gender: 'F' },
-  Child_Char: { id: 'Child_Char', label: 'Young Child', voice: 'hi-IN-SwaraNeural', baseRate: 1.08, basePitch: 1.24, detuneCents: 260, gender: 'F' },
-  Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.04, basePitch: 0.96, detuneCents: 0, gender: 'M' },
-  Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 1.07, basePitch: 1.04, detuneCents: 45, gender: 'M' },
-  Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.0, basePitch: 0.86, detuneCents: -140, gender: 'M' },
-  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 0, gender: 'F' },
-  Female_Char_2: { id: 'Female_Char_2', label: 'Noble Woman (F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.05, basePitch: 0.98, detuneCents: -35, gender: 'F' },
-  Female_Char_3: { id: 'Female_Char_3', label: 'Young Maiden (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.08, basePitch: 1.12, detuneCents: 105, gender: 'F' },
-  Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.0, basePitch: 0.86, detuneCents: -185, gender: 'M' },
-  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.06, basePitch: 1.12, detuneCents: 115, gender: 'F' },
+  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.0, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 0.92, detuneCents: -75, gender: 'M' },
+  Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.98, detuneCents: -10, gender: 'M' },
+  Young_Concubine: { id: 'Young_Concubine', label: 'Young Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.04, detuneCents: 25, gender: 'F' },
+  Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.97, basePitch: 0.94, detuneCents: -60, gender: 'M' },
+  Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 1.01, basePitch: 0.96, detuneCents: -35, gender: 'M' },
+  Lady_In_Waiting: { id: 'Lady_In_Waiting', label: 'Lady-in-Waiting / Friend', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 1.03, detuneCents: 20, gender: 'F' },
+  Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 1.04, basePitch: 1.0, detuneCents: 0, gender: 'M' },
+  Queen_Dowager: { id: 'Queen_Dowager', label: 'Queen Dowager / Matriarch', voice: 'en-IN-NeerjaNeural', baseRate: 0.96, basePitch: 0.97, detuneCents: -35, gender: 'F' },
+  Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 1.02, basePitch: 0.97, detuneCents: -20, gender: 'M' },
+  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.01, basePitch: 1.01, detuneCents: 0, gender: 'F' },
+  Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 1.04, basePitch: 1.0, detuneCents: 10, gender: 'M' },
+  Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.93, detuneCents: -80, gender: 'M' },
+  Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant (Adult F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.04, basePitch: 1.03, detuneCents: 20, gender: 'F' },
+  Child_Char: { id: 'Child_Char', label: 'Young Character', voice: 'hi-IN-SwaraNeural', baseRate: 1.05, basePitch: 1.08, detuneCents: 65, gender: 'F' },
+  Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.98, detuneCents: 0, gender: 'M' },
+  Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 1.04, basePitch: 1.01, detuneCents: 15, gender: 'M' },
+  Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.99, basePitch: 0.93, detuneCents: -75, gender: 'M' },
+  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.02, basePitch: 1.02, detuneCents: 0, gender: 'F' },
+  Female_Char_2: { id: 'Female_Char_2', label: 'Noble Woman (F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 0.99, detuneCents: -15, gender: 'F' },
+  Female_Char_3: { id: 'Female_Char_3', label: 'Young Woman (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 25, gender: 'F' },
+  Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.99, basePitch: 0.92, detuneCents: -90, gender: 'M' },
+  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 30, gender: 'F' },
 };
 
 const PROFILE_ROTATION: ProfileId[] = [
   'Empress',
   'Romantic_Prince',
-  'Young_Concubine',
+  'Noble_Lady',
   'Noble_Duke',
   'Lady_In_Waiting',
   'Chief_Justice',
   'Queen_Dowager',
   'Young_Lord',
-  'Noble_Lady',
+  'Young_Concubine',
   'Cunning_Minister',
-  'Maid_Attendant',
   'Emperor',
 ];
 
@@ -107,11 +106,10 @@ const MALE_PROFILES: ProfileId[] = [
 
 const FEMALE_PROFILES: ProfileId[] = [
   'Empress',
-  'Young_Concubine',
   'Lady_In_Waiting',
   'Noble_Lady',
   'Queen_Dowager',
-  'Maid_Attendant',
+  'Young_Concubine',
 ];
 
 const LANGUAGE_VOICE_BANKS: Record<
@@ -470,9 +468,7 @@ export function analyzeOriginalAudioAndCue(params: {
   }
 
   if (!suggestedProfile) {
-    if (/\b(?:child|kid|little\s+(?:boy|girl)|baccha|bacchi|beta|beti)\b|बच्चा|बेटा|बेटी/i.test(low)) {
-      suggestedProfile = 'Child_Char';
-    } else if (/\b(?:emperor|your\s+majesty|king|maharaj|samrat)\b|महाराज|सम्राट/i.test(low) && acousticGender !== 'F') {
+    if (/\b(?:emperor|your\s+majesty|king|maharaj|samrat)\b|महाराज|सम्राट/i.test(low) && acousticGender !== 'F') {
       suggestedProfile = 'Emperor';
     } else if (/\b(?:empress|maharani|queen\s+mother|queen\s+dowager)\b|महारानी|राजमाता/i.test(low)) {
       suggestedProfile = /\b(?:dowager|mother|rajmata)\b/i.test(low) ? 'Queen_Dowager' : 'Empress';
@@ -487,15 +483,14 @@ export function analyzeOriginalAudioAndCue(params: {
     } else if (/\b(?:herald|announcer|proclaim|hear\s+ye)\b/i.test(low)) {
       suggestedProfile = 'Royal_Herald';
     } else if (/\b(?:concubine|princess|rajkumari)\b/i.test(low)) {
-      suggestedProfile = 'Young_Concubine';
+      suggestedProfile = 'Empress';
     } else if (/\b(?:maid|servant|attendant|dasi)\b/i.test(low)) {
-      suggestedProfile = 'Maid_Attendant';
+      suggestedProfile = 'Lady_In_Waiting';
     } else if (/\b(?:prince|rajkumar|oppa|hyung)\b/i.test(low)) {
       suggestedProfile = 'Romantic_Prince';
     } else if (f0Hz !== null) {
       if (f0Hz < 120) suggestedProfile = 'Emperor';
       else if (f0Hz < 168) suggestedProfile = 'Romantic_Prince';
-      else if (f0Hz > 250) suggestedProfile = 'Young_Concubine';
       else if (f0Hz > 175) suggestedProfile = 'Empress';
     }
   }
@@ -547,12 +542,23 @@ function isNonSpeechCaption(text: string): boolean {
   return cleaned.length < 2;
 }
 
-// Persistent IndexedDB Fan Dub Vault v3 + Per-Episode Store v5 + Auto Subtitle Vault
+// Persistent IndexedDB Fan Dub Vault v3 + Per-Episode Store v6 + Auto Subtitle Vault
 const TTS_IDB_NAME = 'AsiaFlixFanDubVault_v3';
 const TTS_IDB_STORE = 'fandub_cues';
-const EPISODE_DUB_IDB_NAME = 'AsiaFlixEpisodeAudioStore_v5';
+const EPISODE_DUB_IDB_NAME = 'AsiaFlixEpisodeAudioStore_v6';
 const EPISODE_DUB_IDB_STORE = 'episode_dubs';
-const EPISODE_DUB_LS_KEY = 'asiaflix_episode_dubs_v5_idx';
+const EPISODE_DUB_LS_KEY = 'asiaflix_episode_dubs_v6_idx';
+
+function hashSubtitleUrl(url?: string): string {
+  const s = (url || '').trim();
+  if (!s) return 'default';
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
 const AUTO_SUB_IDB_NAME = 'AsiaFlixAutoSubtitleVault';
 const AUTO_SUB_IDB_STORE = 'auto_subtitles';
 const AUTO_SUB_LS_KEY = 'asiaflix_auto_subtitle_vault_v1';
@@ -913,6 +919,7 @@ export class SubtitleVoiceEngine {
   private queuedCueKeys = new Set<string>();
   private turnQueue: Array<{
     cueIndex: number;
+    turnIdx: number;
     cueDuration: number;
     turn: DialogueTurn;
     key: string;
@@ -956,6 +963,7 @@ export class SubtitleVoiceEngine {
   private translatedLineCache = new Map<string, string>();
   private vaultDramaId = 'ep';
   private vaultEpNum = 1;
+  private vaultSubHash = 'default';
   private vaultStoredCues = new Set<number>();
   private vaultListeners = new Set<(state: { storedCount: number; totalCues: number }) => void>();
   private prewarmNonce = 0;
@@ -1002,24 +1010,54 @@ export class SubtitleVoiceEngine {
     });
   }
 
-  public setEpisodeVaultContext(dramaId: string, epNum: number): void {
+  public resetForEpisode(dramaId: string, epNum: number, subtitleUrl?: string): void {
     const cleanId = (dramaId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
     const cleanEp = Number(epNum) || 1;
-    if (this.vaultDramaId !== cleanId || this.vaultEpNum !== cleanEp) {
-      this.vaultDramaId = cleanId;
-      this.vaultEpNum = cleanEp;
-      this.vaultStoredCues.clear();
-      this.prewarmNonce++;
-      void this.hydrateVaultProgressFromIdb();
+    const nextSubHash = hashSubtitleUrl(subtitleUrl);
+
+    this.generationId++;
+    this.prewarmNonce++;
+    this.stopCurrentSpeechOnly();
+    this.turnQueue = [];
+    this.queuedCueKeys.clear();
+    this.cache.clear();
+    this.preDecodedTextMap.clear();
+    this.speakerMap.clear();
+    this.vaultStoredCues.clear();
+    this.lastSpokenCueIndex = -1;
+    this.lastSpokenNormText = '';
+    this.lastSpokenWallMs = 0;
+    this.lastCueEndSec = -10;
+    this.nextMaleIdx = 0;
+    this.nextFemaleIdx = 0;
+    this.lastUnlabeledProfileIdx = 0;
+
+    this.vaultDramaId = cleanId;
+    this.vaultEpNum = cleanEp;
+    this.vaultSubHash = nextSubHash;
+
+    if (this.enabled) {
+      this.applyBgmDucking(false);
+    }
+    this.emitVaultProgress();
+    void this.hydrateVaultProgressFromIdb();
+  }
+
+  public setEpisodeVaultContext(dramaId: string, epNum: number, subtitleUrl?: string): void {
+    const cleanId = (dramaId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanEp = Number(epNum) || 1;
+    const nextSubHash = subtitleUrl !== undefined ? hashSubtitleUrl(subtitleUrl) : this.vaultSubHash;
+    if (this.vaultDramaId !== cleanId || this.vaultEpNum !== cleanEp || this.vaultSubHash !== nextSubHash) {
+      this.resetForEpisode(dramaId, epNum, subtitleUrl);
     }
   }
 
   private makeEpisodeCueVaultKey(cueIndex: number, turnIdx = 0): string {
-    return `${this.vaultDramaId}_ep${this.vaultEpNum}_cue${cueIndex}_${turnIdx}_${this.activeRawLangCode}_${this.voicePersona}`;
+    return `${this.vaultDramaId}__ep_${this.vaultEpNum}__subHash_${this.vaultSubHash}__cue_${cueIndex}_${turnIdx}_${this.activeRawLangCode}_${this.voicePersona}`;
   }
 
   private async hydrateVaultProgressFromIdb(): Promise<void> {
-    const prefix = `${this.vaultDramaId}_ep${this.vaultEpNum}_cue`;
+    const prefix = `${this.vaultDramaId}__ep_${this.vaultEpNum}__subHash_${this.vaultSubHash}__cue_`;
     const indices = await countVaultKeysForEpisode(prefix);
     indices.forEach((idx) => this.vaultStoredCues.add(idx));
     this.emitVaultProgress();
@@ -1076,37 +1114,17 @@ export class SubtitleVoiceEngine {
       isHindiMode ? 'hi-IN-MadhurNeural' : bank.male[idx] || bank.male[0];
     const pickFemale = (idx: number) =>
       isHindiMode ? 'hi-IN-SwaraNeural' : bank.female[idx] || bank.female[0];
-    if (this.voicePersona === 'male') return pickMale(0);
-    if (this.voicePersona === 'deep_male' || this.voicePersona === 'Emperor' || this.voicePersona === 'Palace_Guard') {
-      return bank.male[2] || bank.male[0];
-    }
-    if (this.voicePersona === 'female' || this.voicePersona === 'Empress') return bank.female[0];
-    if (this.voicePersona === 'child' || this.voicePersona === 'Child_Char') return bank.female[2] || bank.female[0];
-    if (this.voicePersona === 'young_female' || this.voicePersona === 'Young_Concubine' || this.voicePersona === 'Maid_Attendant') {
-      return bank.female[2] || bank.female[1] || bank.female[0];
+    if (this.voicePersona === 'male' || this.voicePersona === 'deep_male') return pickMale(0);
+    if (this.voicePersona === 'female' || this.voicePersona === 'young_female' || this.voicePersona === 'child') {
+      return pickFemale(0);
     }
     if (this.voicePersona !== 'auto' && CHARACTER_PROFILES[this.voicePersona as ProfileId]) {
       const p = CHARACTER_PROFILES[this.voicePersona as ProfileId];
-      return p.gender === 'M' ? bank.male[1] || bank.male[0] : bank.female[1] || bank.female[0];
+      return p.gender === 'M' ? pickMale(1) : pickFemale(1);
     }
 
     const prof = CHARACTER_PROFILES[profileId];
-    if (prof.gender === 'M') {
-      if (profileId === 'Emperor' || profileId === 'Palace_Guard' || profileId === 'Deep_Male_Char' || profileId === 'Male_Char_3') {
-        return bank.male[2] || bank.male[0];
-      }
-      if (profileId === 'Noble_Duke' || profileId === 'Young_Lord' || profileId === 'Cunning_Minister' || profileId === 'Male_Char_2') {
-        return bank.male[1] || bank.male[0];
-      }
-      return bank.male[0];
-    }
-    if (profileId === 'Lady_In_Waiting' || profileId === 'Queen_Dowager' || profileId === 'Female_Char_2') {
-      return bank.female[1] || bank.female[0];
-    }
-    if (profileId === 'Young_Concubine' || profileId === 'Maid_Attendant' || profileId === 'Child_Char' || profileId === 'Young_Female_Char' || profileId === 'Female_Char_3') {
-      return bank.female[2] || bank.female[0];
-    }
-    return bank.female[0];
+    return prof.gender === 'M' ? pickMale(0) : pickFemale(0);
   }
 
   public setExternalAudioMode(active: boolean): void {
@@ -1128,6 +1146,9 @@ export class SubtitleVoiceEngine {
     this.turnQueue = [];
     this.vaultStoredCues.clear();
     this.prewarmNonce++;
+    this.lastSpokenCueIndex = -1;
+    this.lastSpokenNormText = '';
+    this.lastSpokenWallMs = 0;
     this.nextMaleIdx = 0;
     this.nextFemaleIdx = 0;
     this.lastUnlabeledProfileIdx = 0;
@@ -1360,8 +1381,8 @@ export class SubtitleVoiceEngine {
       this.videoGainNode
     ) {
       const now = this.audioCtx.currentTime;
-      const targetGain = speakingNow ? 0.16 : 0.38;
-      const notchDepth = speakingNow ? -26 : -18;
+      const targetGain = speakingNow ? 0.32 : 0.38;
+      const notchDepth = speakingNow ? -28 : -20;
       if (this.vocalNotchLow) this.vocalNotchLow.gain.setTargetAtTime(notchDepth, now, 0.03);
       if (this.vocalNotchMid) this.vocalNotchMid.gain.setTargetAtTime(notchDepth, now, 0.03);
       if (this.vocalNotchHigh) this.vocalNotchHigh.gain.setTargetAtTime(notchDepth, now, 0.03);
@@ -1506,14 +1527,7 @@ export class SubtitleVoiceEngine {
       this.prefetchAround(cueIndex);
     }
     if (cueIndex >= 0 && cueIndex < this.cues.length) {
-      // Strictly drop overdue backlog & preempt stale cue speech so dubbed audio stays locked to video.currentTime
-      if (cueIndex !== this.lastSpokenCueIndex) {
-        this.turnQueue = this.turnQueue.filter((item) => item.cueIndex >= cueIndex);
-        if (this.isSpeaking && this.lastSpokenCueIndex >= 0 && this.lastSpokenCueIndex < cueIndex) {
-          this.generationId++;
-          this.stopCurrentSpeechOnly();
-        }
-      }
+      // Queue incoming dialogue without interrupting the active utterance mid-sentence
       this.enqueueCue(cueIndex);
     }
   }
@@ -1677,7 +1691,7 @@ export class SubtitleVoiceEngine {
   }
 
   private getCacheKey(cueIndex: number, turnIdx: number, turn: DialogueTurn): string {
-    return `${this.activeRawLangCode}:${this.voicePersona}:${cueIndex}:${turnIdx}:${turn.profileId}:${turn.text}`;
+    return `${this.vaultDramaId}:ep${this.vaultEpNum}:${this.vaultSubHash}:${this.activeRawLangCode}:${this.voicePersona}:${cueIndex}:${turnIdx}:${turn.profileId}:${turn.text}`;
   }
 
   // Sequentially pre-synthesize the entire episode into IndexedDB AsiaFlixFanDubVault_v2 so seeks play in 0ms
@@ -1807,9 +1821,8 @@ export class SubtitleVoiceEngine {
     if (!clean) return '';
     const wantsHindiOrHinglish = this.activeRawLangCode === 'hinglish' || this.activeLangCode === 'hi';
     const hasDevanagari = /[\u0900-\u097F]/.test(clean);
-    const englishWordCount = (clean.match(/\b[a-zA-Z]{2,}\b/g) || []).length;
 
-    if (wantsHindiOrHinglish && !hasDevanagari && englishWordCount >= 1) {
+    if (wantsHindiOrHinglish && !hasDevanagari && clean.length >= 2) {
       const cKey = `${this.activeRawLangCode}:${clean}`;
       const hit = this.translatedLineCache.get(cKey);
       if (hit) return hit;
@@ -1837,7 +1850,7 @@ export class SubtitleVoiceEngine {
         // Fall through to direct browser Google GTX call
       }
 
-      // Tier 2: Direct browser Google GTX fallback so English subtitles ALWAYS translate to Hindi/Hinglish
+      // Tier 2: Direct browser Google GTX fallback so English/non-Hindi subtitles ALWAYS translate to Hindi/Hinglish
       try {
         const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&q=${encodeURIComponent(
           clean.slice(0, 2000)
@@ -1882,7 +1895,7 @@ export class SubtitleVoiceEngine {
         ? 'male'
         : 'female';
     const epVaultKey = cueIndex >= 0 ? this.makeEpisodeCueVaultKey(cueIndex, turnIdx) : null;
-    const idbKey = `${this.activeRawLangCode}:${this.voicePersona}:${selectedVoice}:${preparedTurn.text.toLowerCase()}`;
+    const idbKey = `${this.vaultDramaId}__ep_${this.vaultEpNum}__subHash_${this.vaultSubHash}__${this.activeRawLangCode}:${this.voicePersona}:${selectedVoice}:${preparedTurn.text.toLowerCase()}`;
 
     try {
       const ctx = this.ensureAudioContext();
@@ -1978,7 +1991,7 @@ export class SubtitleVoiceEngine {
       if (!this.cache.has(key)) {
         this.cache.set(key, this.fetchAndDecodeTurn(turn, cueIndex, tIdx));
       }
-      this.turnQueue.push({ cueIndex, cueDuration, turn, key });
+      this.turnQueue.push({ cueIndex, turnIdx: tIdx, cueDuration, turn, key });
     });
 
     if (!this.isSpeaking) {
@@ -2045,7 +2058,7 @@ export class SubtitleVoiceEngine {
         Number.isFinite(currentVidTime) &&
         cue &&
         cue.end > 0 &&
-        currentVidTime > cue.end + 0.15
+        currentVidTime > cue.end + 4.5
       ) {
         this.turnQueue.shift();
         continue;
@@ -2065,10 +2078,10 @@ export class SubtitleVoiceEngine {
     this.applyBgmDucking(true);
 
     let cacheEntry = await (this.cache.get(nextItem.key) ||
-      this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex));
+      this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex, nextItem.turnIdx));
 
     if ((!cacheEntry.buffer || cacheEntry.failed) && this.enabled && gen === this.generationId) {
-      const retryEntry = await this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex);
+      const retryEntry = await this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex, nextItem.turnIdx);
       if (retryEntry.buffer) {
         cacheEntry = retryEntry;
         this.cache.set(nextItem.key, Promise.resolve(retryEntry));
@@ -2093,7 +2106,10 @@ export class SubtitleVoiceEngine {
     if (gen === this.generationId) {
       this.isSpeaking = false;
       if (this.turnQueue.length > 0 && this.enabled) {
-        void this.drainQueue();
+        await new Promise<void>((r) => setTimeout(r, 90));
+        if (this.enabled && gen === this.generationId) {
+          void this.drainQueue();
+        }
       } else if (this.enabled) {
         this.duckHoldTimer = setTimeout(() => {
           if (!this.isSpeaking && this.enabled) {
@@ -2124,30 +2140,27 @@ export class SubtitleVoiceEngine {
         source.buffer = buffer;
 
         const profile = CHARACTER_PROFILES[turn.profileId];
-        // Tight speech rate clamping (1.02x - 1.35x) so dialogues finish cleanly inside cue.end - cue.start
+        // Natural conversational speed clamping (1.0x - 1.15x) so dialogues never sound rushed or cut off
         const naturalTtsDur = buffer.duration || 2.2;
-        const requiredRate = Math.min(1.35, Math.max(1.02, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
+        const requiredRate = Math.min(1.15, Math.max(1.0, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
         const targetRate = requiredRate * this.videoPlaybackRate;
 
         const isGtxMaleShift = usedGtxFallback && profile.gender === 'M';
         const isGtxDeepShift = usedGtxFallback && turn.profileId === 'Deep_Male_Char';
-        const isGtxChildShift = usedGtxFallback && turn.profileId === 'Child_Char';
-        const isGtxYoungFemaleShift = usedGtxFallback && turn.profileId === 'Young_Female_Char';
+        const isGtxExplicitChild = usedGtxFallback && this.voicePersona === 'child';
 
-        const effectiveRate = Math.min(1.35 * Math.max(1, this.videoPlaybackRate), Math.max(0.95, targetRate));
+        const effectiveRate = Math.min(1.15 * Math.max(1, this.videoPlaybackRate), Math.max(1.0, targetRate));
         source.playbackRate.value = effectiveRate;
 
         if (typeof source.detune !== 'undefined') {
-          const emotionCents = Math.round((turn.pitchMult - 1) * 140);
+          const emotionCents = Math.round((turn.pitchMult - 1) * 90);
           const personaDetune = isGtxDeepShift
-            ? -260
+            ? -140
             : isGtxMaleShift
-            ? -190
-            : isGtxChildShift
-            ? 200
-            : isGtxYoungFemaleShift
-            ? 90
-            : profile.detuneCents;
+            ? -90
+            : isGtxExplicitChild
+            ? 85
+            : Math.max(-90, Math.min(65, profile.detuneCents));
           source.detune.value = personaDetune + emotionCents;
         }
 

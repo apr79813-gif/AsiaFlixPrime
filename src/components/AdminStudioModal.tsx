@@ -68,6 +68,10 @@ import {
   detectUnannouncedSheetStreams,
   markStreamAnnounced,
   OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+  OFFICIAL_STREAM_GROUP_ID,
+  OFFICIAL_MAIN_CHANNEL_ID,
+  OFFICIAL_RELEASE_CHAT_IDS,
+  resolveReleaseTargetChatIds,
   sendNativePushNotification,
   DEFAULT_STREAM_RELEASE_ID,
   DEFAULT_CHAT_SUPPORT_ID,
@@ -300,6 +304,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [editingTgMessageId, setEditingTgMessageId] = useState<number | null>(null);
   const [editingTgText, setEditingTgText] = useState('');
   const [selectedControllerSeriesId, setSelectedControllerSeriesId] = useState<string>(() => dramas[0]?.id || '');
+  const [tgTargetScope, setTgTargetScope] = useState<string>('ALL_OFFICIAL');
   const [isSendingSeriesCard, setIsSendingSeriesCard] = useState(false);
 
   const [currentAdminPinInput, setCurrentAdminPinInput] = useState('');
@@ -779,7 +784,6 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     if (
       batchAutoPostTelegram &&
       batchField === 'video' &&
-      streamDest.token &&
       streamDest.chatId
     ) {
       const latestEpNum = Math.max(...parsedEntries.map((item) => item.epNum));
@@ -1574,7 +1578,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     let tgPosted = false;
     let tgErrMsg = '';
     const streamDest = getResolvedStreamReleaseDestination(botDraft);
-    if (autoPostNewDramaTelegram && streamDest.token && streamDest.chatId) {
+    if (autoPostNewDramaTelegram && streamDest.chatId) {
       const slug = createDramaSlug({ title: title.trim(), id: newDrama.id });
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}`;
       const isFilm = newDrama.isMovie || newDrama.category === 'Asian Movies';
@@ -1682,7 +1686,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     let tgFeedback = '';
     const quickStreamDest = getResolvedStreamReleaseDestination(botDraft);
-    if (quickEpAutoPostTelegram && quickStreamDest.token && quickStreamDest.chatId) {
+    if (quickEpAutoPostTelegram && quickStreamDest.chatId) {
       const slug = createDramaSlug(updatedDrama);
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}/ep-${epNum}`;
       const isFilm = updatedDrama.isMovie || updatedDrama.category === 'Asian Movies';
@@ -1767,13 +1771,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     const streamDest = getResolvedStreamReleaseDestination(botDraft);
     const tokenToUse = supportDest.token || streamDest.token;
     const chatToUse = supportDest.chatId || streamDest.chatId;
-    if (!tokenToUse || !chatToUse) {
-      setBotTestFeedback({ type: 'error', message: 'Please enter Bot Token and Destination ID first.' });
+    if (!chatToUse) {
+      setBotTestFeedback({ type: 'error', message: 'Please enter a valid Destination Chat ID first.' });
       return;
     }
     setIsTestingBot(true);
     setBotTestFeedback(null);
-    const text = `🌸 <b>${CHAT_SUPPORT_BOT_NAME} Support &amp; Stream Bot Connected!</b>\n\n📣 <b>Stream Release ID:</b> <code>${streamDest.chatId}</code>\n💬 <b>Chat &amp; Support ID:</b> <code>${supportDest.chatId}</code>\n\nAudience release cards &amp; private user support tickets are strictly separated and active! 🔥`;
+    const text = `🌸 <b>${CHAT_SUPPORT_BOT_NAME} Support &amp; Multi-Target Stream Bot Connected!</b>\n\n📣 <b>Stream Release IDs:</b> <code>${OFFICIAL_RELEASE_CHAT_IDS.join(', ')}</code>\n💬 <b>Chat &amp; Support ID:</b> <code>${supportDest.chatId}</code>\n\nAudience release cards &amp; private user support tickets are strictly isolated and active! 🔥`;
     const res = await sendTelegramBroadcast(tokenToUse, chatToUse, text);
     setIsTestingBot(false);
     if (res.success) {
@@ -1836,7 +1840,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     // 4. Telegram Bot Broadcast to Stream Release Destination (9127939787 / Channel)
     let tgMsg = '';
     const streamDest = getResolvedStreamReleaseDestination(botDraft);
-    if (broadcastToTelegram && streamDest.token && streamDest.chatId) {
+    if (broadcastToTelegram && streamDest.chatId) {
       const formattedTgText = `🌸 <b>${notifTitle.trim()}</b> 🌸\n\n${notifMessage.trim()}\n\n🎬 <i>Stream 1080p FHD Audio on AsiaFlix Prime VIP Network</i>`;
       const tgRes = await sendTelegramBroadcast(
         streamDest.token,
@@ -3135,34 +3139,35 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                 (drama.tags && drama.tags.length > 0 ? drama.tags.slice(0, 3).join(', ') : drama.category) ||
                                 'Asian Drama';
 
-                              const res = await sendVegaStyleTelegramReleasePost(token, OFFICIAL_TELEGRAM_CHANNEL_HANDLE, {
-                                title: drama.title,
-                                releaseYear: drama.releaseYear || 2026,
-                                genres,
-                                ageRating: drama.ageRating || 'UA 13+',
-                                rating: drama.rating || 9.2,
-                                isMovie,
-                                episodeNumber: isMovie ? undefined : epNum,
-                                totalEpisodesCount: drama.totalEpisodes || drama.episodes?.length || 1,
-                                audioLabel,
-                                statusText: isMovie
-                                  ? 'Full Movie 1080p HD'
-                                  : epNum
-                                  ? `Episode ${epNum} Now Streaming`
-                                  : 'Now Streaming',
-                                storyline: drama.synopsis,
-                                imageUrl: poster16x9,
-                                watchUrl,
-                              });
+                                const res = await sendVegaStyleTelegramReleasePost(token, OFFICIAL_TELEGRAM_CHANNEL_HANDLE, {
+                                  title: drama.title,
+                                  releaseYear: drama.releaseYear || 2026,
+                                  genres,
+                                  ageRating: drama.ageRating || 'UA 13+',
+                                  rating: drama.rating || 9.2,
+                                  isMovie,
+                                  episodeNumber: isMovie ? undefined : epNum,
+                                  totalEpisodesCount: drama.totalEpisodes || drama.episodes?.length || 1,
+                                  audioLabel,
+                                  statusText: isMovie
+                                    ? 'Full Movie 1080p HD'
+                                    : epNum
+                                    ? `Episode ${epNum} Now Streaming`
+                                    : 'Now Streaming',
+                                  storyline: drama.synopsis,
+                                  imageUrl: poster16x9,
+                                  watchUrl,
+                                });
 
-                              if (res.success) {
-                                if (isMovie) {
-                                  markStreamAnnounced(`${drama.id}::movie::${audioLabel}`);
-                                } else if (epNum) {
-                                  markStreamAnnounced(`${drama.id}::ep${epNum}::${audioLabel}`);
-                                }
-                                setBroadcastedSeriesId(drama.id);
-                                setSuccessMessage(`✅ Posted to ${OFFICIAL_TELEGRAM_CHANNEL_HANDLE}! (${drama.title})`);
+                                if (res.success) {
+                                  if (isMovie) {
+                                    markStreamAnnounced(`${drama.id}::movie::${audioLabel}`);
+                                  } else if (epNum) {
+                                    markStreamAnnounced(`${drama.id}::ep${epNum}::${audioLabel}`);
+                                  }
+                                  setBroadcastedSeriesId(drama.id);
+                                  const deliveredCount = res.messageIds?.length || 1;
+                                  setSuccessMessage(`✅ Posted to ${deliveredCount} official Telegram target(s)! (${drama.title})`);
                                 window.setTimeout(() => {
                                   setBroadcastedSeriesId((prev) => (prev === drama.id ? null : prev));
                                   setSuccessMessage(null);
@@ -3845,10 +3850,38 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
+                  {/* Destination Target Selector */}
+                  <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-black text-sky-200">
+                      🎯 Release Targets (Multi-Bot Failover Active)
+                    </span>
+                    <select
+                      value={tgTargetScope}
+                      onChange={(e) => setTgTargetScope(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
+                    >
+                      <option value="ALL_OFFICIAL">
+                        All Official ({OFFICIAL_STREAM_GROUP_ID}, {OFFICIAL_TELEGRAM_CHANNEL_HANDLE}, {OFFICIAL_MAIN_CHANNEL_ID})
+                      </option>
+                      <option value={OFFICIAL_TELEGRAM_CHANNEL_HANDLE}>
+                        Public Handle ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE})
+                      </option>
+                      <option value={OFFICIAL_STREAM_GROUP_ID}>
+                        Stream Group ({OFFICIAL_STREAM_GROUP_ID})
+                      </option>
+                      <option value={OFFICIAL_MAIN_CHANNEL_ID}>
+                        Official Main Channel ({OFFICIAL_MAIN_CHANNEL_ID})
+                      </option>
+                      <option value="CUSTOM">
+                        Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
+                      </option>
+                    </select>
+                  </div>
+
                   {/* Quick 16:9 Branded Series Poster Push */}
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2">
                     <span className="text-[11px] font-black text-amber-300 block">
-                      🎬 1-Tap Send 16:9 Branded Series Poster Card to {OFFICIAL_TELEGRAM_CHANNEL_HANDLE}
+                      🎬 1-Tap Send 16:9 Branded Series Poster Card to {tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Channels' : tgTargetScope}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       <select
@@ -3871,7 +3904,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           setIsSendingSeriesCard(true);
                           setTgControllerFeedback(null);
                           const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
-                          const destChat = chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+                          const destChat =
+                            tgTargetScope === 'CUSTOM'
+                              ? chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE
+                              : tgTargetScope;
                           const slug = createDramaSlug(target);
                           const watchUrl = `${window.location.origin}/?app_mode=1&series=${encodeURIComponent(slug)}`;
                           const res = await sendBrandedTelegramEpisodePost(token, destChat, {
@@ -3888,18 +3924,26 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             watchUrl,
                           });
                           if (res.success && res.messageId) {
-                            const updated = saveTelegramSentEntry({
-                              messageId: res.messageId,
-                              chatId: destChat,
-                              title: `🎬 ${target.title}`,
-                              text: `🎬 <b>${target.title}</b> (${target.releaseYear || 2026})\n\n${target.synopsis || ''}`,
-                              photoUrl: target.heroBanner2 || target.heroBanner || target.backdrop || target.poster,
-                              sentAt: Date.now(),
-                            });
+                            const deliveredPairs =
+                              res.messageIds && res.messageIds.length > 0
+                                ? res.messageIds
+                                : [{ chatId: destChat, messageId: res.messageId }];
+                            let updated = tgSentHistory;
+                            for (const pair of deliveredPairs) {
+                              if (!pair.messageId) continue;
+                              updated = saveTelegramSentEntry({
+                                messageId: pair.messageId,
+                                chatId: pair.chatId,
+                                title: `🎬 ${target.title}`,
+                                text: `🎬 <b>${target.title}</b> (${target.releaseYear || 2026})\n\n${target.synopsis || ''}`,
+                                photoUrl: target.heroBanner2 || target.heroBanner || target.backdrop || target.poster,
+                                sentAt: Date.now(),
+                              });
+                            }
                             setTgSentHistory(updated);
                             setTgControllerFeedback({
                               type: 'success',
-                              message: `✅ 16:9 poster card sent to ${destChat} (Msg #${res.messageId})!`,
+                              message: `✅ 16:9 poster card sent to ${deliveredPairs.map((p) => `${p.chatId} (#${p.messageId})`).join(', ')}!`,
                             });
                           } else {
                             setTgControllerFeedback({
@@ -3919,7 +3963,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   {/* Custom Group Post Composer */}
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
                     <span className="text-[11px] font-black text-sky-300 block">
-                      ✍️ Compose Custom Group Post ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE})
+                      ✍️ Compose Custom Group Post ({tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Channels' : tgTargetScope})
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
@@ -3990,6 +4034,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           setIsSendingCustomTgPost(true);
                           setTgControllerFeedback(null);
                           const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
+                          const chosenTarget =
+                            tgTargetScope === 'CUSTOM'
+                              ? chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE
+                              : tgTargetScope;
+                          const targetChatIds = resolveReleaseTargetChatIds(chosenTarget);
                           const res = await sendCustomTelegramGroupPost({
                             title: tgComposeTitle,
                             bodyText: tgComposeBody,
@@ -3998,15 +4047,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             buttonUrl: tgComposeBtnUrl,
                             buttonLabel2: tgComposeBtnLabel2,
                             buttonUrl2: tgComposeBtnUrl2,
-                            chatId: chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+                            chatId: targetChatIds[0] || OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+                            chatIds: targetChatIds,
                             botToken: token,
                             pinAfterSend: tgComposePin,
                           });
                           setTgSentHistory(getTelegramSentHistory());
                           if (res.ok) {
+                            const deliveredSummary =
+                              res.messageIds && res.messageIds.length > 0
+                                ? res.messageIds.map((p) => `${p.chatId} (#${p.messageId})`).join(', ')
+                                : `${targetChatIds[0]} (Msg #${res.messageId})`;
                             setTgControllerFeedback({
                               type: 'success',
-                              message: `✅ Custom post published to ${chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE} (Msg #${res.messageId})!`,
+                              message: `✅ Custom post published to ${deliveredSummary}!`,
                             });
                             setTgComposeTitle('');
                             setTgComposeBody('');
@@ -4177,7 +4231,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-2 text-white font-black text-xs">
                       <Send className="w-4 h-4 text-sky-400" />
-                      <span>Single Master Bot • Dual Destination Routing</span>
+                      <span>Dual-Bot Multi-Target Routing &amp; Failover</span>
                     </div>
                     <span className="text-[10px] text-sky-300 font-bold bg-[#0088cc]/20 px-2 py-0.5 rounded border border-[#0088cc]/40">
                       Strict Channel Isolation
@@ -4185,7 +4239,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
 
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Episodes, Final Episodes, aur Full Movies strictly <strong>Public Channel ({DEFAULT_STREAM_RELEASE_ID})</strong> ko jaate hain, jabki Drama Requests, Support Tickets aur Help pings strictly <strong>{CHAT_SUPPORT_BOT_NAME} Private Admin Group ({DEFAULT_CHAT_SUPPORT_ID})</strong> ko route hote hain. Server par unified <code>TELEGRAM_BOT_TOKEN</code> secret auto-apply hota hai.
+                    Episodes, Final Episodes, aur Full Movies strictly <strong>Official Stream Targets ({OFFICIAL_STREAM_GROUP_ID}, {DEFAULT_STREAM_RELEASE_ID}, {OFFICIAL_MAIN_CHANNEL_ID})</strong> ko route hote hain, jabki Drama Requests, Support Tickets aur Help pings strictly <strong>{CHAT_SUPPORT_BOT_NAME} Private Admin Group ({DEFAULT_CHAT_SUPPORT_ID})</strong> ko jaate hain. Server par <code>TELEGRAM_BOT_TOKEN</code> + <code>TELEGRAM_BACKUP_BOT_TOKEN</code> multi-bot failover auto-apply hota hai.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

@@ -28,6 +28,7 @@ import {
 import { DramaItem, MusicVideoItem } from '../types/drama';
 import {
   SubtitleCue,
+  DramaWikiDetails,
   fetchSubtitleTextWithFallback,
   parseSrtOrVttContent,
   resolveUniversalVideoSource,
@@ -39,6 +40,8 @@ import {
   getDynamicVideoEngagement,
   formatCompactMetric,
   trackStreamNetworkUsageMB,
+  fetchDramaWikiDetails,
+  resolveSeriesCastAndDirector,
 } from '../services/vipPlayerHelper';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
@@ -64,6 +67,7 @@ interface AsiaFlixMusicModalProps {
   customLogoUrl?: string;
   isInstalledApp?: boolean;
   canBypassCaptureProtection?: boolean;
+  isAdminAuthenticated?: boolean;
   onRequestInstallApp?: () => void;
 }
 
@@ -164,6 +168,17 @@ function estimateOstDurationLabel(track: MusicVideoItem): string {
   return `0${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+function formatDramaTitleWithYear(dramaTitle: string, releaseYear?: number | string): string {
+  const cleanTitle = (dramaTitle || '').trim();
+  const yr = releaseYear ? String(releaseYear).trim() : '';
+  if (!yr) return cleanTitle;
+  const escapedYr = yr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`\\(\\s*${escapedYr}\\s*\\)`).test(cleanTitle)) {
+    return cleanTitle;
+  }
+  return `${cleanTitle} (${yr})`;
+}
+
 export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   isOpen,
   onClose,
@@ -173,6 +188,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   customLogoUrl,
   isInstalledApp,
   canBypassCaptureProtection = false,
+  isAdminAuthenticated = false,
   onRequestInstallApp,
 }) => {
   const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
@@ -280,6 +296,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState<boolean>(false);
   const hasPlaybackStartedRef = useRef<boolean>(false);
+  const bufferingPausedRef = useRef<boolean>(false);
   const midBufferTimerRef = useRef<number | null>(null);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -288,6 +305,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   const [rawSrtCues, setRawSrtCues] = useState<SubtitleCue[]>([]);
   const [lyricsEnabled, setLyricsEnabled] = useState<boolean>(true);
   const [playerControlsVisible, setPlayerControlsVisible] = useState<boolean>(true);
+  const [wikiDetails, setWikiDetails] = useState<DramaWikiDetails | null>(null);
+  const [wikiLoading, setWikiLoading] = useState<boolean>(false);
   const [sessionDataMb, setSessionDataMb] = useState<number>(0);
   const [networkDownlinkMbps, setNetworkDownlinkMbps] = useState<number>(() => {
     const conn =
@@ -323,7 +342,27 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     return () => window.removeEventListener(VIDEO_EDITS_UPDATED_EVENT, syncEdit);
   }, [activeTrack?.id]);
 
-  const scheduleControlsHide = (delayMs = 2200) => {
+  useEffect(() => {
+    if (!isOpen || viewMode !== 'watch' || !activeTrack) {
+      setWikiDetails(null);
+      setWikiLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setWikiLoading(true);
+    setWikiDetails(null);
+    const lookupTitle = activeTrack.dramaTitle || activeDrama?.title || activeTrack.songTitle;
+    void fetchDramaWikiDetails(lookupTitle).then((details) => {
+      if (cancelled) return;
+      setWikiDetails(details);
+      setWikiLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, viewMode, activeTrack?.id, activeTrack?.dramaTitle, activeDrama?.title]);
+
+  const scheduleControlsHide = (delayMs = 2000) => {
     if (controlsAutoHideTimerRef.current) {
       window.clearTimeout(controlsAutoHideTimerRef.current);
       controlsAutoHideTimerRef.current = null;
@@ -337,7 +376,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
   const revealPlayerControlsTemporarily = () => {
     setPlayerControlsVisible(true);
-    scheduleControlsHide(2500);
+    scheduleControlsHide(2000);
   };
 
   useEffect(() => {
@@ -349,7 +388,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       }
       return;
     }
-    scheduleControlsHide(2200);
+    scheduleControlsHide(2000);
     return () => {
       if (controlsAutoHideTimerRef.current) {
         window.clearTimeout(controlsAutoHideTimerRef.current);
@@ -723,47 +762,52 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       aria-label="AsiaFlix Music Studio"
       className="fixed inset-0 z-[104] bg-[#070811]/75 backdrop-blur-2xl text-white overflow-y-auto flex flex-col"
     >
-      {/* Top Studio Header */}
-      <header className="sticky top-0 z-40 h-14 px-3 sm:px-6 bg-[#0b0d17]/70 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {viewMode === 'watch' && (
+      {/* Clean 3-Part Glass Top Studio Header */}
+      <header className="sticky top-0 z-40 h-13 px-3 sm:px-6 bg-white/[0.06] backdrop-blur-2xl border-b border-white/10 grid grid-cols-3 items-center gap-2 shrink-0">
+        <div className="flex items-center justify-start min-w-0">
+          {viewMode === 'watch' ? (
             <button
               type="button"
               onClick={handleBackToCatalog}
-              className="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-black text-white flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Back to All Music Videos</span>
-              <span className="sm:hidden">All Songs</span>
+              <span>All Songs</span>
             </button>
+          ) : (
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] border border-white/10 w-52">
+              <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search songs, series, cast..."
+                className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
+              />
+            </div>
           )}
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] flex items-center justify-center shadow-[0_0_18px_rgba(255,30,86,0.5)] shrink-0">
-            <Music className="w-4 h-4 text-white" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-black tracking-tight truncate flex items-center gap-1.5">
-              <span>AsiaFlix Music</span>
-              <span className="px-1.5 py-0.5 rounded bg-[#ff1e56]/20 border border-[#ff1e56]/50 text-[#ff4d6d] text-[9px] font-black uppercase">
-                OST Catalog
-              </span>
-            </h1>
-            <p className="text-[10px] text-zinc-400 truncate">
-              Official Series Soundtracks • 16:9 Kinetic Lyric Videos
-            </p>
-          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 w-56">
-            <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search songs, series, cast..."
-              className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
-            />
-          </div>
+        <div className="flex items-center justify-center min-w-0">
+          <h1 className="text-sm sm:text-base font-black tracking-tight text-white flex items-center gap-1.5 truncate">
+            <span>🎵</span>
+            <span className="truncate">AsiaFlix Music</span>
+          </h1>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 shrink-0">
+          {viewMode === 'watch' && (
+            <div className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] border border-white/10 w-44">
+              <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search songs..."
+                className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
+              />
+            </div>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -771,7 +815,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
               audioRef.current?.pause();
               onClose();
             }}
-            className="w-9 h-9 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-[#e50914] border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
             aria-label="Close Music Studio"
           >
             <X className="w-4 h-4" />
@@ -879,7 +923,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           {track.songTitle}
                         </h3>
                         <p className="text-xs font-bold text-[#ff7a00] truncate">
-                          {track.dramaTitle} {track.releaseYear || drama.releaseYear ? `(${track.releaseYear || drama.releaseYear})` : ''}
+                          {formatDramaTitleWithYear(track.dramaTitle, track.releaseYear || drama.releaseYear)}
                         </p>
                         {cardCast && (
                           <p className="text-[11px] text-zinc-400 truncate">
@@ -1015,31 +1059,32 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           setIsLoadingStream(false);
                           clearMidBufferTimer();
                           setIsBuffering(false);
-                          if (vid.paused) {
+                          if (vid.paused && (!hasPlaybackStartedRef.current || bufferingPausedRef.current)) {
+                            bufferingPausedRef.current = false;
                             vid.play().catch(() => {});
                           }
                           syncAudioWithVideo();
                         }}
                         onWaiting={() => {
-                          if (hasPlaybackStartedRef.current && midBufferTimerRef.current === null) {
-                            midBufferTimerRef.current = window.setTimeout(() => {
-                              midBufferTimerRef.current = null;
-                               const v = videoRef.current;
-                              if (v && !v.paused && v.readyState < 2) {
-                                setIsBuffering(true);
-                              }
-                            }, 1850);
+                          const v = videoRef.current;
+                          if (v && v.readyState < 3) {
+                            clearMidBufferTimer();
+                            bufferingPausedRef.current = true;
+                            v.pause();
+                            audioRef.current?.pause();
+                            setLoadPercent((p) => (p >= 98 || p <= 1 ? 12 : p));
+                            setIsBuffering(true);
                           }
                         }}
                         onStalled={() => {
-                          if (hasPlaybackStartedRef.current && midBufferTimerRef.current === null) {
-                            midBufferTimerRef.current = window.setTimeout(() => {
-                              midBufferTimerRef.current = null;
-                              const v = videoRef.current;
-                              if (v && !v.paused && v.readyState < 2) {
-                                setIsBuffering(true);
-                              }
-                            }, 1850);
+                          const v = videoRef.current;
+                          if (v && v.readyState < 3) {
+                            clearMidBufferTimer();
+                            bufferingPausedRef.current = true;
+                            v.pause();
+                            audioRef.current?.pause();
+                            setLoadPercent((p) => (p >= 98 || p <= 1 ? 12 : p));
+                            setIsBuffering(true);
                           }
                         }}
                         onSeeking={() => {
@@ -1052,6 +1097,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         }}
                         onPlaying={() => {
                           hasPlaybackStartedRef.current = true;
+                          bufferingPausedRef.current = false;
                           setHasPlaybackStarted(true);
                           setIsPlaying(true);
                           setLoadPercent(100);
@@ -1061,13 +1107,16 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           syncAudioWithVideo();
                         }}
                         onPlay={() => {
+                          bufferingPausedRef.current = false;
                           setIsPlaying(true);
                           syncAudioWithVideo();
                         }}
                         onPause={() => {
                           setIsPlaying(false);
                           clearMidBufferTimer();
-                          setIsBuffering(false);
+                          if (!bufferingPausedRef.current) {
+                            setIsBuffering(false);
+                          }
                           audioRef.current?.pause();
                         }}
                         onTimeUpdate={(e) => {
@@ -1115,9 +1164,13 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/45" />
 
-                    {/* Sleek Glassmorphic Live Network Usage Pill */}
-                    <div className="pointer-events-none absolute top-3 left-3 z-30 bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/80 font-medium tabular-nums">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    {/* Auto-Hiding Tiny Frosted-Glass Live Network Speed Pill */}
+                    <div
+                      className={`pointer-events-none absolute top-2.5 left-3 z-30 text-[9px] px-2 py-0.5 bg-black/20 backdrop-blur-sm border border-white/10 rounded-full text-white/65 flex items-center gap-1 font-medium tabular-nums transition-opacity duration-300 ${
+                        playerControlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    >
+                      <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse" />
                       <span>{(networkDownlinkMbps / 8).toFixed(1)} MB/s</span>
                       <span className="opacity-50">•</span>
                       <span>{sessionDataMb.toFixed(1)} MB</span>
@@ -1135,9 +1188,9 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     )}
 
                     {(isLoadingStream || isBuffering) && !isIframeMode && (
-                      <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/45 backdrop-blur-[2px]">
+                      <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/45 backdrop-blur-sm">
                         <div className="w-12 h-12 rounded-full border-2 border-white/15 border-t-[#ff1e56] border-r-[#ff7a00] animate-spin" />
-                        <span className="px-2.5 py-0.5 rounded-full bg-black/70 border border-white/15 text-[11px] font-black tracking-wide text-white tabular-nums">
+                        <span className="px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[11px] font-black tracking-wide text-white tabular-nums">
                           Loading {Math.min(100, Math.max(1, loadPercent))}%
                         </span>
                       </div>
@@ -1148,10 +1201,10 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         <button
                           type="button"
                           onClick={handleTogglePlay}
-                          aria-label="Paused"
-                          className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/60 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shadow-xl cursor-pointer hover:scale-105 transition-transform"
+                          aria-label="Play"
+                          className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/45 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shadow-xl cursor-pointer hover:scale-105 transition-transform"
                         >
-                          <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-white" />
+                          <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-white ml-0.5" />
                         </button>
                       </div>
                     )}
@@ -1264,17 +1317,17 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       </div>
                     )}
 
-                    {/* Clean Controls Bar (Auto-Hides after 2.2s when playing) */}
+                    {/* Slim Frosted Control Bar (Auto-Hides cleanly after 2000ms when playing) */}
                     {!isIframeMode && (
                       <div
                         onClick={(e) => {
                           e.stopPropagation();
                           revealPlayerControlsTemporarily();
                         }}
-                        className={`absolute inset-x-0 bottom-0 z-30 p-3 sm:p-4 bg-gradient-to-t from-black/95 via-black/65 to-transparent space-y-2 transition-all duration-500 ${
+                        className={`absolute inset-x-0 bottom-0 z-30 transition-all duration-300 ${
                           playerControlsVisible || !isPlaying
                             ? 'opacity-100 translate-y-0'
-                            : 'opacity-0 translate-y-6 pointer-events-none'
+                            : 'opacity-0 translate-y-4 pointer-events-none'
                         }`}
                       >
                         <input
@@ -1284,15 +1337,15 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           step={0.1}
                           value={Math.min(currentTime, duration || 1)}
                           onChange={(e) => handleSeekTo(parseFloat(e.target.value))}
-                          className="w-full h-1.5 accent-[#ff1e56] cursor-pointer"
+                          className="block w-full h-1 accent-[#ff1e56] cursor-pointer bg-white/10"
                           aria-label="Music track timeline"
                         />
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-2">
+                        <div className="h-9 px-2.5 sm:px-3 bg-white/[0.06] backdrop-blur-md border-t border-white/10 flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <button
                               type="button"
                               onClick={() => handleNextPrevTrack(-1)}
-                              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
                               aria-label="Previous Song"
                             >
                               <SkipBack className="w-3.5 h-3.5" />
@@ -1300,15 +1353,15 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             <button
                               type="button"
                               onClick={handleTogglePlay}
-                              className="w-9 h-9 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white flex items-center justify-center shadow-[0_0_16px_rgba(229,9,20,0.6)] cursor-pointer"
+                              className="w-7 h-7 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white flex items-center justify-center shadow-[0_0_12px_rgba(229,9,20,0.55)] cursor-pointer"
                               aria-label={isPlaying ? 'Pause' : 'Play'}
                             >
-                              {isPlaying ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white ml-0.5" />}
+                              {isPlaying ? <Pause className="w-3.5 h-3.5 fill-white" /> : <Play className="w-3.5 h-3.5 fill-white ml-0.5" />}
                             </button>
                             <button
                               type="button"
                               onClick={() => handleNextPrevTrack(1)}
-                              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
                               aria-label="Next Song"
                             >
                               <SkipForward className="w-3.5 h-3.5" />
@@ -1316,42 +1369,42 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             <button
                               type="button"
                               onClick={() => setIsMuted((m) => !m)}
-                              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
                               aria-label={isMuted ? 'Unmute' : 'Mute'}
                             >
                               {isMuted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5" />}
                             </button>
-                            <span className="text-[11px] font-mono text-zinc-300 tabular-nums">
+                            <span className="text-[10px] font-mono text-zinc-200 tabular-nums whitespace-nowrap">
                               {formatTimeSeconds(currentTime)} / {formatTimeSeconds(duration)}
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 shrink-0">
                             {!canBypassCaptureProtection && (
                               <button
                                 type="button"
                                 onClick={() => drmShield.triggerSupportRecordMode()}
-                                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] font-black text-white cursor-pointer"
+                                className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] font-bold text-white cursor-pointer whitespace-nowrap"
                                 title="Screen Record Support Mode (6 Min/Day)"
                               >
-                                {drmShield.isTimerRunning ? `REC ${drmShield.formattedRemaining}` : '🎥 Record Mode'}
+                                {drmShield.isTimerRunning ? `REC ${drmShield.formattedRemaining}` : '🎥 Record'}
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => setLyricsEnabled((v) => !v)}
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-black border cursor-pointer transition-colors ${
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
                                 lyricsEnabled
                                   ? 'bg-[#ff1e56]/25 border-[#ff1e56]/60 text-white'
                                   : 'bg-white/10 border-white/15 text-zinc-400'
                               }`}
                             >
-                              {lyricsEnabled ? '✨ Kinetic Lyrics ON' : 'Lyrics OFF'}
+                              {lyricsEnabled ? '✨ Lyrics ON' : 'Lyrics OFF'}
                             </button>
                             <button
                               type="button"
                               onClick={handleFullscreen}
-                              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
                               aria-label="Fullscreen"
                             >
                               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -1368,19 +1421,18 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
               <div className="p-4 sm:p-5 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0">
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#e50914]/25 to-[#ff7a00]/25 border border-[#ff1e56]/40 text-[10px] font-black uppercase text-amber-300">
-                      <Sparkles className="w-3 h-3" />
-                      <span>Official Series Soundtrack • AFM{activeTrack.index}</span>
-                    </div>
+                    {isAdminAuthenticated && (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#e50914]/25 to-[#ff7a00]/25 border border-[#ff1e56]/40 text-[10px] font-black uppercase text-amber-300">
+                        <Sparkles className="w-3 h-3" />
+                        <span>Official Series Soundtrack • AFM{activeTrack.index}</span>
+                      </div>
+                    )}
                     <h2 className="text-xl sm:text-2xl font-extrabold text-white leading-tight">
                       {activeTrack.songTitle}
                     </h2>
                     <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#ff4d6d]">
                       <span>
-                        From: {activeTrack.dramaTitle}
-                        {activeTrack.releaseYear || activeDrama?.releaseYear
-                          ? ` (${activeTrack.releaseYear || activeDrama?.releaseYear})`
-                          : ''}
+                        From: {formatDramaTitleWithYear(activeTrack.dramaTitle, activeTrack.releaseYear || activeDrama?.releaseYear)}
                       </span>
                       {activeDrama && onOpenDrama && (
                         <button
@@ -1444,6 +1496,92 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                   navigator.clipboard?.writeText(window.location.href).catch(() => {});
                 }}
               />
+
+              {/* Rich Wikipedia-Style Song + Parent Drama Overview Card */}
+              {(() => {
+                const resolvedCastDir = activeDrama
+                  ? resolveSeriesCastAndDirector(activeDrama, wikiDetails)
+                  : null;
+                const displayCastList =
+                  resolvedCastDir?.cast && resolvedCastDir.cast.length > 0
+                    ? resolvedCastDir.cast
+                        .slice(0, 6)
+                        .map((c) => (c.characterName ? `${c.name} (${c.characterName})` : c.name))
+                    : activeCast;
+                const displayDirector =
+                  activeTrack.director ||
+                  resolvedCastDir?.director?.name ||
+                  wikiDetails?.extractedDirector ||
+                  activeDrama?.director;
+                const displayYear = activeTrack.releaseYear || activeDrama?.releaseYear;
+                const displayGenres =
+                  activeDrama?.tags?.length
+                    ? activeDrama.tags.join(' • ')
+                    : activeDrama?.subCategory || activeDrama?.category || 'Official Soundtrack';
+                const wikiParas = (wikiDetails?.storyParagraphs || []).filter((p) => p && p.trim().length > 24);
+                const songOverviewParagraph = `"${activeTrack.songTitle}" serves as an evocative musical centerpiece from ${formatDramaTitleWithYear(activeTrack.dramaTitle, displayYear)}, blending orchestral atmosphere with emotionally resonant vocal phrasing tailored for the series' pivotal moments.${displayDirector ? ` Visual direction is helmed by ${displayDirector}.` : ''}${displayCastList.length > 0 ? ` Featured performers and leads include ${displayCastList.slice(0, 4).join(', ')}.` : ''}`;
+                const parentSummaryParagraph =
+                  wikiParas[0] ||
+                  wikiDetails?.summary ||
+                  activeDrama?.synopsis ||
+                  `${formatDramaTitleWithYear(activeTrack.dramaTitle, displayYear)} explores themes of fate, devotion, and dramatic tension across its acclaimed soundtrack and narrative arc.`;
+                const extraWikiParagraph = wikiParas[1] || wikiDetails?.productionNote || '';
+
+                return (
+                  <div className="p-4 sm:p-5 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
+                        <Disc3 className="w-4 h-4 text-[#ff7a00]" />
+                        <span>About This Soundtrack &amp; Series</span>
+                      </h3>
+                      {wikiLoading ? (
+                        <span className="text-[10px] text-zinc-400">Syncing series info...</span>
+                      ) : wikiDetails?.wikiUrl ? (
+                        <a
+                          href={wikiDetails.wikiUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[10px] font-bold text-[#ff7a00] hover:text-amber-300 inline-flex items-center gap-1"
+                        >
+                          <span>Wikipedia Reference</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      ) : null}
+                    </div>
+
+                    <div className="space-y-2.5 text-xs sm:text-[13px] text-zinc-300 leading-relaxed">
+                      <p>{songOverviewParagraph}</p>
+                      <p>{parentSummaryParagraph}</p>
+                      {extraWikiParagraph && <p className="text-zinc-400">{extraWikiParagraph}</p>}
+                    </div>
+
+                    <div className="pt-2.5 border-t border-white/[0.07] grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-zinc-300">
+                      <div>
+                        <span className="text-zinc-500 font-semibold">Genre / Category: </span>
+                        <span className="font-bold text-white">{displayGenres}</span>
+                      </div>
+                      {displayYear && (
+                        <div>
+                          <span className="text-zinc-500 font-semibold">Release Year: </span>
+                          <span className="font-bold text-white">{displayYear}</span>
+                        </div>
+                      )}
+                      {displayDirector && (
+                        <div>
+                          <span className="text-zinc-500 font-semibold">Director / Music Supervision: </span>
+                          <span className="font-bold text-white">{displayDirector}</span>
+                        </div>
+                      )}
+                      {displayCastList.length > 0 && (
+                        <div className="sm:col-span-2">
+                          <span className="text-zinc-500 font-semibold">Cast &amp; Credits: </span>
+                          <span className="font-semibold text-zinc-200">{displayCastList.join(', ')}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* RIGHT / BOTTOM COLUMN: Up Next / More Music Videos */}

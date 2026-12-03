@@ -304,6 +304,8 @@ interface AppHomeFeedProps {
     chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
   ) => void;
   isUserBirthdayToday?: boolean;
+  isMusicOpen?: boolean;
+  isRouletteOpen?: boolean;
 }
 
 export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
@@ -359,6 +361,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
   isUserBirthdayToday = false,
+  isMusicOpen = false,
+  isRouletteOpen = false,
 }) => {
   const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
@@ -618,7 +622,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenMusic}
-          className="px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#ff1e56]/20 to-[#ff7a00]/20 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_12px_rgba(255,30,86,0.28)] transition-all cursor-pointer"
+          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+            isMusicOpen
+              ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+              : 'bg-white/[0.06] backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+          }`}
           title="Open AsiaFlix Music OST Studio"
         >
           🎵 {t('asiaflixMusic')}
@@ -628,7 +636,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenWatchlist}
-          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.06] backdrop-blur-md text-zinc-200 border-white/15 hover:border-[#ff1e56]/40 transition-all cursor-pointer"
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.06] backdrop-blur-md text-gray-300 border-white/10 hover:bg-white/[0.12] hover:text-white transition-all cursor-pointer"
         >
           ⭐ {t('myList')}
         </button>
@@ -637,10 +645,14 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onSurpriseMe}
-          className="px-3.5 py-1.5 rounded-full text-xs font-black whitespace-nowrap shrink-0 border bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/25 to-[#ff7a00]/25 hover:from-[#e50914] hover:to-[#ff1e56] text-pink-100 hover:text-white border-[#ff1e56]/45 shadow-[0_0_14px_rgba(255,30,86,0.35)] inline-flex items-center gap-1 transition-all cursor-pointer"
+          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border inline-flex items-center gap-1 transition-all cursor-pointer ${
+            isRouletteOpen
+              ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+              : 'bg-white/[0.06] backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+          }`}
           title="Play a surprise top-rated series or movie"
         >
-          <Dices className="w-3.5 h-3.5 text-[#ff7a00]" />
+          <Dices className="w-3.5 h-3.5" />
           <span>🎲 {t('surpriseMe')}</span>
         </button>
       )}
@@ -820,8 +832,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   <div className="pointer-events-none absolute inset-y-0 left-0 w-[62%] bg-gradient-to-r from-black/90 via-black/45 to-transparent" />
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
 
-                  {/* Left-Side Overlay Content */}
-                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[78%] sm:max-w-[58%]">
+                  {/* Compact Bottom-Left Overlay Content (Keeps 65%+ of 16:9 Artwork Unobstructed) */}
+                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[75%] sm:max-w-[48%] pb-2 sm:pb-6">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[10px] sm:text-xs font-black tracking-[0.18em] text-[#ff1e56] uppercase">
                         {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22
@@ -840,9 +852,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       )}
                     </div>
 
-                  <h1
-                    className={`${getPosterTitleStyleClass(heroDrama)} text-xl sm:text-4xl leading-tight line-clamp-1 mt-1`}
-                  >
+                  <h1 className="text-xl sm:text-3xl md:text-4xl font-extrabold leading-tight tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] line-clamp-2 no-underline mt-1">
                     {heroDrama.title}
                   </h1>
 
@@ -852,12 +862,12 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     </p>
                   )}
 
-                  <p className="text-xs sm:text-sm text-gray-200 line-clamp-2 max-w-[85%] sm:max-w-xl mt-1 leading-snug drop-shadow">
+                  <p className="text-[11px] sm:text-xs text-white/75 line-clamp-2 mt-1 leading-snug drop-shadow">
                     {heroDrama.synopsis || activeSlide.synopsis}
                   </p>
 
                   {/* Clean 2-Button Action Row */}
-                  <div className="flex items-center gap-2.5 mt-3">
+                  <div className="flex items-center gap-2 mt-2.5 sm:mt-3">
                     <button
                       type="button"
                       onClick={() => onSelectDrama(heroDrama, 1)}
@@ -870,7 +880,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectDrama(heroDrama)}
-                      className="bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                      className="bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
                     >
                       <Info className="w-3.5 h-3.5" />
                       <span>{t('moreInfo')}</span>

@@ -262,19 +262,13 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
           {/* Official Series Poster Logo Typography */}
           <h1
-            className={`${getPosterTitleStyleClass(
-              associatedDrama || {
-                id: currentSlide.id,
-                title: currentSlide.title,
-                category: currentSlide.category,
-              }
-            )} text-xl sm:text-4xl lg:text-5xl leading-tight mb-1 sm:mb-3 line-clamp-1 sm:line-clamp-2 text-balance`}
+            className="text-xl sm:text-3xl md:text-4xl font-extrabold leading-tight tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] line-clamp-2 text-balance mb-1.5 sm:mb-2.5 max-w-[85%] sm:max-w-[60%] no-underline"
           >
             {currentSlide.title}
           </h1>
 
           {/* Synopsis */}
-          <p className="text-xs sm:text-sm text-gray-200 leading-snug sm:leading-relaxed line-clamp-2 mb-3 sm:mb-6 max-w-[85%] sm:max-w-xl drop-shadow text-balance">
+          <p className="text-[11px] sm:text-xs text-white/75 leading-snug line-clamp-2 mb-3 sm:mb-5 max-w-[75%] sm:max-w-[48%] drop-shadow">
             {currentSlide.synopsis}
           </p>
 

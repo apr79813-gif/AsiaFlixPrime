@@ -11,6 +11,8 @@ let lastSoundPlayedAt = 0;
 export interface TelegramBroadcastResult {
   success: boolean;
   messageId?: number;
+  messageIds?: Array<{ chatId: string; messageId?: number }>;
+  results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
   error?: string;
 }
 
@@ -282,6 +284,13 @@ export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
 export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@aisaflixprime';
 export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/aisaflixprime';
 export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
+export const OFFICIAL_STREAM_GROUP_ID = '-1005623977250';
+export const OFFICIAL_MAIN_CHANNEL_ID = '-1003730319875';
+export const OFFICIAL_RELEASE_CHAT_IDS = [
+  OFFICIAL_STREAM_GROUP_ID,
+  OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+  OFFICIAL_MAIN_CHANNEL_ID,
+];
 
 function isEmptyOrSpamTelegramText(raw: string): boolean {
   const clean = (raw || '').trim();
@@ -292,16 +301,34 @@ function isEmptyOrSpamTelegramText(raw: string): boolean {
   return false;
 }
 
+export function resolveReleaseTargetChatIds(primaryChatId?: string): string[] {
+  const raw = (primaryChatId || '').trim();
+  if (
+    !raw ||
+    raw.toUpperCase() === 'ALL_OFFICIAL' ||
+    raw.toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase() ||
+    raw === OFFICIAL_STREAM_GROUP_ID
+  ) {
+    return [...OFFICIAL_RELEASE_CHAT_IDS];
+  }
+  const parts = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p && p !== '9127939787' && p !== DEFAULT_CHAT_SUPPORT_ID);
+  if (parts.length === 0) return [...OFFICIAL_RELEASE_CHAT_IDS];
+  return Array.from(new Set(parts));
+}
+
 export function getResolvedStreamReleaseDestination(settings?: {
   botToken?: string;
   streamBotToken?: string;
   streamReleaseChatId?: string;
   channelId?: string;
-}): { token: string; chatId: string } {
+}): { token: string; chatId: string; chatIds: string[] } {
   const token = (settings?.streamBotToken || settings?.botToken || '').trim();
   const rawChat = (settings?.streamReleaseChatId || settings?.channelId || '').trim();
   const chatId = rawChat && rawChat !== '9127939787' ? rawChat : OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
-  return { token, chatId };
+  return { token, chatId, chatIds: resolveReleaseTargetChatIds(chatId) };
 }
 
 export function getResolvedChatSupportDestination(settings?: {
@@ -311,11 +338,14 @@ export function getResolvedChatSupportDestination(settings?: {
 }): { token: string; chatId: string; botLabel: string } {
   const token = (settings?.supportBotToken || settings?.botToken || '').trim();
   const rawChat = (settings?.adminSupportChatId || '').trim();
-  // Never route support/request messages into public stream channel @aisaflixprime or stream ID
+  const lowChat = rawChat.toLowerCase();
+  // Never route support/request messages into public stream channels or main channel
   const isBlockedPublicTarget =
-    rawChat.toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase() ||
-    rawChat.toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_URL.toLowerCase() ||
-    rawChat === '9127939787';
+    lowChat === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase() ||
+    lowChat === OFFICIAL_TELEGRAM_CHANNEL_URL.toLowerCase() ||
+    rawChat === '9127939787' ||
+    rawChat === OFFICIAL_STREAM_GROUP_ID ||
+    rawChat === OFFICIAL_MAIN_CHANNEL_ID;
   const chatId =
     !rawChat || rawChat === '7817480736' || isBlockedPublicTarget ? DEFAULT_CHAT_SUPPORT_ID : rawChat;
   return { token, chatId, botLabel: CHAT_SUPPORT_BOT_NAME };
@@ -334,34 +364,50 @@ export async function sendSupportOrRequestTelegramMessage(
     return { success: false, error: 'Empty or invalid support request text blocked.' };
   }
   const { token, chatId } = getResolvedChatSupportDestination(settings);
-  if (token) {
-    return sendTelegramBroadcast(token, chatId, cleanText);
-  }
   try {
     const resp = await fetch('/api/telegram/support', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chatId, text: cleanText }),
+      body: JSON.stringify({
+        chatId,
+        text: cleanText,
+        ...(token ? { botToken: token } : {}),
+      }),
     });
-    const data = await resp.json();
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      messageId?: number;
+      error?: string;
+    };
     if (data.ok) {
       return { success: true, messageId: data.messageId };
     }
-    return {
-      success: false,
-      error: data.error || `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
-    };
+    if (!token) {
+      return {
+        success: false,
+        error: data.error || `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+      };
+    }
   } catch {
-    return {
-      success: false,
-      error: `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
-    };
+    if (!token) {
+      return {
+        success: false,
+        error: `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+      };
+    }
   }
+
+  if (token) {
+    return sendTelegramBroadcast(token, chatId, cleanText);
+  }
+  return {
+    success: false,
+    error: `Support Bot token is not configured for ${CHAT_SUPPORT_BOT_NAME} (${chatId}).`,
+  };
 }
 
 /**
- * Send official broadcast message via Telegram Bot API
- * Directly reaches thousands of channel subscribers or users
+ * Send official broadcast message via server multi-token proxy (or direct Telegram Bot API fallback)
  */
 export async function sendTelegramBroadcast(
   botToken: string,
@@ -370,39 +416,83 @@ export async function sendTelegramBroadcast(
   buttonText?: string,
   buttonUrl?: string
 ): Promise<TelegramBroadcastResult> {
-  if (!botToken || !botToken.trim()) {
-    return { success: false, error: 'Telegram Bot Token is missing. Please set it in Admin Studio.' };
-  }
-  if (!channelId || !channelId.trim()) {
-    return { success: false, error: 'Target Telegram Channel/Group ID is missing (e.g. @aisaflixprime).' };
-  }
   if (isEmptyOrSpamTelegramText(text)) {
     return { success: false, error: 'Broadcast text cannot be empty or spam.' };
   }
 
-  try {
-    const cleanToken = botToken.trim();
-    const cleanChannel = channelId.trim();
-
-    const payload: any = {
-      chat_id: cleanChannel,
-      text: text,
-      parse_mode: 'HTML',
-      disable_web_page_preview: false,
-    };
-
-    if (buttonText && buttonUrl) {
-      payload.reply_markup = {
-        inline_keyboard: [
-          [
-            {
-              text: buttonText,
-              url: buttonUrl,
-            },
+  const cleanToken = (botToken || '').trim();
+  const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const replyMarkup =
+    buttonText && buttonUrl
+      ? {
+          inline_keyboard: [
+            [
+              {
+                text: buttonText,
+                url: buttonUrl,
+              },
+            ],
           ],
-        ],
+        }
+      : undefined;
+
+  const isSupportDestination = cleanChannel === DEFAULT_CHAT_SUPPORT_ID;
+
+  try {
+    const proxyEndpoint = isSupportDestination ? '/api/telegram/support' : '/api/telegram/release';
+    const proxyBody = isSupportDestination
+      ? {
+          chatId: cleanChannel,
+          text,
+          ...(cleanToken ? { botToken: cleanToken } : {}),
+        }
+      : {
+          chatId: cleanChannel,
+          chatIds: resolveReleaseTargetChatIds(cleanChannel),
+          caption: text,
+          text,
+          ...(replyMarkup ? { replyMarkup } : {}),
+          ...(cleanToken ? { botToken: cleanToken } : {}),
+        };
+
+    const proxyRes = await fetch(proxyEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(proxyBody),
+    });
+    const proxyData = (await proxyRes.json().catch(() => ({}))) as {
+      ok?: boolean;
+      messageId?: number;
+      messageIds?: Array<{ chatId: string; messageId?: number }>;
+      results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
+      error?: string;
+    };
+    if (proxyData.ok) {
+      return {
+        success: true,
+        messageId: proxyData.messageId,
+        messageIds: proxyData.messageIds,
+        results: proxyData.results,
       };
     }
+    if (!cleanToken) {
+      return { success: false, error: proxyData.error || 'Telegram server broadcast failed.' };
+    }
+  } catch {
+    if (!cleanToken) {
+      return { success: false, error: 'Network error reaching Telegram broadcast proxy.' };
+    }
+  }
+
+  try {
+    const targetId = isSupportDestination ? cleanChannel : resolveReleaseTargetChatIds(cleanChannel)[0];
+    const payload: Record<string, unknown> = {
+      chat_id: targetId,
+      text,
+      parse_mode: 'HTML',
+      disable_web_page_preview: isSupportDestination,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    };
 
     const response = await fetch(`https://api.telegram.org/bot${cleanToken}/sendMessage`, {
       method: 'POST',
@@ -809,38 +899,60 @@ export async function sendBrandedTelegramEpisodePost(
 
   try {
     const bannerBlob = await renderBrandedEpisodeBannerBlob(payload);
+    const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
+    const primaryTarget = targetChatIds[0] || cleanChannel;
 
-    if (!cleanToken) {
-      let imageBase64 = '';
-      if (bannerBlob) {
-        imageBase64 = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(bannerBlob);
-        });
-      }
+    let imageBase64 = '';
+    if (bannerBlob) {
+      imageBase64 = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(bannerBlob);
+      });
+    }
+
+    try {
       const proxyRes = await fetch('/api/telegram/release', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chatId: cleanChannel,
+          chatId: primaryTarget,
+          chatIds: targetChatIds,
           caption,
           imageBase64,
           imageUrl: payload.imageUrl,
           replyMarkup: replyMarkupObj,
+          ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
       });
-      const proxyData = await proxyRes.json();
+      const proxyData = (await proxyRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        messageId?: number;
+        messageIds?: Array<{ chatId: string; messageId?: number }>;
+        results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
+        error?: string;
+      };
       if (proxyData.ok) {
-        return { success: true, messageId: proxyData.messageId };
+        return {
+          success: true,
+          messageId: proxyData.messageId,
+          messageIds: proxyData.messageIds,
+          results: proxyData.results,
+        };
       }
-      return { success: false, error: proxyData.error || 'Telegram bot token is missing.' };
+      if (!cleanToken) {
+        return { success: false, error: proxyData.error || 'Telegram release proxy failed.' };
+      }
+    } catch {
+      if (!cleanToken) {
+        return { success: false, error: 'Network error reaching Telegram release proxy.' };
+      }
     }
 
-    if (bannerBlob) {
+    if (bannerBlob && cleanToken) {
       const formData = new FormData();
-      formData.append('chat_id', cleanChannel);
+      formData.append('chat_id', primaryTarget);
       formData.append('photo', bannerBlob, 'asiaflix-stream-poster.png');
       formData.append('caption', caption);
       formData.append('parse_mode', 'HTML');
@@ -861,13 +973,13 @@ export async function sendBrandedTelegramEpisodePost(
     }
 
     // Fallback 1: sendPhoto by direct image URL
-    if (payload.imageUrl && /^https?:\/\//i.test(payload.imageUrl)) {
+    if (cleanToken && payload.imageUrl && /^https?:\/\//i.test(payload.imageUrl)) {
       try {
         const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            chat_id: cleanChannel,
+            chat_id: primaryTarget,
             photo: payload.imageUrl,
             caption,
             parse_mode: 'HTML',
@@ -884,7 +996,7 @@ export async function sendBrandedTelegramEpisodePost(
     }
 
     // Fallback 2: guaranteed formatted HTML sendMessage
-    return await sendTelegramBroadcast(cleanToken, cleanChannel, caption, '▶️ Watch Now in HD', payload.watchUrl);
+    return await sendTelegramBroadcast(cleanToken, primaryTarget, caption, '▶️ Watch Now in HD', payload.watchUrl);
   } catch (err: any) {
     return { success: false, error: err?.message || 'Network error posting branded Telegram update.' };
   }
@@ -1096,36 +1208,60 @@ export async function sendVegaStyleTelegramReleasePost(
 
   try {
     const bannerBlob = await renderBrandedEpisodeBannerBlob(payload);
+    const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
+    const primaryTarget = targetChatIds[0] || cleanChannel;
 
-    if (!cleanToken) {
-      let imageBase64 = '';
-      if (bannerBlob) {
-        imageBase64 = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(bannerBlob);
-        });
-      }
+    let imageBase64 = '';
+    if (bannerBlob) {
+      imageBase64 = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(bannerBlob);
+      });
+    }
+
+    try {
       const proxyRes = await fetch('/api/telegram/release', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chatId: cleanChannel,
+          chatId: primaryTarget,
+          chatIds: targetChatIds,
           caption,
           imageBase64,
           imageUrl: payload.imageUrl,
           replyMarkup: replyMarkupObj,
+          ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
       });
-      const proxyData = await proxyRes.json();
-      if (proxyData.ok) return { success: true, messageId: proxyData.messageId };
-      return { success: false, error: proxyData.error || 'Telegram release proxy failed.' };
+      const proxyData = (await proxyRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        messageId?: number;
+        messageIds?: Array<{ chatId: string; messageId?: number }>;
+        results?: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }>;
+        error?: string;
+      };
+      if (proxyData.ok) {
+        return {
+          success: true,
+          messageId: proxyData.messageId,
+          messageIds: proxyData.messageIds,
+          results: proxyData.results,
+        };
+      }
+      if (!cleanToken) {
+        return { success: false, error: proxyData.error || 'Telegram release proxy failed.' };
+      }
+    } catch {
+      if (!cleanToken) {
+        return { success: false, error: 'Network error reaching Telegram release proxy.' };
+      }
     }
 
-    if (bannerBlob) {
+    if (bannerBlob && cleanToken) {
       const formData = new FormData();
-      formData.append('chat_id', cleanChannel);
+      formData.append('chat_id', primaryTarget);
       formData.append('photo', bannerBlob, 'asiaflix-vega-release.png');
       formData.append('caption', caption);
       formData.append('parse_mode', 'HTML');
@@ -1142,13 +1278,13 @@ export async function sendVegaStyleTelegramReleasePost(
       }
     }
 
-    if (payload.imageUrl && /^https?:\/\//i.test(payload.imageUrl)) {
+    if (cleanToken && payload.imageUrl && /^https?:\/\//i.test(payload.imageUrl)) {
       try {
         const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            chat_id: cleanChannel,
+            chat_id: primaryTarget,
             photo: payload.imageUrl,
             caption,
             parse_mode: 'HTML',
@@ -1162,7 +1298,7 @@ export async function sendVegaStyleTelegramReleasePost(
       }
     }
 
-    return await sendTelegramBroadcast(cleanToken, cleanChannel, caption, `▶️ Open ${epLabel} in App`, payload.watchUrl);
+    return await sendTelegramBroadcast(cleanToken, primaryTarget, caption, `▶️ Open ${epLabel} in App`, payload.watchUrl);
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed sending Vega-style Telegram release post.' };
   }
@@ -1378,10 +1514,20 @@ export async function sendCustomTelegramGroupPost(params: {
   buttonLabel2?: string;
   buttonUrl2?: string;
   chatId?: string;
+  chatIds?: string[];
   botToken?: string;
   pinAfterSend?: boolean;
-}): Promise<{ ok: boolean; messageId?: number; error?: string }> {
-  const chatId = (params.chatId || '@aisaflixprime').trim() || '@aisaflixprime';
+}): Promise<{
+  ok: boolean;
+  messageId?: number;
+  messageIds?: Array<{ chatId: string; messageId?: number }>;
+  error?: string;
+}> {
+  const targetChatIds =
+    Array.isArray(params.chatIds) && params.chatIds.length > 0
+      ? params.chatIds
+      : resolveReleaseTargetChatIds(params.chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE);
+  const primaryChat = targetChatIds[0] || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
   const cleanTitle = params.title.trim();
   const cleanBody = params.bodyText.trim();
   const combinedHtml = cleanTitle ? `<b>${cleanTitle}</b>\n\n${cleanBody}` : cleanBody;
@@ -1394,69 +1540,86 @@ export async function sendCustomTelegramGroupPost(params: {
     rowButtons.push({ text: params.buttonLabel2.trim(), url: params.buttonUrl2!.trim() });
   }
   const replyMarkup = rowButtons.length > 0 ? { inline_keyboard: [rowButtons] } : undefined;
+  const cleanPhoto = params.photoUrl?.trim() || undefined;
 
   try {
     const proxyResp = await fetch('/api/telegram/release', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        caption: combinedHtml,
         text: combinedHtml,
-        photoUrl: params.photoUrl?.trim() || undefined,
+        imageUrl: cleanPhoto,
+        photoUrl: cleanPhoto,
         replyMarkup,
-        chatId,
+        chatId: primaryChat,
+        chatIds: targetChatIds,
         botToken: params.botToken?.trim() || undefined,
       }),
     });
     const data = (await proxyResp.json().catch(() => ({}))) as {
       ok?: boolean;
       messageId?: number;
+      messageIds?: Array<{ chatId: string; messageId?: number }>;
       error?: string;
     };
 
     if (data.ok && data.messageId) {
+      const deliveredPairs =
+        Array.isArray(data.messageIds) && data.messageIds.length > 0
+          ? data.messageIds
+          : [{ chatId: primaryChat, messageId: data.messageId }];
+
       let isPinned = false;
       if (params.pinAfterSend) {
-        const pinRes = await manageTelegramMessage({
-          action: 'pin',
-          chatId,
-          messageId: data.messageId,
-          botToken: params.botToken,
-        });
-        isPinned = pinRes.ok;
+        for (const pair of deliveredPairs) {
+          if (!pair.messageId) continue;
+          const pinRes = await manageTelegramMessage({
+            action: 'pin',
+            chatId: pair.chatId,
+            messageId: pair.messageId,
+            botToken: params.botToken,
+          });
+          if (pinRes.ok) isPinned = true;
+        }
       }
-      saveTelegramSentEntry({
-        messageId: data.messageId,
-        chatId,
-        title: cleanTitle || 'Telegram Post',
-        text: combinedHtml,
-        photoUrl: params.photoUrl?.trim() || undefined,
-        buttonLabel: params.buttonLabel?.trim() || undefined,
-        buttonUrl: params.buttonUrl?.trim() || undefined,
-        buttonLabel2: params.buttonLabel2?.trim() || undefined,
-        buttonUrl2: params.buttonUrl2?.trim() || undefined,
-        pinned: isPinned,
-        sentAt: Date.now(),
-      });
-      return { ok: true, messageId: data.messageId };
+
+      for (const pair of deliveredPairs) {
+        if (!pair.messageId) continue;
+        saveTelegramSentEntry({
+          messageId: pair.messageId,
+          chatId: pair.chatId,
+          title: cleanTitle || 'Telegram Post',
+          text: combinedHtml,
+          photoUrl: cleanPhoto,
+          buttonLabel: params.buttonLabel?.trim() || undefined,
+          buttonUrl: params.buttonUrl?.trim() || undefined,
+          buttonLabel2: params.buttonLabel2?.trim() || undefined,
+          buttonUrl2: params.buttonUrl2?.trim() || undefined,
+          pinned: isPinned,
+          sentAt: Date.now(),
+        });
+      }
+      return { ok: true, messageId: data.messageId, messageIds: data.messageIds };
     }
 
     // Direct fallback if admin supplied their own runtime bot token locally
     if (params.botToken?.trim()) {
       const tk = params.botToken.trim();
-      const usePhoto = Boolean(params.photoUrl?.trim() && /^https?:\/\//i.test(params.photoUrl.trim()));
+      const usePhoto = Boolean(cleanPhoto && /^https?:\/\//i.test(cleanPhoto));
       const endpoint = usePhoto
         ? `https://api.telegram.org/bot${tk}/sendPhoto`
         : `https://api.telegram.org/bot${tk}/sendMessage`;
       const tgBody = usePhoto
         ? {
-            chat_id: chatId,
-            photo: params.photoUrl!.trim(),
+            chat_id: primaryChat,
+            photo: cleanPhoto!,
             caption: combinedHtml,
             parse_mode: 'HTML',
             ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           }
         : {
-            chat_id: chatId,
+            chat_id: primaryChat,
             text: combinedHtml,
             parse_mode: 'HTML',
             disable_web_page_preview: false,
@@ -1476,10 +1639,10 @@ export async function sendCustomTelegramGroupPost(params: {
         const mid = directJson.result.message_id;
         saveTelegramSentEntry({
           messageId: mid,
-          chatId,
+          chatId: primaryChat,
           title: cleanTitle || 'Telegram Post',
           text: combinedHtml,
-          photoUrl: params.photoUrl?.trim() || undefined,
+          photoUrl: cleanPhoto,
           buttonLabel: params.buttonLabel?.trim() || undefined,
           buttonUrl: params.buttonUrl?.trim() || undefined,
           pinned: false,
@@ -1503,11 +1666,18 @@ export async function manageTelegramMessage(params: {
   action: 'edit' | 'editCaption' | 'pin' | 'delete';
   messageId: number;
   chatId?: string;
+  chatIds?: string[];
   text?: string;
   replyMarkup?: unknown;
   botToken?: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  const chatId = (params.chatId || '@aisaflixprime').trim() || '@aisaflixprime';
+  const targetChatIds =
+    Array.isArray(params.chatIds) && params.chatIds.length > 0
+      ? params.chatIds
+      : params.chatId?.trim()
+      ? [params.chatId.trim()]
+      : [...OFFICIAL_RELEASE_CHAT_IDS];
+  const chatId = targetChatIds[0] || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
   try {
     const resp = await fetch('/api/telegram/manage', {
       method: 'POST',
@@ -1515,6 +1685,7 @@ export async function manageTelegramMessage(params: {
       body: JSON.stringify({
         action: params.action,
         chatId,
+        chatIds: targetChatIds,
         messageId: params.messageId,
         text: params.text,
         replyMarkup: params.replyMarkup,

@@ -636,6 +636,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isVideoFrameReady, setIsVideoFrameReady] = useState<boolean>(false);
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState<boolean>(false);
   const hasPlaybackStartedRef = useRef<boolean>(false);
+  const bufferingPausedRef = useRef<boolean>(false);
   const midBufferTimerRef = useRef<number | null>(null);
   const [isMidStreamBuffering, setIsMidStreamBuffering] = useState<boolean>(false);
   const [loadPercent, setLoadPercent] = useState<number>(1);
@@ -871,6 +872,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoLoading(true);
     setIsVideoFrameReady(false);
     hasPlaybackStartedRef.current = false;
+    bufferingPausedRef.current = false;
     setHasPlaybackStarted(false);
     clearMidBufferTimer();
     setIsMidStreamBuffering(false);
@@ -939,6 +941,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoLoading(true);
     setIsVideoFrameReady(false);
     hasPlaybackStartedRef.current = false;
+    bufferingPausedRef.current = false;
     setHasPlaybackStarted(false);
     clearMidBufferTimer();
     setIsMidStreamBuffering(false);
@@ -1083,7 +1086,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     if (!engine) return;
     if (drama?.id) {
-      engine.setEpisodeVaultContext(drama.id, activeStreamEp || 1);
+      const epForSub = activeStreamEp || 1;
+      const matchedEpForVault = drama.episodes.find(
+        (ep) => extractNumericEp(ep.episodeNumber) === epForSub
+      );
+      const activeSubUrlForVault =
+        matchedEpForVault?.subtitles?.[activeSubLang]?.url ||
+        matchedEpForVault?.subtitleLink ||
+        matchedEpForVault?.subtitleTracks?.[0]?.url ||
+        '';
+      engine.setEpisodeVaultContext(drama.id, epForSub, activeSubUrlForVault);
     }
     engine.setCues(activeVoiceCues);
     if (isSubtitleAudioOn && activeVoiceCues.length > 0 && (Boolean(activeAiDubTrack) || activeSubLang !== 'off')) {
@@ -1552,15 +1564,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const activeEpNumForLookup = currentPlayingStream?.epNum ?? activeStreamEp;
 
   const sheetSubtitleTracks = useMemo(() => {
-    const epSubs = currentEpObj?.subtitleTracks || [];
+    const matchesCurrentEp = (label: string): boolean => {
+      if (isMovie || activeEpNumForLookup === null || drama.episodes.length <= 1) return true;
+      const epTag = label.match(/\(ep\s*(\d+)\)/i);
+      if (!epTag) return true;
+      return parseInt(epTag[1], 10) === activeEpNumForLookup;
+    };
+    const epSubs = (currentEpObj?.subtitleTracks || []).filter((s) => matchesCurrentEp(s.label));
     const allowDramaFallback = isMovie || drama.episodes.length <= 1;
-    const dramaSubs = allowDramaFallback ? drama.subtitleTracks || [] : [];
+    const dramaSubs = allowDramaFallback
+      ? (drama.subtitleTracks || []).filter((s) => matchesCurrentEp(s.label))
+      : [];
     const merged = [...epSubs];
     dramaSubs.forEach((s) => {
       if (!merged.some((x) => x.url === s.url)) merged.push(s);
     });
     return merged;
-  }, [currentEpObj, drama.subtitleTracks, drama.episodes.length, isMovie]);
+  }, [currentEpObj, drama.subtitleTracks, drama.episodes.length, isMovie, activeEpNumForLookup]);
 
   const availableSubLanguages = useMemo(() => {
     const epMatch =
@@ -3208,6 +3228,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (epNum !== activeStreamEp) {
       setSessionDataMb(0);
       autoSkippedEpKeyRef.current = '';
+      if (drama?.id) {
+        const nextEpObj = drama.episodes.find(
+          (ep) => extractNumericEp(ep.episodeNumber) === epNum
+        );
+        const nextSubUrl =
+          nextEpObj?.subtitles?.[activeSubLang]?.url ||
+          nextEpObj?.subtitleLink ||
+          nextEpObj?.subtitleTracks?.[0]?.url ||
+          '';
+        voiceEngineRef.current?.resetForEpisode(drama.id, epNum, nextSubUrl);
+      }
     }
     setMediaErrorState(null);
     setForceBuiltinAudio(false);
@@ -3215,6 +3246,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoFrameReady(false);
     setIsVideoLoading(true);
     hasPlaybackStartedRef.current = false;
+    bufferingPausedRef.current = false;
     setHasPlaybackStarted(false);
     clearMidBufferTimer();
     setIsMidStreamBuffering(false);
@@ -3305,7 +3337,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     controlsFadeTimerRef.current = window.setTimeout(() => {
       setIsPlayerControlsActive(false);
-    }, 2200);
+    }, 2000);
   };
 
   const togglePlayerControlsVisibility = () => {
@@ -4865,7 +4897,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                   if (isCinematicIntroPlayingRef.current) {
                     if (!vid.paused) vid.pause();
-                  } else if (vid.paused) {
+                  } else if (vid.paused && (!hasPlaybackStartedRef.current || bufferingPausedRef.current)) {
+                    bufferingPausedRef.current = false;
                     vid.play().catch(() => {});
                   }
                   syncAudioToVideo();
@@ -4876,6 +4909,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     if (vid && !vid.paused) vid.pause();
                     return;
                   }
+                  bufferingPausedRef.current = false;
                   lastPlaybackTickMsRef.current = Date.now();
                   bumpPlayerControlsActivity();
                   if (vid) {
@@ -4907,6 +4941,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     return;
                   }
                   hasPlaybackStartedRef.current = true;
+                  bufferingPausedRef.current = false;
                   setHasPlaybackStarted(true);
                   setIsVideoPlaying(true);
                   setLoadPercent(100);
@@ -4940,7 +4975,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 onPause={() => {
                   setIsVideoPlaying(false);
                   clearMidBufferTimer();
-                  setIsMidStreamBuffering(false);
+                  if (!bufferingPausedRef.current) {
+                    setIsMidStreamBuffering(false);
+                  }
                   lastPlaybackTickMsRef.current = null;
                   voiceEngineRef.current?.onPausedOrEnded();
                   if (audioRef.current && !audioRef.current.paused) {
@@ -4949,29 +4986,34 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 }}
                 onWaiting={() => {
                   if (!isCinematicIntroPlayingRef.current) {
+                    const v = videoRef.current;
                     if (!hasPlaybackStartedRef.current) {
                       setIsVideoFrameReady(false);
-                    } else if (midBufferTimerRef.current === null) {
-                      midBufferTimerRef.current = window.setTimeout(() => {
-                        midBufferTimerRef.current = null;
-                        const v = videoRef.current;
-                        if (v && !v.paused && v.readyState < 3) {
-                          setIsMidStreamBuffering(true);
-                        }
-                      }, 1850);
+                    }
+                    if (v && v.readyState < 3) {
+                      clearMidBufferTimer();
+                      bufferingPausedRef.current = true;
+                      v.pause();
+                      audioRef.current?.pause();
+                      voiceEngineRef.current?.onPausedOrEnded();
+                      setLoadPercent((p) => (p >= 98 || p <= 1 ? 12 : p));
+                      setIsMidStreamBuffering(true);
                     }
                   }
                   lastPlaybackTickMsRef.current = null;
                 }}
                 onStalled={() => {
-                  if (!isCinematicIntroPlayingRef.current && hasPlaybackStartedRef.current && midBufferTimerRef.current === null) {
-                    midBufferTimerRef.current = window.setTimeout(() => {
-                      midBufferTimerRef.current = null;
-                      const v = videoRef.current;
-                      if (v && !v.paused && v.readyState < 3) {
-                        setIsMidStreamBuffering(true);
-                      }
-                    }, 1850);
+                  if (!isCinematicIntroPlayingRef.current) {
+                    const v = videoRef.current;
+                    if (v && v.readyState < 3) {
+                      clearMidBufferTimer();
+                      bufferingPausedRef.current = true;
+                      v.pause();
+                      audioRef.current?.pause();
+                      voiceEngineRef.current?.onPausedOrEnded();
+                      setLoadPercent((p) => (p >= 98 || p <= 1 ? 12 : p));
+                      setIsMidStreamBuffering(true);
+                    }
                   }
                   lastPlaybackTickMsRef.current = null;
                 }}
@@ -5582,9 +5624,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         </span>
                         <span
                           title="Live stream throughput & session data usage"
-                          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] backdrop-blur-md border border-white/10 text-[10px] font-medium text-white/80 tabular-nums whitespace-nowrap"
+                          className="hidden sm:inline-flex items-center gap-1 text-[9px] px-2 py-0.5 bg-black/20 backdrop-blur-sm border border-white/10 rounded-full text-white/65 font-medium tabular-nums whitespace-nowrap"
                         >
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                           <span>{liveDownlinkMbs.toFixed(1)} MB/s</span>
                           <span className="text-white/35">•</span>
                           <span>{sessionDataMb.toFixed(1)} MB</span>
@@ -8387,8 +8429,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] backdrop-blur-md border border-white/10 text-[10px] font-medium text-white/80 tabular-nums whitespace-nowrap">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                  <span
+                    className={`inline-flex items-center gap-1 text-[9px] px-2 py-0.5 bg-black/20 backdrop-blur-sm border border-white/10 rounded-full text-white/65 font-medium tabular-nums whitespace-nowrap transition-opacity duration-300 ${
+                      isPlayerControlsActive || !isVideoPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                    }`}
+                  >
+                    <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                     <span>{liveDownlinkMbs.toFixed(1)} MB/s</span>
                     <span className="text-white/35">•</span>
                     <span>{sessionDataMb.toFixed(1)} MB</span>

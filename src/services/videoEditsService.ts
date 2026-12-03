@@ -428,16 +428,6 @@ export function paintDelogoOverlay(
 export function isRunningInInstalledApp(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    const searchParams = new URLSearchParams(window.location.search);
-    if (
-      searchParams.get('app_mode') === '1' ||
-      searchParams.get('mode') === 'standalone' ||
-      searchParams.get('app') === '1'
-    ) {
-      localStorage.setItem('asiaflix_native_app_shell', 'true');
-      return true;
-    }
-
     const mediaStandalone =
       window.matchMedia?.('(display-mode: standalone)').matches ||
       window.matchMedia?.('(display-mode: fullscreen)').matches ||
@@ -447,12 +437,19 @@ export function isRunningInInstalledApp(): boolean {
     const iosStandalone = Boolean((navigator as unknown as { standalone?: boolean }).standalone);
     const referrerApp =
       typeof document !== 'undefined' && document.referrer.startsWith('android-app://');
-    const cachedNativeShell = localStorage.getItem('asiaflix_native_app_shell') === 'true';
     const isApkWebView =
-      /AsiaFlixPrimeApp|AsiaFlixWebView|wv\)/i.test(navigator.userAgent || '') ||
+      /AsiaFlixPrimeApp|AsiaFlixWebView|\bwv\b/i.test(navigator.userAgent || '') ||
       Boolean((window as unknown as { AsiaFlixAndroid?: unknown }).AsiaFlixAndroid);
 
-    return Boolean(mediaStandalone || iosStandalone || referrerApp || cachedNativeShell || isApkWebView);
+    const detected = Boolean(mediaStandalone || iosStandalone || referrerApp || isApkWebView);
+    if (!detected) {
+      try {
+        localStorage.removeItem('asiaflix_native_app_shell');
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return detected;
   } catch {
     return false;
   }

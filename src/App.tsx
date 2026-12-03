@@ -45,8 +45,8 @@ import {
   fetchLiveDeploymentMeta,
   subscribeServiceWorkerUpdate,
   activateWaitingServiceWorkerAndClearUiCache,
-  sendBrandedTelegramEpisodePost,
   sendVegaStyleTelegramReleasePost,
+  isAutoBroadcastTelegramEnabled,
   markStreamAnnounced,
   OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
   DEFAULT_STREAM_RELEASE_ID,
@@ -1608,10 +1608,131 @@ export default function App() {
     }
   }, [dramas]);
 
-  // Handle Browser Back / Forward buttons (popstate) cleanly for /watch/... & query deep links
+  const hasPushedModalHistoryRef = useRef<boolean>(false);
+
+  // Push lightweight history sentinel whenever an in-app overlay opens so Hardware Back closes it cleanly
+  useEffect(() => {
+    const hasOverlayOpen =
+      isAdminOpen ||
+      isMusicOpen ||
+      isClipsOpen ||
+      isProfileModalOpen ||
+      isWatchlistOpen ||
+      isInstantSearchOpen ||
+      isAppDrawerOpen ||
+      isNotificationsOpen ||
+      isSupportOpen ||
+      isRequestOpen ||
+      isArcadeOpen ||
+      isAsiaFlixUseOpen;
+
+    if (hasOverlayOpen && !selectedDrama && !hasPushedModalHistoryRef.current && !isHandlingPopStateRef.current) {
+      hasPushedModalHistoryRef.current = true;
+      try {
+        window.history.pushState({ asiaflixOverlay: true }, '', window.location.pathname + window.location.search);
+      } catch {
+        // ignore history API restriction
+      }
+    } else if (!hasOverlayOpen) {
+      hasPushedModalHistoryRef.current = false;
+    }
+  }, [
+    selectedDrama,
+    isAdminOpen,
+    isMusicOpen,
+    isClipsOpen,
+    isProfileModalOpen,
+    isWatchlistOpen,
+    isInstantSearchOpen,
+    isAppDrawerOpen,
+    isNotificationsOpen,
+    isSupportOpen,
+    isRequestOpen,
+    isArcadeOpen,
+    isAsiaFlixUseOpen,
+  ]);
+
+  // Handle Browser / Android Hardware Back Button cleanly across modals & /watch/... routes
   useEffect(() => {
     const handlePopState = () => {
       isHandlingPopStateRef.current = true;
+
+      const finishTick = () => {
+        window.setTimeout(() => {
+          isHandlingPopStateRef.current = false;
+        }, 0);
+      };
+
+      // Priority 1: Close top-most open modal/drawer without exiting the app
+      if (isAdminOpen) {
+        setIsAdminOpen(false);
+        finishTick();
+        return;
+      }
+      if (isInstantSearchOpen) {
+        setIsInstantSearchOpen(false);
+        setActiveAppTab('home');
+        finishTick();
+        return;
+      }
+      if (isNotificationsOpen) {
+        setIsNotificationsOpen(false);
+        finishTick();
+        return;
+      }
+      if (isSupportOpen) {
+        setIsSupportOpen(false);
+        finishTick();
+        return;
+      }
+      if (isRequestOpen) {
+        setIsRequestOpen(false);
+        finishTick();
+        return;
+      }
+      if (isArcadeOpen) {
+        setIsArcadeOpen(false);
+        finishTick();
+        return;
+      }
+      if (isAsiaFlixUseOpen) {
+        setIsAsiaFlixUseOpen(false);
+        finishTick();
+        return;
+      }
+      if (isAppDrawerOpen) {
+        setIsAppDrawerOpen(false);
+        finishTick();
+        return;
+      }
+      if (isWatchlistOpen) {
+        setIsWatchlistOpen(false);
+        setActiveAppTab('home');
+        finishTick();
+        return;
+      }
+      if (isMusicOpen) {
+        setIsMusicOpen(false);
+        setInitialMusicVideo(null);
+        setActiveAppTab('home');
+        finishTick();
+        return;
+      }
+      if (isClipsOpen) {
+        setIsClipsOpen(false);
+        setInitialClipId(null);
+        setActiveAppTab('home');
+        finishTick();
+        return;
+      }
+      if (isProfileModalOpen || isFirstTimeProfileGateOpen) {
+        setIsProfileModalOpen(false);
+        setIsFirstTimeProfileGateOpen(false);
+        setActiveAppTab('home');
+        finishTick();
+        return;
+      }
+
       const parsed = parseDeepLinkFromLocation();
       if (!parsed) {
         pendingDeepLinkRef.current = null;
@@ -1621,6 +1742,7 @@ export default function App() {
         setDeepLinkParty(null);
         setDeepLinkTrack(null);
         setSelectedDrama(null);
+        setActiveAppTab('home');
         updateClientShareMetaTags(null, null);
       } else if (parsed.clipId) {
         pendingDeepLinkRef.current = null;
@@ -1652,14 +1774,26 @@ export default function App() {
           pendingDeepLinkRef.current = parsed;
         }
       }
-      window.setTimeout(() => {
-        isHandlingPopStateRef.current = false;
-      }, 0);
+      finishTick();
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [
+    isAdminOpen,
+    isInstantSearchOpen,
+    isNotificationsOpen,
+    isSupportOpen,
+    isRequestOpen,
+    isArcadeOpen,
+    isAsiaFlixUseOpen,
+    isAppDrawerOpen,
+    isWatchlistOpen,
+    isMusicOpen,
+    isClipsOpen,
+    isProfileModalOpen,
+    isFirstTimeProfileGateOpen,
+  ]);
 
   // Global Admin Shortcut (Ctrl+Shift+A or Alt+A)
   useEffect(() => {
@@ -2817,7 +2951,18 @@ export default function App() {
         applyEpisodeThumbnailsAndSubtitles(parsedEpisodes);
         if (parsedSubtitleTracks.length > 0) {
           parsedEpisodes.forEach((ep) => {
-            ep.subtitleTracks = parsedSubtitleTracks;
+            const epNum =
+              typeof ep.episodeNumber === 'number'
+                ? ep.episodeNumber
+                : ep.episodeNumber === 'Full Movie'
+                ? 1
+                : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '1', 10);
+            const scoped = isFilm
+              ? parsedSubtitleTracks
+              : parsedSubtitleTracks.filter((s) =>
+                  s.label.toLowerCase().includes(`(ep ${epNum})`)
+                );
+            ep.subtitleTracks = scoped.length > 0 ? scoped : undefined;
           });
         }
 
@@ -3665,8 +3810,7 @@ export default function App() {
             const canAutoPostTelegram =
               Boolean(prevLocalEpSnap) &&
               localEpNotifs.length <= 3 &&
-              telegramBotSettings.isEnabled &&
-              Boolean(streamDest.token) &&
+              (isAutoBroadcastTelegramEnabled() || telegramBotSettings.isEnabled) &&
               Boolean(streamDest.chatId);
 
             for (const epNotif of localEpNotifs) {
@@ -3719,10 +3863,11 @@ export default function App() {
                       imageUrl: bestPosterImg,
                       watchUrl,
                     };
-                    // Guaranteed CORS-safe VegaMovies-style release post to @aisaflixprime
+                    // Multi-target Vega-style release post across official channel/group targets via server failover
+                    const primaryTarget = streamDest.chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
                     void sendVegaStyleTelegramReleasePost(
                       streamDest.token,
-                      OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+                      primaryTarget,
                       releasePayload
                     ).then((res) => {
                       if (res.success) {
@@ -3732,13 +3877,6 @@ export default function App() {
                         markStreamAnnounced(sKey);
                       }
                     });
-                    // Also forward to custom resolved stream destination if configured separately
-                    if (
-                      streamDest.chatId &&
-                      streamDest.chatId.trim().toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase()
-                    ) {
-                      void sendBrandedTelegramEpisodePost(streamDest.token, streamDest.chatId, releasePayload);
-                    }
                   }
                 }
               }
@@ -4410,15 +4548,7 @@ export default function App() {
     }, 75);
   };
 
-  const handleGoHome = () => {
-    setSearchQuery('');
-    setInstantSearchQuery('');
-    setInstantFilter('All');
-    setSelectedAudio('all');
-    setSelectedCategory('all');
-    setSelectedYear('all');
-    setSelectedStatus('all');
-    setSelectedMood('all');
+  const closeAllOverlaysAndDramas = () => {
     pendingDeepLinkRef.current = null;
     setIsMiniPlayer(false);
     setDeepLinkEpisode(null);
@@ -4439,7 +4569,26 @@ export default function App() {
     setIsInstantSearchOpen(false);
     setIsAppDrawerOpen(false);
     setIsClipsOpen(false);
+    setInitialClipId(null);
+    setIsMusicOpen(false);
+    setInitialMusicVideo(null);
+    setIsAsiaFlixUseOpen(false);
     setIsProfileModalOpen(false);
+    setIsFirstTimeProfileGateOpen(false);
+    setIsAppDownloadModalOpen(false);
+    setIsBirthdayModalOpen(false);
+  };
+
+  const handleGoHome = () => {
+    setSearchQuery('');
+    setInstantSearchQuery('');
+    setInstantFilter('All');
+    setSelectedAudio('all');
+    setSelectedCategory('all');
+    setSelectedYear('all');
+    setSelectedStatus('all');
+    setSelectedMood('all');
+    closeAllOverlaysAndDramas();
     setActiveAppTab('home');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -4653,6 +4802,8 @@ export default function App() {
               activeAppQuickChip={activeAppQuickChip}
               onSelectAppQuickChip={handleSelectAppQuickChip}
               isUserBirthdayToday={isUserBirthdayToday}
+              isMusicOpen={isMusicOpen}
+              isRouletteOpen={rouletteState.isOpen}
             />
           )}
 
@@ -4732,6 +4883,8 @@ export default function App() {
                 activeAppQuickChip={activeAppQuickChip}
                 onSelectAppQuickChip={handleSelectAppQuickChip}
                 isUserBirthdayToday={isUserBirthdayToday}
+                isMusicOpen={isMusicOpen}
+                isRouletteOpen={rouletteState.isOpen}
               />
 
               {/* App-Exclusive: "Resume Watching" Floating Mini-Bar */}
@@ -4778,44 +4931,7 @@ export default function App() {
                 onOpenAdmin={handleAdminEntryTrigger}
               />
 
-              {/* 5-Tab Native Bottom Navigation Bar (Mobile / Tablet App) */}
-              <MobileBottomNav
-                isInstalledApp={true}
-                activeAppTab={activeAppTab}
-                watchlistCount={watchlist.length}
-                vipAvatar={vipProfile?.avatar}
-                isUserBirthdayToday={isUserBirthdayToday}
-                onGoHome={handleGoHome}
-                onOpenClips={() => {
-                  setIsProfileModalOpen(false);
-                  setIsWatchlistOpen(false);
-                  setIsInstantSearchOpen(false);
-                  setActiveAppTab('clips');
-                  setInitialClipId(null);
-                  setIsClipsOpen(true);
-                }}
-                onFocusSearch={() => {
-                  setIsProfileModalOpen(false);
-                  setIsClipsOpen(false);
-                  setIsWatchlistOpen(false);
-                  setActiveAppTab('search');
-                  setIsInstantSearchOpen(true);
-                }}
-                onOpenWatchlist={() => {
-                  setIsProfileModalOpen(false);
-                  setIsClipsOpen(false);
-                  setIsInstantSearchOpen(false);
-                  setActiveAppTab('watchlist');
-                  setIsWatchlistOpen(true);
-                }}
-                onOpenProfile={() => {
-                  setIsClipsOpen(false);
-                  setIsWatchlistOpen(false);
-                  setIsInstantSearchOpen(false);
-                  setActiveAppTab('profile');
-                  setIsProfileModalOpen(true);
-                }}
-              />
+              {/* Bottom nav rendered globally for Installed App Mode below so 1-tap switching works from any open modal */}
 
               {/* 3-Lines / 3-Dots Slide-Out App Drawer Menu */}
               <AppNavigationDrawer
@@ -6045,11 +6161,44 @@ export default function App() {
         }}
         customLogoUrl={customLogoUrl}
         isInstalledApp={isInstalledApp}
+        isAdminAuthenticated={effectiveAdminUi}
         canBypassCaptureProtection={isAdminAuthenticated}
         onRequestInstallApp={() => {
           if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
         }}
       />
+
+      {/* 17C. GLOBAL 5-TAB NATIVE BOTTOM NAV FOR INSTALLED APP (1-Tap Switching Across Every Screen & Modal) */}
+      {isInstalledApp && !isAdminOpen && (
+        <MobileBottomNav
+          isInstalledApp={true}
+          activeAppTab={activeAppTab}
+          watchlistCount={watchlist.length}
+          vipAvatar={vipProfile?.avatar}
+          isUserBirthdayToday={isUserBirthdayToday}
+          onGoHome={handleGoHome}
+          onOpenClips={() => {
+            closeAllOverlaysAndDramas();
+            setActiveAppTab('clips');
+            setIsClipsOpen(true);
+          }}
+          onFocusSearch={() => {
+            closeAllOverlaysAndDramas();
+            setActiveAppTab('search');
+            setIsInstantSearchOpen(true);
+          }}
+          onOpenWatchlist={() => {
+            closeAllOverlaysAndDramas();
+            setActiveAppTab('watchlist');
+            setIsWatchlistOpen(true);
+          }}
+          onOpenProfile={() => {
+            closeAllOverlaysAndDramas();
+            setActiveAppTab('profile');
+            setIsProfileModalOpen(true);
+          }}
+        />
+      )}
 
       {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}
       {isAdminModeSwitcherOpen && isAdminAuthenticated && (

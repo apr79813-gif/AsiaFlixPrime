@@ -2,7 +2,100 @@ interface CfPagesContext {
   request: Request;
   env: {
     TELEGRAM_BOT_TOKEN?: string;
+    TELEGRAM_STREAM_BOT_TOKEN?: string;
+    TELEGRAM_BACKUP_BOT_TOKEN?: string;
+    TELEGRAM_BOT_TOKENS?: string;
   };
+}
+
+const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
+const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
+
+const collectCandidateTokens = (bodyToken: unknown, env: CfPagesContext['env']): string[] => {
+  const extraTokens = (env?.TELEGRAM_BOT_TOKENS || '')
+    .split(/[\s,;]+/)
+    .map((t) => t.trim());
+  const rawList = [
+    typeof bodyToken === 'string' ? bodyToken.trim() : '',
+    (env?.TELEGRAM_BOT_TOKEN || '').trim(),
+    (env?.TELEGRAM_STREAM_BOT_TOKEN || '').trim(),
+    (env?.TELEGRAM_BACKUP_BOT_TOKEN || '').trim(),
+    ...extraTokens,
+  ];
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  for (const token of rawList) {
+    if (token && isValidBotTokenFormat(token) && !seen.has(token)) {
+      seen.add(token);
+      valid.push(token);
+    }
+  }
+  return valid;
+};
+
+async function manageSingleMessage(
+  token: string,
+  chatId: string,
+  messageId: number,
+  action: 'edit' | 'editCaption' | 'pin' | 'delete',
+  text: string,
+  replyMarkup?: unknown,
+  disableNotification?: boolean
+): Promise<{ ok: boolean; method?: string; error?: string }> {
+  let tgMethod = 'editMessageText';
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    message_id: messageId,
+  };
+
+  if (action === 'editCaption') {
+    tgMethod = 'editMessageCaption';
+    payload.caption = text;
+    payload.parse_mode = 'HTML';
+    if (replyMarkup) payload.reply_markup = replyMarkup;
+  } else if (action === 'pin') {
+    tgMethod = 'pinChatMessage';
+    payload.disable_notification = Boolean(disableNotification ?? true);
+  } else if (action === 'delete') {
+    tgMethod = 'deleteMessage';
+  } else {
+    tgMethod = 'editMessageText';
+    payload.text = text;
+    payload.parse_mode = 'HTML';
+    payload.disable_web_page_preview = false;
+    if (replyMarkup) payload.reply_markup = replyMarkup;
+  }
+
+  const tgResp = await fetch(`https://api.telegram.org/bot${token}/${tgMethod}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const tgJson = (await tgResp.json()) as { ok?: boolean; description?: string };
+
+  if (!tgJson.ok && action === 'edit' && /message has no text|there is no text/i.test(tgJson.description || '')) {
+    const capResp = await fetch(`https://api.telegram.org/bot${token}/editMessageCaption`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        caption: text,
+        parse_mode: 'HTML',
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      }),
+    });
+    const capJson = (await capResp.json()) as { ok?: boolean; description?: string };
+    if (capJson.ok) {
+      return { ok: true, method: 'editMessageCaption' };
+    }
+    return { ok: false, error: capJson.description || 'Failed editing Telegram caption.' };
+  }
+
+  if (tgJson.ok) {
+    return { ok: true, method: tgMethod };
+  }
+  return { ok: false, error: tgJson.description || 'Telegram manage action failed.' };
 }
 
 export const onRequestPost = async (context: CfPagesContext): Promise<Response> => {
@@ -10,6 +103,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     const body = (await context.request.json().catch(() => ({}))) as {
       action?: 'edit' | 'editCaption' | 'pin' | 'delete';
       chatId?: string;
+      chatIds?: string[];
       messageId?: number | string;
       text?: string;
       replyMarkup?: unknown;
@@ -17,98 +111,58 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       botToken?: string;
     };
 
-    const token =
-      (typeof body.botToken === 'string' && body.botToken.trim()) ||
-      (context.env?.TELEGRAM_BOT_TOKEN || '').trim();
-
-    if (!token) {
-      return new Response(
-        JSON.stringify({ ok: false, error: 'TELEGRAM_BOT_TOKEN secret not configured.' }),
-        { status: 503, headers: { 'Content-Type': 'application/json' } }
+    const candidateTokens = collectCandidateTokens(body.botToken, context.env);
+    if (candidateTokens.length === 0) {
+      return Response.json(
+        { ok: false, error: 'TELEGRAM_BOT_TOKEN secret not configured.' },
+        { status: 503 }
       );
     }
 
-    const chatId = (body.chatId || '@aisaflixprime').trim() || '@aisaflixprime';
+    const rawTargets: string[] = [];
+    if (Array.isArray(body.chatIds)) {
+      body.chatIds.forEach((c) => typeof c === 'string' && c.split(',').forEach((s) => rawTargets.push(s.trim())));
+    }
+    if (typeof body.chatId === 'string' && body.chatId.trim()) {
+      body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
+    }
+    if (rawTargets.length === 0) {
+      rawTargets.push('@aisaflixprime');
+    }
+    const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
+    if (targetChats.length === 0) {
+      return Response.json({ ok: false, error: 'Valid Telegram chatId is required.' }, { status: 400 });
+    }
+
     const messageId = Number(body.messageId);
     if (!Number.isFinite(messageId) || messageId <= 0) {
-      return new Response(JSON.stringify({ ok: false, error: 'Valid numeric messageId is required.' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return Response.json({ ok: false, error: 'Valid numeric messageId is required.' }, { status: 400 });
     }
 
     const action = body.action || 'edit';
-    let tgMethod = 'editMessageText';
-    const payload: Record<string, unknown> = {
-      chat_id: chatId,
-      message_id: messageId,
-    };
+    const text = String(body.text || '').trim();
+    let lastError = 'Telegram manage action failed.';
 
-    if (action === 'editCaption') {
-      tgMethod = 'editMessageCaption';
-      payload.caption = String(body.text || '').trim();
-      payload.parse_mode = 'HTML';
-      if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
-    } else if (action === 'pin') {
-      tgMethod = 'pinChatMessage';
-      payload.disable_notification = Boolean(body.disableNotification ?? true);
-    } else if (action === 'delete') {
-      tgMethod = 'deleteMessage';
-    } else {
-      tgMethod = 'editMessageText';
-      payload.text = String(body.text || '').trim();
-      payload.parse_mode = 'HTML';
-      payload.disable_web_page_preview = false;
-      if (body.replyMarkup) payload.reply_markup = body.replyMarkup;
-    }
-
-    const tgResp = await fetch(`https://api.telegram.org/bot${token}/${tgMethod}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const tgJson = (await tgResp.json()) as { ok?: boolean; description?: string };
-
-    if (!tgJson.ok && action === 'edit' && /message has no text|there is no text/i.test(tgJson.description || '')) {
-      const capResp = await fetch(`https://api.telegram.org/bot${token}/editMessageCaption`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          message_id: messageId,
-          caption: String(body.text || '').trim(),
-          parse_mode: 'HTML',
-          ...(body.replyMarkup ? { reply_markup: body.replyMarkup } : {}),
-        }),
-      });
-      const capJson = (await capResp.json()) as { ok?: boolean; description?: string };
-      if (capJson.ok) {
-        return new Response(JSON.stringify({ ok: true, method: 'editMessageCaption' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
+    for (const chatId of targetChats) {
+      for (const token of candidateTokens) {
+        const res = await manageSingleMessage(
+          token,
+          chatId,
+          messageId,
+          action,
+          text,
+          body.replyMarkup,
+          body.disableNotification
+        );
+        if (res.ok) {
+          return Response.json({ ok: true, method: res.method, chatId });
+        }
+        lastError = res.error || lastError;
       }
-      return new Response(
-        JSON.stringify({ ok: false, error: capJson.description || 'Failed editing Telegram caption.' }),
-        { status: 502, headers: { 'Content-Type': 'application/json' } }
-      );
     }
 
-    if (tgJson.ok) {
-      return new Response(JSON.stringify({ ok: true, method: tgMethod }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
-    return new Response(
-      JSON.stringify({ ok: false, error: tgJson.description || 'Telegram manage action failed.' }),
-      { status: 502, headers: { 'Content-Type': 'application/json' } }
-    );
+    return Response.json({ ok: false, error: lastError }, { status: 502 });
   } catch {
-    return new Response(JSON.stringify({ ok: false, error: 'Telegram manage proxy error.' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return Response.json({ ok: false, error: 'Telegram manage proxy error.' }, { status: 500 });
   }
 };

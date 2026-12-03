@@ -1623,8 +1623,8 @@ export function parseSheetSubtitleCell(
     pushEntry(token, 1, m[2]);
   }
 
-  // 4. Bare URLs: in dedicated Subtitle column accept any bare http(s) URL (defaulting to Hindi);
-  // in fallback columns only match explicit .srt/.vtt/.md.srt URLs.
+  // 4. Bare URLs: in dedicated Subtitle column accept any bare http(s) URL (defaulting to Hindi Ep 1);
+  // in fallback columns only match explicit .srt/.vtt/.md.srt URLs. Never attach unnumbered URLs to epNum > 1.
   const barePattern = isDedicated
     ? /https?:\/\/[^\s,\n|"'<>]+/gi
     : /https?:\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi;
@@ -1635,8 +1635,8 @@ export function parseSheetSubtitleCell(
     if (results.some((r) => r.url === norm)) return;
     const epFromFile =
       rawUrl.match(/S\d{1,2}E(\d{1,3})/i) ||
-      rawUrl.match(/\bep(?:isode)?[-_ ]?(\d{1,3})\b/i);
-    const epNum = epFromFile ? parseInt(epFromFile[1], 10) : 1;
+      rawUrl.match(/(?:^|[/_.-])ep(?:isode)?[-_ ]?(\d{1,3})\b/i);
+    const epNum = epFromFile ? Math.max(1, parseInt(epFromFile[1], 10)) : 1;
     pushEntry('hi', epNum, norm);
   });
 

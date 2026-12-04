@@ -30,7 +30,7 @@ export function setNotificationSoundMuted(muted: boolean): void {
 }
 
 /**
- * Play a pleasant, crisp two-tone OTT notification chime (D5 587.33 Hz -> A5 880 Hz)
+ * Play a crystalline 3-note OTT notification chime (C5 523.25 Hz -> G5 783.99 Hz -> E6 1318.51 Hz)
  * using the Web Audio API with smooth exponential decay (works 100% offline/no MP3 failures).
  */
 export function playNotificationSound(): void {
@@ -54,32 +54,25 @@ export function playNotificationSound(): void {
     }
 
     const startTime = ctx.currentTime;
+    const notes: Array<{ freq: number; offset: number; dur: number; peak: number }> = [
+      { freq: 523.25, offset: 0, dur: 0.24, peak: 0.14 },     // C5
+      { freq: 783.99, offset: 0.09, dur: 0.28, peak: 0.16 },  // G5
+      { freq: 1318.51, offset: 0.18, dur: 0.42, peak: 0.18 }, // E6
+    ];
 
-    // Tone 1: D5 (587.33 Hz)
-    const osc1 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(587.33, startTime);
-    gain1.gain.setValueAtTime(0.001, startTime);
-    gain1.gain.exponentialRampToValueAtTime(0.16, startTime + 0.02);
-    gain1.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.22);
-    osc1.connect(gain1);
-    gain1.connect(ctx.destination);
-    osc1.start(startTime);
-    osc1.stop(startTime + 0.23);
-
-    // Tone 2: A5 (880 Hz)
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(880, startTime + 0.12);
-    gain2.gain.setValueAtTime(0.001, startTime + 0.12);
-    gain2.gain.exponentialRampToValueAtTime(0.2, startTime + 0.14);
-    gain2.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.45);
-    osc2.connect(gain2);
-    gain2.connect(ctx.destination);
-    osc2.start(startTime + 0.12);
-    osc2.stop(startTime + 0.46);
+    notes.forEach(({ freq, offset, dur, peak }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, startTime + offset);
+      gain.gain.setValueAtTime(0.001, startTime + offset);
+      gain.gain.exponentialRampToValueAtTime(peak, startTime + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + offset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(startTime + offset);
+      osc.stop(startTime + offset + dur + 0.02);
+    });
   } catch {
     // Ignore autoplay restriction or Web Audio unavailability gracefully
   }
@@ -282,7 +275,7 @@ export const DEFAULT_STREAM_RELEASE_ID = '@aisaflixprime';
 export const DEFAULT_CHAT_SUPPORT_ID = '-1004303101631';
 export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
 export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@aisaflixprime';
-export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/aisaflixprime';
+export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/+yJH68LvfrT9hZDVl';
 export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
 export const OFFICIAL_STREAM_GROUP_ID = '-1005623977250';
 export const OFFICIAL_MAIN_CHANNEL_ID = '-1003730319875';
@@ -560,15 +553,22 @@ export async function sendTelegramBroadcast(
 export interface BrandedEpisodePostPayload {
   title: string;
   episodeNumber?: number | string;
+  episodeRangeLabel?: string;
   totalEpisodesCount?: number;
+  seasonNumber?: number;
   isMovie?: boolean;
   isFinalEpisode?: boolean;
+  isCompleteSeries?: boolean;
   audioLabel?: string;
   totalEpisodesText?: string;
   genres?: string;
+  hashtags?: string[];
+  cast?: string[];
+  slug?: string;
   ageRating?: string;
   statusText?: string;
   storyline?: string;
+  synopsis?: string;
   rating?: number | string;
   releaseYear?: number | string;
   imageUrl?: string;
@@ -627,8 +627,8 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
 
   const candidates = [
     `https://wsrv.nl/?url=${encodeURIComponent(cleanUrl)}&w=1280&h=720&fit=cover&output=jpg`,
-    `/api/okru-proxy?url=${encodeURIComponent(cleanUrl)}`,
     `/api/image-proxy?url=${encodeURIComponent(cleanUrl)}`,
+    `/api/okru-proxy?url=${encodeURIComponent(cleanUrl)}`,
     cleanUrl,
   ];
 
@@ -641,34 +641,6 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
     }
   }
   return null;
-}
-
-function createBlackKeyTransparentLogoCanvas(img: HTMLImageElement): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = img.naturalWidth || img.width || 256;
-  c.height = img.naturalHeight || img.height || 256;
-  const ctx = c.getContext('2d');
-  if (!ctx) return c;
-  ctx.drawImage(img, 0, 0, c.width, c.height);
-  try {
-    const imageData = ctx.getImageData(0, 0, c.width, c.height);
-    const data = imageData.data;
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const lum = Math.max(r, g, b);
-      if (lum < 28) {
-        data[i + 3] = 0;
-      } else if (lum < 56) {
-        data[i + 3] = Math.round(((lum - 28) / 28) * data[i + 3]);
-      }
-    }
-    ctx.putImageData(imageData, 0, 0);
-  } catch {
-    // Tainted canvas fallback: keep drawn image as-is
-  }
-  return c;
 }
 
 function drawRoundedRectPath(
@@ -692,6 +664,197 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+function formatTitleWithUniqueYear(rawTitle: string, releaseYear?: number | string): string {
+  const cleanTitle = (stripRawMediaUrls(rawTitle) || rawTitle || '').trim();
+  const yrStr = releaseYear ? String(releaseYear).trim() : '';
+  if (!yrStr) return cleanTitle;
+  const escapedYr = yrStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`\\(${escapedYr}\\)|\\b${escapedYr}$`).test(cleanTitle)) {
+    return cleanTitle;
+  }
+  return `${cleanTitle} (${yrStr})`;
+}
+
+function buildBannerEpisodePillText(payload: BrandedEpisodePostPayload): string {
+  const rawRange = (payload.episodeRangeLabel || '').trim();
+  const rawEp = String(payload.episodeNumber ?? '').trim();
+  const combined = `${rawRange} ${rawEp}`.toLowerCase();
+
+  if (payload.isMovie || combined.includes('movie')) {
+    return 'FULL MOVIE';
+  }
+  if (payload.isCompleteSeries || combined.includes('complete')) {
+    return 'COMPLETE';
+  }
+  const rangeMatch = (rawRange || rawEp).match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+  if (rangeMatch) {
+    const startPadded = String(parseInt(rangeMatch[1], 10)).padStart(2, '0');
+    const endPadded = String(parseInt(rangeMatch[2], 10)).padStart(2, '0');
+    return `EPISODE ${startPadded} - ${endPadded}`;
+  }
+  const singleMatch = (rawRange || rawEp).match(/(\d+)/);
+  if (singleMatch) {
+    return `EPISODE ${parseInt(singleMatch[1], 10)}`;
+  }
+  if (payload.isFinalEpisode) {
+    return 'COMPLETE';
+  }
+  return 'NOW STREAMING';
+}
+
+function buildTopHashtagsLine(payload: BrandedEpisodePostPayload): string {
+  const rawList: string[] = [];
+  if (Array.isArray(payload.hashtags)) {
+    rawList.push(...payload.hashtags);
+  }
+  if (payload.genres) {
+    rawList.push(...stripRawMediaUrls(payload.genres).split(/[,/|•]+/));
+  }
+  const cleaned = Array.from(
+    new Set(
+      rawList
+        .map((t) => stripRawMediaUrls(t).replace(/^#+/, '').trim())
+        .filter((t) => t.length > 0 && t.length <= 24)
+    )
+  ).slice(0, 2);
+  if (cleaned.length === 0) return '#AsianDrama • #PrimeHD';
+  return cleaned.map((tag) => `#${tag.replace(/\s+/g, '')}`).join(' • ');
+}
+
+function buildSpacedTelegramTitle(rawTitle: string, releaseYear?: number | string): string {
+  const titled = formatTitleWithUniqueYear(rawTitle, releaseYear).toUpperCase();
+  const words = titled.split(/\s+/).filter(Boolean);
+  return words.map((w) => w.split('').join(' ')).join('   ');
+}
+
+function buildSpacedSeasonEpisodeLine(payload: BrandedEpisodePostPayload): string {
+  const seasonPrefix = `S${String(payload.seasonNumber || 1).padStart(2, '0')}`;
+  const rawRange = (payload.episodeRangeLabel || '').trim();
+  const rawEp = String(payload.episodeNumber ?? '').trim();
+  const combined = `${rawRange} ${rawEp}`.toLowerCase();
+
+  if (payload.isMovie || combined.includes('movie')) {
+    return 'F u l l   M o v i e  ·  1 0 8 0 p';
+  }
+  const isComplete =
+    Boolean(payload.isCompleteSeries) ||
+    combined.includes('complete') ||
+    (!payload.episodeRangeLabel &&
+      Boolean(payload.totalEpisodesCount) &&
+      Number(payload.episodeNumber) >= Number(payload.totalEpisodesCount) &&
+      Number(payload.totalEpisodesCount) > 1);
+  if (isComplete) {
+    return `${seasonPrefix} · C o m p l e t e   S e r i e s`;
+  }
+
+  const rangeMatch = (rawRange || rawEp).match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+  if (rangeMatch) {
+    const startPad = String(parseInt(rangeMatch[1], 10)).padStart(2, '0');
+    const endPad = String(parseInt(rangeMatch[2], 10)).padStart(2, '0');
+    return `${seasonPrefix} · E p i s o d e  ${startPad} - ${endPad}`;
+  }
+
+  const singleMatch = (rawRange || rawEp).match(/(\d+)/);
+  if (singleMatch) {
+    const pad = String(parseInt(singleMatch[1], 10)).padStart(2, '0');
+    return `${seasonPrefix} · E p i s o d e  ${pad}`;
+  }
+
+  return `${seasonPrefix} · N o w   S t r e a m i n g`;
+}
+
+function formatTopTwoCastNames(cast?: string[]): string {
+  if (!Array.isArray(cast) || cast.length === 0) return 'Top Asian Cast';
+  const cleaned = cast
+    .map((entry) =>
+      String(entry || '')
+        .replace(/\([^)]*\)/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter(Boolean)
+    .slice(0, 2);
+  return cleaned.length > 0 ? cleaned.join(', ') : 'Top Asian Cast';
+}
+
+function buildCanonicalWatchInAppUrl(payload: BrandedEpisodePostPayload): string {
+  const fallbackSlug =
+    (payload.slug || '')
+      .trim() ||
+    (stripRawMediaUrls(payload.title) || payload.title || 'series')
+      .toLowerCase()
+      .replace(/['’`]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') ||
+    'series';
+
+  const rawEp = String(payload.episodeRangeLabel || payload.episodeNumber || '1');
+  const epMatch = rawEp.match(/(\d+)/);
+  const fallbackEp = epMatch ? epMatch[1] : '1';
+
+  try {
+    const parsed = new URL(payload.watchUrl || 'https://asiaflixprime.pages.dev/');
+    const seriesParam = parsed.searchParams.get('series') || fallbackSlug;
+    const epParam = parsed.searchParams.get('ep') || fallbackEp;
+    return `https://asiaflixprime.pages.dev/?app_mode=1&series=${encodeURIComponent(seriesParam)}&ep=${encodeURIComponent(epParam)}`;
+  } catch {
+    return `https://asiaflixprime.pages.dev/?app_mode=1&series=${encodeURIComponent(fallbackSlug)}&ep=${encodeURIComponent(fallbackEp)}`;
+  }
+}
+
+function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload): {
+  caption: string;
+  replyMarkupObj: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
+  watchInAppUrl: string;
+  isMoviePost: boolean;
+} {
+  const spacedTitleWithYear = buildSpacedTelegramTitle(payload.title, payload.releaseYear);
+  const spacedSeasonEpisodeLine = buildSpacedSeasonEpisodeLine(payload);
+  const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
+  const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
+
+  const audioLabel = stripRawMediaUrls(payload.audioLabel) || 'Hindi Dubbed';
+  const rawRatingStr = String(payload.rating ?? '8.5').replace(/\/10/g, '').trim() || '8.5';
+  const ageRating = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
+  const top2CastNames = formatTopTwoCastNames(payload.cast);
+  const watchInAppUrl = buildCanonicalWatchInAppUrl(payload);
+  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
+  const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
+  const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
+
+  const caption = [
+    `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
+    escapeTelegramHtml(spacedSeasonEpisodeLine),
+    '',
+    '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+    '',
+    `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
+    `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
+    `👥 ${escapeTelegramHtml(top2CastNames)}`,
+    '',
+    '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+    '',
+    `▶️ <a href="${escapeTelegramHtml(watchInAppUrl)}">${isMoviePost ? 'WATCH FULL MOVIE IN APP' : 'WATCH EPISODE IN APP'}</a>`,
+    '',
+    `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
+    '',
+    `📢 <a href="${escapeTelegramHtml(channelUrl)}">AsiaFlix Prime</a> • 👑 <a href="${escapeTelegramHtml(vipGroupUrl)}">VIP Group</a>`,
+    '',
+    'AsiaFlix Prime ✦',
+  ].join('\n');
+
+  const replyMarkupObj = {
+    inline_keyboard: [
+      [
+        { text: '📲 Install App', url: installUrl },
+        { text: '📢 Join Official Channel', url: channelUrl },
+      ],
+    ],
+  };
+
+  return { caption, replyMarkupObj, watchInAppUrl, isMoviePost };
+}
+
 export async function renderBrandedEpisodeBannerBlob(
   payload: BrandedEpisodePostPayload
 ): Promise<Blob | null> {
@@ -703,7 +866,7 @@ export async function renderBrandedEpisodeBannerBlob(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // 1. Base crimson-obsidian gradient background
+  // 1. Base obsidian-crimson gradient background
   const bgGrad = ctx.createLinearGradient(0, 0, 1280, 720);
   bgGrad.addColorStop(0, '#07070c');
   bgGrad.addColorStop(0.55, '#190811');
@@ -711,65 +874,95 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, 1280, 720);
 
-  // 2. Draw 16:9 landscape artwork covering canvas cleanly (face-safe upper-center alignment)
+  // 2. Always draw crisp full-bleed 16:9 widescreen frame (fit=cover)
   const bgImg = payload.imageUrl ? await loadImageForCanvas(payload.imageUrl) : null;
-  if (bgImg) {
-    const scale = Math.max(1280 / bgImg.width, 720 / bgImg.height);
-    const drawW = bgImg.width * scale;
-    const drawH = bgImg.height * scale;
-    const dx = (1280 - drawW) / 2;
-    const dy = (720 - drawH) * 0.18;
-    ctx.drawImage(bgImg, dx, dy, drawW, drawH);
+  if (bgImg && bgImg.width > 0 && bgImg.height > 0) {
+    const coverScale = Math.max(1280 / bgImg.width, 720 / bgImg.height);
+    const cw = bgImg.width * coverScale;
+    const ch = bgImg.height * coverScale;
+    ctx.drawImage(bgImg, (1280 - cw) / 2, (720 - ch) / 2, cw, ch);
   }
 
-  // 3. Cinema gradient scrims for crisp readability
+  // 3. Smooth bottom dark gradient scrim + subtle top edge scrim
   const bottomScrim = ctx.createLinearGradient(0, 320, 0, 720);
-  bottomScrim.addColorStop(0, 'rgba(7,7,12,0)');
-  bottomScrim.addColorStop(0.5, 'rgba(7,7,12,0.72)');
-  bottomScrim.addColorStop(1, 'rgba(5,5,9,0.97)');
+  bottomScrim.addColorStop(0, 'rgba(5,5,9,0)');
+  bottomScrim.addColorStop(0.45, 'rgba(5,5,9,0.58)');
+  bottomScrim.addColorStop(0.8, 'rgba(5,5,9,0.88)');
+  bottomScrim.addColorStop(1, 'rgba(4,4,8,0.97)');
   ctx.fillStyle = bottomScrim;
   ctx.fillRect(0, 320, 1280, 400);
 
-  const topScrim = ctx.createLinearGradient(0, 0, 0, 190);
-  topScrim.addColorStop(0, 'rgba(5,5,9,0.82)');
+  const topScrim = ctx.createLinearGradient(0, 0, 0, 145);
+  topScrim.addColorStop(0, 'rgba(5,5,9,0.68)');
   topScrim.addColorStop(1, 'rgba(5,5,9,0)');
   ctx.fillStyle = topScrim;
-  ctx.fillRect(0, 0, 1280, 190);
+  ctx.fillRect(0, 0, 1280, 145);
 
-  // 4. Black-key transparent Official Channel Logo at Top-Left (~18% width)
-  const logoImg =
-    (await loadImageForCanvas(payload.logoUrl || '/logo-watermark.png')) ||
-    (await loadImageForCanvas(DEFAULT_LOGO_URL));
-  if (logoImg) {
-    const transparentLogo = createBlackKeyTransparentLogoCanvas(logoImg);
-    const targetH = 82;
-    const aspect = (transparentLogo.width || 1) / (transparentLogo.height || 1);
-    const targetW = Math.min(230, Math.round(targetH * aspect));
-    ctx.save();
-    ctx.shadowColor = 'rgba(229, 9, 20, 0.7)';
-    ctx.shadowBlur = 18;
-    ctx.drawImage(transparentLogo, 34, 28, targetW, targetH);
-    ctx.restore();
-  }
+  // 4. Top-Left: Crisp compact AsiaFlix Play-Ribbon Emblem watermark
+  ctx.save();
+  const emblemX = 36;
+  const emblemY = 28;
+  const emblemSize = 42;
+  ctx.shadowColor = 'rgba(229, 9, 20, 0.72)';
+  ctx.shadowBlur = 16;
+  const emblemGrad = ctx.createLinearGradient(emblemX, emblemY, emblemX + emblemSize, emblemY + emblemSize);
+  emblemGrad.addColorStop(0, '#e50914');
+  emblemGrad.addColorStop(0.55, '#ff1e56');
+  emblemGrad.addColorStop(1, '#ff7a00');
+  ctx.fillStyle = emblemGrad;
+  drawRoundedRectPath(ctx, emblemX, emblemY, emblemSize, emblemSize, 11);
+  ctx.fill();
 
-  // 5. Glowing Audio Badge at Top-Right
+  // Sharp play icon inside emblem
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(emblemX + 15, emblemY + 11);
+  ctx.lineTo(emblemX + 31, emblemY + 21);
+  ctx.lineTo(emblemX + 15, emblemY + 31);
+  ctx.closePath();
+  ctx.fill();
+
+  // Wordmark beside emblem
+  ctx.font = '900 26px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0,0,0,0.75)';
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = '#ffffff';
+  const wordmarkX = emblemX + emblemSize + 12;
+  ctx.fillText('AsiaFlix', wordmarkX, emblemY + 22);
+  const wordmarkW = ctx.measureText('AsiaFlix').width;
+
+  // Compact PRIME badge beside wordmark
+  ctx.shadowBlur = 0;
+  const primeX = wordmarkX + wordmarkW + 9;
+  const primeY = emblemY + 11;
+  ctx.fillStyle = '#e50914';
+  drawRoundedRectPath(ctx, primeX, primeY, 58, 22, 5);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 12px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText('PRIME', primeX + 8, primeY + 12);
+  ctx.restore();
+
+  // 5. Top-Right: Glowing crimson-red Audio Badge
   const rawAudioLow = (payload.audioLabel || 'Hindi Dubbed').toLowerCase();
   const audioPillText = rawAudioLow.includes('fan')
-    ? '🎙️ HINDI FAN DUB'
+    ? 'HINDI FAN DUBBED'
     : rawAudioLow.includes('orig') || rawAudioLow.includes('sub')
-    ? '🌐 ORIGINAL • SUB'
-    : '🇮🇳 HINDI DUBBED';
+    ? 'ORIGINAL • ENG SUB'
+    : 'IN HINDI DUBBED';
 
   ctx.save();
-  ctx.font = '800 22px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = '800 18px "Plus Jakarta Sans", system-ui, sans-serif';
   const metrics = ctx.measureText(audioPillText);
-  const pillW = Math.min(460, metrics.width + 52);
-  const pillX = 1280 - 34 - pillW;
-  const pillY = 34;
+  const pillW = Math.min(360, metrics.width + 44);
+  const pillX = 1280 - 36 - pillW;
+  const pillY = 30;
 
   ctx.shadowColor = 'rgba(229, 9, 20, 0.85)';
-  ctx.shadowBlur = 22;
-  const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + 50);
+  ctx.shadowBlur = 20;
+  const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + 42);
   if (rawAudioLow.includes('orig') || rawAudioLow.includes('sub')) {
     pillGrad.addColorStop(0, '#0061ff');
     pillGrad.addColorStop(1, '#00b4d8');
@@ -777,95 +970,79 @@ export async function renderBrandedEpisodeBannerBlob(
     pillGrad.addColorStop(0, '#ff1e56');
     pillGrad.addColorStop(1, '#ff7a00');
   } else {
-    pillGrad.addColorStop(0, '#e50914');
+    pillGrad.addColorStop(0, '#c80812');
     pillGrad.addColorStop(1, '#ff1e56');
   }
   ctx.fillStyle = pillGrad;
-  drawRoundedRectPath(ctx, pillX, pillY, pillW, 50, 25);
+  drawRoundedRectPath(ctx, pillX, pillY, pillW, 42, 21);
   ctx.fill();
 
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(audioPillText, pillX + 26, pillY + 26);
+  ctx.fillText(audioPillText, pillX + 22, pillY + 22);
   ctx.restore();
 
-  // 6. Bottom-Left Status Pill + Bold Title + Meta Line
-  const epNumParsed =
-    typeof payload.episodeNumber === 'number'
-      ? payload.episodeNumber
-      : parseInt(String(payload.episodeNumber || '').match(/(\d+)/)?.[1] || '0', 10);
-  const isFinal =
-    Boolean(payload.isFinalEpisode) ||
-    (epNumParsed > 1 &&
-      typeof payload.totalEpisodesCount === 'number' &&
-      payload.totalEpisodesCount > 1 &&
-      epNumParsed >= payload.totalEpisodesCount);
-  const isFilmPost =
-    Boolean(payload.isMovie) ||
-    String(payload.episodeNumber || '').toLowerCase().includes('movie');
+  // 6. Bottom-Left Stack: (1) Dark-Crimson Episode Pill (2) Bold White Series Title & Year (3) Clean 1-Line Metadata
+  const leftMargin = 46;
+  const epPillLabel = `📺 ${buildBannerEpisodePillText(payload)}`;
+  const titledWithYear = formatTitleWithUniqueYear(payload.title, payload.releaseYear);
+  const metaLine = `${buildTopHashtagsLine(payload)} • ${stripRawMediaUrls(payload.ageRating) || 'UA 16+'} • ${
+    payload.releaseYear || '2026'
+  } • asiaflixprime.pages.dev`;
 
-  const bottomBadge = isFilmPost
-    ? '🎬 FULL MOVIE • 1080P HD'
-    : isFinal
-    ? `🔥 FINAL EPISODE • EP ${epNumParsed}`
-    : epNumParsed > 0
-    ? `📺 EPISODE ${epNumParsed}`
-    : '📺 NOW STREAMING • 1080P HD';
-
+  // 6c. Bottom Metadata Line
   ctx.save();
-  ctx.font = '800 21px "Plus Jakarta Sans", system-ui, sans-serif';
-  const epPillW = ctx.measureText(bottomBadge).width + 38;
-  ctx.fillStyle = isFinal ? 'rgba(245, 158, 11, 0.24)' : 'rgba(229, 9, 20, 0.28)';
-  drawRoundedRectPath(ctx, 42, 512, epPillW, 40, 20);
+  let metaSize = 20;
+  ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  while (ctx.measureText(metaLine).width > 1180 && metaSize > 14) {
+    metaSize -= 1;
+    ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  }
+  ctx.fillStyle = 'rgba(228, 228, 231, 0.9)';
+  ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = 'rgba(0,0,0,0.85)';
+  ctx.shadowBlur = 8;
+  ctx.fillText(metaLine, leftMargin, 682);
+  ctx.restore();
+
+  // 6b. Bold White Series Title & Year
+  ctx.save();
+  let titleSize = 52;
+  ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
+  while (ctx.measureText(titledWithYear).width > 1180 && titleSize > 28) {
+    titleSize -= 2;
+    ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = 'rgba(0,0,0,0.92)';
+  ctx.shadowBlur = 16;
+  ctx.fillText(titledWithYear, leftMargin, 642);
+  ctx.restore();
+
+  // 6a. Small Dark-Crimson Rounded Pill with TV icon above title
+  ctx.save();
+  ctx.font = '800 17px "Plus Jakarta Sans", system-ui, sans-serif';
+  const epTextWidth = ctx.measureText(epPillLabel).width;
+  const epPillW = Math.min(440, epTextWidth + 32);
+  const epPillH = 34;
+  const epPillY = 642 - titleSize - 32;
+
+  ctx.fillStyle = 'rgba(136, 14, 34, 0.92)';
+  drawRoundedRectPath(ctx, leftMargin, epPillY, epPillW, epPillH, 10);
   ctx.fill();
-  ctx.strokeStyle = isFinal ? 'rgba(251, 191, 36, 0.8)' : 'rgba(255, 30, 86, 0.75)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(255, 86, 117, 0.55)';
+  ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  ctx.fillStyle = '#fbbf24';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(bottomBadge, 61, 533);
-
-  ctx.textBaseline = 'alphabetic';
-  ctx.font = '900 40px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(0,0,0,0.92)';
-  ctx.shadowBlur = 14;
-
-  const epStr = String(payload.episodeNumber || '').trim();
-  let statusBannerText = '--- E P I S O D E   0 1 ---';
-  if (isFilmPost || epStr.toLowerCase().includes('movie')) {
-    statusBannerText = '--- F U L L   M O V I E ---';
-  } else if (isFinal || epStr.toLowerCase().includes('complete') || epStr.toLowerCase().includes('final')) {
-    statusBannerText = '--- C O M P L E T E ---';
-  } else if (epStr.includes('-')) {
-    const cleanRange = epStr.replace(/[^0-9-]/g, '').split('-').map(n => n.padStart(2, '0')).join(' - ');
-    statusBannerText = `--- E P I S O D E   ${cleanRange} ---`;
-  } else {
-    const matchNum = epStr.match(/(\d+)/);
-    const numPad = matchNum ? matchNum[1].padStart(2, '0') : '01';
-    statusBannerText = `--- E P I S O D E   ${numPad} ---`;
-  }
-
-  ctx.fillText(statusBannerText, 42, 616);
-
-  ctx.shadowBlur = 0;
-  ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(228, 228, 231, 0.92)';
-  const metaLine = [
-    stripRawMediaUrls(payload.genres) || 'Asian Cinema',
-    stripRawMediaUrls(payload.ageRating) || 'UA 13+',
-    payload.releaseYear ? String(payload.releaseYear) : '',
-    'asiaflixprime.pages.dev',
-  ]
-    .filter(Boolean)
-    .join('  •  ');
-  ctx.fillText(metaLine, 42, 666);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(epPillLabel, leftMargin + 16, epPillY + epPillH / 2 + 1);
   ctx.restore();
 
   return await new Promise((resolve) => {
@@ -884,74 +1061,7 @@ export async function sendBrandedTelegramEpisodePost(
 ): Promise<TelegramBroadcastResult> {
   const cleanToken = (botToken || '').trim();
   const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
-
-  const safeTitle = stripRawMediaUrls(payload.title) || payload.title;
-  const safeGenres = stripRawMediaUrls(payload.genres) || 'Asian Drama • 1080p FHD';
-  const safeRating = stripRawMediaUrls(payload.ageRating) || 'UA 13+';
-  const safeStatus = stripRawMediaUrls(payload.statusText) || 'Now Streaming in 1080p HD';
-  const safeEpisodesText =
-    stripRawMediaUrls(payload.totalEpisodesText) ||
-    (payload.episodeNumber ? `Ep ${payload.episodeNumber}` : 'Full Series');
-  const safeStory = stripRawMediaUrls(payload.storyline);
-  const shortStory = safeStory
-    ? safeStory.length > 175
-      ? `${safeStory.slice(0, 172).trim()}...`
-      : safeStory
-    : '';
-
-  const isMoviePost =
-    Boolean(payload.isMovie) ||
-    String(payload.episodeNumber || '').toLowerCase().includes('movie');
-  const epMarker = isMoviePost
-    ? '—— 🎬 Full Movie Streaming Now 🎬 ——'
-    : payload.episodeNumber
-    ? `—— ✨ Ep ${escapeTelegramHtml(String(payload.episodeNumber))} Added ✨ ——`
-    : '—— ✨ New Release Added ✨ ——';
-
-  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
-  const channelUrl =
-    payload.channelLink ||
-    (cleanChannel.startsWith('@')
-      ? `https://t.me/${cleanChannel.slice(1)}`
-      : OFFICIAL_TELEGRAM_CHANNEL_URL);
-  const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
-
-  const metaTag = payload.releaseYear ? ` (${escapeTelegramHtml(String(payload.releaseYear))})` : '';
-  const captionLines = [
-    `<b>🎬 ${escapeTelegramHtml(safeTitle)}${metaTag}</b>`,
-    '',
-    `<blockquote><b>📡 Status:</b> ${escapeTelegramHtml(safeStatus)}`,
-    `<b>🎧 Audio:</b> ${escapeTelegramHtml(payload.audioLabel || 'Hindi Dubbed')}`,
-    `<b>🎞 Format:</b> ${escapeTelegramHtml(safeEpisodesText)}`,
-    `<b>🏷 Genres:</b> ${escapeTelegramHtml(safeGenres)}`,
-    `<b>🛡 Rating:</b> ${escapeTelegramHtml(safeRating)}${payload.rating ? ` • ⭐ ${escapeTelegramHtml(String(payload.rating))}` : ''}</blockquote>`,
-  ];
-
-  if (shortStory) {
-    captionLines.push('', `<i>${escapeTelegramHtml(shortStory)}</i>`);
-  }
-
-  captionLines.push(
-    '',
-    `<b>${epMarker}</b>`,
-    '',
-    `<a href="${escapeTelegramHtml(payload.watchUrl)}">▶️ Watch Online in 1080p HD</a>`,
-    `✈️ Join VIP Group: <a href="${vipGroupUrl}">${vipGroupUrl}</a>`,
-    `📢 Official Channel: <a href="${channelUrl}">${channelUrl}</a>`
-  );
-
-  const caption = captionLines.join('\n');
-
-  const replyMarkupObj = {
-    inline_keyboard: [
-      [{ text: '▶️ Watch Now in HD', url: payload.watchUrl }],
-      [
-        { text: '📲 Install App', url: installUrl },
-        { text: '✈️ Join VIP Group', url: vipGroupUrl },
-      ],
-      [{ text: '📢 Official Channel', url: channelUrl }],
-    ],
-  };
+  const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
   const replyMarkup = JSON.stringify(replyMarkupObj);
 
   try {
@@ -978,7 +1088,7 @@ export async function sendBrandedTelegramEpisodePost(
           chatIds: targetChatIds,
           caption,
           imageBase64,
-          imageUrl: payload.imageUrl,
+          imageUrl: toTelegram16x9ProxyUrl(payload.imageUrl) || payload.imageUrl,
           replyMarkup: replyMarkupObj,
           ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
@@ -1006,6 +1116,9 @@ export async function sendBrandedTelegramEpisodePost(
         return { success: false, error: 'Network error reaching built-in Telegram release endpoint.' };
       }
     }
+
+    void watchInAppUrl;
+    void isMoviePost;
 
     if (bannerBlob && cleanToken) {
       const formData = new FormData();
@@ -1076,6 +1189,9 @@ export interface UnannouncedStreamEntry {
   storyline: string;
   imageUrl: string;
   watchUrl: string;
+  cast?: string[];
+  hashtags?: string[];
+  slug?: string;
 }
 
 export function getAnnouncedStreamMap(): Record<string, number> {
@@ -1106,11 +1222,15 @@ export function detectUnannouncedSheetStreams(
     releaseYear?: number;
     category?: string;
     tags?: string[];
+    cast?: string[];
     ageRating?: string;
     rating?: number;
     statusText?: string;
     synopsis?: string;
+    groupPostUrl?: string;
+    groupPostImage?: string;
     heroBanner2?: string;
+    thumbnailUrl?: string;
     heroBanner?: string;
     backdrop?: string;
     poster?: string;
@@ -1128,7 +1248,7 @@ export function detectUnannouncedSheetStreams(
   }>
 ): UnannouncedStreamEntry[] {
   const announced = getAnnouncedStreamMap();
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://asiaflixprime.pages.dev';
+  const origin = 'https://asiaflixprime.pages.dev';
   const unannounced: UnannouncedStreamEntry[] = [];
 
   for (const d of dramas) {
@@ -1138,8 +1258,9 @@ export function detectUnannouncedSheetStreams(
       .replace(/['’`]/g, '')
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || d.id;
-    const poster16x9 = d.heroBanner2 || d.heroBanner || d.backdrop || d.poster || DEFAULT_LOGO_URL;
-    const genres = (d.tags && d.tags.length > 0 ? d.tags.slice(0, 3).join(', ') : d.category) || 'Asian Drama';
+    const poster16x9 =
+      d.groupPostImage || d.groupPostUrl || d.heroBanner2 || d.thumbnailUrl || d.heroBanner || d.backdrop || d.poster || DEFAULT_LOGO_URL;
+    const genres = (d.tags && d.tags.length > 0 ? d.tags.slice(0, 2).join(', ') : d.category) || 'Asian Drama';
 
     const eps = Array.isArray(d.episodes) ? d.episodes : [];
     for (const ep of eps) {
@@ -1168,7 +1289,10 @@ export function detectUnannouncedSheetStreams(
             statusText: d.statusText || 'Now Streaming',
             storyline: d.synopsis || '',
             imageUrl: poster16x9,
-            watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum}&track=${encodeURIComponent(t.label)}`,
+            watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum}`,
+            cast: d.cast,
+            hashtags: d.tags,
+            slug,
           });
         }
       }
@@ -1197,7 +1321,10 @@ export function detectUnannouncedSheetStreams(
           statusText: d.statusText || 'Full Movie 1080p HD',
           storyline: d.synopsis || '',
           imageUrl: poster16x9,
-          watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=1&track=${encodeURIComponent(mt.label)}`,
+          watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=1`,
+          cast: d.cast,
+          hashtags: d.tags,
+          slug,
         });
       }
     }
@@ -1213,68 +1340,8 @@ export async function sendVegaStyleTelegramReleasePost(
 ): Promise<TelegramBroadcastResult> {
   const cleanToken = (botToken || '').trim();
   const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
-  const rawTitle = stripRawMediaUrls(payload.title) || payload.title;
-  const safeTitle = escapeTelegramHtml(rawTitle.replace(/\s*\((\d{4})\)(?:\s*\(\1\))+/g, ' ($1)').replace(/\s*\(\d{4}\)$/, ''));
-  const rawGenres = stripRawMediaUrls(payload.genres) || 'Drama, Romance';
-  const top2Genres = rawGenres.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 2).join(', ');
-  const safeGenres = escapeTelegramHtml(top2Genres || 'Drama, Romance');
-  const safeRating = stripRawMediaUrls(payload.ageRating) || 'UA 13+';
-  const yearTag = payload.releaseYear && !rawTitle.includes(String(payload.releaseYear)) ? ` (${escapeTelegramHtml(String(payload.releaseYear))})` : '';
-  const epNumRaw = payload.episodeNumber ? String(payload.episodeNumber) : '';
-  const isFinal =
-    !payload.isMovie &&
-    Boolean(payload.totalEpisodesCount) &&
-    Number(payload.episodeNumber) >= Number(payload.totalEpisodesCount);
-  const epLabel = payload.isMovie
-    ? 'Full Movie'
-    : epNumRaw
-    ? isFinal
-      ? `Episode ${escapeTelegramHtml(epNumRaw)} (FINAL EPISODE)`
-      : `Episode ${escapeTelegramHtml(epNumRaw)}`
-    : 'Latest Episodes';
-  const audioLine = escapeTelegramHtml(payload.audioLabel || 'Hindi Dubbed');
-  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
-  const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
-  const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
-
-  const rawStory = stripRawMediaUrls(payload.storyline) || '';
-  const shortStory = rawStory.length > 110 ? `${rawStory.slice(0, 107).trim()}...` : rawStory;
-
-  const captionLines = [
-    `🏡 <b>Series Details</b>`,
-    `🎥 <b>Title:</b> ${safeTitle}${yearTag}`,
-    payload.isMovie ? `⚪ <b>Format:</b> Full Movie 1080p` : `⚪ <b>Season:</b> 01`,
-    `⏹️ <b>Episode:</b> ${epLabel}`,
-    `🔊 <b>Languages:</b> ${audioLine}`,
-    `💿 <b>Quality:</b> 1080p FHD WEB-DL x264 • ⭐ ${escapeTelegramHtml(String(payload.rating || '9.2'))} • ${escapeTelegramHtml(safeRating)}`,
-    `🏷 <b>Genres:</b> ${safeGenres}`,
-  ];
-
-  if (shortStory) {
-    captionLines.push('', `<i>${escapeTelegramHtml(shortStory)}</i>`);
-  }
-
-  captionLines.push(
-    '',
-    `⏹️ <b>CLICK TO WATCH IN APP &amp; DOWNLOAD 📁</b>`,
-    `🔗 <b>Direct Watch:</b> <a href="${escapeTelegramHtml(payload.watchUrl)}">${escapeTelegramHtml(payload.watchUrl)}</a>`,
-    `📲 <b>Install Official App:</b> <a href="${escapeTelegramHtml(installUrl)}">${escapeTelegramHtml(installUrl)}</a>`,
-    '',
-    `📢 <b>Official Channel:</b> <a href="${channelUrl}">${channelUrl}</a>`,
-    `👑 <b>VIP Group:</b> <a href="${vipGroupUrl}">${vipGroupUrl}</a>`
-  );
-
-  const caption = captionLines.join('\n');
-  const replyMarkupObj = {
-    inline_keyboard: [
-      [{ text: `▶️ Open ${payload.isMovie ? 'Full Movie' : `Ep ${epNumRaw || 'Now'}`} in App`, url: payload.watchUrl }],
-      [
-        { text: '📲 Install App', url: installUrl },
-        { text: '📢 AsiaFlix Channel', url: channelUrl },
-      ],
-      [{ text: '✈️ Join VIP Group', url: vipGroupUrl }],
-    ],
-  };
+  const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
+  const epLabel = isMoviePost ? 'Full Movie' : payload.episodeNumber ? `Episode ${payload.episodeNumber}` : 'Episode';
 
   try {
     const bannerBlob = await renderBrandedEpisodeBannerBlob(payload);
@@ -1368,7 +1435,7 @@ export async function sendVegaStyleTelegramReleasePost(
       }
     }
 
-    return await sendTelegramBroadcast(cleanToken, primaryTarget, caption, `▶️ Open ${epLabel} in App`, payload.watchUrl);
+    return await sendTelegramBroadcast(cleanToken, primaryTarget, caption, `▶️ Open ${epLabel} in App`, watchInAppUrl);
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed sending Vega-style Telegram release post.' };
   }

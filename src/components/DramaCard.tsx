@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DramaItem, AudioType } from '../types/drama';
-import { Play, Bookmark, BookmarkCheck, Star, Send, Film } from 'lucide-react';
+import { Play, Bookmark, BookmarkCheck, Star, Send } from 'lucide-react';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { getTrackEpisodeCounts } from '../services/scheduleHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
@@ -56,6 +56,11 @@ export const DramaCard: React.FC<DramaCardProps> = ({
   const [savedProgress, setSavedProgress] = useState<WatchTimestampEntry | null>(() =>
     getWatchTimestampForDrama(drama.id)
   );
+  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2>(0);
+
+  useEffect(() => {
+    setPosterErrorStage(0);
+  }, [drama.id, drama.poster]);
 
   useEffect(() => {
     setSavedProgress(getWatchTimestampForDrama(drama.id));
@@ -138,17 +143,21 @@ export const DramaCard: React.FC<DramaCardProps> = ({
     ? Math.min(96, Math.max(8, Math.round((effectiveMaxEp / totalEp) * 100)))
     : 0;
 
-  const hasOnlineStream = Boolean(
-    (drama.movieStreamLink && drama.movieStreamLink.startsWith('http')) ||
-      (drama.movieFanDubStreamLink && drama.movieFanDubStreamLink.startsWith('http')) ||
-      (drama.movieEngSubStreamLink && drama.movieEngSubStreamLink.startsWith('http')) ||
-      drama.episodes?.some(
-        (ep) =>
-          (ep.streamLink && ep.streamLink.startsWith('http')) ||
-          (ep.hindiFanDubStreamLink && ep.hindiFanDubStreamLink.startsWith('http')) ||
-          (ep.engSubStreamLink && ep.engSubStreamLink.startsWith('http'))
-      )
-  );
+  const previewStreamUrl = (() => {
+    const candidates = [
+      drama.movieStreamLink,
+      drama.movieFanDubStreamLink,
+      drama.movieEngSubStreamLink,
+      ...(drama.episodes || []).flatMap((ep) => [
+        ep.streamLink,
+        ep.hindiFanDubStreamLink,
+        ep.engSubStreamLink,
+      ]),
+    ];
+    return candidates.find((u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim()))?.trim() || '';
+  })();
+
+  const hasOnlineStream = Boolean(previewStreamUrl);
 
   // Extract a clean single Telegram URL (never dump raw multiline Ep/Es text into href)
   const extractCleanTelegram = (raw?: string, audioFilter?: string): string => {
@@ -244,50 +253,26 @@ export const DramaCard: React.FC<DramaCardProps> = ({
             'bg-gradient-to-r from-[#e50914] to-[#ff2a5f] text-white border border-red-400/50 shadow-[0_2px_10px_rgba(229,9,20,0.6)] font-extrabold',
         };
 
-  // Smart Poster Bottom Status Pill (Zero Multi-Audio Confusion)
-  const smartPosterStatusText = (() => {
+  // Strict Card Status Pill: strictly 'Completed', 'Ongoing', or 'Coming Soon' (<= 12 chars)
+  const smartPosterStatusText: 'Completed' | 'Ongoing' | 'Coming Soon' = (() => {
     if (isComingSoonActive) return 'Coming Soon';
-    if (isMovie) return drama.statusText || 'Full Movie';
+    if (isCompletedStatus) return 'Completed';
+    const combinedStat = `${drama.status || ''} ${drama.statusText || ''}`.toLowerCase();
+    if (combinedStat.includes('coming') || combinedStat.includes('upcoming')) return 'Coming Soon';
+    if (combinedStat.includes('complete')) return 'Completed';
+    return 'Ongoing';
+  })();
 
-    const epTotalSuffix = totalEp > 0 ? `/${totalEp}` : '';
-
-    if (effectiveRowAudio === 'fandub') {
-      if (t2Ep > 0) return `🎙️ Fan Dub: Ep ${t2Ep}${epTotalSuffix}`;
-      return isCompletedStatus ? '🎙️ Fan Dub: Completed' : '🎙️ Fan Dub: Streaming';
+  const resolvedPosterSrc = (() => {
+    const raw = (drama.poster || '').trim();
+    if (posterErrorStage === 0 && raw) return raw;
+    if (posterErrorStage === 1) {
+      const candidate = raw || drama.thumbnailUrl || drama.heroBanner2 || '';
+      if (candidate && /^https?:\/\//i.test(candidate)) {
+        return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
+      }
     }
-    if (effectiveRowAudio === 'hindi') {
-      if (t1Ep > 0) return `🔊 Hindi: Ep ${t1Ep}${epTotalSuffix}`;
-      return isCompletedStatus ? '🔊 Hindi: Completed' : '🔊 Hindi: Streaming';
-    }
-    if (effectiveRowAudio === 'orig') {
-      if (t3Ep > 0) return `💬 Orig: Ep ${t3Ep}${epTotalSuffix}`;
-      return isCompletedStatus ? '💬 Orig: Completed' : '💬 Orig: Streaming';
-    }
-
-    if (isCompletedStatus) {
-      return drama.statusText || 'Completed';
-    }
-
-    // Ongoing general row: show per-track episode counts cleanly
-    const activeEpTracks: Array<{ shortMulti: string; singleLabel: string }> = [];
-    if (hasHindi && t1Ep > 0) {
-      activeEpTracks.push({ shortMulti: `🔊 Hin Ep ${t1Ep}`, singleLabel: `🔊 Hindi Ep ${t1Ep}` });
-    }
-    if (hasFanDub && t2Ep > 0) {
-      activeEpTracks.push({ shortMulti: `🎙️ Fan Ep ${t2Ep}`, singleLabel: `🎙️ Fan Dub Ep ${t2Ep}` });
-    }
-    if (hasOrig && t3Ep > 0) {
-      activeEpTracks.push({ shortMulti: `💬 Orig Ep ${t3Ep}`, singleLabel: `💬 Orig Ep ${t3Ep}` });
-    }
-
-    if (activeEpTracks.length > 1) {
-      return activeEpTracks.map((t) => t.shortMulti).join(' • ');
-    }
-    if (activeEpTracks.length === 1) {
-      return activeEpTracks[0].singleLabel;
-    }
-
-    return drama.statusText || drama.status.replace(/ \(.*\)/, '');
+    return '';
   })();
 
   const categoryLabel = drama.category;
@@ -337,17 +322,30 @@ export const DramaCard: React.FC<DramaCardProps> = ({
           effectiveIsPhone ? '' : 'h-[250px]'
         }`}
       >
-        <img
-          src={drama.poster}
-          alt={drama.title}
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-          loading="lazy"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src =
-              'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700';
-          }}
-        />
+        {posterErrorStage < 2 && resolvedPosterSrc ? (
+          <img
+            src={resolvedPosterSrc}
+            alt={drama.title}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+            loading="lazy"
+            onError={() => {
+              setPosterErrorStage((s) => (s === 0 ? 1 : 2));
+            }}
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#08080e] flex flex-col items-center justify-center p-4 text-center">
+            <span className="text-[10px] font-black uppercase tracking-[0.22em] text-amber-300/80 mb-1.5">
+              AsiaFlix Prime
+            </span>
+            <span className="text-sm sm:text-base font-black text-white leading-snug line-clamp-3">
+              {drama.title}
+            </span>
+            {drama.releaseYear && (
+              <span className="text-[11px] font-bold text-[#ff4d6d] mt-1">{drama.releaseYear}</span>
+            )}
+          </div>
+        )}
 
         {/* Deep Bottom Vignette Gradient */}
         <div className="absolute inset-0 bg-gradient-to-t from-[#090a10] via-[#090a10]/30 to-transparent" />
@@ -656,28 +654,14 @@ export const DramaCard: React.FC<DramaCardProps> = ({
         </div>
 
         {/* Row 4: Bottom Action Buttons */}
-        <div className={`grid grid-cols-3 mt-auto pt-2 ${effectiveIsPhone ? 'gap-2' : 'gap-1.5'}`}>
+        <div className={`grid grid-cols-2 mt-auto pt-2 ${effectiveIsPhone ? 'gap-3' : 'gap-2'}`}>
           <button
             onClick={() => onSelect(drama)}
             className={`w-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-center transition-all flex items-center justify-center cursor-pointer ${
-              effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[15px] font-black' : 'py-1.5 px-1 rounded-lg text-[11px] font-bold'
+              effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-bold'
             }`}
           >
             <span>{isMovie ? 'Details' : 'Episodes'}</span>
-          </button>
-
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect(drama);
-            }}
-            className={`w-full bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 text-center transition-all flex items-center justify-center gap-1 cursor-pointer ${
-              effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[14px] font-black' : 'py-1.5 px-1 rounded-lg text-[10.5px] font-extrabold'
-            }`}
-            title="Play 25s 16:9 Highlight Clip from t=135s"
-          >
-            <Film className={effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} />
-            <span className="truncate">🎬 Preview</span>
           </button>
 
           {primaryTelegram ? (
@@ -686,24 +670,24 @@ export const DramaCard: React.FC<DramaCardProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className={`w-full bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-center shadow-[0_0_12px_rgba(229,9,20,0.4)] transition-all flex items-center justify-center gap-1 truncate cursor-pointer ${
-                effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[15px] font-black' : 'py-1.5 px-1 rounded-lg text-[11px] font-black'
+              className={`w-full bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-center shadow-[0_0_12px_rgba(229,9,20,0.4)] hover:shadow-[0_0_16px_rgba(229,9,20,0.65)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
+                effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
               }`}
               title="Stream / Open Telegram Link"
             >
-              <Send className={effectiveIsPhone ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5'} />
-              <span className="truncate">Stream</span>
+              <Send className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} shrink-0`} />
+              <span className="truncate">{isMovie ? 'Movie' : 'Stream'}</span>
             </a>
           ) : (
             <button
               onClick={() => onSelect(drama)}
-              className={`w-full bg-[#e50914] hover:bg-[#f6121d] text-white text-center shadow-[0_0_14px_rgba(229,9,20,0.45)] transition-all flex items-center justify-center gap-1 truncate cursor-pointer ${
-                effectiveIsPhone ? 'py-3.5 px-2 rounded-xl text-[15px] font-black' : 'py-1.5 px-1 rounded-lg text-[11px] font-black'
+              className={`w-full bg-[#e50914] hover:bg-[#f6121d] text-white text-center shadow-[0_0_14px_rgba(229,9,20,0.45)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
+                effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
               }`}
               title="Watch Online in HD Cinema Player"
             >
-              <Play className={effectiveIsPhone ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5'} fill-white />
-              <span className="truncate">Watch</span>
+              <Play className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} fill-white shrink-0`} />
+              <span className="truncate">Watch HD</span>
             </button>
           )}
         </div>

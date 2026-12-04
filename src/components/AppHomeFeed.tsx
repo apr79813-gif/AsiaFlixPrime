@@ -42,6 +42,15 @@ const AppPosterCard: React.FC<AppPosterCardProps> = ({
   showProgressBar = false,
 }) => {
   const ageInfo = getAgeRatingMeta(drama.ageRating);
+  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2>(0);
+  useEffect(() => {
+    setPosterErrorStage(0);
+  }, [drama.id, drama.poster]);
+  const primaryPosterUrl = (drama.poster || drama.backdrop || '').trim();
+  const proxyPosterUrl =
+    primaryPosterUrl && /^https?:\/\//i.test(primaryPosterUrl) && !primaryPosterUrl.includes('wsrv.nl')
+      ? `https://wsrv.nl/?url=${encodeURIComponent(primaryPosterUrl)}&w=500&h=750&fit=cover&output=jpg`
+      : primaryPosterUrl;
   const watchTs = showProgressBar ? getWatchTimestampForDrama(drama.id) : null;
   const progressPct = showProgressBar
     ? watchTs && watchTs.duration > 0
@@ -80,17 +89,27 @@ const AppPosterCard: React.FC<AppPosterCardProps> = ({
       }`}
     >
       <div className="relative aspect-[2/3] w-full bg-zinc-900 overflow-hidden">
-        <img
-          src={drama.poster}
-          alt={drama.title}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src =
-              'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700';
-          }}
-        />
+        {posterErrorStage < 2 && (posterErrorStage === 0 ? primaryPosterUrl : proxyPosterUrl) ? (
+          <img
+            src={posterErrorStage === 0 ? primaryPosterUrl : proxyPosterUrl}
+            alt={drama.title}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            onError={() => {
+              setPosterErrorStage((prev) => (prev === 0 && proxyPosterUrl !== primaryPosterUrl ? 1 : 2));
+            }}
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#13070e] to-[#2b1a06] flex flex-col items-center justify-center p-3 text-center">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300/90 mb-1.5">
+              {drama.releaseYear || '2026'}
+            </span>
+            <span className="text-xs font-extrabold text-white line-clamp-3 leading-snug drop-shadow">
+              {drama.title}
+            </span>
+          </div>
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#050509] via-transparent to-black/25" />
 
         {/* Top-left rank / audio micro badge */}
@@ -372,7 +391,6 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   const touchStartXRef = useRef<number | null>(null);
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<number | null>(null);
-  const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -667,6 +685,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     else if (heroDrama.tags && heroDrama.tags.length > 0) parts.push(heroDrama.tags[0]);
     return parts.join(' • ');
   }, [heroDrama]);
+  const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
   return (
     <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-transparent">
@@ -678,17 +697,13 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onClick={handleLogoTap}
             className="flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap cursor-pointer"
           >
-            <div className="relative shrink-0">
+            <div className="relative shrink-0 bg-transparent border-none shadow-none">
               <img
                 src={transparentLogoSrc}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{
-                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 12px rgba(255,42,133,0.75))',
-                  mixBlendMode: 'screen',
-                  background: 'transparent',
-                }}
-                className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
+                style={{ background: 'transparent' }}
+                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -696,10 +711,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 </span>
               )}
             </div>
-            <div className="flex items-baseline gap-1 shrink-0 whitespace-nowrap">
+            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
               <span className="text-[15px] sm:text-lg font-black text-white tracking-tight whitespace-nowrap">AsiaFlix</span>
-              <span className="text-[15px] sm:text-lg font-black bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent whitespace-nowrap">
-                Prime
+              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-[#e50914] text-white tracking-wider uppercase shadow-[0_0_10px_rgba(229,9,20,0.5)]">
+                PRIME
               </span>
             </div>
           </button>

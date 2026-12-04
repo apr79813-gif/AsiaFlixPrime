@@ -4076,6 +4076,8 @@ export default function App() {
                     const watchUrl = `${OFFICIAL_SITE_URL}${watchPath}`;
                     const bestPosterImg =
                       (epNum && matchedDrama.episodeThumbnails?.[epNum]) ||
+                      (matchedDrama as { groupPostImage?: string }).groupPostImage ||
+                      matchedDrama.groupPostUrl ||
                       matchedDrama.heroBanner2 ||
                       matchedDrama.heroBanner ||
                       matchedDrama.backdrop ||
@@ -4095,6 +4097,14 @@ export default function App() {
                         (matchedDrama.tags && matchedDrama.tags.length > 0
                           ? matchedDrama.tags.slice(0, 3).join(', ')
                           : matchedDrama.subCategory || matchedDrama.category) || 'Asian Drama',
+                      hashtags: matchedDrama.tags,
+                      cast: matchedDrama.cast,
+                      slug:
+                        (matchedDrama.title || '')
+                          .toLowerCase()
+                          .replace(/['’`]/g, '')
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/^-+|-+$/g, '') || matchedDrama.id,
                       ageRating: matchedDrama.ageRating || 'UA 13+',
                       statusText: isFilmPost
                         ? 'Full Movie Now Streaming'

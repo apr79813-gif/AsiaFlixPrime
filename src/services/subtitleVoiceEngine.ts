@@ -211,12 +211,15 @@ export interface AiDubAudioTrackOption {
 }
 
 export const AI_DUB_AUDIO_TRACKS: AiDubAudioTrackOption[] = [
-  { code: 'hinglish', langTag: 'hi-IN', gtxCode: 'hi', label: '🇮🇳 Hinglish (Default Audio + Subtitle Cues)', shortLabel: '🇮🇳 Hinglish' },
+  { code: 'hinglish', langTag: 'hi-IN', gtxCode: 'hinglish', label: '🇮🇳 Hinglish (Natural Hindi + English)', shortLabel: '🇮🇳 Hinglish AI Dub' },
   { code: 'en', langTag: 'en-US', gtxCode: 'en', label: '🇬🇧 English (AI Voice + Original BGM)', shortLabel: '🇬🇧 English AI Dub' },
   { code: 'ta', langTag: 'ta-IN', gtxCode: 'ta', label: '🇮🇳 Tamil (AI Voice + Original BGM)', shortLabel: '🇮🇳 Tamil AI Dub' },
   { code: 'te', langTag: 'te-IN', gtxCode: 'te', label: '🇮🇳 Telugu (AI Voice + Original BGM)', shortLabel: '🇮🇳 Telugu AI Dub' },
   { code: 'bn', langTag: 'bn-IN', gtxCode: 'bn', label: '🇧🇩 Bengali (AI Voice + Original BGM)', shortLabel: '🇧🇩 Bengali AI Dub' },
-  { code: 'ur', langTag: 'ur-PK', gtxCode: 'ur', label: '🇵🇰 Urdu (AI Voice + Original BGM)', shortLabel: '🇮🇳 Urdu AI Dub' },
+  { code: 'ur', langTag: 'ur-PK', gtxCode: 'ur', label: '🇵🇰 Urdu (AI Voice + Original BGM)', shortLabel: '🇵🇰 Urdu AI Dub' },
+  { code: 'mr', langTag: 'mr-IN', gtxCode: 'mr', label: '🇮🇳 Marathi (AI Voice + Original BGM)', shortLabel: '🇮🇳 Marathi AI Dub' },
+  { code: 'bho', langTag: 'hi-IN', gtxCode: 'bho', label: '🇮🇳 Bhojpuri / Maithili (AI Voice + Original BGM)', shortLabel: '🇮🇳 Bhojpuri AI Dub' },
+  { code: 'ko', langTag: 'ko-KR', gtxCode: 'ko', label: '🇰🇷 Korean / 🇯🇵 Japanese (AI Voice + Original BGM)', shortLabel: '🇰🇷 Korean AI Dub' },
 ];
 
 interface DialogueTurn {
@@ -947,7 +950,7 @@ export class SubtitleVoiceEngine {
   private videoPlaybackRate = 1;
   private duckHoldTimer: ReturnType<typeof setTimeout> | null = null;
   private activeLangCode = 'hi';
-  private activeRawLangCode = 'hi';
+  private activeRawLangCode = 'hinglish';
   private activeLangTag = 'hi-IN';
   private voicePersona: VoicePersonaMode = 'auto';
   private lastSpokenCueIndex = -1;
@@ -1083,16 +1086,20 @@ export class SubtitleVoiceEngine {
   }
 
   public setLanguage(langCode: string, langTag?: string): void {
-    const rawCode = (langCode || 'hi').toLowerCase().split('-')[0];
-    const cleanCode = rawCode === 'hinglish' ? 'hi' : rawCode;
+    const token = (langCode || 'hinglish').toLowerCase().split('-')[0];
+    const normalizedRaw =
+      token === 'hi' || token === 'hin' || token === 'hindi' || token === 'hinglish'
+        ? 'hinglish'
+        : token;
+    const cleanCode = normalizedRaw === 'hinglish' ? 'hi' : normalizedRaw;
     const bank = LANGUAGE_VOICE_BANKS[cleanCode] || LANGUAGE_VOICE_BANKS.hi;
     const nextTag = langTag || bank.langTag || 'hi-IN';
     if (
       this.activeLangCode !== cleanCode ||
-      this.activeRawLangCode !== rawCode ||
+      this.activeRawLangCode !== normalizedRaw ||
       this.activeLangTag !== nextTag
     ) {
-      this.activeRawLangCode = rawCode;
+      this.activeRawLangCode = normalizedRaw;
       this.activeLangCode = cleanCode;
       this.activeLangTag = nextTag;
       this.cache.clear();
@@ -1804,33 +1811,33 @@ export class SubtitleVoiceEngine {
       pitch: String(effectivePitch),
     });
 
-    const attempts: Array<() => Promise<Response>> = [
-      () =>
+    const attempts: Array<(signal: AbortSignal) => Promise<Response>> = [
+      (signal) =>
         fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: postPayload,
+          signal,
         }),
-      () => fetch(`/api/neural-tts?${qsBase.toString()}`),
-      () => fetch(`/api/neural-tts?${qsBase.toString()}&provider=gtx`),
+      (signal) => fetch(`/api/neural-tts?${qsBase.toString()}`, { signal }),
+      (signal) => fetch(`/api/neural-tts?${qsBase.toString()}&provider=gtx`, { signal }),
     ];
 
-    for (let pass = 0; pass < 2; pass++) {
-      for (const doFetch of attempts) {
-        try {
-          const resp = await doFetch();
-          if (!resp.ok) continue;
-          const arr = await resp.arrayBuffer();
-          if (arr.byteLength > 0) {
-            const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
-            return { bytes: arr, usedGtxFallback: providerHeader === 'gtx' };
-          }
-        } catch {
-          // try next endpoint silently
+    for (const doFetch of attempts) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 900);
+      try {
+        const resp = await doFetch(controller.signal);
+        clearTimeout(timer);
+        if (!resp.ok) continue;
+        const arr = await resp.arrayBuffer();
+        if (arr.byteLength > 0) {
+          const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
+          return { bytes: arr, usedGtxFallback: providerHeader === 'gtx' };
         }
-      }
-      if (pass === 0) {
-        await new Promise<void>((r) => setTimeout(r, 450));
+      } catch {
+        clearTimeout(timer);
+        // silently move to next TTS endpoint without blocking playback
       }
     }
     return null;

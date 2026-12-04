@@ -803,6 +803,7 @@ async function startServer(): Promise<void> {
       if (
         lowerChat === '@aisaflixprime' ||
         lowerChat === 'https://t.me/aisaflixprime' ||
+        lowerChat === 'https://t.me/+yjH68lvfrt9hzdvl' ||
         chatId === '9127939787' ||
         chatId === '-1005623977250' ||
         chatId === '-1003730319875'

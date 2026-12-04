@@ -28,8 +28,6 @@ function syncHeadIconsAndManifest(pngDataUrl: string) {
     if (appleIcon) {
       appleIcon.href = pngDataUrl;
     }
-    // Keep <link rel="manifest" href="/manifest.json" /> real on disk (never overwrite with blob: URL)
-    // so Android Chrome WebAPK launches in strict standalone mode without a Custom Tab URL bar.
   } catch {
     // Ignore head update errors in restricted environments
   }
@@ -184,7 +182,7 @@ export function useTransparentLogo(rawUrl?: string): string {
 }
 
 interface AnimatedChannelLogoProps {
-  src: string;
+  src?: string;
   alt?: string;
 }
 
@@ -192,34 +190,20 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
   src,
   alt = 'AsiaFlix Prime',
 }) => {
-  const safeSrc = (src || '').trim() || OFFICIAL_WATERMARK_LOGO_URL;
+  const transparentLogo = useTransparentLogo(src || OFFICIAL_WATERMARK_LOGO_URL);
+
   return (
     <div
-      className="pointer-events-none select-none absolute top-2.5 right-3 z-[28] flex items-center gap-2"
+      className="pointer-events-none select-none absolute top-3 right-3.5 z-[28] bg-transparent border-none shadow-none p-0"
       aria-hidden="true"
     >
-      <style>{`
-        @keyframes afpOrbitalLogoSpin {
-          0% { transform: rotate(0deg) translateY(-1px) rotate(0deg); }
-          50% { transform: rotate(180deg) translateY(-3px) rotate(-180deg); }
-          100% { transform: rotate(360deg) translateY(-1px) rotate(-360deg); }
-        }
-      `}</style>
       <img
-        src={safeSrc}
+        src={transparentLogo}
         alt={alt}
         referrerPolicy="no-referrer"
-        style={{
-          background: 'transparent',
-          mixBlendMode: 'screen',
-          filter: 'url(#asiaflix-remove-black)',
-          animation: 'afpOrbitalLogoSpin 6s linear infinite',
-        }}
-        className="w-10 sm:w-12 h-auto object-contain pointer-events-none select-none block"
+        style={{ background: 'transparent' }}
+        className="h-10 sm:h-12 w-auto object-contain opacity-85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] select-none"
       />
-      <span className="text-white text-xs font-bold tracking-wider drop-shadow-md select-none">
-        AsiaFlix Prime
-      </span>
     </div>
   );
 };
@@ -229,8 +213,8 @@ export interface IntroAudioHandle {
 }
 
 /**
- * Synthesizes an 8-second Netflix-style theatrical "TUDUM" & Prism Harmonic audio score
- * using WebAudio API. Must be called synchronously inside a user click gesture for instant playback.
+ * Synthesizes a 3.5-second Dolby-style cinema sub-bass thump & warm crystal harmonic chord
+ * using WebAudio API. Synced tightly to the 3.5-second original-logo intro sequence.
  */
 export function startAsiaFlixIntroAudio(): IntroAudioHandle {
   if (typeof window === 'undefined') {
@@ -256,48 +240,48 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     }
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -16;
-    compressor.knee.value = 20;
-    compressor.ratio.value = 5;
-    compressor.attack.value = 0.008;
-    compressor.release.value = 0.28;
+    compressor.threshold.value = -15;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 4.5;
+    compressor.attack.value = 0.006;
+    compressor.release.value = 0.3;
 
     masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(0.84, ctx.currentTime);
+    masterGain.gain.setValueAtTime(0.86, ctx.currentTime);
     masterGain.connect(compressor);
     compressor.connect(ctx.destination);
 
     const t0 = ctx.currentTime;
 
-    // Velvety Heartbeat Sub-Bass (52 Hz -> 36 Hz) double-pulse
+    // 0.06s: Dolby-style sub-bass thump (56 Hz -> 34 Hz)
     const subFilter = ctx.createBiquadFilter();
     subFilter.type = 'lowpass';
-    subFilter.frequency.setValueAtTime(180, t0);
+    subFilter.frequency.setValueAtTime(175, t0);
     subFilter.connect(masterGain);
 
-    const triggerHeartbeatPulse = (startOffset: number, peakGain: number, decaySec: number) => {
+    const triggerSubThump = (startOffset: number, peakGain: number, decaySec: number) => {
       if (!ctx) return;
       const start = t0 + startOffset;
 
       const oscSub = ctx.createOscillator();
       oscSub.type = 'sine';
-      oscSub.frequency.setValueAtTime(52, start);
-      oscSub.frequency.exponentialRampToValueAtTime(36, start + Math.min(0.42, decaySec));
+      oscSub.frequency.setValueAtTime(56, start);
+      oscSub.frequency.exponentialRampToValueAtTime(34, start + Math.min(0.48, decaySec));
 
       const oscWarm = ctx.createOscillator();
       oscWarm.type = 'triangle';
-      oscWarm.frequency.setValueAtTime(78, start);
-      oscWarm.frequency.exponentialRampToValueAtTime(42, start + 0.26);
+      oscWarm.frequency.setValueAtTime(84, start);
+      oscWarm.frequency.exponentialRampToValueAtTime(42, start + 0.3);
 
       const gMain = ctx.createGain();
       gMain.gain.setValueAtTime(0.0001, start);
-      gMain.gain.linearRampToValueAtTime(peakGain, start + 0.022);
+      gMain.gain.linearRampToValueAtTime(peakGain, start + 0.02);
       gMain.gain.exponentialRampToValueAtTime(0.0001, start + decaySec);
 
       const gWarm = ctx.createGain();
       gWarm.gain.setValueAtTime(0.0001, start);
-      gWarm.gain.linearRampToValueAtTime(peakGain * 0.24, start + 0.018);
-      gWarm.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
+      gWarm.gain.linearRampToValueAtTime(peakGain * 0.25, start + 0.018);
+      gWarm.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
 
       oscSub.connect(gMain);
       oscWarm.connect(gWarm);
@@ -307,45 +291,37 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       oscSub.start(start);
       oscWarm.start(start);
       oscSub.stop(start + decaySec + 0.05);
-      oscWarm.stop(start + 0.32);
+      oscWarm.stop(start + 0.34);
     };
 
-    // Velvety theater heartbeat double-pulse at 0.1s & 0.36s
-    triggerHeartbeatPulse(0.1, 0.85, 0.48);
-    triggerHeartbeatPulse(0.36, 1.0, 1.25);
+    triggerSubThump(0.06, 0.94, 0.85);
 
-    // Crystal Harp & Orchestra Strings Maj9 Swell synced cleanly inside 5.0-second intro window
-    const chordStart = t0 + 0.5;
-    const chordEnd = t0 + 4.95;
+    // 0.22s - 3.35s: Warm Crystal Maj7 Swell + Prismatic Shimmer
+    const chordStart = t0 + 0.22;
+    const chordEnd = t0 + 3.35;
 
     const padBus = ctx.createGain();
     padBus.gain.setValueAtTime(0.0001, chordStart);
-    padBus.gain.linearRampToValueAtTime(0.16, chordStart + 0.65);
-    padBus.gain.linearRampToValueAtTime(0.28, t0 + 2.4);
-    padBus.gain.linearRampToValueAtTime(0.18, t0 + 4.0);
+    padBus.gain.linearRampToValueAtTime(0.22, chordStart + 0.45);
+    padBus.gain.linearRampToValueAtTime(0.26, t0 + 1.65);
     padBus.gain.exponentialRampToValueAtTime(0.0001, chordEnd);
 
     const padLowPass = ctx.createBiquadFilter();
     padLowPass.type = 'lowpass';
-    padLowPass.Q.value = 1.1;
-    padLowPass.frequency.setValueAtTime(480, chordStart);
-    padLowPass.frequency.exponentialRampToValueAtTime(1280, t0 + 2.2);
-    padLowPass.frequency.linearRampToValueAtTime(1120, t0 + 4.7);
+    padLowPass.Q.value = 1.05;
+    padLowPass.frequency.setValueAtTime(540, chordStart);
+    padLowPass.frequency.exponentialRampToValueAtTime(1420, t0 + 1.65);
+    padLowPass.frequency.linearRampToValueAtTime(980, chordEnd);
 
-    // Smooth Stereo Hall Reverb (-12 dB wet bus = 0.251 gain)
     const wetGain = ctx.createGain();
-    wetGain.gain.value = 0.251;
+    wetGain.gain.value = 0.24;
     const delayL = ctx.createDelay(1.0);
-    delayL.delayTime.value = 0.24;
+    delayL.delayTime.value = 0.22;
     const delayR = ctx.createDelay(1.0);
-    delayR.delayTime.value = 0.39;
-    const fbL = ctx.createGain();
-    fbL.gain.value = 0.34;
-    const fbR = ctx.createGain();
-    fbR.gain.value = 0.32;
+    delayR.delayTime.value = 0.34;
     const verbDamp = ctx.createBiquadFilter();
     verbDamp.type = 'lowpass';
-    verbDamp.frequency.value = 1400;
+    verbDamp.frequency.value = 1500;
 
     padBus.connect(padLowPass);
     padLowPass.connect(masterGain);
@@ -355,94 +331,67 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     delayR.connect(verbDamp);
     verbDamp.connect(wetGain);
     wetGain.connect(masterGain);
-    delayL.connect(fbL);
-    fbL.connect(delayR);
-    delayR.connect(fbR);
-    fbR.connect(delayL);
 
-    // C4–E4–G4–B4–D5 (Maj9 chord)
+    // C4–E4–G4–B4–D5 warm cinema chord
     const maj9Freqs = [261.63, 329.63, 392.0, 493.88, 587.33];
     maj9Freqs.forEach((freq, idx) => {
       if (!ctx) return;
       const voiceGain = ctx.createGain();
-      voiceGain.gain.value = idx === 0 ? 0.24 : 0.15;
+      voiceGain.gain.value = idx === 0 ? 0.24 : idx === 4 ? 0.08 : 0.14;
 
       if (typeof ctx.createStereoPanner === 'function') {
         const pan = ctx.createStereoPanner();
-        pan.pan.value = (idx - 2) * 0.26;
+        pan.pan.value = (idx - 2) * 0.2;
         voiceGain.connect(pan);
         pan.connect(padBus);
       } else {
         voiceGain.connect(padBus);
       }
 
-      // Warm Orchestra String pair (soft triangle + detuned sine shimmer)
       const strSine = ctx.createOscillator();
       strSine.type = 'sine';
       strSine.frequency.setValueAtTime(freq, chordStart);
 
-      const strTriA = ctx.createOscillator();
-      strTriA.type = 'triangle';
-      strTriA.frequency.setValueAtTime(freq, chordStart);
-      strTriA.detune.setValueAtTime(-5, chordStart);
-
-      const strTriB = ctx.createOscillator();
-      strTriB.type = 'triangle';
-      strTriB.frequency.setValueAtTime(freq, chordStart);
-      strTriB.detune.setValueAtTime(5, chordStart);
+      const strTri = ctx.createOscillator();
+      strTri.type = 'triangle';
+      strTri.frequency.setValueAtTime(freq, chordStart);
+      strTri.detune.setValueAtTime(idx % 2 === 0 ? -4 : 4, chordStart);
 
       const triMix = ctx.createGain();
-      triMix.gain.value = 0.32;
+      triMix.gain.value = 0.26;
 
       strSine.connect(voiceGain);
-      strTriA.connect(triMix);
-      strTriB.connect(triMix);
+      strTri.connect(triMix);
       triMix.connect(voiceGain);
 
       strSine.start(chordStart);
-      strTriA.start(chordStart);
-      strTriB.start(chordStart);
+      strTri.start(chordStart);
       strSine.stop(chordEnd + 0.05);
-      strTriA.stop(chordEnd + 0.05);
-      strTriB.stop(chordEnd + 0.05);
-
-    // Crystal Harp arpeggio plucks ascending
-      const pluckStart = t0 + 0.72 + idx * 0.24;
-      const harpOsc = ctx.createOscillator();
-      harpOsc.type = 'sine';
-      harpOsc.frequency.setValueAtTime(freq * 2, pluckStart);
-      const harpGain = ctx.createGain();
-      harpGain.gain.setValueAtTime(0.0001, pluckStart);
-      harpGain.gain.linearRampToValueAtTime(0.09, pluckStart + 0.018);
-      harpGain.gain.exponentialRampToValueAtTime(0.0001, pluckStart + 1.8);
-      harpOsc.connect(harpGain);
-      harpGain.connect(padLowPass);
-      harpOsc.start(pluckStart);
-      harpOsc.stop(pluckStart + 1.85);
+      strTri.stop(chordEnd + 0.05);
     });
 
-    // Velvety crystal shimmer resolve at 3.8s -> 4.95s
-    [523.25, 783.99, 1174.66].forEach((freq, i) => {
-      if (!ctx || !masterGain) return;
-      const start = t0 + 3.85 + i * 0.08;
+    // 1.25s: Prismatic crystal bell overtone synced to light sweep
+    [523.25, 783.99, 1046.5].forEach((freq, i) => {
+      if (!ctx) return;
+      const start = t0 + 1.22 + i * 0.11;
       const bell = ctx.createOscillator();
       bell.type = 'sine';
       bell.frequency.setValueAtTime(freq, start);
       const bellGain = ctx.createGain();
       bellGain.gain.setValueAtTime(0.0001, start);
-      bellGain.gain.linearRampToValueAtTime(0.065, start + 0.06);
-      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.0);
+      bellGain.gain.linearRampToValueAtTime(0.055 - i * 0.012, start + 0.05);
+      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.15);
       bell.connect(bellGain);
       bellGain.connect(padLowPass);
       bell.start(start);
-      bell.stop(start + 1.05);
+      bell.stop(start + 1.2);
     });
 
     const autoCloseId = window.setTimeout(() => {
       if (!stopped && ctx && ctx.state !== 'closed') {
         ctx.close().catch(() => {});
       }
-    }, 5400);
+    }, 3800);
     activeTimers.push(autoCloseId);
   } catch {
     // WebAudio blocked or unsupported — fail silently
@@ -471,19 +420,32 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
 }
 
 interface AsiaFlixCinematicIntroProps {
-  logoSrc: string;
+  logoSrc?: string;
+  previewStreamUrl?: string;
+  posterUrl?: string;
+  seriesThumbnails?: string[];
+  title?: string;
   onComplete: () => void;
   onSkip: () => void;
 }
+
+const INTRO_PARTICLES = [
+  { x: '18%', y: '34%', size: 3, delay: '0s', dur: '2.6s', color: 'rgba(255,30,86,0.75)' },
+  { x: '29%', y: '64%', size: 2.5, delay: '0.35s', dur: '2.9s', color: 'rgba(255,190,110,0.7)' },
+  { x: '72%', y: '30%', size: 3, delay: '0.2s', dur: '2.4s', color: 'rgba(255,30,86,0.68)' },
+  { x: '81%', y: '62%', size: 2, delay: '0.5s', dur: '3.1s', color: 'rgba(255,255,255,0.6)' },
+  { x: '42%', y: '24%', size: 2, delay: '0.15s', dur: '2.8s', color: 'rgba(255,190,110,0.65)' },
+  { x: '61%', y: '74%', size: 2.5, delay: '0.45s', dur: '2.5s', color: 'rgba(255,30,86,0.7)' },
+  { x: '24%', y: '48%', size: 2, delay: '0.6s', dur: '3.0s', color: 'rgba(255,255,255,0.55)' },
+  { x: '76%', y: '46%', size: 2.5, delay: '0.3s', dur: '2.7s', color: 'rgba(255,190,110,0.65)' },
+];
 
 export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
   logoSrc,
   onComplete,
   onSkip,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const canvasSizeRef = useRef<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const transparentLogo = useTransparentLogo(logoSrc || OFFICIAL_WATERMARK_LOGO_URL);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -491,33 +453,6 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
   const [elapsedSec, setElapsedSec] = useState<number>(0);
 
   useEffect(() => {
-    const syncCanvasDimensions = () => {
-      const container = containerRef.current;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const parentRect = container?.parentElement?.getBoundingClientRect();
-      const fallbackW = Math.max(320, parentRect?.width || window.innerWidth || 1280);
-      const cssW = rect.width >= 32 ? rect.width : fallbackW;
-      const cssH = rect.height >= 18 ? rect.height : Math.round((cssW * 9) / 16);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(320, Math.round(cssW * dpr));
-      const h = Math.max(180, Math.round(cssH * dpr));
-      canvasSizeRef.current = { w, h };
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-    };
-
-    syncCanvasDimensions();
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
-      ro = new ResizeObserver(() => syncCanvasDimensions());
-      ro.observe(containerRef.current);
-    }
-    window.addEventListener('resize', syncCanvasDimensions);
-
     const startMs = performance.now();
     let rafId = 0;
 
@@ -527,348 +462,204 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       onCompleteRef.current();
     };
 
-    const TOTAL_INTRO_SEC = 5.0;
-    const hardTimeoutId = window.setTimeout(finish, 5000);
+    const TOTAL_INTRO_SEC = 3.5;
+    const hardTimeoutId = window.setTimeout(finish, 3550);
 
-    const renderFrame = (now: number) => {
+    const tick = (now: number) => {
       const t = Math.min(TOTAL_INTRO_SEC, (now - startMs) / 1000);
       setElapsedSec(t);
-
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const w =
-          rect.width >= 32
-            ? Math.max(320, Math.round(rect.width * dpr))
-            : canvasSizeRef.current.w;
-        const h =
-          rect.height >= 18
-            ? Math.max(180, Math.round(rect.height * dpr))
-            : canvasSizeRef.current.h;
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
-        }
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.clearRect(0, 0, w, h);
-          const cx = w * 0.5;
-          const cy = h * 0.5;
-          const minDim = Math.min(w, h);
-
-          ctx.globalCompositeOperation = 'lighter';
-
-          // PHASE 1 (0.0s - 1.5s): 3D Crimson-Orange Energy Flare Convergence
-          if (t < 1.65) {
-            const p1 = Math.min(1, t / 1.45);
-            const fade1 = t > 1.15 ? Math.max(0, 1 - (t - 1.15) / 0.5) : 1;
-            const flareSweepX = cx + (p1 - 0.48) * w * 0.78;
-
-            const coreR = Math.max(2, minDim * (0.09 + Math.sin(p1 * Math.PI * 0.75) * 0.34));
-            const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
-            coreGrad.addColorStop(0, `rgba(255, 250, 240, ${0.84 * fade1})`);
-            coreGrad.addColorStop(0.26, `rgba(255, 136, 0, ${0.52 * fade1})`);
-            coreGrad.addColorStop(0.58, `rgba(229, 9, 20, ${0.48 * fade1})`);
-            coreGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
-            ctx.fillStyle = coreGrad;
-            ctx.fillRect(0, 0, w, h);
-
-            const barW = w * (0.52 + p1 * 0.48);
-            const barH = Math.max(3 * dpr, minDim * 0.03 * (1 - p1 * 0.25));
-            const flareGrad = ctx.createLinearGradient(
-              flareSweepX - barW * 0.5,
-              cy,
-              flareSweepX + barW * 0.5,
-              cy
-            );
-            flareGrad.addColorStop(0, 'rgba(255, 122, 0, 0)');
-            flareGrad.addColorStop(0.35, `rgba(255, 122, 0, ${0.52 * fade1})`);
-            flareGrad.addColorStop(0.5, `rgba(255, 255, 255, ${0.9 * fade1})`);
-            flareGrad.addColorStop(0.65, `rgba(255, 30, 86, ${0.55 * fade1})`);
-            flareGrad.addColorStop(1, 'rgba(229, 9, 20, 0)');
-
-            ctx.save();
-            ctx.fillStyle = flareGrad;
-            ctx.beginPath();
-            ctx.ellipse(flareSweepX, cy, barW * 0.5, barH, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-
-          // PHASE 2 (0.45s - 4.85s): 3D Liquid-Glass Play Ribbon & Crimson-Orange Energy Waves
-          if (t >= 0.45 && t < 4.95) {
-            const enter2 = Math.min(1, (t - 0.45) / 0.65);
-            const exit2 = t > 4.05 ? Math.max(0, 1 - (t - 4.05) / 0.9) : 1;
-            const alpha2 = enter2 * exit2;
-            const pulse = 0.88 + 0.12 * Math.sin(t * 3.1);
-
-            const outerAuraR = Math.max(6, minDim * 0.62);
-            const auraGrad = ctx.createRadialGradient(cx, cy, minDim * 0.02, cx, cy, outerAuraR);
-            auraGrad.addColorStop(0, `rgba(255, 30, 86, ${0.38 * alpha2 * pulse})`);
-            auraGrad.addColorStop(0.4, `rgba(255, 122, 0, ${0.26 * alpha2 * pulse})`);
-            auraGrad.addColorStop(0.74, `rgba(229, 9, 20, ${0.14 * alpha2})`);
-            auraGrad.addColorStop(1, 'rgba(2, 2, 5, 0)');
-            ctx.fillStyle = auraGrad;
-            ctx.fillRect(0, 0, w, h);
-
-            ctx.save();
-            ctx.translate(cx, cy);
-
-            // Liquid-glass sinusoidal crimson-orange energy ribbons sweeping behind emblem
-            for (let waveIdx = 0; waveIdx < 3; waveIdx++) {
-              ctx.beginPath();
-              const amp = minDim * (0.065 + waveIdx * 0.022);
-              const freq = 0.008 + waveIdx * 0.0025;
-              const phaseShift = t * (2.6 + waveIdx * 0.55) + waveIdx * 1.4;
-              for (let x = -w * 0.55; x <= w * 0.55; x += Math.max(12, w * 0.03)) {
-                const y =
-                  Math.sin(x * freq + phaseShift) * amp * Math.cos(t * 0.9 + waveIdx) +
-                  (waveIdx - 1) * minDim * 0.05;
-                if (x === -w * 0.55) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              }
-              const ribGrad = ctx.createLinearGradient(-w * 0.5, 0, w * 0.5, 0);
-              ribGrad.addColorStop(0, 'rgba(229, 9, 20, 0)');
-              ribGrad.addColorStop(0.3, `rgba(255, 30, 86, ${0.42 * alpha2})`);
-              ribGrad.addColorStop(0.5, `rgba(255, 138, 0, ${0.55 * alpha2})`);
-              ribGrad.addColorStop(0.7, `rgba(255, 255, 255, ${0.32 * alpha2})`);
-              ribGrad.addColorStop(1, 'rgba(255, 122, 0, 0)');
-              ctx.strokeStyle = ribGrad;
-              ctx.lineWidth = Math.max(2, (3.2 - waveIdx * 0.6) * dpr);
-              ctx.stroke();
-            }
-
-            // 3D Frosted Liquid-Glass Play Triangle Prism orbiting behind logo
-            const prismScale = minDim * 0.23 * (0.95 + 0.05 * Math.sin(t * 2.2));
-            const rotTilt = Math.sin(t * 1.35) * 0.28;
-            ctx.save();
-            ctx.scale(Math.cos(rotTilt), 1);
-            ctx.strokeStyle = `rgba(255, 255, 255, ${0.42 * alpha2})`;
-            ctx.lineWidth = Math.max(1.8, 2.6 * dpr);
-            ctx.beginPath();
-            ctx.moveTo(-prismScale * 0.58, -prismScale * 0.72);
-            ctx.lineTo(prismScale * 0.82, 0);
-            ctx.lineTo(-prismScale * 0.58, prismScale * 0.72);
-            ctx.closePath();
-            ctx.stroke();
-
-            ctx.fillStyle = `rgba(255, 94, 58, ${0.14 * alpha2})`;
-            ctx.fill();
-            ctx.restore();
-
-            ctx.restore();
-          }
-
-          ctx.globalCompositeOperation = 'source-over';
-        }
-      }
-
       if (t < TOTAL_INTRO_SEC) {
-        rafId = window.requestAnimationFrame(renderFrame);
+        rafId = window.requestAnimationFrame(tick);
       } else {
         finish();
       }
     };
 
-    rafId = window.requestAnimationFrame(renderFrame);
+    rafId = window.requestAnimationFrame(tick);
 
     return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', syncCanvasDimensions);
       window.clearTimeout(hardTimeoutId);
       window.cancelAnimationFrame(rafId);
     };
   }, []);
 
-  // Crisp 5.0-Second 3D Liquid-Glass Intro Timeline
-  let logoOpacity = 0;
-  let logoScale = 0.84;
-  let logoTiltY = 0;
-  let overlayOpacity = 1;
+  // 0.0s - 1.2s: Dramatic Logo Emergence (scale 0.75 -> 1.0 + volumetric crimson-magenta radial aura)
+  // 1.2s - 2.7s: Prismatic diagonal golden-crimson sheen across /logo-watermark.png + horizontal anamorphic flare + subtitle
+  // 2.7s - 3.5s: Cinema Zoom-Through Dissolve (scale 1.0 -> 1.16, opacity -> 0) into pre-buffered stream
+  const emergeP = Math.min(1, elapsedSec / 1.2);
+  const emergeEase = 1 - Math.pow(1 - emergeP, 3);
+  const emergeOpacity = Math.min(1, elapsedSec / 0.42);
 
-  if (elapsedSec < 1.1) {
-    const emerge = Math.max(0, Math.min(1, (elapsedSec - 0.1) / 0.9));
-    const eased = 1 - Math.pow(1 - emerge, 3);
-    logoOpacity = 0.2 + eased * 0.8;
-    logoScale = 0.82 + eased * 0.16;
-    logoTiltY = (1 - eased) * -10;
-  } else if (elapsedSec < 4.0) {
-    const p2 = (elapsedSec - 1.1) / 2.9;
-    const smooth2 = 1 - Math.pow(1 - p2, 2);
-    logoOpacity = 1;
-    logoScale = 0.98 + smooth2 * 0.08;
-    logoTiltY = Math.sin(p2 * Math.PI * 1.3) * 4;
-  } else {
-    const p3 = Math.min(1, (elapsedSec - 4.0) / 1.0);
-    const easedZoom = 1 - Math.pow(1 - p3, 2);
-    logoScale = 1.06 + easedZoom * 1.45;
-    logoOpacity = Math.max(0, 1 - p3 * 1.1);
-    const fadeP = Math.max(0, Math.min(1, (elapsedSec - 4.25) / 0.75));
-    overlayOpacity = 1 - fadeP;
-  }
+  const flareP = Math.max(0, Math.min(1, (elapsedSec - 1.15) / 1.1));
+  const flareEase = 1 - Math.pow(1 - flareP, 2);
+
+  const subtitleP = Math.max(0, Math.min(1, (elapsedSec - 1.25) / 0.65));
+  const subtitleEase = 1 - Math.pow(1 - subtitleP, 3);
+
+  const exitP = Math.max(0, Math.min(1, (elapsedSec - 2.7) / 0.8));
+  const exitEase = exitP * exitP;
+
+  const logoScale =
+    elapsedSec < 2.7
+      ? 0.75 + emergeEase * 0.25
+      : 1.0 + exitEase * 0.16;
+
+  const overlayOpacity = elapsedSec >= 2.7 ? Math.max(0, 1 - exitEase) : 1;
+  const rotateYDeg = elapsedSec < 1.2 ? (1 - emergeEase) * -10 : 0;
 
   return (
     <div
-      ref={containerRef}
       onClick={(e) => e.stopPropagation()}
       style={{
         position: 'absolute',
         inset: 0,
         zIndex: 40,
-        background:
-          'radial-gradient(circle at 50% 45%, rgba(28, 12, 24, 0.86), rgba(4, 5, 12, 0.94))',
-        backdropFilter: 'blur(26px)',
-        WebkitBackdropFilter: 'blur(26px)',
+        background: '#040407',
         overflow: 'hidden',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         opacity: overlayOpacity,
-        transition: 'opacity 160ms ease-out',
+        transition: 'opacity 80ms linear',
       }}
       className="select-none"
     >
       <style>{`
-        @keyframes afpIntroBeamSweep {
-          0% {
-            transform: translateX(-160%) skewX(-24deg);
-            opacity: 0;
-          }
-          20% {
-            opacity: 0.95;
-          }
-          58% {
-            transform: translateX(220%) skewX(-24deg);
-            opacity: 0;
-          }
-          100% {
-            transform: translateX(220%) skewX(-24deg);
-            opacity: 0;
-          }
+        @keyframes afpLogoMaskSheen {
+          0% { transform: translateX(-160%) skewX(-24deg); opacity: 0; }
+          25% { opacity: 0.95; }
+          80% { opacity: 0.9; }
+          100% { transform: translateX(250%) skewX(-24deg); opacity: 0; }
+        }
+        @keyframes afpMicroParticleFloat {
+          0% { transform: translateY(8px) scale(0.7); opacity: 0; }
+          45% { opacity: 0.85; }
+          100% { transform: translateY(-22px) scale(1.15); opacity: 0; }
+        }
+        @keyframes afpAuraPulse {
+          0%, 100% { transform: scale(0.95); opacity: 0.78; }
+          50% { transform: scale(1.06); opacity: 1; }
         }
       `}</style>
 
-      {/* Canvas 60fps Volumetric Cinema Prism & Ribbon Engine */}
-      <canvas
-        ref={canvasRef}
+      {/* Pure Obsidian Center Radial Volumetric Crimson-Magenta Aura */}
+      <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 w-full h-full block"
+        style={{
+          opacity: emergeOpacity * 0.95,
+          background:
+            'radial-gradient(circle at center, rgba(255,30,86,0.28) 0%, rgba(229,9,20,0.16) 28%, rgba(255,122,0,0.06) 48%, rgba(4,4,7,0) 72%)',
+          animation: 'afpAuraPulse 2.8s ease-in-out infinite',
+        }}
+        className="pointer-events-none absolute inset-0"
       />
 
-      {(() => {
-        const safeLogoSrc =
-          (logoSrc || '').trim() ||
-          (typeof window !== 'undefined'
-            ? (window as unknown as { __ASIAFLIX_TRANSPARENT_LOGO__?: string }).__ASIAFLIX_TRANSPARENT_LOGO__
-            : '') ||
-          OFFICIAL_WATERMARK_LOGO_URL;
-        return (
-          <div
+      {/* Subtle Floating Cinema Micro-Light Particles */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        {INTRO_PARTICLES.map((pt, i) => (
+          <span
+            key={i}
             style={{
-              position: 'relative',
-              zIndex: 42,
-              opacity: logoOpacity,
-              transform: `perspective(1000px) rotateY(${logoTiltY.toFixed(2)}deg) scale(${logoScale.toFixed(3)})`,
-              background: 'transparent',
-              border: 'none',
-              boxShadow: 'none',
+              left: pt.x,
+              top: pt.y,
+              width: `${pt.size}px`,
+              height: `${pt.size}px`,
+              background: pt.color,
+              boxShadow: `0 0 ${pt.size * 4}px ${pt.color}`,
+              animation: `afpMicroParticleFloat ${pt.dur} ease-in-out ${pt.delay} infinite`,
             }}
-            className="flex flex-col items-center justify-center pointer-events-none"
-          >
-            <div className="relative flex items-center justify-center">
-              <img
-                src={safeLogoSrc}
-                alt="AsiaFlix Prime"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const imgEl = e.currentTarget;
-                  if (imgEl.src !== FALLBACK_RAW_LOGO_URL && !imgEl.src.endsWith(OFFICIAL_WATERMARK_LOGO_URL)) {
-                    imgEl.src = OFFICIAL_WATERMARK_LOGO_URL;
-                  } else if (imgEl.src !== FALLBACK_RAW_LOGO_URL) {
-                    imgEl.src = FALLBACK_RAW_LOGO_URL;
-                  }
-                }}
-                style={{
-                  height: 'clamp(115px, 19vw, 190px)',
-                  width: 'auto',
-                  background: 'transparent',
-                  mixBlendMode: 'screen',
-                  border: 'none',
-                  boxShadow: 'none',
-                  filter:
-                    'url(#asiaflix-remove-black) drop-shadow(0 0 18px rgba(255,42,133,0.75))',
-                }}
-                className="object-contain block"
-              />
-              {elapsedSec >= 1.1 && elapsedSec < 4.2 && (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    WebkitMaskImage: `url("${safeLogoSrc}")`,
-                    maskImage: `url("${safeLogoSrc}")`,
-                    WebkitMaskSize: 'contain',
-                    maskSize: 'contain',
-                    WebkitMaskRepeat: 'no-repeat',
-                    maskRepeat: 'no-repeat',
-                    WebkitMaskPosition: 'center',
-                    maskPosition: 'center',
-                  }}
-                  className="pointer-events-none absolute inset-0 overflow-hidden"
-                >
-                  <div
-                    style={{
-                      background:
-                        'linear-gradient(105deg, transparent 10%, rgba(255,255,255,0.95) 48%, rgba(255,184,0,0.6) 56%, transparent 88%)',
-                      animation: 'afpIntroBeamSweep 1.8s ease-in-out infinite',
-                    }}
-                    className="absolute inset-y-0 -left-1/3 w-[65%]"
-                  />
-                </div>
-              )}
-            </div>
-            {elapsedSec >= 1.2 && elapsedSec < 4.3 && (
-              <div
-                style={{ opacity: Math.min(1, (elapsedSec - 1.2) / 0.55) }}
-                className="mt-4 flex flex-col items-center gap-1 text-center"
-              >
-                <span className="font-['Cinzel_Decorative',serif] text-xs sm:text-sm font-bold uppercase tracking-[0.42em] text-transparent bg-clip-text bg-gradient-to-r from-[#ffd66b] via-white to-[#ff6b8b] drop-shadow-[0_2px_12px_rgba(229,9,20,0.75)]">
-                  ASIAFLIX PRIME
-                </span>
-                <span className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.34em] text-amber-200/80">
-                  3D LIQUID-GLASS CINEMA
-                </span>
-              </div>
-            )}
-          </div>
-        );
-      })()}
+            className="absolute rounded-full"
+          />
+        ))}
+      </div>
 
-      {/* Sleek Glass Skip Intro Pill after 0.8s */}
-      {elapsedSec >= 0.8 && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSkip();
-          }}
+      {/* Centered Original Transparent Logo Stage + Prismatic Sweep + Anamorphic Flare + Subtitle */}
+      <div
+        style={{
+          transform: `perspective(900px) scale(${logoScale.toFixed(4)}) rotateY(${rotateYDeg.toFixed(2)}deg)`,
+          opacity: emergeOpacity,
+        }}
+        className="relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none"
+      >
+        <div className="relative flex items-center justify-center">
+          <img
+            src={transparentLogo}
+            alt="AsiaFlix Prime"
+            referrerPolicy="no-referrer"
+            style={{ background: 'transparent' }}
+            className="h-24 sm:h-36 md:h-40 w-auto object-contain select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)]"
+          />
+
+          {/* Masked Diagonal Metallic Golden-Crimson Light Sheen across /logo-watermark.png (1.2s - 2.7s) */}
+          {elapsedSec >= 1.15 && elapsedSec <= 2.8 && (
+            <div
+              aria-hidden="true"
+              style={{
+                WebkitMaskImage: `url("${transparentLogo}")`,
+                maskImage: `url("${transparentLogo}")`,
+                WebkitMaskSize: 'contain',
+                maskSize: 'contain',
+                WebkitMaskRepeat: 'no-repeat',
+                maskRepeat: 'no-repeat',
+                WebkitMaskPosition: 'center',
+                maskPosition: 'center',
+              }}
+              className="pointer-events-none absolute inset-0 overflow-hidden"
+            >
+              <div
+                style={{
+                  background:
+                    'linear-gradient(105deg, transparent 10%, rgba(255,215,128,0.88) 44%, rgba(255,255,255,0.95) 50%, rgba(255,30,86,0.85) 58%, transparent 90%)',
+                  animation: 'afpLogoMaskSheen 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+                }}
+                className="absolute inset-y-0 -left-1/3 w-[68%]"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Crisp Horizontal Anamorphic Lens Flare Beneath Logo */}
+        <div
+          aria-hidden="true"
           style={{
-            position: 'absolute',
-            bottom: '18px',
-            right: '18px',
-            zIndex: 45,
-            background: 'rgba(10, 11, 18, 0.72)',
-            backdropFilter: 'blur(10px)',
-            WebkitBackdropFilter: 'blur(10px)',
-            border: '1px solid rgba(255, 255, 255, 0.24)',
-            fontSize: '11px',
+            width: `${Math.round(120 + flareEase * 170)}px`,
+            opacity: elapsedSec >= 1.15 ? Math.min(0.95, flareEase * 1.1) : 0,
+            background:
+              'linear-gradient(90deg, rgba(255,30,86,0) 0%, rgba(255,30,86,0.75) 28%, rgba(255,255,255,0.98) 50%, rgba(255,30,86,0.75) 72%, rgba(255,30,86,0) 100%)',
+            boxShadow: '0 0 18px rgba(255,30,86,0.75), 0 0 8px rgba(255,255,255,0.65)',
           }}
-          className="px-4 py-1.5 rounded-full text-white/95 hover:text-white hover:bg-[#e50914]/85 font-extrabold tracking-wide transition-all cursor-pointer shadow-lg"
+          className="h-[2px] rounded-full mt-2 sm:mt-3"
+        />
+
+        {/* Clean Crisp Subtitle */}
+        <p
+          style={{
+            opacity: subtitleEase,
+            transform: `translateY(${((1 - subtitleEase) * 6).toFixed(1)}px)`,
+          }}
+          className="mt-2.5 text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.26em] text-zinc-200/90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] whitespace-nowrap"
         >
-          ⚡ Skip Intro
-        </button>
-      )}
+          ORIGINAL SERIES &amp; MOVIES • HD
+        </p>
+      </div>
+
+      {/* Instant Frosted-Glass Skip Intro Pill (Visible from 0.0s) */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSkip();
+        }}
+        style={{
+          position: 'absolute',
+          bottom: '16px',
+          right: '16px',
+          zIndex: 45,
+        }}
+        className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-[#e50914] backdrop-blur-md border border-white/25 text-[11px] font-extrabold text-white tracking-wide transition-colors cursor-pointer shadow-[0_4px_18px_rgba(0,0,0,0.65)]"
+      >
+        ⚡ Skip Intro
+      </button>
     </div>
   );
 };
@@ -933,7 +724,6 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
         }
       `}</style>
 
-      {/* Deep ambient crimson-gold radial aura + 3D light ribbon sweep (seamless on #000000) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute w-[360px] h-[360px] sm:w-[460px] sm:h-[460px] rounded-full blur-3xl opacity-85"
@@ -952,13 +742,11 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
         className="pointer-events-none fixed inset-y-0 -left-1/2 w-[90%] blur-xl"
       />
 
-      {/* Single Centered 100% Transparent Animated Emblem + Neon-Crimson Aura Ring + Light Sweep */}
       <div
         style={{ animation: 'afpAppSplashLogoPop 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
         className="relative flex items-center justify-center"
       >
         <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center">
-          {/* Outer rotating neon-crimson & magenta conic aura ring */}
           <div
             aria-hidden="true"
             style={{
@@ -971,21 +759,14 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
             className="absolute inset-0 rounded-full opacity-95 drop-shadow-[0_0_20px_rgba(229,9,20,0.78)]"
           />
 
-          {/* 100% Transparent Chroma-Keyed + GPU Alpha-Keyed Official Emblem */}
           <img
             src={transparentLogo}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
-            style={{
-              background: 'transparent',
-              mixBlendMode: 'screen',
-              filter:
-                'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-            }}
-            className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10"
+            style={{ background: 'transparent' }}
+            className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 drop-shadow-[0_0_16px_rgba(255,42,133,0.65)]"
           />
 
-          {/* Light Sweep across Logo Contours */}
           <div
             aria-hidden="true"
             style={{
@@ -1014,4 +795,3 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
     </div>
   );
 };
-

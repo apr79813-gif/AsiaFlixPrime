@@ -179,6 +179,31 @@ function formatDramaTitleWithYear(dramaTitle: string, releaseYear?: number | str
   return `${cleanTitle} (${yr})`;
 }
 
+const MUSIC_WIKI_STOP_WORDS = new Set(['the', 'a', 'an', 'of', 'in', 'on', 'at', 'for', 'and', 'or', 'tv', 'series', 'drama', 'film', 'movie', 'miniseries', 'season']);
+
+function isStrictMusicWikiMatch(requestedTitle: string, wikiTitle?: string): boolean {
+  if (!requestedTitle || !wikiTitle) return false;
+  const norm = (s: string) => {
+    const base = s
+      .toLowerCase()
+      .replace(/\((?:19|20)\d{2}\)/g, ' ')
+      .replace(/\([^)]*(?:tv\s*series|television\s*series|web\s*series|miniseries|film|movie|season)[^)]*\)/gi, ' ')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const words = base.split(' ').filter(Boolean);
+    const meaningful = words.filter((w) => !MUSIC_WIKI_STOP_WORDS.has(w));
+    return { base, tokens: meaningful.length > 0 ? meaningful : words };
+  };
+  const req = norm(requestedTitle);
+  const wik = norm(wikiTitle);
+  if (!req.base || !wik.base) return false;
+  if (req.base === wik.base) return true;
+  const wikSet = new Set(wik.tokens);
+  const allReqMatched = req.tokens.every((t) => wikSet.has(t));
+  return allReqMatched && wik.tokens.length <= req.tokens.length + 1;
+}
+
 export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   isOpen,
   onClose,
@@ -354,7 +379,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     const lookupTitle = activeTrack.dramaTitle || activeDrama?.title || activeTrack.songTitle;
     void fetchDramaWikiDetails(lookupTitle).then((details) => {
       if (cancelled) return;
-      setWikiDetails(details);
+      const verified = details && isStrictMusicWikiMatch(lookupTitle, details.title) ? details : null;
+      setWikiDetails(verified);
       setWikiLoading(false);
     });
     return () => {

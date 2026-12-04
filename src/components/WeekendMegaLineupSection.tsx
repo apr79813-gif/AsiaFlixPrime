@@ -26,6 +26,23 @@ const detectPhoneOrPortrait = (): boolean => {
   return isPortrait || isTouch || isMobileUA || isNarrow;
 };
 
+const normalizeLineupSpacing = (raw?: string): string => {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Za-z])(\d)/g, '$1 $2')
+    .replace(/(\d)([A-Za-z])/g, '$1 $2')
+    .replace(/([!?:;,])([A-Za-z0-9])/g, '$1 $2')
+    .replace(/\bHindiDubbed\b/gi, 'Hindi Dubbed')
+    .replace(/\bHindiDub\b/gi, 'Hindi Dub')
+    .replace(/\bFanDub\b/gi, 'Fan Dub')
+    .replace(/\bComingSoon\b/gi, 'Coming Soon')
+    .replace(/\bFullHD\b/gi, 'Full HD')
+    .replace(/\s*•\s*/g, ' • ')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
 interface WeekendMegaLineupSectionProps {
   weekendDramas: DramaItem[];
   onSelectDrama: (drama: DramaItem) => void;
@@ -112,7 +129,7 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                 <span className="text-zinc-500">·</span>
                 <span className="text-zinc-300 truncate">{todayFull}</span>
               </div>
-              <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
+              <h2 className="text-base sm:text-lg font-extrabold text-white tracking-normal [word-spacing:0.04em] truncate">
                 Ongoing Drops ({weekendDramas.length})
               </h2>
             </div>
@@ -246,11 +263,11 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                         </div>
 
                         <div className="p-2.5 space-y-1">
-                          <h3 className="text-xs font-bold text-white line-clamp-1">
+                          <h3 className="text-xs font-bold text-white tracking-normal [word-spacing:0.04em] line-clamp-1">
                             {drama.title}
                           </h3>
-                          <p className="text-[10px] text-rose-300 font-semibold truncate">
-                            {nextSched}
+                          <p className="text-[10px] text-rose-300 font-semibold tracking-normal [word-spacing:0.04em] truncate">
+                            {normalizeLineupSpacing(nextSched)}
                           </p>
                         </div>
                       </article>
@@ -284,20 +301,21 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                 <Clock className={`${effectiveIsPhone ? 'w-3.5 h-3.5' : 'w-3 h-3'} text-amber-400`} />
                 <span>Today: <strong>{todayFull}</strong></span>
               </span>
-              <span className={`text-zinc-400 ${effectiveIsPhone ? 'text-sm inline' : 'text-xs hidden lg:inline'}`}>
-                • {timingText}
+              <span className={`text-zinc-400 tracking-normal [word-spacing:0.04em] ${effectiveIsPhone ? 'text-sm inline' : 'text-xs hidden lg:inline'}`}>
+                • {normalizeLineupSpacing(timingText)}
               </span>
             </div>
 
-            <h2 className={`font-black text-white tracking-tight flex items-center gap-2.5 flex-wrap ${effectiveIsPhone ? 'text-3xl' : 'text-xl sm:text-2xl lg:text-3xl'}`}>
-              <span>🗓️ Weekly Episode Drops & Airing Lineup</span>
+            <h2 className={`font-black text-white tracking-normal [word-spacing:0.05em] flex items-center gap-2.5 flex-wrap ${effectiveIsPhone ? 'text-3xl' : 'text-xl sm:text-2xl lg:text-3xl'}`}>
+              <span>🗓️ Weekly Episode Drops &amp; Airing Lineup</span>
               <span className={`font-bold text-zinc-300 bg-white/10 px-2.5 py-0.5 rounded-md ${effectiveIsPhone ? 'text-sm inline' : 'text-xs hidden sm:inline'}`}>
                 {weekendDramas.length} Ongoing Titles
               </span>
             </h2>
 
-            <p className={`text-zinc-300 max-w-3xl leading-relaxed ${effectiveIsPhone ? 'text-base' : 'text-xs sm:text-sm'}`}>
-              {announcementText || "Fresh episodes uploaded on their official release days (Mon–Sun) • Track your ongoing dramas below!"}
+            <p className={`text-zinc-300 max-w-3xl leading-relaxed tracking-normal [word-spacing:0.05em] ${effectiveIsPhone ? 'text-base' : 'text-xs sm:text-sm'}`}>
+              {normalizeLineupSpacing(announcementText) ||
+                'Weekend Mega Lineup is Active! New Hindi Dubbed Episodes Dropping Sat & Sun 7:00 PM IST • Zero Ads.'}
             </p>
           </div>
 
@@ -314,7 +332,7 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
               </button>
             )}
             <a
-              href="https://t.me/aisaflixprime"
+              href="https://t.me/+yJH68LvfrT9hZDVl"
               target="_blank"
               rel="noopener noreferrer"
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white text-xs font-black flex items-center gap-1.5 shadow-[0_0_15px_rgba(229,9,20,0.4)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
@@ -440,11 +458,13 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                 if (hasHindiLink && t1Ep > 0) activeEpTracks.push({ shortMulti: `🔊 Hin Ep ${t1Ep}`, singleLabel: `🔊 Hindi Ep ${t1Ep}` });
                 if (hasFanDubLink && t2Ep > 0) activeEpTracks.push({ shortMulti: `🎙️ Fan Ep ${t2Ep}`, singleLabel: `🎙️ Fan Dub Ep ${t2Ep}` });
                 if (hasOrigLink && t3Ep > 0) activeEpTracks.push({ shortMulti: `💬 Orig Ep ${t3Ep}`, singleLabel: `💬 Orig Ep ${t3Ep}` });
-                const smartPosterStatus = activeEpTracks.length > 1
-                  ? activeEpTracks.map((t) => t.shortMulti).join(' • ')
-                  : activeEpTracks.length === 1
-                  ? activeEpTracks[0].singleLabel
-                  : drama.statusText || 'Now Streaming';
+                const smartPosterStatus = normalizeLineupSpacing(
+                  activeEpTracks.length > 1
+                    ? activeEpTracks.map((t) => t.shortMulti).join(' • ')
+                    : activeEpTracks.length === 1
+                    ? activeEpTracks[0].singleLabel
+                    : drama.statusText || 'Now Streaming'
+                );
 
                 const hasOnlineStream = Boolean(
                   (drama.movieStreamLink && drama.movieStreamLink.startsWith('http')) ||
@@ -525,8 +545,11 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                             #{idx + 1}
                           </span>
                         )}
-                        <span className={`${audioBadgeColor} font-black uppercase tracking-wider rounded shadow border ${effectiveIsPhone ? 'text-[15px] px-3.5 py-1.5' : 'text-[9px] px-1.5 py-0.5'}`}>
+                        <span className={`${audioBadgeColor} font-black uppercase tracking-wider [word-spacing:0.06em] rounded shadow border ${effectiveIsPhone ? 'text-[15px] px-3.5 py-1.5' : 'text-[9px] px-1.5 py-0.5'}`}>
                           {audioLabel}
+                        </span>
+                        <span className={`bg-black/75 backdrop-blur-md text-zinc-100 border border-white/25 font-black uppercase tracking-wider [word-spacing:0.06em] rounded shadow ${effectiveIsPhone ? 'text-[14px] px-3 py-1' : 'text-[8.5px] px-1.5 py-0.5'}`}>
+                          Full HD
                         </span>
                         {hasOnlineStream && (
                           <span className={`bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 text-black font-black uppercase tracking-wider rounded border border-emerald-200/70 shadow-[0_0_12px_rgba(16,185,129,0.75)] flex items-center gap-1 ${effectiveIsPhone ? 'text-[14px] px-3 py-1' : 'text-[8.5px] px-1.5 py-0.5'}`}>
@@ -559,7 +582,7 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                         </button>
 
                         {ageInfo.is18Plus && (
-                          <span className={`bg-[#e50914] text-white font-black rounded-md border border-white/30 shadow-[0_0_12px_rgba(229,9,20,0.8)] tracking-tighter pointer-events-none ${effectiveIsPhone ? 'text-[14px] px-2.5 py-1' : 'text-[10px] px-1.5 py-0.5'}`}>
+                          <span className={`bg-[#e50914] text-white font-black rounded-md border border-white/30 shadow-[0_0_12px_rgba(229,9,20,0.8)] tracking-normal pointer-events-none ${effectiveIsPhone ? 'text-[14px] px-2.5 py-1' : 'text-[10px] px-1.5 py-0.5'}`}>
                             18+
                           </span>
                         )}
@@ -595,7 +618,7 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                       {/* Bottom of Poster: Smart Audio-Aware Status Pill on Left & Rating on Right */}
                       <div className={`absolute bottom-3 left-2.5 right-2.5 flex items-center justify-between gap-2 z-10 pointer-events-none ${effectiveIsPhone ? 'text-[15px]' : 'text-[10px]'}`}>
                         <div
-                          className={`flex items-center gap-2 bg-black/85 backdrop-blur-md rounded-full border border-white/15 text-white min-w-0 ${
+                          className={`flex items-center gap-2 bg-black/85 backdrop-blur-md rounded-full border border-white/15 text-white min-w-0 [word-spacing:0.05em] ${
                             effectiveIsPhone ? 'px-3.5 py-1.5 max-w-[300px] font-black' : 'px-2.5 py-0.5 max-w-[calc(100%-50px)] font-bold'
                           }`}
                           title={hasComingSoonAudios ? 'Coming Soon' : smartPosterStatus}
@@ -603,14 +626,14 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                           {hasComingSoonAudios ? (
                             <>
                               <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] shrink-0 animate-pulse" />
-                              <span className={`truncate text-amber-300 ${effectiveIsPhone ? 'text-[15px] font-black' : 'text-[9px] sm:text-[9.5px] font-extrabold'}`}>
+                              <span className={`truncate text-amber-300 tracking-normal [word-spacing:0.05em] ${effectiveIsPhone ? 'text-[15px] font-black' : 'text-[9px] sm:text-[9.5px] font-extrabold'}`}>
                                 ⏳ Coming Soon
                               </span>
                             </>
                           ) : (
                             <>
                               <span className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)] animate-pulse shrink-0" />
-                              <span className={`truncate text-sky-300 ${effectiveIsPhone ? 'text-[15px] font-black' : 'text-[9px] sm:text-[9.5px] font-extrabold'}`}>
+                              <span className={`truncate text-sky-300 tracking-normal [word-spacing:0.05em] ${effectiveIsPhone ? 'text-[15px] font-black' : 'text-[9px] sm:text-[9.5px] font-extrabold'}`}>
                                 {smartPosterStatus}
                               </span>
                             </>
@@ -710,8 +733,8 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                                   </div>
 
                                   {/* Line 2: Full Untruncated Schedule Text */}
-                                  <div className={`tracking-wide leading-snug text-white break-words ${effectiveIsPhone ? 'text-[13px] font-black' : 'text-[10.5px] font-extrabold'}`}>
-                                    🗓️ {track.scheduleText}
+                                  <div className={`tracking-normal [word-spacing:0.05em] leading-snug text-white break-words ${effectiveIsPhone ? 'text-[13px] font-black' : 'text-[10.5px] font-extrabold'}`}>
+                                    🗓️ {normalizeLineupSpacing(track.scheduleText)}
                                   </div>
 
                                   {/* Episode Progress Bar */}
@@ -736,8 +759,8 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                                   </span>
                                 )}
                               </div>
-                              <div className={`tracking-wide leading-snug text-white break-words ${effectiveIsPhone ? 'text-[13px] font-black' : 'text-[11px] font-extrabold'}`}>
-                                🗓️ {drama.schedule || 'Weekly Drop'}
+                              <div className={`tracking-normal [word-spacing:0.05em] leading-snug text-white break-words ${effectiveIsPhone ? 'text-[13px] font-black' : 'text-[11px] font-extrabold'}`}>
+                                🗓️ {normalizeLineupSpacing(drama.schedule) || 'Weekly Drop'}
                               </div>
                             </div>
                           )}
@@ -745,8 +768,8 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
 
                         {/* Clean Borderless OTT Metadata with Color-Coded Age Rating */}
                         <div className="space-y-1 pt-0.5">
-                          <div className={`flex items-center gap-1.5 text-zinc-400 min-w-0 ${effectiveIsPhone ? 'text-[13px] font-bold' : 'text-[11px] font-semibold'}`}>
-                            <span className="text-sky-400 font-bold shrink-0 whitespace-nowrap">🎬 {drama.details || '10 Episodes'}</span>
+                          <div className={`flex items-center gap-1.5 text-zinc-400 min-w-0 [word-spacing:0.05em] ${effectiveIsPhone ? 'text-[13px] font-bold' : 'text-[11px] font-semibold'}`}>
+                            <span className="text-sky-400 font-bold shrink-0 whitespace-nowrap">🎬 {normalizeLineupSpacing(drama.details) || '10 Episodes'}</span>
                             <span className="shrink-0">•</span>
                             <span className={`rounded font-black shrink-0 ${ageInfo.pillClass} ${effectiveIsPhone ? 'px-2.5 py-0.5 text-[12px]' : 'px-1.5 py-0.2 text-[9.5px]'}`}>
                               {ageInfo.label}
@@ -754,8 +777,10 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                             <span className="shrink-0">•</span>
                             <span className="text-zinc-200 shrink-0">{drama.releaseYear}</span>
                           </div>
-                          <p className={`text-zinc-400 truncate ${effectiveIsPhone ? 'text-xs' : 'text-[10.5px]'}`}>
-                            {drama.subCategory ? `✨ ${drama.subCategory}` : `${drama.category} • VIP Release`}
+                          <p className={`text-zinc-400 truncate tracking-normal [word-spacing:0.05em] ${effectiveIsPhone ? 'text-xs' : 'text-[10.5px]'}`}>
+                            {drama.subCategory
+                              ? `✨ ${normalizeLineupSpacing(drama.subCategory)}`
+                              : `${normalizeLineupSpacing(drama.category)} • VIP Release`}
                           </p>
                         </div>
                       </div>

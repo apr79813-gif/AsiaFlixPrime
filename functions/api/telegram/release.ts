@@ -9,8 +9,208 @@ interface Env {
   TELEGRAM_MAIN_CHANNEL_ID?: string;
 }
 
+const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/+yJH68LvfrT9hZDVl';
+const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
+
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
+
+const escapeTelegramHtml = (value: string): string =>
+  String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+const stripRawMediaUrls = (text?: string): string =>
+  (text || '')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const formatTitleWithUniqueYear = (rawTitle: string, releaseYear?: number | string): string => {
+  const cleanTitle = (stripRawMediaUrls(rawTitle) || rawTitle || 'AsiaFlix Prime').trim();
+  const yr = releaseYear ? String(releaseYear).trim() : '';
+  if (!yr) return cleanTitle;
+  const escapedYr = yr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (
+    new RegExp(`\\(\\s*${escapedYr}\\s*\\)`).test(cleanTitle) ||
+    /\(\s*(?:19|20)\d{2}\s*\)$/.test(cleanTitle)
+  ) {
+    return cleanTitle;
+  }
+  return `${cleanTitle} (${yr})`;
+};
+
+const buildSpacedTelegramTitle = (rawTitle: string, releaseYear?: number | string): string => {
+  const titled = formatTitleWithUniqueYear(rawTitle, releaseYear).toUpperCase();
+  const words = titled.split(/\s+/).filter(Boolean);
+  return words.map((w) => w.split('').join(' ')).join('   ');
+};
+
+interface StructuredReleaseFields {
+  title?: string;
+  releaseYear?: number | string;
+  seasonNumber?: number;
+  episodeNumber?: number | string;
+  episodeRangeLabel?: string;
+  totalEpisodesCount?: number;
+  isMovie?: boolean;
+  isCompleteSeries?: boolean;
+  audioLabel?: string;
+  rating?: number | string;
+  ageRating?: string;
+  cast?: string[];
+  slug?: string;
+  watchUrl?: string;
+  installUrl?: string;
+}
+
+const buildSpacedSeasonEpisodeLine = (payload: StructuredReleaseFields): string => {
+  const seasonPrefix = `S${String(payload.seasonNumber || 1).padStart(2, '0')}`;
+  const rawRange = (payload.episodeRangeLabel || '').trim();
+  const rawEp = String(payload.episodeNumber ?? '').trim();
+  const combined = `${rawRange} ${rawEp}`.toLowerCase();
+
+  if (payload.isMovie || combined.includes('movie')) {
+    return 'F u l l   M o v i e  ·  1 0 8 0 p';
+  }
+  const isComplete =
+    Boolean(payload.isCompleteSeries) ||
+    combined.includes('complete') ||
+    (!payload.episodeRangeLabel &&
+      Boolean(payload.totalEpisodesCount) &&
+      Number(payload.episodeNumber) >= Number(payload.totalEpisodesCount) &&
+      Number(payload.totalEpisodesCount) > 1);
+  if (isComplete) {
+    return `${seasonPrefix} · C o m p l e t e   S e r i e s`;
+  }
+
+  const rangeMatch = (rawRange || rawEp).match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+  if (rangeMatch) {
+    const startPad = String(parseInt(rangeMatch[1], 10)).padStart(2, '0');
+    const endPad = String(parseInt(rangeMatch[2], 10)).padStart(2, '0');
+    return `${seasonPrefix} · E p i s o d e  ${startPad} - ${endPad}`;
+  }
+
+  const singleMatch = (rawRange || rawEp).match(/(\d+)/);
+  if (singleMatch) {
+    const pad = String(parseInt(singleMatch[1], 10)).padStart(2, '0');
+    return `${seasonPrefix} · E p i s o d e  ${pad}`;
+  }
+
+  return `${seasonPrefix} · N o w   S t r e a m i n g`;
+};
+
+const formatTopTwoCastNames = (cast?: string[]): string => {
+  if (!Array.isArray(cast) || cast.length === 0) return 'Top Asian Cast';
+  const cleaned = cast
+    .map((entry) =>
+      String(entry || '')
+        .replace(/\([^)]*\)/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter(Boolean)
+    .slice(0, 2);
+  return cleaned.length > 0 ? cleaned.join(', ') : 'Top Asian Cast';
+};
+
+const buildCanonicalWatchInAppUrl = (payload: StructuredReleaseFields): string => {
+  const fallbackSlug =
+    (payload.slug || '').trim() ||
+    (stripRawMediaUrls(payload.title) || payload.title || 'series')
+      .toLowerCase()
+      .replace(/['’`]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') ||
+    'series';
+
+  const rawEp = String(payload.episodeRangeLabel || payload.episodeNumber || '1');
+  const epMatch = rawEp.match(/(\d+)/);
+  const fallbackEp = epMatch ? epMatch[1] : '1';
+
+  try {
+    const parsed = new URL(payload.watchUrl || 'https://asiaflixprime.pages.dev/');
+    const seriesParam = parsed.searchParams.get('series') || fallbackSlug;
+    const epParam = parsed.searchParams.get('ep') || fallbackEp;
+    return `https://asiaflixprime.pages.dev/?app_mode=1&series=${encodeURIComponent(seriesParam)}&ep=${encodeURIComponent(epParam)}`;
+  } catch {
+    return `https://asiaflixprime.pages.dev/?app_mode=1&series=${encodeURIComponent(fallbackSlug)}&ep=${encodeURIComponent(fallbackEp)}`;
+  }
+};
+
+const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
+  caption: string;
+  replyMarkup: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
+} => {
+  const spacedTitleWithYear = buildSpacedTelegramTitle(payload.title || 'AsiaFlix Prime', payload.releaseYear);
+  const spacedSeasonEpisodeLine = buildSpacedSeasonEpisodeLine(payload);
+  const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
+  const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
+
+  const audioLabel = stripRawMediaUrls(payload.audioLabel) || 'Hindi Dubbed';
+  const rawRatingStr = String(payload.rating ?? '8.5').replace(/\/10/g, '').trim() || '8.5';
+  const ageRating = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
+  const top2CastNames = formatTopTwoCastNames(payload.cast);
+  const watchInAppUrl = buildCanonicalWatchInAppUrl(payload);
+  const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
+  const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
+  const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
+
+  const caption = [
+    `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
+    escapeTelegramHtml(spacedSeasonEpisodeLine),
+    '',
+    '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+    '',
+    `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
+    `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
+    `👥 ${escapeTelegramHtml(top2CastNames)}`,
+    '',
+    '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+    '',
+    `▶️ <a href="${escapeTelegramHtml(watchInAppUrl)}">${isMoviePost ? 'WATCH FULL MOVIE IN APP' : 'WATCH EPISODE IN APP'}</a>`,
+    '',
+    `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
+    '',
+    `📢 <a href="${escapeTelegramHtml(channelUrl)}">AsiaFlix Prime</a> • 👑 <a href="${escapeTelegramHtml(vipGroupUrl)}">VIP Group</a>`,
+    '',
+    'AsiaFlix Prime ✦',
+  ].join('\n');
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: '📲 Install App', url: installUrl },
+        { text: '📢 Join Official Channel', url: channelUrl },
+      ],
+    ],
+  };
+
+  return { caption, replyMarkup };
+};
+
+const replaceLegacyChannelLinksInText = (text: string): string =>
+  text.replace(/https?:\/\/t\.me\/aisaflixprime\/?/gi, OFFICIAL_TELEGRAM_CHANNEL_URL);
+
+const normalizeReplyMarkupUrls = (markup: unknown): unknown => {
+  if (!markup || typeof markup !== 'object') return markup;
+  const obj = markup as { inline_keyboard?: Array<Array<Record<string, unknown>>> };
+  if (!Array.isArray(obj.inline_keyboard)) return markup;
+  return {
+    ...obj,
+    inline_keyboard: obj.inline_keyboard.map((row) =>
+      Array.isArray(row)
+        ? row.map((btn) =>
+            btn && typeof btn === 'object' && typeof btn.url === 'string'
+              ? { ...btn, url: replaceLegacyChannelLinksInText(btn.url) }
+              : btn
+          )
+        : row
+    ),
+  };
+};
 
 const collectCandidateTokens = (bodyToken: unknown, env: Env): string[] => {
   const extraTokens = (env.TELEGRAM_BOT_TOKENS || '')
@@ -164,13 +364,56 @@ async function postReleaseToSingleTarget(
 export const onRequestPost = async (context: { request: Request; env: Env }) => {
   try {
     const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
-    const rawCaption =
+    const rawCaptionInput =
       typeof body.caption === 'string' && body.caption.trim()
         ? body.caption.trim()
         : typeof body.text === 'string'
         ? body.text.trim()
         : '';
-    const caption = rawCaption.slice(0, 4096);
+
+    const structuredTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    const hasSpacedTemplateAlready =
+      rawCaptionInput.includes('-_--_--_--_-') && rawCaptionInput.includes('AsiaFlix Prime ✦');
+
+    const builtFromStructured =
+      structuredTitle && (!rawCaptionInput || body.useSpacedTemplate === true || !hasSpacedTemplateAlready)
+        ? buildSpacedReleaseCaptionAndMarkup({
+            title: structuredTitle,
+            releaseYear:
+              typeof body.releaseYear === 'string' || typeof body.releaseYear === 'number'
+                ? body.releaseYear
+                : undefined,
+            seasonNumber: typeof body.seasonNumber === 'number' ? body.seasonNumber : 1,
+            episodeNumber:
+              typeof body.episodeNumber === 'string' || typeof body.episodeNumber === 'number'
+                ? body.episodeNumber
+                : undefined,
+            episodeRangeLabel:
+              typeof body.episodeRangeLabel === 'string' ? body.episodeRangeLabel : undefined,
+            totalEpisodesCount:
+              typeof body.totalEpisodesCount === 'number' ? body.totalEpisodesCount : undefined,
+            isMovie: typeof body.isMovie === 'boolean' ? body.isMovie : undefined,
+            isCompleteSeries:
+              typeof body.isCompleteSeries === 'boolean' ? body.isCompleteSeries : undefined,
+            audioLabel: typeof body.audioLabel === 'string' ? body.audioLabel : undefined,
+            rating:
+              typeof body.rating === 'string' || typeof body.rating === 'number'
+                ? body.rating
+                : undefined,
+            ageRating: typeof body.ageRating === 'string' ? body.ageRating : undefined,
+            cast: Array.isArray(body.cast)
+              ? body.cast.filter((c): c is string => typeof c === 'string')
+              : undefined,
+            slug: typeof body.slug === 'string' ? body.slug : undefined,
+            watchUrl: typeof body.watchUrl === 'string' ? body.watchUrl : undefined,
+            installUrl: typeof body.installUrl === 'string' ? body.installUrl : undefined,
+          })
+        : null;
+
+    const captionSource = builtFromStructured
+      ? builtFromStructured.caption
+      : replaceLegacyChannelLinksInText(rawCaptionInput);
+    const caption = captionSource.slice(0, 4096);
     const targetChatIds = collectTargetChatIds(body, context.env);
     const candidateTokens = collectCandidateTokens(body.botToken, context.env);
 
@@ -190,7 +433,11 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       );
     }
 
-    const replyMarkup = body.replyMarkup && typeof body.replyMarkup === 'object' ? body.replyMarkup : undefined;
+    const rawReplyMarkup =
+      body.replyMarkup && typeof body.replyMarkup === 'object'
+        ? body.replyMarkup
+        : builtFromStructured?.replyMarkup;
+    const replyMarkup = normalizeReplyMarkupUrls(rawReplyMarkup);
     const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
     const imageUrl =
       typeof body.imageUrl === 'string' && body.imageUrl.trim()

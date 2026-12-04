@@ -4287,7 +4287,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
 
                   <a
-                    href="https://t.me/aisaflixprime"
+                    href="https://t.me/+yJH68LvfrT9hZDVl"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full p-3 rounded-xl bg-[#07070c] border border-white/12 text-pink-200 text-xs font-bold flex items-center justify-center gap-2"

@@ -120,6 +120,7 @@ import {
   addDanmakuCue,
   DanmakuCue,
   parseSrtOrVttContent,
+  convertToNaturalHinglish,
   normalizeSubtitleUrl,
   fetchSubtitleTextWithFallback,
   resolveUniversalVideoSource,
@@ -268,6 +269,61 @@ function extractNumericEp(episodeNumber: number | string): number {
   return m ? parseInt(m[1], 10) : 1;
 }
 
+const WIKI_STOP_WORDS = new Set(['the', 'a', 'an', 'of', 'in', 'on', 'at', 'for', 'and', 'or', 'tv', 'series', 'drama', 'film', 'movie', 'miniseries', 'season']);
+
+function normalizeStrictTitleTokens(raw: string): { base: string; tokens: string[] } {
+  const stripped = String(raw || '')
+    .toLowerCase()
+    .replace(/\((?:19|20)\d{2}\)/g, ' ')
+    .replace(/\([^)]*(?:tv\s*series|television\s*series|web\s*series|miniseries|film|movie|season)[^)]*\)/gi, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const words = stripped.split(' ').filter(Boolean);
+  const meaningful = words.filter((w) => !WIKI_STOP_WORDS.has(w));
+  return {
+    base: stripped,
+    tokens: meaningful.length > 0 ? meaningful : words,
+  };
+}
+
+function isStrictWikiTitleMatch(
+  requestedTitle: string,
+  wikiTitle?: string,
+  wikiSummary?: string,
+  category?: string
+): boolean {
+  if (!requestedTitle || !wikiTitle) return false;
+  const req = normalizeStrictTitleTokens(requestedTitle);
+  const wik = normalizeStrictTitleTokens(wikiTitle);
+  if (!req.base || !wik.base) return false;
+
+  // Reject blatant American/British Western series mismatch when catalog entry is Asian Drama/Movie
+  const summaryLow = (wikiSummary || '').toLowerCase();
+  const isAsianCatalog = /k-drama|c-drama|asian|korean|chinese|japanese|thai/i.test(category || '');
+  if (
+    isAsianCatalog &&
+    /\b(?:american television|american comedy-drama|american drama series|hbo|showtime|british television)\b/i.test(summaryLow) &&
+    !/\b(?:south korean|korean|chinese|japanese|taiwanese|thai|asian)\b/i.test(summaryLow)
+  ) {
+    return false;
+  }
+
+  if (req.base === wik.base) return true;
+
+  // Every meaningful token from both titles must align closely (prevents "Nine to Six" matching "Six Feet Under")
+  const reqSet = new Set(req.tokens);
+  const wikSet = new Set(wik.tokens);
+  const commonCount = req.tokens.filter((t) => wikSet.has(t)).length;
+  const allReqMatched = commonCount === req.tokens.length;
+  const allWikMatched = wik.tokens.every((t) => reqSet.has(t));
+
+  if (allReqMatched && allWikMatched) return true;
+  if (allReqMatched && wik.tokens.length <= req.tokens.length + 1) return true;
+
+  return false;
+}
+
 interface StreamableEpisodeEntry {
   epNum: number;
   label: string;
@@ -383,12 +439,41 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const isAdmin = Boolean(isAdminAuthenticated);
   const effectiveCaptureBypass = canBypassCaptureProtection || isAdmin;
+  const [selectedSeason, setSelectedSeason] = useState<number>(() => drama?.seasonNumber || 1);
+
+  const getEpisodeSeasonNum = (ep: EpisodeItem): number => {
+    if (typeof ep.seasonNumber === 'number' && ep.seasonNumber > 0) return ep.seasonNumber;
+    const m = String(ep.title || '').match(/\bS(?:eason)?\s*0?(\d+)\b/i);
+    return m ? Number(m[1]) : 1;
+  };
+
+  const availableSeasonsList = useMemo(() => {
+    if (!drama) return [1];
+    const set = new Set<number>();
+    if (drama.seasons && drama.seasons.length > 0) {
+      drama.seasons.forEach((s) => {
+        if (s.seasonNumber > 0) set.add(s.seasonNumber);
+      });
+    }
+    (drama.episodes || []).forEach((ep) => {
+      set.add(getEpisodeSeasonNum(ep));
+    });
+    if (set.size === 0) set.add(1);
+    return Array.from(set).sort((a, b) => a - b);
+  }, [drama]);
+
+  const hasMultipleSeasons = availableSeasonsList.length > 1;
+  const selectedSeasonMeta = useMemo(
+    () => drama?.seasons?.find((s) => s.seasonNumber === selectedSeason),
+    [drama?.seasons, selectedSeason]
+  );
 
   // Extract a clean single Telegram URL per audio track (excluding Es/Stream links)
   const extractCleanTrackTelegram = (track: AudioType): string | undefined => {
     if (!drama) return undefined;
     const epWithTg = drama.episodes.find(
       (e) =>
+        (!hasMultipleSeasons || getEpisodeSeasonNum(e) === selectedSeason) &&
         (track === 'Hindi Fan Dubbed'
           ? e.audio === 'Hindi Fan Dubbed' || e.audio === 'Fan Dubbed'
           : e.audio === track) &&
@@ -396,6 +481,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         e.telegramUrl.startsWith('http')
     );
     if (epWithTg?.telegramUrl) return epWithTg.telegramUrl;
+
+    if (selectedSeasonMeta?.telegramUrl && selectedSeasonMeta.telegramUrl.startsWith('http')) {
+      return selectedSeasonMeta.telegramUrl;
+    }
 
     const raw =
       track === 'Hindi Dubbed'
@@ -419,10 +508,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return undefined;
   };
 
-  // Helper to get streamable episodes list for any track
-  const getStreamableEpisodesForTrack = (track: AudioType): StreamableEpisodeEntry[] => {
+  // Helper to get streamable episodes list for any track (season-scoped when multiple seasons exist)
+  const getStreamableEpisodesForTrack = (
+    track: AudioType,
+    seasonOverride?: number
+  ): StreamableEpisodeEntry[] => {
     if (!drama) return [];
-    const matched = drama.episodes.filter((e) =>
+    const targetSeason = seasonOverride ?? selectedSeason;
+    const seasonScopedEpisodes = hasMultipleSeasons
+      ? drama.episodes.filter((ep) => getEpisodeSeasonNum(ep) === targetSeason)
+      : drama.episodes;
+    const workingPool = seasonScopedEpisodes.length > 0 ? seasonScopedEpisodes : drama.episodes;
+
+    const matched = workingPool.filter((e) =>
       track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed'
         ? e.audio === 'Hindi Fan Dubbed' || e.audio === 'Fan Dubbed'
         : e.audio === track
@@ -458,7 +556,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         : track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed'
         ? 'fanDubCustomAudioLink'
         : 'origCustomAudioLink';
-    drama.episodes.forEach((ep) => {
+    workingPool.forEach((ep) => {
       const customAudio = ep[customField];
       if (!customAudio || !/^https?:\/\//i.test(customAudio)) return;
       const epNum = extractNumericEp(ep.episodeNumber);
@@ -498,7 +596,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     // Case 1 / 2 / 3 Per-Episode Fan-Dub Eligibility:
     // ONLY auto-enable Hindi Fan Dubbed for episodes that actually have subtitle tracks or explicit Fan-Dub links.
-    const dramaIsSingleOrMovie = isMovieContent(drama) || drama.episodes.length <= 1;
+    const dramaIsSingleOrMovie = isMovieContent(drama) || workingPool.length <= 1;
     const hasDramaLevelSubs = Boolean(
       (drama.subtitleTracks && drama.subtitleTracks.length > 0) ||
         (drama.subtitles && Object.keys(drama.subtitles).length > 0)
@@ -512,8 +610,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       );
 
     if (list.length === 0 && (track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed')) {
-      const sourcePool = drama.episodes;
-      sourcePool.forEach((ep) => {
+      workingPool.forEach((ep) => {
         if (!hasEpExplicitSubs(ep) && !(dramaIsSingleOrMovie && hasDramaLevelSubs)) return;
         const sUrl =
           getStreamLinkForTrack(ep, ep.audio, drama) ||
@@ -696,7 +793,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   );
 
   // Multi-Language Subtitles (CC) & Smart Hard-Sub Auto-Blur / Pure Transparent Engine
-  const [activeSubLang, setActiveSubLang] = useState<string>('off');
+  const [activeSubLang, setActiveSubLang] = useState<string>(() => {
+    const pref = (vipProfileDefaults?.preferredSubLang || '').trim().toLowerCase();
+    if (pref === 'off') return 'off';
+    if (!pref || pref === 'hi' || pref === 'hin' || pref === 'hindi' || pref === 'hinglish') {
+      return 'hinglish';
+    }
+    return pref;
+  });
   const [uploadedSubCues, setUploadedSubCues] = useState<{ label: string; cues: SubtitleCue[] } | null>(null);
   const [parsedSubCues, setParsedSubCues] = useState<Array<{ id: number; start: number; end: number; text: string }>>([]);
   const [activeCue, setActiveCue] = useState<{ id: number; start: number; end: number; text: string } | null>(null);
@@ -815,7 +919,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [selectedDirector, setSelectedDirector] = useState<DirectorProfile | null>(null);
   const [directorPhotoUrl, setDirectorPhotoUrl] = useState<string | null>(null);
   const [isAboutExpanded, setIsAboutExpanded] = useState<boolean>(false);
-  const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [activeDetailNav, setActiveDetailNav] = useState<'about' | 'cast' | 'director' | 'episodes' | 'similar'>('about');
   const [wikiDetails, setWikiDetails] = useState<DramaWikiDetails | null>(null);
   const [wikiLoading, setWikiLoading] = useState<boolean>(false);
@@ -965,7 +1068,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setLoopPointB(null);
     setAutoNextCountdown(null);
     setWatchPartyRoom(initialPartyRoom || null);
-    setActiveSubLang(vipProfileDefaults?.preferredSubLang || 'off');
+    setSelectedSeason(drama?.seasonNumber || availableSeasonsList[0] || 1);
+    const rawPrefSub = (vipProfileDefaults?.preferredSubLang || '').trim().toLowerCase();
+    setActiveSubLang(
+      rawPrefSub === 'off'
+        ? 'off'
+        : !rawPrefSub ||
+            rawPrefSub === 'hi' ||
+            rawPrefSub === 'hin' ||
+            rawPrefSub === 'hindi' ||
+            rawPrefSub === 'hinglish'
+        ? 'hinglish'
+        : rawPrefSub
+    );
     setParsedSubCues([]);
     setActiveCue(null);
     activeCueRef.current = null;
@@ -1082,11 +1197,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!engine) return;
     if (drama?.id) {
       const epForSub = activeStreamEp || 1;
-      const matchedEpForVault = drama.episodes.find(
-        (ep) => extractNumericEp(ep.episodeNumber) === epForSub
-      );
+      const matchedEpForVault =
+        drama.episodes.find(
+          (ep) =>
+            extractNumericEp(ep.episodeNumber) === epForSub &&
+            (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason)
+        ) || drama.episodes.find((ep) => extractNumericEp(ep.episodeNumber) === epForSub);
       const activeSubUrlForVault =
         matchedEpForVault?.subtitles?.[activeSubLang]?.url ||
+        (activeSubLang === 'hinglish' ? matchedEpForVault?.subtitles?.['hi']?.url : undefined) ||
         matchedEpForVault?.subtitleLink ||
         matchedEpForVault?.subtitleTracks?.[0]?.url ||
         '';
@@ -1186,8 +1305,31 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }, stepMs);
     const watchdog = window.setInterval(() => {
       const vid = videoRef.current;
-      if (vid && vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
-        clearMidBufferTimer();
+      if (!vid || vid.ended || isCinematicIntroPlayingRef.current) return;
+
+      if (
+        vid.readyState >= 2 &&
+        vid.paused &&
+        !hasPlaybackStartedRef.current &&
+        !bufferingPausedRef.current &&
+        !mediaErrorState
+      ) {
+        vid.play().catch(() => {
+          vid.muted = true;
+          setIsAudioMuted(true);
+          vid.play().catch(() => {});
+        });
+      }
+
+      if (
+        (vid.currentTime > 0 && !vid.paused && vid.readyState >= 2) ||
+        vid.readyState >= 3 ||
+        (vid.readyState >= 2 && !vid.paused)
+      ) {
+        if (midBufferTimerRef.current !== null) {
+          window.clearTimeout(midBufferTimerRef.current);
+          midBufferTimerRef.current = null;
+        }
         setLoadPercent(100);
         setIsVideoLoading(false);
         setIsMidStreamBuffering(false);
@@ -1198,7 +1340,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       window.clearInterval(timer);
       window.clearInterval(watchdog);
     };
-  }, [isVideoLoading, isMidStreamBuffering, activeStreamEp, drama?.id, clearMidBufferTimer]);
+  }, [isVideoLoading, isMidStreamBuffering, activeStreamEp, drama?.id, mediaErrorState]);
 
   useEffect(() => {
     voiceEngineRef.current?.setPlaybackRate(effectivePlaybackRate);
@@ -1329,9 +1471,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     void fetchDramaWikiDetails(drama.title).then((details) => {
       if (cancelled) return;
-      setWikiDetails(details);
+      const verifiedDetails =
+        details && isStrictWikiTitleMatch(drama.title, details.title, details.summary, drama.category)
+          ? details
+          : null;
+      setWikiDetails(verifiedDetails);
       setWikiLoading(false);
-      const nextResolved = resolveSeriesCastAndDirector(drama, details);
+      const nextResolved = resolveSeriesCastAndDirector(drama, verifiedDetails);
       if (nextResolved.cast.length > 0) {
         loadActorPortraits(nextResolved.cast.map((c) => c.name));
       }
@@ -1520,11 +1666,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   if (!drama) return null;
 
   const isMovie = isMovieContent(drama);
+  const activeSeasons = availableSeasonsList;
+  const effectiveHeroBackdrop =
+    selectedSeasonMeta?.backdrop ||
+    selectedSeasonMeta?.heroBanner ||
+    drama.backdrop ||
+    drama.poster;
+  const effectiveHeroBanner2 =
+    selectedSeasonMeta?.heroBanner2 || drama.heroBanner2 || effectiveHeroBackdrop;
+  const effectiveHeroYear = selectedSeasonMeta?.releaseYear || drama.releaseYear;
+  const effectiveSynopsis = (selectedSeasonMeta?.synopsis || drama.synopsis || '').trim();
+  const effectiveSeasonDetails = selectedSeasonMeta?.details || drama.details;
+  const effectiveSeasonStatus = selectedSeasonMeta?.statusText || drama.statusText || drama.status;
+  const effectiveSeasonSchedule =
+    selectedSeasonMeta?.schedule !== undefined ? selectedSeasonMeta.schedule : drama.schedule;
 
   const hasActiveTrackSchedules = Boolean(drama.activeTrackSchedules && drama.activeTrackSchedules.length > 0);
   const isDroppingToday = hasActiveTrackSchedules
     ? Boolean(drama.activeTrackSchedules?.some((t) => isAiringToday(t.scheduleText)))
-    : Boolean(drama.activeTrackSchedules === undefined && drama.schedule && isAiringToday(drama.schedule));
+    : Boolean(drama.activeTrackSchedules === undefined && effectiveSeasonSchedule && isAiringToday(effectiveSeasonSchedule));
 
   const currentAudioLink = audioLinkMap[activeAudio] || audioLinkMap[availableTrackList[0]];
 
@@ -1556,16 +1716,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const currentEpObj =
     drama.episodes.find(
       (ep) =>
+        (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason) &&
         extractNumericEp(ep.episodeNumber) === (currentPlayingStream?.epNum ?? activeStreamEp) &&
         (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed'
           ? ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed'
           : ep.audio === activeAudio)
     ) ||
     drama.episodes.find(
+      (ep) =>
+        (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason) &&
+        extractNumericEp(ep.episodeNumber) === (currentPlayingStream?.epNum ?? activeStreamEp)
+    ) ||
+    drama.episodes.find(
       (ep) => extractNumericEp(ep.episodeNumber) === (currentPlayingStream?.epNum ?? activeStreamEp)
     );
   const activeCustomThumbnail =
     currentEpObj?.thumbnailUrl ||
+    selectedSeasonMeta?.thumbnailUrl ||
     (activeStreamEp !== null ? drama.episodeThumbnails?.[activeStreamEp] : undefined) ||
     drama.thumbnailUrl;
 
@@ -1616,18 +1783,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const directByCode = new Map<string, SubOptionItem>();
 
     Object.values(subMap).forEach((item) => {
-      const meta = resolveSubtitleLangMeta(item.code);
+      const rawMeta = resolveSubtitleLangMeta(item.code);
+      const isMergedHinglish = rawMeta.code === 'hi' || rawMeta.code === 'hinglish';
+      const normCode = isMergedHinglish ? 'hinglish' : rawMeta.code;
+      const normLabel = isMergedHinglish ? '🇮🇳 Hinglish (Natural Hindi + English)' : rawMeta.label;
+      const normShort = isMergedHinglish ? 'Hng' : rawMeta.shortPrefix;
+      const normGtx = isMergedHinglish ? 'hinglish' : rawMeta.gtxCode;
       const epTag =
-        activeEpNumForLookup !== null && !isMovie ? `${meta.shortPrefix}${activeEpNumForLookup}` : meta.shortPrefix;
-      if (!directByCode.has(meta.code)) {
-        directByCode.set(meta.code, {
-          code: meta.code,
-          label: meta.label,
-          langTag: meta.langTag,
+        activeEpNumForLookup !== null && !isMovie ? `${normShort}${activeEpNumForLookup}` : normShort;
+      if (!directByCode.has(normCode)) {
+        directByCode.set(normCode, {
+          code: normCode,
+          label: normLabel,
+          langTag: rawMeta.langTag,
           url: item.url,
-          displayLabel: `${meta.label} (${epTag})`,
+          displayLabel: `${normLabel} (${epTag})`,
           isDirect: true,
-          gtxCode: meta.gtxCode,
+          gtxCode: normGtx,
         });
       }
     });
@@ -1640,18 +1812,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           : lower.includes('kor')
           ? 'ko'
           : lower.includes('hin')
-          ? 'hi'
+          ? 'hinglish'
           : `sub${idx + 1}`;
-        const meta = resolveSubtitleLangMeta(guessedToken);
-        if (!directByCode.has(meta.code)) {
-          directByCode.set(meta.code, {
-            code: meta.code,
-            label: meta.label || legacy.label,
-            langTag: meta.langTag,
+        const rawMeta = resolveSubtitleLangMeta(guessedToken);
+        const isMergedHinglish = rawMeta.code === 'hi' || rawMeta.code === 'hinglish';
+        const normCode = isMergedHinglish ? 'hinglish' : rawMeta.code;
+        const normLabel = isMergedHinglish ? '🇮🇳 Hinglish (Natural Hindi + English)' : rawMeta.label;
+        const normGtx = isMergedHinglish ? 'hinglish' : rawMeta.gtxCode;
+        if (!directByCode.has(normCode)) {
+          directByCode.set(normCode, {
+            code: normCode,
+            label: normLabel || legacy.label,
+            langTag: rawMeta.langTag,
             url: legacy.url,
             displayLabel: legacy.label,
             isDirect: true,
-            gtxCode: meta.gtxCode,
+            gtxCode: normGtx,
           });
         }
       });
@@ -1659,15 +1835,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     const directList = Array.from(directByCode.values());
 
-    // If no SRT link was uploaded in Google Sheet, still expose all 15 Auto-AI subtitle languages so viewers & Hindi Fan Dubbed have timed subtitles
+    // If no SRT link was uploaded in Google Sheet, expose unified Auto-AI subtitle languages (single Hinglish option)
     const primaryBaseTrack =
-      directByCode.get('en') || directByCode.get('hi') || directList[0];
+      directByCode.get('en') || directByCode.get('hinglish') || directList[0];
 
     const finalOptions: SubOptionItem[] = [];
     const includedCodes = new Set<string>();
 
-    // First include all directly uploaded tracks in catalog order, then fill out all 15 languages via auto-translate/auto-sync
+    // First include all directly uploaded tracks in catalog order (merging 'hi' into unified 'hinglish')
     SUBTITLE_LANGUAGE_CATALOG.forEach((cat) => {
+      if (cat.code === 'hi') return;
       includedCodes.add(cat.code);
       const directHit = directByCode.get(cat.code);
       if (directHit) {
@@ -1685,7 +1862,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     });
 
-    // Append any custom uploaded languages outside the core 15
+    // Append any custom uploaded languages outside the core list
     directList.forEach((d) => {
       if (!includedCodes.has(d.code)) {
         finalOptions.push(d);
@@ -2699,8 +2876,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return;
     }
 
-    const option = AI_DUB_AUDIO_TRACKS.find((t) => t.code === langCode);
-    if (!option || !engine) return;
+    const normalizedDubCode =
+      langCode === 'hi' || langCode === 'hindi' || langCode === 'hin' ? 'hinglish' : langCode;
+    const option = AI_DUB_AUDIO_TRACKS.find((t) => t.code === normalizedDubCode);
+    if (!option || !engine) {
+      setIsAiDubLoading(false);
+      return;
+    }
 
     setActiveAiDubTrack(option.code);
     setIsAiDubLoading(true);
@@ -2730,7 +2912,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       } else {
         const preferredBase =
           availableSubLanguages.find((s) => s.isDirect && s.code === 'en' && s.url) ||
-          availableSubLanguages.find((s) => s.isDirect && s.code === 'hi' && s.url) ||
+          availableSubLanguages.find((s) => s.isDirect && s.code === 'hinglish' && s.url) ||
           availableSubLanguages.find((s) => s.isDirect && s.url) ||
           availableSubLanguages.find((s) => s.url);
         if (preferredBase?.url) {
@@ -2756,7 +2938,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             dramaId: drama.id,
             dramaTitle: drama.title,
             epNum: activeStreamEp || 1,
-            synopsis: drama.synopsis,
+            synopsis: effectiveSynopsis || drama.synopsis,
             storyParagraphs: wikiDetails?.storyParagraphs,
             cast: resolvedCastAndDirector.cast.map((c) => c.name),
             durationSec: videoDuration || 2700,
@@ -2826,10 +3008,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return;
     }
 
-    // Auto-select first subtitle track if Subtitles are currently OFF
+    // Auto-select unified Hinglish track if Subtitles are currently OFF
     let selectedTrack = availableSubLanguages.find((s) => s.code === activeSubLang);
     if (activeSubLang === 'off' && availableSubLanguages.length > 0) {
-      selectedTrack = availableSubLanguages.find((s) => s.code === 'hi') || availableSubLanguages[0];
+      selectedTrack =
+        availableSubLanguages.find((s) => s.code === 'hinglish') || availableSubLanguages[0];
       setActiveSubLang(selectedTrack.code);
     }
 
@@ -2852,21 +3035,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleSelectSubLang = (langCode: string) => {
-    setActiveSubLang(langCode);
+    const normCode =
+      langCode === 'hi' || langCode === 'hin' || langCode === 'hindi' ? 'hinglish' : langCode;
+    setActiveSubLang(normCode);
     setActiveCue(null);
     activeCueRef.current = null;
     const isFanDubActiveLocked = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
-    if (langCode === 'off') {
+    if (normCode === 'off') {
       if (isSubtitleAudioOn && !activeAiDubTrack && !isFanDubActiveLocked) {
         voiceEngineRef.current?.disable();
         setIsSubtitleAudioOn(false);
       }
       showHudFeedback('💬 Subtitles: Off');
-    } else if (langCode === 'local') {
-      if (!activeAiDubTrack && !isFanDubActiveLocked) voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
+    } else if (normCode === 'local') {
+      if (!activeAiDubTrack && !isFanDubActiveLocked) {
+        voiceEngineRef.current?.setLanguage('hinglish', 'hi-IN');
+      }
       showHudFeedback('💬 Subtitles: Local File Active');
     } else {
-      const matched = availableSubLanguages.find((s) => s.code === langCode);
+      const matched = availableSubLanguages.find((s) => s.code === normCode);
       if (matched) {
         if (!activeAiDubTrack && !isFanDubActiveLocked) {
           voiceEngineRef.current?.setLanguage(matched.code, matched.langTag);
@@ -2880,7 +3067,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   };
 
-  // Auto-Fetch & Parse Remote .SRT / .MD.SRT / .VTT Subtitle File (+ On-The-Fly Auto-Translation across 15 languages + Auto-Subtitle Fallback Vault)
+  // Auto-Fetch & Parse Remote .SRT / .MD.SRT / .VTT Subtitle File (+ On-The-Fly Auto-Translation + Zero Stuck Errors)
   useEffect(() => {
     if (activeSubLang === 'off') {
       setParsedSubCues([]);
@@ -2891,14 +3078,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     if (activeSubLang === 'local' && uploadedSubCues) {
       if (activeAudio !== 'Hindi Fan Dubbed' && activeAudio !== 'Fan Dubbed' && !activeAiDubTrack) {
-        voiceEngineRef.current?.setLanguage('hi', 'hi-IN');
+        voiceEngineRef.current?.setLanguage('hinglish', 'hi-IN');
       }
       setParsedSubCues(uploadedSubCues.cues);
       setIsSubLoading(false);
       return;
     }
     const track = availableSubLanguages.find((s) => s.code === activeSubLang);
-    const directEpTrack = currentEpObj?.subtitles?.[activeSubLang];
+    const directEpTrack =
+      currentEpObj?.subtitles?.[activeSubLang] ||
+      (activeSubLang === 'hinglish' ? currentEpObj?.subtitles?.['hi'] : undefined);
     const resolvedUrl = (directEpTrack?.url || track?.url) ? normalizeSubtitleUrl(directEpTrack?.url || track?.url || '') : '';
     const needsAutoTranslate = Boolean(track && !track.isDirect && !directEpTrack?.url);
 
@@ -2917,7 +3106,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           if (baseCues.length === 0) {
             setParsedSubCues([]);
             setIsSubLoading(false);
-            showHudFeedback('⚠️ Subtitle file empty or unsupported format');
             return;
           }
           if (drama?.id) {
@@ -2935,7 +3123,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               showHudFeedback(`💬 ${track.label} Captions Ready`);
             }
           } else {
-            setParsedSubCues(baseCues);
+            const finalCues =
+              activeSubLang === 'hinglish'
+                ? baseCues.map((c) =>
+                    /[\u0900-\u097F]/.test(c.text)
+                      ? { ...c, text: convertToNaturalHinglish(c.text) }
+                      : c
+                  )
+                : baseCues;
+            setParsedSubCues(finalCues);
             setIsSubLoading(false);
           }
         })
@@ -2955,7 +3151,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         dramaId: drama.id,
         dramaTitle: drama.title,
         epNum: activeEpNumForLookup || 1,
-        synopsis: drama.synopsis,
+        synopsis: effectiveSynopsis || drama.synopsis,
         storyParagraphs: wikiDetails?.storyParagraphs,
         cast: resolvedCastAndDirector.cast.map((c) => c.name),
         durationSec: videoDuration || 2700,
@@ -3084,9 +3280,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       : null;
 
   const totalEpisodesNum =
+    selectedSeasonMeta?.totalEpisodes ||
     drama.totalEpisodes ||
     (() => {
-      const m = drama.details?.match(/(\d+)/);
+      const m = effectiveSeasonDetails?.match(/(\d+)/);
       return m ? parseInt(m[1], 10) : activeTrackStreamables.length || 16;
     })();
 
@@ -3193,6 +3390,43 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         } catch {}
       }
 
+      if (vid.readyState >= 2) {
+        clearMidBufferTimer();
+        setLoadPercent(100);
+        setIsVideoLoading(false);
+        setIsMidStreamBuffering(false);
+        setIsVideoFrameReady(true);
+      }
+
+      const startVideoWithAutoplayFallback = () => {
+        vid
+          .play()
+          .then(() => {
+            if (vid.readyState >= 2) {
+              clearMidBufferTimer();
+              setLoadPercent(100);
+              setIsVideoLoading(false);
+              setIsMidStreamBuffering(false);
+              setIsVideoFrameReady(true);
+            }
+          })
+          .catch(() => {
+            // Browser autoplay policy blocked unmuted play() after 3.5s timer — mute & start instantaneously instead of hanging at 0:00
+            vid.muted = true;
+            setIsAudioMuted(true);
+            vid
+              .play()
+              .then(() => {
+                setLoadPercent(100);
+                setIsVideoLoading(false);
+                setIsMidStreamBuffering(false);
+                setIsVideoFrameReady(true);
+                showHudFeedback('🔇 Auto-muted for instant play — tap volume to unmute');
+              })
+              .catch(() => {});
+          });
+      };
+
       if (isExternalAudioActive && aud && !aud.error && !forceBuiltinAudio) {
         vid.muted = true;
         vid.volume = 0;
@@ -3203,7 +3437,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         aud.playbackRate = vid.playbackRate || playbackSpeed;
         aud.muted = isAudioMuted;
         aud.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-        vid.play().catch(() => {});
+        startVideoWithAutoplayFallback();
         aud
           .play()
           .then(() => {
@@ -3219,7 +3453,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         if (!isSubtitleAudioOn) {
           vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
         }
-        vid.play().catch(() => {});
+        startVideoWithAutoplayFallback();
       }
     }
   };
@@ -3235,11 +3469,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setSessionDataMb(0);
       autoSkippedEpKeyRef.current = '';
       if (drama?.id) {
-        const nextEpObj = drama.episodes.find(
-          (ep) => extractNumericEp(ep.episodeNumber) === epNum
-        );
+        const nextEpObj =
+          drama.episodes.find(
+            (ep) =>
+              extractNumericEp(ep.episodeNumber) === epNum &&
+              (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason)
+          ) || drama.episodes.find((ep) => extractNumericEp(ep.episodeNumber) === epNum);
         const nextSubUrl =
           nextEpObj?.subtitles?.[activeSubLang]?.url ||
+          (activeSubLang === 'hinglish' ? nextEpObj?.subtitles?.['hi']?.url : undefined) ||
           nextEpObj?.subtitleLink ||
           nextEpObj?.subtitleTracks?.[0]?.url ||
           '';
@@ -3934,9 +4172,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     sleepTimerMode !== 'off' ||
     Boolean(watchPartyRoom);
 
-  // Episodes matching active stream audio category tab (per-episode eligibility for Hindi Fan Dubbed)
+  // Episodes matching active season + audio category tab (per-episode eligibility for Hindi Fan Dubbed)
   const episodesForActiveAudio = (() => {
-    const directMatches = drama.episodes.filter((ep) =>
+    const seasonScoped = hasMultipleSeasons
+      ? drama.episodes.filter((ep) => getEpisodeSeasonNum(ep) === selectedSeason)
+      : drama.episodes;
+    const pool = seasonScoped.length > 0 ? seasonScoped : drama.episodes;
+
+    const directMatches = pool.filter((ep) =>
       activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed'
         ? ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed'
         : ep.audio === activeAudio
@@ -3944,14 +4187,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (directMatches.length > 0) return directMatches;
 
     if (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed') {
-      const dramaIsSingleOrMovie = isMovieContent(drama) || drama.episodes.length <= 1;
+      const dramaIsSingleOrMovie = isMovieContent(drama) || pool.length <= 1;
       const hasDramaSubs = Boolean(
         (drama.subtitleTracks && drama.subtitleTracks.length > 0) ||
           (drama.subtitles && Object.keys(drama.subtitles).length > 0)
       );
       const seenNums = new Set<number>();
       const fanDubFallback: EpisodeItem[] = [];
-      const sorted = [...drama.episodes].sort((a, b) => extractNumericEp(a.episodeNumber) - extractNumericEp(b.episodeNumber));
+      const sorted = [...pool].sort((a, b) => extractNumericEp(a.episodeNumber) - extractNumericEp(b.episodeNumber));
       for (const ep of sorted) {
         const epNum = extractNumericEp(ep.episodeNumber);
         if (seenNums.has(epNum)) continue;
@@ -4781,10 +5024,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   syncSubtitleAndVoiceOnTime(vid.currentTime, true, vid.paused);
                 }}
                 onLoadedData={(e) => {
-                  setIsVideoLoading(false);
-                  setIsMidStreamBuffering(false);
-                  if (e.currentTarget.readyState >= 3) {
+                  const vid = e.currentTarget;
+                  if (vid.readyState >= 2) {
+                    clearMidBufferTimer();
+                    setLoadPercent(100);
+                    setIsVideoLoading(false);
+                    setIsMidStreamBuffering(false);
                     setIsVideoFrameReady(true);
+                    if (!isCinematicIntroPlayingRef.current && vid.paused && !hasPlaybackStartedRef.current) {
+                      vid.play().catch(() => {
+                        vid.muted = true;
+                        setIsAudioMuted(true);
+                        vid.play().catch(() => {});
+                      });
+                    }
                   }
                 }}
                 onError={() => {
@@ -4845,9 +5098,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     if (!vid.paused) vid.pause();
                   } else if (vid.paused && (!hasPlaybackStartedRef.current || bufferingPausedRef.current)) {
                     bufferingPausedRef.current = false;
-                    vid.play().catch(() => {});
+                    vid.play().catch(() => {
+                      vid.muted = true;
+                      setIsAudioMuted(true);
+                      vid.play().catch(() => {});
+                    });
                   }
                   syncAudioToVideo();
+                }}
+                onCanPlayThrough={() => {
+                  setLoadPercent(100);
+                  setIsVideoLoading(false);
+                  clearMidBufferTimer();
+                  setIsMidStreamBuffering(false);
+                  setIsVideoFrameReady(true);
                 }}
                 onPlay={() => {
                   const vid = videoRef.current;
@@ -5569,7 +5833,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           value={isAudioMuted ? 0 : audioVolume}
                           onChange={(e) => handleVolumeSliderChange(Number(e.target.value))}
                           aria-label="Volume"
-                          className="hidden sm:block w-14 h-1 accent-[#ff2a85] cursor-pointer shrink-0"
+                          className="w-20 sm:w-28 h-1.5 accent-[#ff2a85] cursor-pointer shrink-0"
                         />
                       </div>
 
@@ -5899,10 +6163,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             />
           )}
 
-          {/* 8-Second Netflix-Style Full-Frame "AsiaFlix Prime" Cinematic Intro Overlay (Video pre-buffers underneath!) */}
+          {/* 3-Second Classic "AsiaFlix Prime" Cinematic Intro Overlay */}
           {isStreamUnlocked && isCinematicIntroPlaying && !mediaErrorState && (
             <AsiaFlixCinematicIntro
               logoSrc={transparentLogoUrl}
+              previewStreamUrl={currentPlayingStream?.streamUrl}
+              posterUrl={activeCustomThumbnail || effectiveHeroBanner2}
+              seriesThumbnails={allDramas
+                .slice(0, 9)
+                .map((d) => d.heroBanner2 || d.thumbnailUrl || d.heroBanner || d.backdrop || d.poster)
+                .filter(Boolean)}
+              title={drama.title}
               onComplete={finishOrSkipCinematicIntro}
               onSkip={finishOrSkipCinematicIntro}
             />
@@ -7335,7 +7606,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Unified 5-Section Series Details Architecture (Mobile + Desktop)
   const renderSeriesDetailsSections = (compactMobile: boolean) => {
-    const adminSynopsis = (drama.synopsis || '').trim();
+    const adminSynopsis = effectiveSynopsis;
     const wikiParagraphs = (wikiDetails?.storyParagraphs || []).filter((p) => p.trim().length > 0);
     const mergedStoryParagraphs: string[] = [];
     if (adminSynopsis) {
@@ -7362,15 +7633,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const totalEpDisplay = isMovie
       ? 'Full Movie'
       : `${Math.max(episodesForActiveAudio.length, activeTrackStreamables.length, totalEpisodesNum)} Episodes`;
-    const seasonsList = Array.from(
-      new Set<number>(
-        episodesForActiveAudio.map((ep) => {
-          const match = String(ep.title || '').match(/\bS(\d+)\b/i);
-          return match ? Number(match[1]) : 1;
-        })
-      )
-    ).sort((a, b) => a - b);
-    const activeSeasons = seasonsList.length > 0 ? seasonsList : [1];
     const castPreview = resolvedCastAndDirector.cast.slice(0, compactMobile ? 6 : 10);
     const directorObj = resolvedCastAndDirector.director;
     const directorPortrait =
@@ -7501,7 +7763,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </div>
               <div className="p-2.5 rounded-xl bg-black/40 border border-white/[0.07]">
                 <span className="text-[10px] uppercase font-bold text-zinc-400 block">Year</span>
-                <span className="text-xs sm:text-sm font-black text-white">{drama.releaseYear}</span>
+                <span className="text-xs sm:text-sm font-black text-white">{effectiveHeroYear}</span>
               </div>
             </div>
 
@@ -7724,22 +7986,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <Tv className="w-4 h-4 text-[#e50914]" />
               <span>{isMovie ? 'Audio Tracks & Stream' : 'Episodes'}</span>
             </h3>
-            <div className="flex items-center gap-2">
-              {!isMovie && (
-                <div className="relative inline-flex items-center">
-                  <select
-                    value={selectedSeason}
-                    onChange={(e) => setSelectedSeason(Number(e.target.value))}
-                    aria-label="Select Season"
-                    className="appearance-none px-3 py-1 pr-7 rounded-lg bg-white/[0.07] backdrop-blur-xl border border-white/15 text-xs font-black text-white cursor-pointer"
-                  >
-                    {activeSeasons.map((s) => (
-                      <option key={`season-${s}`} value={s} className="bg-[#0b0d17] text-white">
-                        Season {s}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-2" />
+            <div className="flex flex-wrap items-center gap-2">
+              {!isMovie && activeSeasons.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeSeasons.map((s) => {
+                    const isSelectedSeason = selectedSeason === s;
+                    return (
+                      <button
+                        key={`season-pill-${s}`}
+                        type="button"
+                        onClick={() => setSelectedSeason(s)}
+                        className={`px-3 py-1 rounded-full text-xs font-black border backdrop-blur-xl transition-all cursor-pointer ${
+                          isSelectedSeason
+                            ? 'bg-gradient-to-r from-[#ff1e56] to-[#e50914] text-white border-red-300/60 shadow-[0_0_14px_rgba(229,9,20,0.45)]'
+                            : 'bg-white/[0.07] hover:bg-white/[0.14] text-zinc-300 border-white/15'
+                        }`}
+                      >
+                        Season {String(s).padStart(2, '0')}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
               <button
@@ -7917,42 +8183,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
                     <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                       {hasStreamLink && (
-                        <div className="flex items-center gap-1.5 flex-1 sm:flex-none">
-                          <button
-                            type="button"
-                            onClick={(e) => handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e)}
-                            className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-white" />
-                            <span>Stream HD</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              pendingRestoreTimeRef.current = { time: 135, shouldPlay: true };
-                              handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e);
-                              showHudFeedback('🎬 Playing 25s 16:9 Preview Clip from t=135s');
-                              window.setTimeout(() => {
-                                if (videoRef.current) {
-                                  videoRef.current.currentTime = 135;
-                                  videoRef.current.play().catch(() => {});
-                                }
-                              }, 300);
-                              window.setTimeout(() => {
-                                if (videoRef.current) {
-                                  videoRef.current.pause();
-                                  showHudFeedback('🎬 Preview clip finished.');
-                                }
-                              }, 25500);
-                            }}
-                            className="px-3 py-2 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-200 text-xs font-black flex items-center gap-1 cursor-pointer"
-                            title="Play 25s 16:9 Highlight Clip from t=135s"
-                          >
-                            <Film className="w-3.5 h-3.5" />
-                            <span>🎬 Preview</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e)}
+                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          <span>Stream HD</span>
+                        </button>
                       )}
                       {hasStreamLink && streamUrl && (
                         <button
@@ -8009,7 +8247,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <p className="text-sm font-black text-white">{drama.title} · {activeAudio} Master Stream</p>
                 <p className="text-xs text-emerald-400 font-semibold">1080p FHD Full Stream Ready</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {activeTrackStreamables.length > 0 && (
                   <button
                     type="button"
@@ -8234,7 +8472,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {!isPlayerActive && (
           <div className="relative w-full overflow-hidden bg-transparent min-h-[280px] sm:min-h-[340px] flex flex-col justify-end">
             <img
-              src={drama.backdrop || drama.poster}
+              src={effectiveHeroBackdrop}
               alt={drama.title}
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover object-[center_14%]"
@@ -8263,20 +8501,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     );
                   })()}
                 <span className="bg-black/60 backdrop-blur-sm text-zinc-100 text-[10px] font-semibold px-2 py-0.5 rounded border border-white/10">
-                  {drama.releaseYear}
+                  {effectiveHeroYear}
                 </span>
                 <span className="flex items-center gap-1 bg-black/60 backdrop-blur-sm text-amber-300 border border-amber-500/35 px-2 py-0.5 rounded text-[10px] font-bold">
                   <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                   <span>{drama.rating}</span>
                 </span>
-                {drama.details && (
+                {effectiveSeasonDetails && (
                   <span className="bg-sky-500/25 text-sky-200 border border-sky-400/35 px-2 py-0.5 rounded text-[10px] font-bold">
-                    {drama.details}
+                    {effectiveSeasonDetails}
                   </span>
                 )}
-                {drama.schedule && drama.schedule.trim() && (
+                {effectiveSeasonSchedule && effectiveSeasonSchedule.trim() && (
                   <span className="bg-amber-500/25 text-amber-200 border border-amber-400/35 px-2 py-0.5 rounded text-[10px] font-bold">
-                    {drama.schedule}
+                    {effectiveSeasonSchedule}
                   </span>
                 )}
               </div>
@@ -8346,11 +8584,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </>
                 )}
 
-                <div
-                  className={`grid gap-2 ${
-                    currentAudioLink ? 'grid-cols-3' : 'grid-cols-2'
-                  }`}
-                >
+                <div className="grid grid-cols-2 gap-2">
                   {currentAudioLink && (
                     <a
                       href={currentAudioLink}
@@ -8820,7 +9054,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {!isPlayerActive && !isMiniPlayer && (
           <div className="relative w-full min-h-[300px] sm:min-h-[360px] lg:min-h-[410px] shrink-0 overflow-hidden bg-zinc-950 sm:rounded-b-2xl flex flex-col justify-end">
             <img
-              src={drama.backdrop || drama.poster}
+              src={effectiveHeroBackdrop}
               alt={drama.title}
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover object-[center_14%]"
@@ -8861,7 +9095,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   )}
 
                   <span className="bg-white/10 text-zinc-200 text-xs font-semibold px-2 py-0.5 rounded backdrop-blur-sm">
-                    {drama.releaseYear}
+                    {effectiveHeroYear}
                   </span>
 
                   <div className="flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded text-xs font-black">
@@ -8870,24 +9104,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </div>
 
                   {/* Exact Details Pill (Episode Count or Runtime) */}
-                  {drama.details && (
+                  {effectiveSeasonDetails && (
                     <span className="bg-sky-500/20 text-sky-300 border border-sky-500/30 px-2 py-0.5 rounded text-xs font-bold flex items-center gap-1">
                       {isMovie ? <Film className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                      <span>{drama.details}</span>
+                      <span>{effectiveSeasonDetails}</span>
                     </span>
                   )}
 
                   {/* Status Pill (Exact Status Text) */}
                   <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded text-xs font-bold flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>{drama.statusText || drama.status}</span>
+                    <span>{effectiveSeasonStatus}</span>
                   </span>
 
                   {/* Schedule Pill if ongoing */}
-                  {drama.schedule && drama.schedule.trim() ? (
+                  {effectiveSeasonSchedule && effectiveSeasonSchedule.trim() ? (
                     <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded text-xs font-bold flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
-                      <span>{drama.schedule}</span>
+                      <span>{effectiveSeasonSchedule}</span>
                     </span>
                   ) : null}
 

@@ -106,17 +106,13 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
       >
         {/* Fixed Drawer Header */}
         <div className="shrink-0 flex items-center justify-between gap-2 px-5 pt-5 pb-3.5 border-b border-white/10">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 bg-transparent border-none shadow-none">
             <img
               src={transparentLogoSrc}
               alt="AsiaFlix Prime"
               referrerPolicy="no-referrer"
-              style={{
-                filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-                mixBlendMode: 'screen',
-                background: 'transparent',
-              }}
-              className="w-10 h-10 object-contain shrink-0"
+              style={{ background: 'transparent' }}
+              className="h-10 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -331,7 +327,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           </button>
 
           <a
-            href="https://t.me/aisaflixprime"
+            href="https://t.me/+yJH68LvfrT9hZDVl"
             target="_blank"
             rel="noopener noreferrer"
             onClick={onClose}

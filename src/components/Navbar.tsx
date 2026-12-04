@@ -23,7 +23,7 @@ import {
 import { ParticleMode } from './SakuraCanvas';
 import { VipProfile } from '../types/drama';
 import { VipStats, getVipRankMeta } from '../services/vipPlayerHelper';
-import { useTransparentLogo } from './AnimatedChannelLogo';
+import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
 import { useAppInstallEnabled } from '../services/videoEditsService';
 
@@ -110,6 +110,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { t } = useAppTranslation();
   const appInstallEnabled = useAppInstallEnabled();
+  const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -135,7 +136,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     lastWatchDate: '',
   };
   const vipRank = getVipRankMeta(effectiveStats.totalMinutes);
-  const transparentLogoSrc = useTransparentLogo(logoUrl);
 
   const handleCopyPortalLink = () => {
     navigator.clipboard.writeText('https://asiaflixprime.pages.dev/');
@@ -191,16 +191,13 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className="flex items-center gap-2.5 min-w-0 cursor-pointer select-none group"
           >
-            <div className="relative shrink-0">
+            <div className="relative shrink-0 bg-transparent border-none shadow-none">
               <img
                 src={transparentLogoSrc}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{
-                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-                  background: 'transparent',
-                }}
-                className="afp-brand-logo w-9 h-9 object-contain shrink-0"
+                style={{ background: 'transparent' }}
+                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -318,16 +315,13 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Brand */}
         <div className="flex items-center gap-2 shrink-0 min-w-0">
           <div onClick={handleLogoClick} className="flex items-center gap-2 group cursor-pointer select-none shrink-0">
-            <div className="relative w-10 h-10 md:w-11 md:h-11 min-w-[40px] min-h-[40px] md:min-w-[44px] md:min-h-[44px] shrink-0 flex items-center justify-center">
-              <img 
-                src={transparentLogoSrc} 
-                alt="AsiaFlix Prime" 
+            <div className="relative shrink-0 flex items-center justify-center bg-transparent border-none shadow-none">
+              <img
+                src={transparentLogoSrc}
+                alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{
-                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-                  background: 'transparent',
-                }}
-                className="afp-brand-logo w-full h-full shrink-0 object-contain group-hover:scale-105 transition-transform"
+                style={{ background: 'transparent' }}
+                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-transform shrink-0"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">

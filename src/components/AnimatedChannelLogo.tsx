@@ -4,7 +4,7 @@ export const OFFICIAL_WATERMARK_LOGO_URL = '/logo-watermark.png';
 export const FALLBACK_RAW_LOGO_URL =
   'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 
-export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v2';
+export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v3';
 
 const transparentLogoCache = new Map<string, string>();
 const transparentLogoInflight = new Map<string, Promise<string>>();
@@ -33,7 +33,7 @@ function syncHeadIconsAndManifest(pngDataUrl: string) {
   }
 }
 
-export async function getTransparentLogoDataUrl(rawUrl?: string): Promise<string> {
+export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promise<string> {
   const candidate = (rawUrl || '').trim() || OFFICIAL_WATERMARK_LOGO_URL;
   const isDefaultLogo = candidate === OFFICIAL_WATERMARK_LOGO_URL || !rawUrl;
 
@@ -89,11 +89,14 @@ export async function getTransparentLogoDataUrl(rawUrl?: string): Promise<string
             const r = data[i];
             const g = data[i + 1];
             const b = data[i + 2];
-            const maxChannel = Math.max(r, g, b);
-            if (maxChannel < 55) {
+            const a = data[i + 3];
+            if (a === 0) continue;
+            if (r < 32 && g < 32 && b < 42) {
               data[i + 3] = 0;
-            } else if (maxChannel < 85) {
-              data[i + 3] = Math.round(((maxChannel - 55) / 30) * 255);
+            } else if (r < 60 && g < 60 && b < 70) {
+              const dist = Math.max(r - 32, g - 32, b - 42, 0);
+              const feather = Math.min(1, dist / 28);
+              data[i + 3] = Math.round(a * feather);
             }
           }
           ctx.putImageData(imageData, 0, 0);
@@ -140,7 +143,8 @@ export async function getTransparentLogoDataUrl(rawUrl?: string): Promise<string
   return task;
 }
 
-export const getTransparentLogoUrl = getTransparentLogoDataUrl;
+export const getTransparentLogoDataUrl = getTransparentOfficialLogoDataUrl;
+export const getTransparentLogoUrl = getTransparentOfficialLogoDataUrl;
 
 export function useTransparentLogo(rawUrl?: string): string {
   const target = (rawUrl || '').trim() || OFFICIAL_WATERMARK_LOGO_URL;

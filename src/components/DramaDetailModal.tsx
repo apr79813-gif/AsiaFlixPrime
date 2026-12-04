@@ -7606,30 +7606,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Unified 5-Section Series Details Architecture (Mobile + Desktop)
   const renderSeriesDetailsSections = (compactMobile: boolean) => {
-    const adminSynopsis = effectiveSynopsis;
-    const wikiParagraphs = (wikiDetails?.storyParagraphs || []).filter((p) => p.trim().length > 0);
-    const mergedStoryParagraphs: string[] = [];
-    if (adminSynopsis) {
-      const firstWikiLower = (wikiParagraphs[0] || '').toLowerCase();
-      if (!firstWikiLower.includes(adminSynopsis.slice(0, 48).toLowerCase())) {
-        mergedStoryParagraphs.push(adminSynopsis);
-      }
-    }
-    wikiParagraphs.forEach((para) => {
-      if (!mergedStoryParagraphs.includes(para)) {
-        mergedStoryParagraphs.push(para);
-      }
-    });
-    if (mergedStoryParagraphs.length === 0) {
-      const fallbackText = wikiDetails?.fullStory || wikiDetails?.summary || adminSynopsis || '';
-      if (fallbackText) mergedStoryParagraphs.push(fallbackText);
-    }
+    const authenticSynopsis = effectiveSynopsis;
+    const synopsisParagraphs = authenticSynopsis
+      ? authenticSynopsis
+          .split(/\n{2,}|\r?\n/)
+          .map((p) => p.trim())
+          .filter((p) => p.length > 0)
+      : [];
     const visibleStoryParagraphs = isAboutExpanded
-      ? mergedStoryParagraphs
-      : mergedStoryParagraphs.slice(0, 2);
+      ? synopsisParagraphs
+      : synopsisParagraphs.slice(0, 2);
     const hasMoreStoryline =
-      mergedStoryParagraphs.length > 2 ||
-      mergedStoryParagraphs.join('\n').length > 520;
+      synopsisParagraphs.length > 2 ||
+      synopsisParagraphs.join('\n').length > 520;
     const totalEpDisplay = isMovie
       ? 'Full Movie'
       : `${Math.max(episodesForActiveAudio.length, activeTrackStreamables.length, totalEpisodesNum)} Episodes`;
@@ -7669,7 +7658,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {/* 5-Section Sticky Navigation Bar */}
         <nav
           aria-label="Series Details Sections"
-          className="sticky top-11 lg:top-[68px] z-30 -mx-1 px-2 py-2 bg-transparent/92 backdrop-blur-xl border-y border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+          className="sticky top-11 lg:top-[68px] z-30 -mx-1 px-2 py-2 bg-[#07070c]/92 backdrop-blur-xl border-y border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
         >
           {(
             [
@@ -7703,12 +7692,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <BookOpen className="w-4 h-4 text-[#ff1e56]" />
                 <span>About This Series</span>
               </h3>
-              {wikiLoading && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff1e56]" />
-                  <span>Loading Full Story...</span>
-                </span>
-              )}
             </div>
 
             <div className="space-y-2.5">
@@ -7716,7 +7699,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <p
                   key={`about-para-${pIdx}`}
                   className={`text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line ${
-                    !isAboutExpanded && mergedStoryParagraphs.length === 1 ? 'line-clamp-4' : ''
+                    !isAboutExpanded && synopsisParagraphs.length === 1 ? 'line-clamp-4' : ''
                   }`}
                 >
                   {paragraph}
@@ -8468,23 +8451,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           />
         )}
 
-        {/* 1A. Mobile Pre-Playback Hero Cover Header (Face-Priority Crop) */}
+        {/* 1A. Mobile Pre-Playback Uncovered 16:9 Banner + Clean Metadata & Buttons Below */}
         {!isPlayerActive && (
-          <div className="relative w-full overflow-hidden bg-transparent min-h-[280px] sm:min-h-[340px] flex flex-col justify-end">
-            <img
-              src={effectiveHeroBackdrop}
-              alt={drama.title}
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover object-[center_14%]"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src =
-                  'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200';
-              }}
-            />
-            <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-[#07070b] via-[#07070b]/85 to-transparent" />
+          <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
+            {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
+            <div className="relative aspect-video w-full overflow-hidden bg-black shrink-0">
+              <img
+                src={effectiveHeroBanner2 || drama.thumbnailUrl || effectiveHeroBackdrop}
+                alt={drama.title}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-center"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src =
+                    'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200';
+                }}
+              />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#07070c] to-transparent" />
+            </div>
 
-            <div className="relative z-10 p-4 sm:p-6 pt-36 sm:pt-44 flex flex-col gap-2.5">
-              {/* Compact Metadata Pills in Neat Bottom Wrap Row */}
+            {/* Metadata, Title & Primary Actions cleanly BELOW the banner */}
+            <div className="px-4 pt-2 pb-3.5 flex flex-col gap-2.5 bg-[#07070c]">
+              {/* Compact Metadata Pills */}
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="bg-[#e50914] text-white text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded">
                   {drama.category}
@@ -8500,32 +8487,32 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       </span>
                     );
                   })()}
-                <span className="bg-black/60 backdrop-blur-sm text-zinc-100 text-[10px] font-semibold px-2 py-0.5 rounded border border-white/10">
+                <span className="bg-white/10 text-zinc-100 text-[10px] font-semibold px-2 py-0.5 rounded border border-white/10">
                   {effectiveHeroYear}
                 </span>
-                <span className="flex items-center gap-1 bg-black/60 backdrop-blur-sm text-amber-300 border border-amber-500/35 px-2 py-0.5 rounded text-[10px] font-bold">
+                <span className="flex items-center gap-1 bg-amber-500/15 text-amber-300 border border-amber-500/35 px-2 py-0.5 rounded text-[10px] font-bold">
                   <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                   <span>{drama.rating}</span>
                 </span>
                 {effectiveSeasonDetails && (
-                  <span className="bg-sky-500/25 text-sky-200 border border-sky-400/35 px-2 py-0.5 rounded text-[10px] font-bold">
+                  <span className="bg-sky-500/20 text-sky-200 border border-sky-400/35 px-2 py-0.5 rounded text-[10px] font-bold">
                     {effectiveSeasonDetails}
                   </span>
                 )}
                 {effectiveSeasonSchedule && effectiveSeasonSchedule.trim() && (
-                  <span className="bg-amber-500/25 text-amber-200 border border-amber-400/35 px-2 py-0.5 rounded text-[10px] font-bold">
+                  <span className="bg-amber-500/20 text-amber-200 border border-amber-400/35 px-2 py-0.5 rounded text-[10px] font-bold">
                     {effectiveSeasonSchedule}
                   </span>
                 )}
               </div>
 
-              {/* Series Title + Subtle Genres Text Line */}
+              {/* Series Title + Genre / Original Title Line */}
               <div className="space-y-1">
-                <h2 className="font-cinema-display text-xl sm:text-2xl font-extrabold bg-gradient-to-r from-white via-pink-100 to-amber-100 bg-clip-text text-transparent tracking-tight leading-tight drop-shadow-[0_2px_10px_rgba(229,9,20,0.45)]">
+                <h2 className="font-cinema-display text-xl sm:text-2xl font-extrabold bg-gradient-to-r from-white via-pink-100 to-amber-100 bg-clip-text text-transparent tracking-tight leading-tight">
                   {drama.title}
                 </h2>
                 {(drama.subCategory || drama.originalTitle) && (
-                  <p className="text-xs text-gray-200 font-medium leading-snug">
+                  <p className="text-xs text-zinc-300 font-medium leading-snug">
                     {[drama.subCategory, drama.originalTitle].filter(Boolean).join(' · ')}
                   </p>
                 )}
@@ -8546,7 +8533,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </button>
               )}
 
-              {/* Sleek Action Bar: Primary Solid-Red Pill + Compact Balanced Secondary 3-Button Row */}
+              {/* Sleek Action Bar: Primary Gradient Pill + Secondary Row */}
               <div className="flex flex-col gap-2 pt-0.5">
                 {heroStreamTarget && (
                   <>
@@ -8584,7 +8571,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </>
                 )}
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className={`grid gap-2 ${currentAudioLink ? 'grid-cols-3' : 'grid-cols-2'}`}>
                   {currentAudioLink && (
                     <a
                       href={currentAudioLink}
@@ -9050,24 +9037,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               }`
         }
       >
-        {/* Top Hero Backdrop Banner — Upper 65% Clear Artwork; HIDDEN cleanly while Video Player or Mini-Player is active */}
+        {/* Desktop Pre-Playback Uncovered Banner + Metadata & Actions Cleanly Below */}
         {!isPlayerActive && !isMiniPlayer && (
-          <div className="relative w-full min-h-[300px] sm:min-h-[360px] lg:min-h-[410px] shrink-0 overflow-hidden bg-zinc-950 sm:rounded-b-2xl flex flex-col justify-end">
-            <img
-              src={effectiveHeroBackdrop}
-              alt={drama.title}
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover object-[center_14%]"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src =
-                  'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200';
-              }}
-            />
-            <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-[#050508] via-[#050508]/80 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#050508]/85 via-[#050508]/25 to-transparent max-w-3xl" />
+          <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
+            <div className="relative aspect-video max-h-[460px] w-full overflow-hidden bg-black sm:rounded-b-2xl shrink-0">
+              <img
+                src={effectiveHeroBackdrop || effectiveHeroBanner2}
+                alt={drama.title}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-[center_20%]"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src =
+                    'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200';
+                }}
+              />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#07070c] to-transparent" />
+            </div>
 
-            {/* Banner Content Overlay pinned neatly to lower bar */}
-            <div className="relative z-10 px-4 sm:px-8 pb-5 pt-36 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            {/* Banner Metadata, Title & Quick Actions Cleanly Below the Artwork */}
+            <div className="px-4 sm:px-8 pt-3.5 pb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-[#07070c]">
               <div className="max-w-2xl">
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <span className="bg-[#e50914] text-white text-[11px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded shadow">

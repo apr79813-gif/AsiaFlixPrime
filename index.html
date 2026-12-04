@@ -12,7 +12,6 @@
                 window.matchMedia('(display-mode: fullscreen)').matches ||
                 window.matchMedia('(display-mode: window-controls-overlay)').matches)) ||
             window.navigator.standalone === true ||
-            window.location.search.indexOf('mode=standalone') !== -1 ||
             document.referrer.indexOf('android-app://') !== -1;
           if (isApp) {
             var vp = document.querySelector('meta[name="viewport"]');

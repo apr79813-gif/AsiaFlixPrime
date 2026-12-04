@@ -132,25 +132,26 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const resolvedBannerImg = isPhoneViewport ? phoneBannerUrl : laptopBannerUrl;
 
   return (
-    <section
-      onTouchStart={(e) => {
-        touchStartXRef.current = e.touches[0]?.clientX ?? null;
-      }}
-      onTouchEnd={(e) => {
-        if (touchStartXRef.current === null || activeSlides.length <= 1) return;
-        const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
-        const delta = endX - touchStartXRef.current;
-        touchStartXRef.current = null;
-        if (Math.abs(delta) > 40) {
-          if (delta < 0) {
-            setCurrentIndex((prev) => (prev + 1) % activeSlides.length);
-          } else {
-            setCurrentIndex((prev) => (prev - 1 + activeSlides.length) % activeSlides.length);
+    <div className="w-full">
+      <section
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartXRef.current === null || activeSlides.length <= 1) return;
+          const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+          const delta = endX - touchStartXRef.current;
+          touchStartXRef.current = null;
+          if (Math.abs(delta) > 40) {
+            if (delta < 0) {
+              setCurrentIndex((prev) => (prev + 1) % activeSlides.length);
+            } else {
+              setCurrentIndex((prev) => (prev - 1 + activeSlides.length) % activeSlides.length);
+            }
           }
-        }
-      }}
-      className="afp-hero-stage relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-2xl border border-white/15 shadow-2xl flex items-end md:items-center bg-[#07070c] backdrop-blur-xl"
-    >
+        }}
+        className="afp-hero-stage relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 shadow-2xl flex items-end md:items-center bg-[#07070c] backdrop-blur-xl"
+      >
       {/* Responsive 16:9 Phone (Hero Banner 2 / Home Banner 2) vs 21:9 Laptop (Hero Banner) */}
       <div className="absolute inset-0 z-0">
         <img
@@ -342,37 +343,42 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
         </div>
       </div>
 
-      {/* Slide Navigation Controls */}
+      </section>
+
+      {/* Pagination Dots Centered Below Hero Buttons / Banner */}
       {activeSlides.length > 1 && (
-        <div className="absolute bottom-3 right-3 sm:bottom-6 sm:right-6 z-30 flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center justify-center gap-2 pt-3 pb-1">
           <button
+            type="button"
             onClick={() => setCurrentIndex((prev) => (prev - 1 + activeSlides.length) % activeSlides.length)}
-            className="p-2 rounded-lg bg-black/60 hover:bg-black/90 border border-white/10 text-white backdrop-blur-sm transition-all"
+            className="hidden sm:inline-flex p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-white transition-all cursor-pointer"
             aria-label="Previous Featured Poster"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <ChevronLeft className="w-3.5 h-3.5" />
           </button>
           <div className="flex items-center gap-1.5 px-2">
             {activeSlides.map((_, i) => (
               <button
                 key={i}
+                type="button"
                 onClick={() => setCurrentIndex(i)}
-                className={`h-1.5 rounded-full transition-all ${
-                  currentIndex === i ? 'w-6 bg-[#e50914]' : 'w-2 bg-white/30 hover:bg-white/50'
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                  currentIndex === i ? 'w-5 bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.65)]' : 'w-1.5 bg-white/30 hover:bg-white/55'
                 }`}
                 aria-label={`Go to slide ${i + 1}`}
               />
             ))}
           </div>
           <button
+            type="button"
             onClick={() => setCurrentIndex((prev) => (prev + 1) % activeSlides.length)}
-            className="p-2 rounded-lg bg-black/60 hover:bg-black/90 border border-white/10 text-white backdrop-blur-sm transition-all"
+            className="hidden sm:inline-flex p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-white transition-all cursor-pointer"
             aria-label="Next Featured Poster"
           >
-            <ChevronRight className="w-4 h-4" />
+            <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
-    </section>
+    </div>
   );
 };

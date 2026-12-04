@@ -32,7 +32,13 @@ import { AppNavigationDrawer } from './components/AppNavigationDrawer';
 import { AppHomeFeed } from './components/AppHomeFeed';
 import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
 import { AsiaFlixMusicModal } from './components/AsiaFlixMusicModal';
-import { AppLaunchSplash, getTransparentLogoUrl, useTransparentLogo } from './components/AnimatedChannelLogo';
+import { AppRequiredGate } from './components/AppRequiredGate';
+import {
+  AppLaunchSplash,
+  getTransparentLogoUrl,
+  getTransparentOfficialLogoDataUrl,
+  useTransparentLogo,
+} from './components/AnimatedChannelLogo';
 import {
   sendNativeBrowserNotification,
   registerServiceWorker,
@@ -155,6 +161,76 @@ const detectPhoneOrPortrait = (): boolean => {
   return isPortrait || isTouch || isMobileUA || isNarrow;
 };
 
+const PENDING_DEEPLINK_STORAGE_KEY = 'asiaflix_pending_deeplink';
+
+interface StoredPendingDeepLink {
+  seriesSlug: string;
+  episode: number | null;
+  isFullMovie?: boolean;
+  track?: AudioType | null;
+  t?: number | null;
+  savedAt: number;
+}
+
+const savePendingDeepLinkToStorage = (entry: Omit<StoredPendingDeepLink, 'savedAt'>) => {
+  if (typeof window === 'undefined' || !entry.seriesSlug) return;
+  try {
+    localStorage.setItem(
+      PENDING_DEEPLINK_STORAGE_KEY,
+      JSON.stringify({ ...entry, savedAt: Date.now() })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
+const readPendingDeepLinkFromStorage = (): StoredPendingDeepLink | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(PENDING_DEEPLINK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredPendingDeepLink>;
+    if (!parsed?.seriesSlug) return null;
+    // Expire stale queued links older than 24 hours
+    if (parsed.savedAt && Date.now() - Number(parsed.savedAt) > 24 * 60 * 60 * 1000) {
+      localStorage.removeItem(PENDING_DEEPLINK_STORAGE_KEY);
+      return null;
+    }
+    return {
+      seriesSlug: String(parsed.seriesSlug).toLowerCase().trim(),
+      episode: typeof parsed.episode === 'number' && parsed.episode > 0 ? parsed.episode : null,
+      isFullMovie: Boolean(parsed.isFullMovie),
+      track: parsed.track ?? null,
+      t: typeof parsed.t === 'number' && parsed.t > 0 ? parsed.t : null,
+      savedAt: Number(parsed.savedAt) || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+};
+
+const clearPendingDeepLinkFromStorage = () => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(PENDING_DEEPLINK_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const buildAndroidInstalledAppIntentUrl = (slug?: string | null, ep?: number | null): string => {
+  if (typeof window === 'undefined') return '/';
+  const host = window.location.host;
+  const scheme = window.location.protocol.replace(':', '') || 'https';
+  const cleanSlug = (slug || '').trim();
+  const cleanEp = ep && ep > 0 ? ep : 1;
+  const targetPath = cleanSlug
+    ? `/?app_mode=1&series=${encodeURIComponent(cleanSlug)}&ep=${encodeURIComponent(String(cleanEp))}`
+    : '/?mode=standalone';
+  const fallbackUrl = `${window.location.origin}${targetPath}`;
+  return `intent://${host}${targetPath}#Intent;scheme=${scheme};action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;launchFlags=0x10000000;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
+};
+
 const detectInstalledAppMode = (): boolean => {
   if (typeof window === 'undefined') return false;
   const isStandalone = isRunningInInstalledApp();
@@ -199,7 +275,7 @@ export default function App() {
     if (customLogoUrl) {
       localStorage.setItem('asiaflix_custom_logo_url', customLogoUrl);
     }
-    void getTransparentLogoUrl(customLogoUrl || '/logo-watermark.png');
+    void getTransparentOfficialLogoDataUrl(customLogoUrl || '/logo-watermark.png');
   }, [customLogoUrl]);
 
   // --- TELEGRAM BOT BROADCAST CONFIG STATE (Single Bot -> Public Releases @aisaflixprime & Support -1004303101631) ---
@@ -1262,7 +1338,46 @@ export default function App() {
   const rouletteTimerRef = useRef<number | null>(null);
 
   // --- MODAL, MINI-PLAYER & DEEP-LINK ROUTING STATES ---
-  const initialDeepLink = parseDeepLinkFromLocation();
+  const urlDeepLink = parseDeepLinkFromLocation();
+  const storedPendingDeepLink = !urlDeepLink ? readPendingDeepLinkFromStorage() : null;
+  if (urlDeepLink?.slug) {
+    savePendingDeepLinkToStorage({
+      seriesSlug: urlDeepLink.slug,
+      episode: urlDeepLink.epNum ?? (urlDeepLink.isFullMovie ? 1 : null),
+      isFullMovie: urlDeepLink.isFullMovie,
+      track: urlDeepLink.track ?? null,
+      t: urlDeepLink.t ?? null,
+    });
+  }
+  const initialDeepLink =
+    urlDeepLink ||
+    (isInstalledApp && storedPendingDeepLink
+      ? {
+          slug: storedPendingDeepLink.seriesSlug,
+          epNum: storedPendingDeepLink.episode,
+          isFullMovie: storedPendingDeepLink.isFullMovie,
+          t: storedPendingDeepLink.t ?? null,
+          party: null,
+          track: storedPendingDeepLink.track ?? null,
+          musicId: null,
+          clipId: null,
+        }
+      : null);
+  const gateDeepLink =
+    urlDeepLink ||
+    (storedPendingDeepLink
+      ? {
+          slug: storedPendingDeepLink.seriesSlug,
+          epNum: storedPendingDeepLink.episode,
+          isFullMovie: storedPendingDeepLink.isFullMovie,
+          t: storedPendingDeepLink.t ?? null,
+          party: null,
+          track: storedPendingDeepLink.track ?? null,
+          musicId: null,
+          clipId: null,
+        }
+      : null);
+
   const [selectedDrama, setSelectedDrama] = useState<DramaItem | null>(null);
   const [isMiniPlayer, setIsMiniPlayer] = useState<boolean>(false);
   const [deepLinkEpisode, setDeepLinkEpisode] = useState<number | null>(() => initialDeepLink?.epNum ?? null);
@@ -1272,6 +1387,27 @@ export default function App() {
   const pendingDeepLinkRef = useRef(initialDeepLink);
   const isHandlingPopStateRef = useRef<boolean>(false);
   const savedScrollYRef = useRef<number>(0);
+
+  // Attempt 1-time native Android app handoff when a Telegram deep-link opens in regular Android browser
+  useEffect(() => {
+    if (isInstalledApp || !urlDeepLink?.slug || typeof window === 'undefined') return;
+    if (!/Android/i.test(navigator.userAgent || '')) return;
+    const guardKey = `asiaflix_intent_attempted_${urlDeepLink.slug}_${urlDeepLink.epNum ?? 'main'}`;
+    try {
+      if (sessionStorage.getItem(guardKey) === '1') return;
+      sessionStorage.setItem(guardKey, '1');
+    } catch {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        window.location.href = buildAndroidInstalledAppIntentUrl(urlDeepLink.slug, urlDeepLink.epNum);
+      } catch {
+        // user stays on AppRequiredGate cleanly
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [isInstalledApp, urlDeepLink?.slug, urlDeepLink?.epNum]);
 
   const findDramaBySlug = (list: DramaItem[], slug: string): DramaItem | undefined => {
     const cleanSlug = (slug || '').toLowerCase().trim();
@@ -1568,11 +1704,30 @@ export default function App() {
     localStorage.setItem('asiaflix_catalog_layout_mode_v1', catalogLayoutMode);
   }, [catalogLayoutMode]);
 
-  // Auto-resolve /watch/:slug[/ep-:epNum] & ?app_mode=1&series=...&music=...&clip=... deep links whenever catalog syncs
+  // Auto-resolve /watch/:slug[/ep-:epNum] & ?app_mode=1&series=... & pending localStorage deep links inside Installed App
   useEffect(() => {
     dramasRef.current = dramas;
 
-    const pending = pendingDeepLinkRef.current;
+    // Strictly block auto-opening player or home streams on regular web browsers
+    if (!isInstalledApp) return;
+
+    const pending =
+      pendingDeepLinkRef.current ||
+      (() => {
+        const queued = readPendingDeepLinkFromStorage();
+        if (!queued?.seriesSlug) return null;
+        return {
+          slug: queued.seriesSlug,
+          epNum: queued.episode,
+          isFullMovie: queued.isFullMovie,
+          t: queued.t ?? null,
+          party: null,
+          track: queued.track ?? null,
+          musicId: null,
+          clipId: null,
+        };
+      })();
+
     if (pending && dramas.length > 0) {
       if (pending.clipId) {
         pendingDeepLinkRef.current = null;
@@ -1596,12 +1751,19 @@ export default function App() {
       const matched = pending.slug ? findDramaBySlug(dramas, pending.slug) : undefined;
       if (matched) {
         pendingDeepLinkRef.current = null;
-        setDeepLinkEpisode(pending.epNum);
+        clearPendingDeepLinkFromStorage();
+        const targetEp =
+          pending.epNum && pending.epNum > 0
+            ? pending.epNum
+            : pending.isFullMovie || (typeof window !== 'undefined' && window.location.search.includes('app_mode=1'))
+            ? 1
+            : null;
+        setDeepLinkEpisode(targetEp);
         setDeepLinkTime(pending.t ?? null);
         setDeepLinkParty(pending.party ?? null);
         setDeepLinkTrack(pending.track ?? null);
         setSelectedDrama(matched);
-        updateClientShareMetaTags(matched, pending.epNum);
+        updateClientShareMetaTags(matched, targetEp);
         return;
       }
     }
@@ -1612,7 +1774,7 @@ export default function App() {
         setSelectedDrama(updatedSelected);
       }
     }
-  }, [dramas]);
+  }, [dramas, isInstalledApp]);
 
   const hasPushedModalHistoryRef = useRef<boolean>(false);
 
@@ -1839,30 +2001,14 @@ export default function App() {
         (document.documentElement.style as any).zoom = '1';
       } else {
         document.documentElement.classList.remove('installed-app-mode');
-        if (isMobileModalOpen) {
-          if (viewportMeta) {
-            viewportMeta.setAttribute(
-              'content',
-              'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=2.0, user-scalable=yes'
-            );
-          }
-          document.body.style.minWidth = '0px';
-          (document.documentElement.style as any).zoom = '1';
-        } else {
-          if (viewportMeta) {
-            viewportMeta.setAttribute(
-              'content',
-              'width=1360, initial-scale=0.28, minimum-scale=0.2, maximum-scale=2.0, user-scalable=yes'
-            );
-          }
-          document.body.style.minWidth = '1360px';
-          if (window.innerWidth < 1360) {
-            const scale = window.innerWidth / 1360;
-            (document.documentElement.style as any).zoom = String(scale);
-          } else {
-            (document.documentElement.style as any).zoom = '1';
-          }
+        if (viewportMeta) {
+          viewportMeta.setAttribute(
+            'content',
+            'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=2.0, user-scalable=yes, viewport-fit=cover'
+          );
         }
+        document.body.style.minWidth = '0px';
+        (document.documentElement.style as any).zoom = '1';
       }
     };
 
@@ -4986,7 +5132,42 @@ export default function App() {
         paused={Boolean((selectedDrama && !isMiniPlayer) || isClipsOpen)}
       />
 
-      {selectedDrama && (
+      {!isInstalledApp && (
+        <AppRequiredGate
+          logoUrl={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
+          clickedDrama={gateDeepLink?.slug ? findDramaBySlug(dramas, gateDeepLink.slug) || null : null}
+          deepLinkSlug={gateDeepLink?.slug ?? null}
+          deepLinkEp={gateDeepLink?.epNum ?? null}
+          isFullMovie={Boolean(gateDeepLink?.isFullMovie)}
+          onLaunchInstalledApp={() => {
+            if (gateDeepLink?.slug) {
+              savePendingDeepLinkToStorage({
+                seriesSlug: gateDeepLink.slug,
+                episode: gateDeepLink.epNum ?? 1,
+                isFullMovie: gateDeepLink.isFullMovie,
+                track: gateDeepLink.track ?? null,
+                t: gateDeepLink.t ?? null,
+              });
+            }
+            if (/Android/i.test(navigator.userAgent || '')) {
+              window.location.href = buildAndroidInstalledAppIntentUrl(
+                gateDeepLink?.slug,
+                gateDeepLink?.epNum
+              );
+            } else {
+              setInstallGuideToast(
+                '📲 Open AsiaFlix Prime from your device Home Screen — your clicked episode will open automatically!'
+              );
+              window.setTimeout(() => setInstallGuideToast(null), 4500);
+            }
+          }}
+          onInstallOfficialApp={() => void handleInstallApp()}
+          onSecretAdminTap={handleAdminEntryTrigger}
+          installHintToast={installGuideToast}
+        />
+      )}
+
+      {isInstalledApp && selectedDrama && (
         <div className={isMiniPlayer ? '' : 'w-full min-w-full min-h-screen bg-transparent relative z-50'}>
           <DramaDetailModal
             drama={selectedDrama}
@@ -5047,7 +5228,7 @@ export default function App() {
         </div>
       )}
 
-      {(!selectedDrama || isMiniPlayer) && (
+      {isInstalledApp && (!selectedDrama || isMiniPlayer) && (
         <>
           {/* Header / Navbar (Website Mode Only — fixed top-0 with blurred dark glass & quick category strip) */}
           {!isInstalledApp && (
@@ -6166,12 +6347,8 @@ export default function App() {
                 src={transparentAppLogo}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{
-                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.7))',
-                  mixBlendMode: 'screen',
-                  background: 'transparent',
-                }}
-                className="w-12 h-12 object-contain shrink-0"
+                style={{ background: 'transparent' }}
+                className="w-12 h-12 object-contain shrink-0 drop-shadow-[0_0_12px_rgba(255,42,133,0.65)]"
               />
               <div>
                 <h2 className="text-lg font-black text-white tracking-tight">
@@ -6631,7 +6808,8 @@ export default function App() {
             <img
               src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
               alt="AsiaFlix Prime"
-              className="w-20 h-20 mx-auto mb-4 rounded-2xl shadow-lg object-contain bg-black/40 p-1.5 border border-white/10"
+              style={{ background: 'transparent' }}
+              className="w-20 h-20 mx-auto mb-4 object-contain drop-shadow-[0_2px_12px_rgba(255,30,86,0.4)]"
             />
 
             {hasAppUpdate || isAppUpdating || appUpdateDone ? (
@@ -6796,12 +6974,8 @@ export default function App() {
                   src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
                   alt="AsiaFlix Prime"
                   referrerPolicy="no-referrer"
-                  style={{
-                    filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(229,9,20,0.55))',
-                    mixBlendMode: 'screen',
-                    background: 'transparent',
-                  }}
-                  className="w-16 h-16 object-contain"
+                  style={{ background: 'transparent' }}
+                  className="w-16 h-16 object-contain drop-shadow-[0_0_14px_rgba(229,9,20,0.55)]"
                 />
               </button>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#e50914]/40 text-[11px] font-black uppercase tracking-wider text-[#ff1e56]">

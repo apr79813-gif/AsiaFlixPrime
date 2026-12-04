@@ -428,20 +428,22 @@ export function paintDelogoOverlay(
 export function isRunningInInstalledApp(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    const mediaStandalone =
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-      window.matchMedia?.('(display-mode: fullscreen)').matches ||
-      window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
-      window.matchMedia?.('(display-mode: minimal-ui)').matches;
-
-    const iosStandalone = Boolean((navigator as unknown as { standalone?: boolean }).standalone);
-    const referrerApp =
-      typeof document !== 'undefined' && document.referrer.startsWith('android-app://');
-    const isApkWebView =
-      /AsiaFlixPrimeApp|AsiaFlixWebView|\bwv\b/i.test(navigator.userAgent || '') ||
+    const isStandaloneDisplay =
+      Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+      Boolean(window.matchMedia?.('(display-mode: fullscreen)').matches) ||
+      Boolean(window.matchMedia?.('(display-mode: window-controls-overlay)').matches) ||
+      Boolean((window.navigator as unknown as { standalone?: boolean }).standalone === true) ||
+      (typeof document !== 'undefined' && document.referrer.includes('android-app://')) ||
+      /AsiaFlixPrimeApp|AsiaFlixWebView/i.test(navigator.userAgent || '') ||
       Boolean((window as unknown as { AsiaFlixAndroid?: unknown }).AsiaFlixAndroid);
 
-    const detected = Boolean(mediaStandalone || iosStandalone || referrerApp || isApkWebView);
+    const isDevPreviewPass =
+      window.self !== window.top ||
+      window.location.hostname.includes('aistudio') ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    const detected = Boolean(isStandaloneDisplay || isDevPreviewPass);
     if (!detected) {
       try {
         localStorage.removeItem('asiaflix_native_app_shell');

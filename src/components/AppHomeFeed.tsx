@@ -788,10 +788,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         </>
       ) : (
         <>
-          {/* 1. Uncropped 16:9 Rounded Hero Banner Card Directly Below Top Category Bar */}
+          {/* 1. Edge-to-Edge Full-Width 16:9 Mobile Hero Banner + Bottom Pagination Dots Below */}
           {activeSlide && heroDrama && (
             <div className="max-w-[1440px] mx-auto w-full">
-              <div className="relative mx-3">
+              <div className="relative mx-0 sm:mx-3">
                 {/* Cinema Ambilight Glow Behind Hero Card (Desktop only for 60fps mobile) */}
                 <div
                   aria-hidden="true"
@@ -814,7 +814,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       }
                     }
                   }}
-                  className="afp-hero-stage aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
+                  className="afp-hero-stage w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 overflow-hidden shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
                 >
                   {/* Strict Phone (16:9 Hero Banner 2 / Home Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
                   <img
@@ -846,7 +846,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
 
                   {/* Compact Bottom-Left Overlay Content (Keeps 65%+ of 16:9 Artwork Unobstructed) */}
-                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[84%] sm:max-w-[54%] pb-3 sm:pb-6">
+                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[90%] sm:max-w-[54%] pb-4 sm:pb-6">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[10px] sm:text-xs font-black tracking-[0.18em] text-[#ff1e56] uppercase">
                         {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22
@@ -865,66 +865,66 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       )}
                     </div>
 
-                  <h1
-                    className={`text-xl sm:text-3xl md:text-4xl leading-[1.08] line-clamp-2 no-underline mt-1 ${getPosterTitleStyleClass(
-                      heroDrama
-                    )}`}
-                  >
-                    {heroDrama.title}
-                  </h1>
+                    <h1
+                      className={`text-xl sm:text-3xl md:text-4xl leading-[1.08] line-clamp-2 no-underline mt-1 ${getPosterTitleStyleClass(
+                        heroDrama
+                      )}`}
+                    >
+                      {heroDrama.title}
+                    </h1>
 
-                  {heroMetaParts && (
-                    <p className="text-[10px] sm:text-xs text-gray-200 font-semibold mt-1 truncate">
-                      {heroMetaParts}
+                    {heroMetaParts && (
+                      <p className="text-[10px] sm:text-xs text-gray-200 font-semibold mt-1 truncate">
+                        {heroMetaParts}
+                      </p>
+                    )}
+
+                    <p className="text-[11px] sm:text-xs text-white/75 line-clamp-2 mt-1 leading-snug drop-shadow">
+                      {heroDrama.synopsis || activeSlide.synopsis}
                     </p>
-                  )}
 
-                  <p className="text-[11px] sm:text-xs text-white/75 line-clamp-2 mt-1 leading-snug drop-shadow">
-                    {heroDrama.synopsis || activeSlide.synopsis}
-                  </p>
-
-                  {/* Clean 2-Button Action Row */}
-                  <div className="flex items-center gap-2 mt-2.5 sm:mt-3">
-                    <button
-                      type="button"
-                      onClick={() => onSelectDrama(heroDrama, 1)}
-                      className="bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.5)] active:scale-95 transition-all cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-white" />
-                      <span>{t('play')}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onSelectDrama(heroDrama)}
-                      className="bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-                    >
-                      <Info className="w-3.5 h-3.5" />
-                      <span>{t('moreInfo')}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Bottom-Right Subtle Slide Indicator Dots */}
-                {heroSlides.length > 1 && (
-                  <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/10">
-                    {heroSlides.map((sl, sIdx) => (
+                    {/* Clean 2-Button Action Row */}
+                    <div className="flex items-center gap-2 mt-2.5 sm:mt-3">
                       <button
-                        key={`dot-${sl.id}-${sIdx}`}
                         type="button"
-                        onClick={() => setHeroIdx(sIdx)}
-                        aria-label={`Hero slide ${sIdx + 1}`}
-                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          sIdx === heroIdx % heroSlides.length
-                            ? 'w-4 bg-[#e50914]'
-                            : 'w-1.5 bg-white/40 hover:bg-white/75'
-                        }`}
-                      />
-                    ))}
+                        onClick={() => onSelectDrama(heroDrama, 1)}
+                        className="bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.5)] active:scale-95 transition-all cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        <span>{t('play')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectDrama(heroDrama)}
+                        className="bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                        <span>{t('moreInfo')}</span>
+                      </button>
+                    </div>
                   </div>
-                )}
                 </section>
               </div>
+
+              {/* Pagination Dots Centered Below Hero Buttons / Banner */}
+              {heroSlides.length > 1 && (
+                <div className="flex items-center justify-center gap-1.5 pt-2.5 pb-0.5">
+                  {heroSlides.map((sl, sIdx) => (
+                    <button
+                      key={`dot-${sl.id}-${sIdx}`}
+                      type="button"
+                      onClick={() => setHeroIdx(sIdx)}
+                      aria-label={`Hero slide ${sIdx + 1}`}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        sIdx === heroIdx % heroSlides.length
+                          ? 'w-5 bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.65)]'
+                          : 'w-1.5 bg-white/30 hover:bg-white/65'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

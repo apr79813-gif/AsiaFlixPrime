@@ -643,6 +643,63 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
   return null;
 }
 
+let cachedCleanOfficialLogoCanvas: HTMLCanvasElement | null = null;
+
+async function loadTransparentOfficialLogoCanvas(customUrl?: string): Promise<HTMLCanvasElement | null> {
+  if (typeof document === 'undefined') return null;
+  if (!customUrl && cachedCleanOfficialLogoCanvas) {
+    return cachedCleanOfficialLogoCanvas;
+  }
+
+  const targetUrl = (customUrl || '').trim() || '/logo-watermark.png';
+  let img = await loadImageForCanvas(targetUrl);
+  if (!img && targetUrl !== '/logo-watermark.png') {
+    img = await loadImageForCanvas('/logo-watermark.png');
+  }
+  if (!img) {
+    img = await loadImageForCanvas(DEFAULT_LOGO_URL);
+  }
+  if (!img || img.width === 0 || img.height === 0) return null;
+
+  const offscreen = document.createElement('canvas');
+  offscreen.width = img.naturalWidth || img.width;
+  offscreen.height = img.naturalHeight || img.height;
+  const octx = offscreen.getContext('2d', { willReadFrequently: true });
+  if (!octx) return null;
+
+  octx.drawImage(img, 0, 0, offscreen.width, offscreen.height);
+
+  try {
+    const imageData = octx.getImageData(0, 0, offscreen.width, offscreen.height);
+    const data = imageData.data;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+      if (a === 0) continue;
+
+      if (r < 32 && g < 32 && b < 42) {
+        data[i + 3] = 0;
+      } else if (r < 60 && g < 60 && b < 70) {
+        const lum = Math.max(r, g, b);
+        const factor = Math.max(0, Math.min(1, (lum - 28) / 36));
+        data[i + 3] = Math.round(a * factor);
+      }
+    }
+
+    octx.putImageData(imageData, 0, 0);
+  } catch {
+    // Keep drawn image if pixel read is restricted
+  }
+
+  if (!customUrl) {
+    cachedCleanOfficialLogoCanvas = offscreen;
+  }
+  return offscreen;
+}
+
 function drawRoundedRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -702,23 +759,32 @@ function buildBannerEpisodePillText(payload: BrandedEpisodePostPayload): string 
   return 'NOW STREAMING';
 }
 
-function buildTopHashtagsLine(payload: BrandedEpisodePostPayload): string {
+function buildTopGenresLine(payload: BrandedEpisodePostPayload): string {
   const rawList: string[] = [];
-  if (Array.isArray(payload.hashtags)) {
-    rawList.push(...payload.hashtags);
-  }
   if (payload.genres) {
     rawList.push(...stripRawMediaUrls(payload.genres).split(/[,/|•]+/));
   }
-  const cleaned = Array.from(
-    new Set(
-      rawList
-        .map((t) => stripRawMediaUrls(t).replace(/^#+/, '').trim())
-        .filter((t) => t.length > 0 && t.length <= 24)
-    )
-  ).slice(0, 2);
-  if (cleaned.length === 0) return '#AsianDrama • #PrimeHD';
-  return cleaned.map((tag) => `#${tag.replace(/\s+/g, '')}`).join(' • ');
+  if (Array.isArray(payload.hashtags)) {
+    rawList.push(...payload.hashtags);
+  }
+
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of rawList) {
+    const token = stripRawMediaUrls(item)
+      .replace(/^#+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!token || token.length > 26) continue;
+    if (/https?:\/\/|\.com|\.dev|\.org/i.test(token)) continue;
+    const key = token.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      cleaned.push(token);
+      if (cleaned.length >= 2) break;
+    }
+  }
+  return cleaned.length > 0 ? cleaned.join(', ') : 'Asian Drama';
 }
 
 function buildSpacedTelegramTitle(rawTitle: string, releaseYear?: number | string): string {
@@ -898,52 +964,18 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillStyle = topScrim;
   ctx.fillRect(0, 0, 1280, 145);
 
-  // 4. Top-Left: Crisp compact AsiaFlix Play-Ribbon Emblem watermark
-  ctx.save();
-  const emblemX = 36;
-  const emblemY = 28;
-  const emblemSize = 42;
-  ctx.shadowColor = 'rgba(229, 9, 20, 0.72)';
-  ctx.shadowBlur = 16;
-  const emblemGrad = ctx.createLinearGradient(emblemX, emblemY, emblemX + emblemSize, emblemY + emblemSize);
-  emblemGrad.addColorStop(0, '#e50914');
-  emblemGrad.addColorStop(0.55, '#ff1e56');
-  emblemGrad.addColorStop(1, '#ff7a00');
-  ctx.fillStyle = emblemGrad;
-  drawRoundedRectPath(ctx, emblemX, emblemY, emblemSize, emblemSize, 11);
-  ctx.fill();
-
-  // Sharp play icon inside emblem
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(emblemX + 15, emblemY + 11);
-  ctx.lineTo(emblemX + 31, emblemY + 21);
-  ctx.lineTo(emblemX + 15, emblemY + 31);
-  ctx.closePath();
-  ctx.fill();
-
-  // Wordmark beside emblem
-  ctx.font = '900 26px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0,0,0,0.75)';
-  ctx.shadowBlur = 8;
-  ctx.fillStyle = '#ffffff';
-  const wordmarkX = emblemX + emblemSize + 12;
-  ctx.fillText('AsiaFlix', wordmarkX, emblemY + 22);
-  const wordmarkW = ctx.measureText('AsiaFlix').width;
-
-  // Compact PRIME badge beside wordmark
-  ctx.shadowBlur = 0;
-  const primeX = wordmarkX + wordmarkW + 9;
-  const primeY = emblemY + 11;
-  ctx.fillStyle = '#e50914';
-  drawRoundedRectPath(ctx, primeX, primeY, 58, 22, 5);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '900 12px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('PRIME', primeX + 8, primeY + 12);
-  ctx.restore();
+  // 4. Top-Left: Real pixel-transparent official AsiaFlix Prime logo (/logo-watermark.png)
+  const logoCanvas = await loadTransparentOfficialLogoCanvas(payload.logoUrl);
+  if (logoCanvas && logoCanvas.width > 0 && logoCanvas.height > 0) {
+    ctx.save();
+    const targetLogoH = 56;
+    const targetLogoW = Math.round((logoCanvas.width / logoCanvas.height) * targetLogoH);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 2;
+    ctx.drawImage(logoCanvas, 36, 24, targetLogoW, targetLogoH);
+    ctx.restore();
+  }
 
   // 5. Top-Right: Glowing crimson-red Audio Badge
   const rawAudioLow = (payload.audioLabel || 'Hindi Dubbed').toLowerCase();
@@ -987,34 +1019,35 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillText(audioPillText, pillX + 22, pillY + 22);
   ctx.restore();
 
-  // 6. Bottom-Left Stack: (1) Dark-Crimson Episode Pill (2) Bold White Series Title & Year (3) Clean 1-Line Metadata
+  // 6. Bottom-Left Stack (constrained maxWidth = 885px so it never collides with bottom-right WATCH NOW button)
   const leftMargin = 46;
+  const maxLeftContentWidth = 885;
   const epPillLabel = `📺 ${buildBannerEpisodePillText(payload)}`;
   const titledWithYear = formatTitleWithUniqueYear(payload.title, payload.releaseYear);
-  const metaLine = `${buildTopHashtagsLine(payload)} • ${stripRawMediaUrls(payload.ageRating) || 'UA 16+'} • ${
+  const metaLine = `${buildTopGenresLine(payload)} • ${stripRawMediaUrls(payload.ageRating) || 'UA 16+'} • ${
     payload.releaseYear || '2026'
   } • asiaflixprime.pages.dev`;
 
-  // 6c. Bottom Metadata Line
+  // 6c. Bottom Metadata Line (Top 2 Genres, no hashtags, rating, year, domain)
   ctx.save();
   let metaSize = 20;
   ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-  while (ctx.measureText(metaLine).width > 1180 && metaSize > 14) {
+  while (ctx.measureText(metaLine).width > maxLeftContentWidth && metaSize > 14) {
     metaSize -= 1;
     ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
   }
-  ctx.fillStyle = 'rgba(228, 228, 231, 0.9)';
+  ctx.fillStyle = 'rgba(228, 228, 231, 0.92)';
   ctx.textBaseline = 'alphabetic';
   ctx.shadowColor = 'rgba(0,0,0,0.85)';
   ctx.shadowBlur = 8;
-  ctx.fillText(metaLine, leftMargin, 682);
+  ctx.fillText(metaLine, leftMargin, 680);
   ctx.restore();
 
   // 6b. Bold White Series Title & Year
   ctx.save();
-  let titleSize = 52;
+  let titleSize = 50;
   ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
-  while (ctx.measureText(titledWithYear).width > 1180 && titleSize > 28) {
+  while (ctx.measureText(titledWithYear).width > maxLeftContentWidth && titleSize > 26) {
     titleSize -= 2;
     ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
   }
@@ -1022,7 +1055,7 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.textBaseline = 'alphabetic';
   ctx.shadowColor = 'rgba(0,0,0,0.92)';
   ctx.shadowBlur = 16;
-  ctx.fillText(titledWithYear, leftMargin, 642);
+  ctx.fillText(titledWithYear, leftMargin, 640);
   ctx.restore();
 
   // 6a. Small Dark-Crimson Rounded Pill with TV icon above title
@@ -1031,7 +1064,7 @@ export async function renderBrandedEpisodeBannerBlob(
   const epTextWidth = ctx.measureText(epPillLabel).width;
   const epPillW = Math.min(440, epTextWidth + 32);
   const epPillH = 34;
-  const epPillY = 642 - titleSize - 32;
+  const epPillY = 640 - titleSize - 32;
 
   ctx.fillStyle = 'rgba(136, 14, 34, 0.92)';
   drawRoundedRectPath(ctx, leftMargin, epPillY, epPillW, epPillH, 10);
@@ -1043,6 +1076,69 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
   ctx.fillText(epPillLabel, leftMargin + 16, epPillY + epPillH / 2 + 1);
+  ctx.restore();
+
+  // 7. Bottom-Right: Sleek Glowing "▶ WATCH NOW" Pill Button
+  ctx.save();
+  const watchBtnX = 960;
+  const watchBtnY = 615;
+  const watchBtnW = 275;
+  const watchBtnH = 64;
+  const watchBtnR = 32;
+
+  ctx.shadowColor = 'rgba(229, 9, 20, 0.78)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 6;
+
+  const watchBtnGrad = ctx.createLinearGradient(
+    watchBtnX,
+    watchBtnY,
+    watchBtnX + watchBtnW,
+    watchBtnY + watchBtnH
+  );
+  watchBtnGrad.addColorStop(0, '#ff1e56');
+  watchBtnGrad.addColorStop(0.55, '#e50914');
+  watchBtnGrad.addColorStop(1, '#ff6b35');
+  ctx.fillStyle = watchBtnGrad;
+  drawRoundedRectPath(ctx, watchBtnX, watchBtnY, watchBtnW, watchBtnH, watchBtnR);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Subtle top glossy highlight inside pill
+  const watchGloss = ctx.createLinearGradient(watchBtnX, watchBtnY, watchBtnX, watchBtnY + watchBtnH / 2);
+  watchGloss.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+  watchGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = watchGloss;
+  drawRoundedRectPath(ctx, watchBtnX + 2, watchBtnY + 2, watchBtnW - 4, watchBtnH / 2, watchBtnR - 2);
+  ctx.fill();
+
+  // Play triangle + "WATCH NOW" text centered inside pill
+  const labelText = 'WATCH NOW';
+  ctx.font = '900 22px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  const labelW = ctx.measureText(labelText).width;
+  const iconSize = 18;
+  const iconTextGap = 12;
+  const totalInnerW = iconSize + iconTextGap + labelW;
+  const innerStartX = watchBtnX + (watchBtnW - totalInnerW) / 2;
+  const centerY = watchBtnY + watchBtnH / 2;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 6;
+  ctx.beginPath();
+  ctx.moveTo(innerStartX, centerY - 10);
+  ctx.lineTo(innerStartX + iconSize, centerY);
+  ctx.lineTo(innerStartX, centerY + 10);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.textBaseline = 'middle';
+  ctx.fillText(labelText, innerStartX + iconSize + iconTextGap, centerY + 1);
   ctx.restore();
 
   return await new Promise((resolve) => {

@@ -36,6 +36,7 @@ export interface EpisodeItem {
   engSubStreamLink?: string;
   hindiCustomAudioLink?: string;
   fanDubCustomAudioLink?: string;
+  fanDubAudioMode?: 'full' | 'voice_only';
   origCustomAudioLink?: string;
   subtitles?: Record<string, SubtitleTrackItem>;
   subtitleLink?: string;
@@ -116,6 +117,7 @@ export interface DramaSeasonItem {
   heroBanner?: string;
   heroBanner2?: string;
   groupPostUrl?: string;
+  groupPostImage?: string;
   thumbnailUrl?: string;
   synopsis?: string;
   totalEpisodes?: number;
@@ -140,6 +142,7 @@ export interface DramaItem {
   heroBanner?: string;
   heroBanner2?: string;
   groupPostUrl?: string;
+  groupPostImage?: string;
   seasonNumber?: number;
   seasons?: DramaSeasonItem[];
   director?: string;

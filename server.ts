@@ -736,9 +736,12 @@ async function startServer(): Promise<void> {
       const envChat = (process.env.TELEGRAM_STREAM_CHAT_ID || '').trim();
       const envMain = (process.env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
       const defaults = envChat
-        ? envChat.split(',').map((s) => s.trim())
-        : ['-1005623977250', '@aisaflixprime', envMain];
-      rawTargets.push(...defaults);
+        ? envChat
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s.toLowerCase() !== '@aisaflixprime')
+        : ['-1005623977250', envMain];
+      rawTargets.push(...(defaults.length > 0 ? defaults : ['-1005623977250', envMain]));
     }
     const seen = new Set<string>();
     const valid: string[] = [];
@@ -856,16 +859,55 @@ async function startServer(): Promise<void> {
     }
   });
 
+  const extractWebhookMedia = (m: Record<string, unknown>) => {
+    const mediaExt = /\.(mp4|mkv|webm|mov|m4v|mp3|m4a|wav|aac|ogg|opus|flac)$/i;
+    const video = m.video as Record<string, unknown> | undefined;
+    if (video && typeof video.file_id === 'string' && video.file_id.trim()) {
+      return {
+        kind: 'Video',
+        fileId: video.file_id.trim(),
+        fileName: typeof video.file_name === 'string' && video.file_name.trim() ? video.file_name.trim() : 'telegram-video.mp4',
+        fileSize: typeof video.file_size === 'number' ? video.file_size : 0,
+      };
+    }
+    const audio = m.audio as Record<string, unknown> | undefined;
+    if (audio && typeof audio.file_id === 'string' && audio.file_id.trim()) {
+      return {
+        kind: 'Audio',
+        fileId: audio.file_id.trim(),
+        fileName: typeof audio.file_name === 'string' && audio.file_name.trim() ? audio.file_name.trim() : 'telegram-audio.mp3',
+        fileSize: typeof audio.file_size === 'number' ? audio.file_size : 0,
+      };
+    }
+    const voice = m.voice as Record<string, unknown> | undefined;
+    if (voice && typeof voice.file_id === 'string' && voice.file_id.trim()) {
+      return {
+        kind: 'Voice',
+        fileId: voice.file_id.trim(),
+        fileName: 'voice-dub.ogg',
+        fileSize: typeof voice.file_size === 'number' ? voice.file_size : 0,
+      };
+    }
+    const doc = m.document as Record<string, unknown> | undefined;
+    if (doc && typeof doc.file_id === 'string' && doc.file_id.trim()) {
+      const fn = typeof doc.file_name === 'string' ? doc.file_name.trim() : '';
+      const mt = typeof doc.mime_type === 'string' ? doc.mime_type.toLowerCase() : '';
+      if (mt.startsWith('video/') || mt.startsWith('audio/') || mediaExt.test(fn)) {
+        return {
+          kind: 'Document',
+          fileId: doc.file_id.trim(),
+          fileName: fn || (mt.startsWith('audio/') ? 'telegram-audio.mp3' : 'telegram-video.mp4'),
+          fileSize: typeof doc.file_size === 'number' ? doc.file_size : 0,
+        };
+      }
+    }
+    return null;
+  };
+
   // Self-Contained Telegram Bot Webhook Guard & Bidirectional Request/Reply Router
   app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
     const update = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const msg = (update.message || update.edited_message) as Record<string, unknown> | undefined;
-
-    const msgText = typeof msg?.text === 'string' ? msg.text.trim() : '';
-    const isEmptyOrSpam =
-      !msgText ||
-      /^request\s*:\s*["'""']*\s*$/i.test(msgText) ||
-      /^request\s*sent!?$/i.test(msgText);
 
     if (
       !msg ||
@@ -874,8 +916,7 @@ async function startServer(): Promise<void> {
       msg.group_chat_created ||
       msg.supergroup_chat_created ||
       msg.channel_chat_created ||
-      msg.pinned_message ||
-      isEmptyOrSpam
+      msg.pinned_message
     ) {
       res.status(200).json({ ok: true, ignored: true });
       return;
@@ -886,6 +927,7 @@ async function startServer(): Promise<void> {
     const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
     const supportGroupId = (process.env.TELEGRAM_SUPPORT_CHAT_ID || '-1004303101631').trim();
     const tokens = collectTelegramTokens(undefined, true);
+    const msgText = typeof msg.text === 'string' ? msg.text.trim() : '';
 
     if (chatIdStr === supportGroupId) {
       const replied = msg.reply_to_message as Record<string, unknown> | undefined;
@@ -893,7 +935,7 @@ async function startServer(): Promise<void> {
         (typeof replied?.text === 'string' ? replied.text : '') ||
         (typeof replied?.caption === 'string' ? replied.caption : '');
       const userIdMatch = repliedText.match(/User ID:\s*(\d{5,20})/i);
-      if (userIdMatch && tokens.length > 0) {
+      if (userIdMatch && msgText && tokens.length > 0) {
         const delivered = await sendWebhookMessage(
           tokens,
           userIdMatch[1],
@@ -919,12 +961,53 @@ async function startServer(): Promise<void> {
         .join(' ') || 'Viewer';
     const username = typeof fromObj.username === 'string' && fromObj.username ? `@${fromObj.username}` : '';
 
+    const extractedMedia = extractWebhookMedia(msg);
+    if (extractedMedia && tokens.length > 0 && fromId) {
+      const proxyStreamUrl = `${SITE_BASE_URL}/api/okru-proxy?tg_file_id=${encodeURIComponent(extractedMedia.fileId)}`;
+      const sizeMb = extractedMedia.fileSize > 0 ? `${(extractedMedia.fileSize / (1024 * 1024)).toFixed(2)} MB` : 'Unknown size';
+      const sizeWarning =
+        extractedMedia.fileSize > 20 * 1024 * 1024
+          ? `\n\n⚠️ <b>20MB Telegram Bot API Notice:</b> File size is <b>${escapeXml(sizeMb)}</b>. Telegram Bot API <code>getFile</code> allows up to 20 MB per file.`
+          : '';
+      const replyHtml = [
+        `🎬 <b>AsiaFlix Prime Stream Link Ready (${escapeXml(extractedMedia.kind)})</b>`,
+        `📁 <b>File:</b> ${escapeXml(extractedMedia.fileName)} (${escapeXml(sizeMb)})`,
+        '',
+        `<b>Copy &amp; Paste into Google Sheet:</b>`,
+        `<code>Ep 1 = ${escapeXml(proxyStreamUrl)}</code>`,
+        '',
+        `<b>For AsiaFlix Voice-Only Dub (preserves BGM):</b>`,
+        `<code>AD1 = ${escapeXml(proxyStreamUrl)}</code>`,
+        '',
+        `<b>For Full Fan Dub Audio (replaces video audio):</b>`,
+        `<code>FD1 = ${escapeXml(proxyStreamUrl)}</code>${sizeWarning}`,
+      ].join('\n');
+      await sendWebhookMessage(
+        tokens,
+        fromId,
+        replyHtml,
+        typeof msg.message_id === 'number' ? msg.message_id : undefined
+      );
+      res.status(200).json({ ok: true, mediaLinkGenerated: true });
+      return;
+    }
+
+    const isEmptyOrSpam =
+      !msgText ||
+      /^request\s*:\s*["'""']*\s*$/i.test(msgText) ||
+      /^request\s*sent!?$/i.test(msgText);
+
+    if (isEmptyOrSpam) {
+      res.status(200).json({ ok: true, ignored: true });
+      return;
+    }
+
     if (/^\/start(\s|$)/i.test(msgText)) {
       if (tokens.length > 0 && fromId) {
         await sendWebhookMessage(
           tokens,
           fromId,
-          `🎬 <b>Welcome to AsiaFlix Prime Support!</b>\n\nSend any Asian Drama, Movie, Episode, or Support question below and our team will reply here directly.`
+          `🎬 <b>Welcome to AsiaFlix Prime Support!</b>\n\nSend any Asian Drama, Movie, Episode, or Support question below — or forward any audio/video file to generate a direct stream link (<code>Ep 1</code> / <code>AD1</code> / <code>FD1</code>).`
         );
       }
       res.status(200).json({ ok: true, started: true });
@@ -991,6 +1074,8 @@ async function startServer(): Promise<void> {
     }
   });
 
+  const releaseDedupMap = new Map<string, number>();
+
   // Multi-Target & Multi-Token Failover Telegram Proxy: Public Stream Releases
   app.post('/api/telegram/release', async (req: Request, res: Response) => {
     try {
@@ -1030,6 +1115,19 @@ async function startServer(): Promise<void> {
         });
         return;
       }
+
+      const structuredTitle = typeof body.title === 'string' ? body.title.trim() : '';
+      const dedupKey = `${targetChatIds.slice().sort().join(',')}|${(structuredTitle || caption.slice(0, 120)).toLowerCase()}|${caption.length}`;
+      const nowMs = Date.now();
+      for (const [k, ts] of releaseDedupMap.entries()) {
+        if (nowMs - ts > 30_000) releaseDedupMap.delete(k);
+      }
+      const prevTs = releaseDedupMap.get(dedupKey);
+      if (prevTs && nowMs - prevTs < 30_000) {
+        res.json({ ok: true, deduplicated: true, skippedDuplicate: true });
+        return;
+      }
+      releaseDedupMap.set(dedupKey, nowMs);
 
       let imageBin: Buffer | null = null;
       if (imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
@@ -1226,7 +1324,7 @@ async function startServer(): Promise<void> {
         body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
       }
       if (rawTargets.length === 0) {
-        rawTargets.push('@aisaflixprime');
+        rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1003730319875');
       }
       const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
       if (targetChats.length === 0) {
@@ -1810,6 +1908,108 @@ async function startServer(): Promise<void> {
   });
 
   const handleOkruProxy = async (req: Request, res: Response) => {
+    const tgFileId = typeof req.query.tg_file_id === 'string' ? req.query.tg_file_id.trim() : '';
+    if (tgFileId) {
+      if (!/^[A-Za-z0-9_-]{20,200}$/.test(tgFileId)) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.status(400).send('Invalid tg_file_id');
+        return;
+      }
+      const tokens = collectTelegramTokens(undefined, false);
+      if (tokens.length === 0) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.status(500).send('Telegram bot token not configured on server');
+        return;
+      }
+      let resolvedToken = '';
+      let resolvedPath = '';
+      let errMsg = 'Telegram getFile failed';
+      for (const tk of tokens) {
+        try {
+          const gf = await fetch(`https://api.telegram.org/bot${tk}/getFile?file_id=${encodeURIComponent(tgFileId)}`);
+          const gj = (await gf.json().catch(() => ({}))) as {
+            ok?: boolean;
+            result?: { file_path?: string };
+            description?: string;
+          };
+          if (gj.ok && gj.result?.file_path) {
+            resolvedToken = tk;
+            resolvedPath = gj.result.file_path;
+            break;
+          }
+          if (gj.description) errMsg = gj.description;
+        } catch {
+          // try next token
+        }
+      }
+      if (!resolvedToken || !resolvedPath) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.status(404).send(errMsg);
+        return;
+      }
+      const tgUrl = `https://api.telegram.org/file/bot${resolvedToken}/${resolvedPath.replace(/^\/+/, '')}`;
+      const tgHeaders: Record<string, string> = { 'User-Agent': OKRU_DESKTOP_UA, Accept: '*/*' };
+      if (req.headers.range) tgHeaders.Range = req.headers.range;
+      try {
+        const upstream = await fetch(tgUrl, {
+          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+          headers: tgHeaders,
+          redirect: 'follow',
+        });
+        if (!upstream.ok && upstream.status !== 206) {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.status(upstream.status).send(`Telegram stream error (${upstream.status})`);
+          return;
+        }
+        const lowerPath = resolvedPath.toLowerCase();
+        const inferredCt = lowerPath.endsWith('.mp4') || lowerPath.endsWith('.m4v')
+          ? 'video/mp4'
+          : lowerPath.endsWith('.webm')
+          ? 'video/webm'
+          : lowerPath.endsWith('.mkv')
+          ? 'video/x-matroska'
+          : lowerPath.endsWith('.mov')
+          ? 'video/quicktime'
+          : lowerPath.endsWith('.mp3')
+          ? 'audio/mpeg'
+          : lowerPath.endsWith('.m4a') || lowerPath.endsWith('.aac')
+          ? 'audio/mp4'
+          : lowerPath.endsWith('.wav')
+          ? 'audio/wav'
+          : lowerPath.endsWith('.ogg') || lowerPath.endsWith('.oga') || lowerPath.endsWith('.opus')
+          ? 'audio/ogg'
+          : lowerPath.endsWith('.flac')
+          ? 'audio/flac'
+          : upstream.headers.get('content-type') || 'application/octet-stream';
+        res.status(upstream.status);
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
+        res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+        res.setHeader('Content-Type', inferredCt);
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) res.setHeader('Content-Range', contentRange);
+        const contentLength = upstream.headers.get('content-length');
+        if (contentLength) res.setHeader('Content-Length', contentLength);
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        res.flushHeaders?.();
+        if (upstream.body) {
+          const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+          req.on('close', () => nodeStream.destroy());
+          nodeStream.pipe(res);
+        } else {
+          res.end();
+        }
+      } catch {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.status(502).send('Telegram stream proxy error');
+      }
+      return;
+    }
+
     const rawTarget = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     const ckToken = typeof req.query.ck === 'string' ? req.query.ck.trim() : '';
     const isDownloadMode = req.query.mode === 'download';

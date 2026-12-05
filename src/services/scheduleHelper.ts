@@ -112,7 +112,10 @@ function episodeHasAnyLink(ep: EpisodeItem): boolean {
     (ep.telegramUrl && ep.telegramUrl.toLowerCase().includes('http')) ||
       (ep.streamLink && ep.streamLink.toLowerCase().includes('http')) ||
       (ep.hindiFanDubStreamLink && ep.hindiFanDubStreamLink.toLowerCase().includes('http')) ||
-      (ep.engSubStreamLink && ep.engSubStreamLink.toLowerCase().includes('http'))
+      (ep.engSubStreamLink && ep.engSubStreamLink.toLowerCase().includes('http')) ||
+      (ep.hindiCustomAudioLink && ep.hindiCustomAudioLink.toLowerCase().includes('http')) ||
+      (ep.fanDubCustomAudioLink && ep.fanDubCustomAudioLink.toLowerCase().includes('http')) ||
+      (ep.origCustomAudioLink && ep.origCustomAudioLink.toLowerCase().includes('http'))
   );
 }
 
@@ -172,20 +175,17 @@ export function getTrackEpisodeCounts(drama: DramaItem): TrackEpisodeCounts {
   const hasHindiLink = Boolean(
     (drama.telegramHindi && drama.telegramHindi.toLowerCase().includes('http')) ||
       (drama.movieStreamLink && drama.movieStreamLink.toLowerCase().includes('http')) ||
-      hindiEps.some((e) => episodeHasAnyLink(e)) ||
-      drama.availableAudios?.some((a) => a.toLowerCase().includes('hindi') && !a.toLowerCase().includes('fan'))
+      hindiEps.some((e) => episodeHasAnyLink(e))
   );
   const hasFanDubLink = Boolean(
     (drama.telegramFanDub && drama.telegramFanDub.toLowerCase().includes('http')) ||
       (drama.movieFanDubStreamLink && drama.movieFanDubStreamLink.toLowerCase().includes('http')) ||
-      fanEps.some((e) => episodeHasAnyLink(e)) ||
-      drama.availableAudios?.some((a) => a.toLowerCase().includes('fan'))
+      fanEps.some((e) => episodeHasAnyLink(e))
   );
   const hasOrigLink = Boolean(
     (drama.telegramOrig && drama.telegramOrig.toLowerCase().includes('http')) ||
       (drama.movieEngSubStreamLink && drama.movieEngSubStreamLink.toLowerCase().includes('http')) ||
-      origEps.some((e) => episodeHasAnyLink(e)) ||
-      drama.availableAudios?.some((a) => a.toLowerCase().includes('orig') || a.toLowerCase().includes('sub'))
+      origEps.some((e) => episodeHasAnyLink(e))
   );
 
   return {

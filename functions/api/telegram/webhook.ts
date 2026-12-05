@@ -64,15 +64,77 @@ async function sendTelegramText(
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+const MEDIA_EXT_REGEX = /\.(mp4|mkv|webm|mov|m4v|mp3|m4a|wav|aac|ogg|opus|flac)$/i;
+const SAFE_BOT_ORIGIN = 'https://asiaflixprime.pages.dev';
+
+interface ExtractedTelegramMedia {
+  kind: 'Video' | 'Audio' | 'Voice' | 'Document';
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+}
+
+function extractTelegramMediaFromMessage(msg: Record<string, unknown>): ExtractedTelegramMedia | null {
+  const video = msg.video as Record<string, unknown> | undefined;
+  if (video && typeof video.file_id === 'string' && video.file_id.trim()) {
+    return {
+      kind: 'Video',
+      fileId: video.file_id.trim(),
+      fileName: typeof video.file_name === 'string' && video.file_name.trim() ? video.file_name.trim() : 'telegram-video.mp4',
+      mimeType: typeof video.mime_type === 'string' ? video.mime_type : 'video/mp4',
+      fileSize: typeof video.file_size === 'number' ? video.file_size : 0,
+    };
+  }
+
+  const audio = msg.audio as Record<string, unknown> | undefined;
+  if (audio && typeof audio.file_id === 'string' && audio.file_id.trim()) {
+    return {
+      kind: 'Audio',
+      fileId: audio.file_id.trim(),
+      fileName: typeof audio.file_name === 'string' && audio.file_name.trim() ? audio.file_name.trim() : 'telegram-audio.mp3',
+      mimeType: typeof audio.mime_type === 'string' ? audio.mime_type : 'audio/mpeg',
+      fileSize: typeof audio.file_size === 'number' ? audio.file_size : 0,
+    };
+  }
+
+  const voice = msg.voice as Record<string, unknown> | undefined;
+  if (voice && typeof voice.file_id === 'string' && voice.file_id.trim()) {
+    return {
+      kind: 'Voice',
+      fileId: voice.file_id.trim(),
+      fileName: 'voice-dub.ogg',
+      mimeType: typeof voice.mime_type === 'string' ? voice.mime_type : 'audio/ogg',
+      fileSize: typeof voice.file_size === 'number' ? voice.file_size : 0,
+    };
+  }
+
+  const doc = msg.document as Record<string, unknown> | undefined;
+  if (doc && typeof doc.file_id === 'string' && doc.file_id.trim()) {
+    const fileName = typeof doc.file_name === 'string' ? doc.file_name.trim() : '';
+    const mimeType = typeof doc.mime_type === 'string' ? doc.mime_type.toLowerCase() : '';
+    if (mimeType.startsWith('video/') || mimeType.startsWith('audio/') || MEDIA_EXT_REGEX.test(fileName)) {
+      return {
+        kind: 'Document',
+        fileId: doc.file_id.trim(),
+        fileName: fileName || (mimeType.startsWith('audio/') ? 'telegram-audio.mp3' : 'telegram-video.mp4'),
+        mimeType: mimeType || 'application/octet-stream',
+        fileSize: typeof doc.file_size === 'number' ? doc.file_size : 0,
+      };
+    }
+  }
+
+  return null;
+}
+
+function formatBytesMb(bytes: number): string {
+  if (!bytes || bytes <= 0) return 'Unknown size';
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export const onRequestPost = async (context: { request: Request; env: Env }) => {
   const update = ((await context.request.json().catch(() => ({}))) || {}) as Record<string, unknown>;
   const msg = (update.message || update.edited_message) as Record<string, unknown> | undefined;
-
-  const msgText = typeof msg?.text === 'string' ? msg.text.trim() : '';
-  const isEmptyOrSpam =
-    !msgText ||
-    /^request\s*:\s*["'""']*\s*$/i.test(msgText) ||
-    /^request\s*sent!?$/i.test(msgText);
 
   if (
     !msg ||
@@ -81,8 +143,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     msg.group_chat_created ||
     msg.supergroup_chat_created ||
     msg.channel_chat_created ||
-    msg.pinned_message ||
-    isEmptyOrSpam
+    msg.pinned_message
   ) {
     return Response.json({ ok: true, ignored: true }, { status: 200 });
   }
@@ -92,6 +153,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
   const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
   const supportGroupId = (context.env.TELEGRAM_SUPPORT_CHAT_ID || '-1004303101631').trim();
   const tokens = collectWebhookTokens(context.env);
+  const msgText = typeof msg.text === 'string' ? msg.text.trim() : '';
 
   // Admin reply inside Support Group (-1004303101631) -> forward back to requester User ID
   if (chatIdStr === supportGroupId) {
@@ -100,7 +162,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       (typeof replied?.text === 'string' ? replied.text : '') ||
       (typeof replied?.caption === 'string' ? replied.caption : '');
     const userIdMatch = repliedText.match(/User ID:\s*(\d{5,20})/i);
-    if (userIdMatch && tokens.length > 0) {
+    if (userIdMatch && msgText && tokens.length > 0) {
       const targetUserId = userIdMatch[1];
       const delivered = await sendTelegramText(
         tokens,
@@ -124,12 +186,64 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     .join(' ') || 'Viewer';
   const username = typeof fromObj.username === 'string' && fromObj.username ? `@${fromObj.username}` : '';
 
+  // Handle forwarded or uploaded Video / Audio / Voice / Media Document in Private Chat
+  const extractedMedia = extractTelegramMediaFromMessage(msg);
+  if (extractedMedia && tokens.length > 0 && fromId) {
+    const reqOrigin = (() => {
+      try {
+        const u = new URL(context.request.url);
+        if (u.hostname && !/localhost|127\.0\.0\.1/i.test(u.hostname)) {
+          return SAFE_BOT_ORIGIN;
+        }
+        return SAFE_BOT_ORIGIN;
+      } catch {
+        return SAFE_BOT_ORIGIN;
+      }
+    })();
+    const proxyStreamUrl = `${reqOrigin}/api/okru-proxy?tg_file_id=${encodeURIComponent(extractedMedia.fileId)}`;
+    const sizeLimitWarning =
+      extractedMedia.fileSize > 20 * 1024 * 1024
+        ? `\n\n⚠️ <b>20MB Telegram Bot API Notice:</b> File size is <b>${escapeHtml(formatBytesMb(extractedMedia.fileSize))}</b>. Standard Telegram Bot API <code>getFile</code> supports files up to 20 MB; larger files may require compressing audio/video or hosting on Archive/Catbox/HuggingFace.`
+        : '';
+
+    const replyHtml = [
+      `🎬 <b>AsiaFlix Prime Stream Link Ready (${escapeHtml(extractedMedia.kind)})</b>`,
+      `📁 <b>File:</b> ${escapeHtml(extractedMedia.fileName)} (${escapeHtml(formatBytesMb(extractedMedia.fileSize))})`,
+      '',
+      `<b>Copy &amp; Paste into Google Sheet:</b>`,
+      `<code>Ep 1 = ${escapeHtml(proxyStreamUrl)}</code>`,
+      '',
+      `<b>For AsiaFlix Voice-Only Dub (preserves BGM):</b>`,
+      `<code>AD1 = ${escapeHtml(proxyStreamUrl)}</code>`,
+      '',
+      `<b>For Full Fan Dub Audio (replaces video audio):</b>`,
+      `<code>FD1 = ${escapeHtml(proxyStreamUrl)}</code>${sizeLimitWarning}`,
+    ].join('\n');
+
+    await sendTelegramText(
+      tokens,
+      fromId,
+      replyHtml,
+      typeof msg.message_id === 'number' ? msg.message_id : undefined
+    );
+    return Response.json({ ok: true, mediaLinkGenerated: true }, { status: 200 });
+  }
+
+  const isEmptyOrSpam =
+    !msgText ||
+    /^request\s*:\s*["'""']*\s*$/i.test(msgText) ||
+    /^request\s*sent!?$/i.test(msgText);
+
+  if (isEmptyOrSpam) {
+    return Response.json({ ok: true, ignored: true }, { status: 200 });
+  }
+
   if (/^\/start(\s|$)/i.test(msgText)) {
     if (tokens.length > 0 && fromId) {
       await sendTelegramText(
         tokens,
         fromId,
-        `🎬 <b>Welcome to AsiaFlix Prime Support!</b>\n\nSend the name of any Asian Drama, Movie, Episode, or Support question below and our team will reply here directly.`
+        `🎬 <b>Welcome to AsiaFlix Prime Support!</b>\n\nSend the name of any Asian Drama, Movie, Episode, or Support question below — or forward any audio/video file to instantly generate a direct stream link (<code>Ep 1</code> / <code>AD1</code> / <code>FD1</code>).`
       );
     }
     return Response.json({ ok: true, started: true }, { status: 200 });

@@ -1657,15 +1657,17 @@ export function parseSheetSubtitleCell(
 export function parseSheetAudioCell(rawAudioCell: string): {
   hindiAudioMap: Map<number, string>;
   fanDubAudioMap: Map<number, string>;
+  fanDubAudioModeMap: Map<number, 'full' | 'voice_only'>;
   origAudioMap: Map<number, string>;
   defaultAudioMap: Map<number, string>;
 } {
   const hindiAudioMap = new Map<number, string>();
   const fanDubAudioMap = new Map<number, string>();
+  const fanDubAudioModeMap = new Map<number, 'full' | 'voice_only'>();
   const origAudioMap = new Map<number, string>();
   const defaultAudioMap = new Map<number, string>();
   if (!rawAudioCell || !rawAudioCell.trim()) {
-    return { hindiAudioMap, fanDubAudioMap, origAudioMap, defaultAudioMap };
+    return { hindiAudioMap, fanDubAudioMap, fanDubAudioModeMap, origAudioMap, defaultAudioMap };
   }
 
   // Normalize wrapped lines where URL appears on the line after = or :
@@ -1674,7 +1676,7 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     // Exclude AFM{N} Music Video audio URLs so they stay dedicated to AsiaFlix Music
     .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]+\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ');
 
-  // Strip subtitle tags & .srt/.vtt links before audio extraction (preserve Hin/FD/ED/HD/H/D/F/O/OD/OS/Ep/Es/A/Audio audio links)
+  // Strip subtitle tags & .srt/.vtt links before audio extraction (preserve Hin/FD/AD/ED/HD/H/D/F/O/OD/OS/Ep/Es/A/Audio audio links)
   const cellWithoutSubtitles = normalizedAudio
     .replace(/\b(?:sub|subtitle|subtitles|srt)\s*[-_#\s]*ep(?:isode)?\s*[-_#]?\s*\d*\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
     .replace(/\b(?:[a-zA-Z0-9\s_-]{1,24})\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi, ' ')
@@ -1689,6 +1691,7 @@ export function parseSheetAudioCell(rawAudioCell: string): {
   };
 
   const hdPattern = /\b(?:hd|hindi\s*(?:ep(?:isode)?)?|hin(?:\s*ep(?:isode)?)?|h|d)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+  const adPattern = /\b(?:ad|asiaflix\s*dub(?:bed)?(?:\s*ep(?:isode)?)?)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
   const fdPattern = /\b(?:hfd|hindi\s*fan(?:\s*dub(?:bed)?)?(?:\s*ep(?:isode)?)?|fd|ed|fan\s*(?:dub(?:bed)?)?(?:\s*ep(?:isode)?)?|f)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
   const osPattern = /\b(?:os|od|orig(?:inal)?(?:\s*ep(?:isode)?)?|o)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
 
@@ -1706,6 +1709,17 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     const aUrl = normalizeAudioTarget(am[2]);
     if (!Number.isNaN(epNum) && aUrl && !fanDubAudioMap.has(epNum)) {
       fanDubAudioMap.set(epNum, aUrl);
+      fanDubAudioModeMap.set(epNum, 'full');
+    }
+  }
+
+  // AD{ep} = AsiaFlix Voice-Only Dub (plays voice at 100% + keeps video BGM unmuted with vocal-remover filter)
+  while ((am = adPattern.exec(cellWithoutSubtitles)) !== null) {
+    const epNum = parseInt(am[1], 10);
+    const aUrl = normalizeAudioTarget(am[2]);
+    if (!Number.isNaN(epNum) && aUrl && !fanDubAudioMap.has(epNum)) {
+      fanDubAudioMap.set(epNum, aUrl);
+      fanDubAudioModeMap.set(epNum, 'voice_only');
     }
   }
 
@@ -1720,6 +1734,7 @@ export function parseSheetAudioCell(rawAudioCell: string): {
   // Default / All Tracks fallback: Ep{N}, Es{N}, A{N}, Audio{N}
   const withoutTrackAudio = cellWithoutSubtitles
     .replace(hdPattern, ' ')
+    .replace(adPattern, ' ')
     .replace(fdPattern, ' ')
     .replace(osPattern, ' ');
   const epAudioRegex = /\b(?:ep(?:isode)?|es|audio|a)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
@@ -1762,6 +1777,12 @@ export function parseSheetAudioCell(rawAudioCell: string): {
   const fdUnnumbered = cellWithoutSubtitles.match(/\b(?:hfd|fd|ed|fan(?:\s*dub)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
   if (fdUnnumbered && !fanDubAudioMap.has(1)) {
     fanDubAudioMap.set(1, normalizeAudioTarget(fdUnnumbered[1]));
+    fanDubAudioModeMap.set(1, 'full');
+  }
+  const adUnnumbered = cellWithoutSubtitles.match(/\b(?:ad|asiaflix\s*dub)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  if (adUnnumbered && !fanDubAudioMap.has(1)) {
+    fanDubAudioMap.set(1, normalizeAudioTarget(adUnnumbered[1]));
+    fanDubAudioModeMap.set(1, 'voice_only');
   }
   const osUnnumbered = cellWithoutSubtitles.match(/\b(?:os|od|orig|original)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
   if (osUnnumbered && !origAudioMap.has(1)) {
@@ -1775,7 +1796,7 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     }
   }
 
-  return { hindiAudioMap, fanDubAudioMap, origAudioMap, defaultAudioMap };
+  return { hindiAudioMap, fanDubAudioMap, fanDubAudioModeMap, origAudioMap, defaultAudioMap };
 }
 
 const translatedCueMemCache = new Map<string, SubtitleCue[]>();

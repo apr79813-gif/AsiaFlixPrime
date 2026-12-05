@@ -226,7 +226,10 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
             ? { hindiCustomAudioLink: parsedAudio?.hindiAudioMap.get(epNum) || parsedAudio?.defaultAudioMap.get(epNum) }
             : {}),
           ...(parsedAudio?.fanDubAudioMap.get(epNum) || parsedAudio?.defaultAudioMap.get(epNum)
-            ? { fanDubCustomAudioLink: parsedAudio?.fanDubAudioMap.get(epNum) || parsedAudio?.defaultAudioMap.get(epNum) }
+            ? {
+                fanDubCustomAudioLink: parsedAudio?.fanDubAudioMap.get(epNum) || parsedAudio?.defaultAudioMap.get(epNum),
+                fanDubAudioMode: parsedAudio?.fanDubAudioModeMap.get(epNum) || 'full',
+              }
             : {}),
           ...(parsedAudio?.origAudioMap.get(epNum) || parsedAudio?.defaultAudioMap.get(epNum)
             ? { origCustomAudioLink: parsedAudio?.origAudioMap.get(epNum) || parsedAudio?.defaultAudioMap.get(epNum) }

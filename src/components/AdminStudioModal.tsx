@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
   X, 
   Lock, 
@@ -41,6 +41,9 @@ import {
   ChevronRight,
   Users,
   Smartphone,
+  Download,
+  Loader2,
+  Volume2,
 } from 'lucide-react';
 import { DramaItem, AudioType, DramaCategory, ReleaseNotification, WeekendSettings, HeroBannerSlide, TelegramBotSettings } from '../types/drama';
 import { AsiaFlixEditsStudio } from './AsiaFlixEditsStudio';
@@ -96,6 +99,7 @@ import {
   saveAdminSubtitleOverrides,
   AdminSubtitleEntry,
 } from '../services/vipPlayerHelper';
+import { generateFullEpisodeDubbedAudioWav } from '../services/subtitleVoiceEngine';
 import { INITIAL_DRAMAS } from '../data/initialCatalog';
 
 // Secure SHA-256 Hashing using Native Web Crypto API
@@ -267,7 +271,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [apkSaveFeedback, setApkSaveFeedback] = useState<string | null>(null);
   const [installLinkCopied, setInstallLinkCopied] = useState<boolean>(false);
 
-  // Telegram Bot Local State (Single Master Bot -> Stream Release @aisaflixprime & Admin Support -1004303101631)
+  // Telegram Bot Local State (Official Stream Release Groups & Admin Support -1004303101631)
   const [botDraft, setBotDraft] = useState<TelegramBotSettings>(() => {
     return telegramBotSettings || {
       botUsername: 'asiaflix_request_bot',
@@ -289,7 +293,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [autoPostNewDramaTelegram, setAutoPostNewDramaTelegram] = useState(true);
 
-  // Telegram Group Message Controller (@aisaflixprime) & Custom Admin PIN States
+  // Telegram Group Message Controller & Custom Admin PIN States
   const [autoBroadcastTg, setAutoBroadcastTg] = useState<boolean>(() => isAutoBroadcastTelegramEnabled());
   const [tgSentHistory, setTgSentHistory] = useState<TelegramSentMessageEntry[]>(() => getTelegramSentHistory());
   const [tgComposeTitle, setTgComposeTitle] = useState('');
@@ -480,6 +484,122 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       setSubTargetDramaId(localDramas[0].id);
     }
   }, [localDramas, subTargetDramaId]);
+
+  // Admin Caption-to-Audio Dubbing Generator (.WAV) State
+  const [dubGenDramaId, setDubGenDramaId] = useState<string>(() => dramas[0]?.id || '');
+  const [dubGenEpNum, setDubGenEpNum] = useState<string>('1');
+  const [dubGenTargetLang, setDubGenTargetLang] = useState<'hinglish' | 'hi' | 'en'>('hinglish');
+  const [dubGenSubSource, setDubGenSubSource] = useState<string>('');
+  const [isGeneratingDubWav, setIsGeneratingDubWav] = useState<boolean>(false);
+  const [dubGenProgress, setDubGenProgress] = useState<{ completed: number; total: number; stage: string } | null>(null);
+  const [dubGenError, setDubGenError] = useState<string | null>(null);
+  const [dubGenResult, setDubGenResult] = useState<{
+    url: string;
+    fileName: string;
+    sizeMb: string;
+    durationSec: number;
+    synthesizedCues: number;
+    totalCues: number;
+    epNum: number;
+  } | null>(null);
+  const dubGenAbortRef = useRef<AbortController | null>(null);
+
+  const findSubtitleSourceForEpisode = (dramaId: string, epNumRaw: string): string => {
+    const targetDrama = localDramas.find((d) => d.id === dramaId);
+    if (!targetDrama) return '';
+    const epNum = Math.max(1, parseInt(epNumRaw, 10) || 1);
+    const matchedEp =
+      (targetDrama.episodes || []).find((ep) => {
+        const n = typeof ep.episodeNumber === 'number'
+          ? ep.episodeNumber
+          : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
+        return n === epNum;
+      }) || targetDrama.episodes?.[0];
+    return (
+      matchedEp?.subtitles?.en?.url ||
+      matchedEp?.subtitles?.hinglish?.url ||
+      matchedEp?.subtitles?.hi?.url ||
+      matchedEp?.subtitleLink ||
+      matchedEp?.subtitleTracks?.[0]?.url ||
+      (matchedEp?.subtitles ? Object.values(matchedEp.subtitles)[0]?.url : '') ||
+      targetDrama.subtitles?.en?.url ||
+      targetDrama.subtitles?.hinglish?.url ||
+      targetDrama.subtitleLink ||
+      targetDrama.subtitleTracks?.[0]?.url ||
+      ''
+    );
+  };
+
+  useEffect(() => {
+    if (!dubGenDramaId && localDramas.length > 0) {
+      setDubGenDramaId(localDramas[0].id);
+      return;
+    }
+    const autoUrl = findSubtitleSourceForEpisode(dubGenDramaId, dubGenEpNum);
+    if (autoUrl && !dubGenSubSource.trim().includes('-->')) {
+      setDubGenSubSource(autoUrl);
+    }
+  }, [dubGenDramaId, dubGenEpNum, localDramas]);
+
+  useEffect(() => {
+    return () => {
+      if (dubGenResult?.url) {
+        try {
+          URL.revokeObjectURL(dubGenResult.url);
+        } catch {}
+      }
+      dubGenAbortRef.current?.abort();
+    };
+  }, [dubGenResult?.url]);
+
+  const handleGenerateEpisodeDubWav = async () => {
+    const targetDrama = localDramas.find((d) => d.id === dubGenDramaId);
+    const epNum = Math.max(1, parseInt(dubGenEpNum, 10) || 1);
+    const sourceText = dubGenSubSource.trim() || findSubtitleSourceForEpisode(dubGenDramaId, dubGenEpNum);
+    if (!sourceText) {
+      setDubGenError('Please paste an .srt/.vtt URL or raw subtitle text for this episode first.');
+      return;
+    }
+
+    if (dubGenResult?.url) {
+      try {
+        URL.revokeObjectURL(dubGenResult.url);
+      } catch {}
+    }
+    dubGenAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    dubGenAbortRef.current = ctrl;
+
+    setDubGenError(null);
+    setDubGenResult(null);
+    setIsGeneratingDubWav(true);
+    setDubGenProgress({ completed: 0, total: 1, stage: 'Initializing caption dubbing synthesizer...' });
+
+    try {
+      const out = await generateFullEpisodeDubbedAudioWav({
+        subtitleUrlOrText: sourceText,
+        targetLang: dubGenTargetLang,
+        dramaTitle: targetDrama?.title || 'episode',
+        epNum,
+        signal: ctrl.signal,
+        onProgress: (info) => setDubGenProgress(info),
+      });
+      const blobUrl = URL.createObjectURL(out.wavBlob);
+      setDubGenResult({
+        url: blobUrl,
+        fileName: out.fileName,
+        sizeMb: (out.wavBlob.size / (1024 * 1024)).toFixed(2),
+        durationSec: out.durationSec,
+        synthesizedCues: out.synthesizedCues,
+        totalCues: out.totalCues,
+        epNum,
+      });
+    } catch (err) {
+      setDubGenError(err instanceof Error ? err.message : 'Failed to generate dubbed audio.');
+    } finally {
+      setIsGeneratingDubWav(false);
+    }
+  };
 
   // Bulk Link & Host Migrator State
   const [migratorOldHost, setMigratorOldHost] = useState<string>(
@@ -1880,10 +2000,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[10020] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in">
+    <div className="fixed inset-0 z-[10020] flex items-center justify-center p-2 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in">
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl bg-[#0b0d17]/82 backdrop-blur-2xl border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl relative max-h-[92vh] flex flex-col"
+        className="w-full max-w-4xl bg-[#0b0d17]/82 backdrop-blur-2xl border border-white/15 rounded-2xl p-3 sm:p-6 shadow-2xl relative max-h-[94vh] flex flex-col overflow-x-hidden"
       >
         <button
           onClick={onClose}
@@ -2025,9 +2145,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
           </div>
         ) : (
           /* AUTHENTICATED CONSOLE */
-          <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden space-y-4 pr-0.5 sm:pr-1">
             {/* Status Bar */}
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-xs font-bold">
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 <div>
@@ -2120,7 +2240,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     {
                       id: 'broadcast' as const,
                       icon: '📢',
-                      title: 'Telegram Group Message Controller (@aisaflixprime)',
+                      title: 'Telegram Group Message Controller',
                       desc: 'Auto-broadcast toggle, Series poster cards, Compose, Edit, Pin & Delete live posts',
                       badge: 'LIVE',
                       badgeColor: 'bg-sky-500/15 text-sky-300 border-sky-400/35',
@@ -3104,7 +3224,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           <span>Trending</span>
                         </button>
 
-                        {/* 1-Tap Broadcast Latest Stream to @aisaflixprime */}
+                        {/* 1-Tap Broadcast Latest Stream to Official Groups */}
                         <button
                           type="button"
                           disabled={broadcastingSeriesId === drama.id}
@@ -3778,7 +3898,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
                 {/* Active Admin Subtitle Overrides List */}
                 {subTargetDramaId && (adminSubOverrides[subTargetDramaId]?.length || 0) > 0 && (
-                  <div className="p-4 rounded-xl bg-white/[0.02] border border-white/10 space-y-2">
+                  <div className="p-3 sm:p-4 rounded-xl bg-white/[0.02] border border-white/10 space-y-2">
                     <div className="text-xs font-black text-white">
                       Attached Admin Subtitles for Selected Title
                     </div>
@@ -3786,9 +3906,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       {(adminSubOverrides[subTargetDramaId] || []).map((entry) => (
                         <div
                           key={`${entry.code}-${entry.epNum}`}
-                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs"
                         >
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <span className="font-black text-sky-300">{entry.label}</span>
                             <span className="text-zinc-400 mx-2">•</span>
                             <span className="font-bold text-amber-200">
@@ -3811,19 +3931,205 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   </div>
                 )}
+
+                {/* CAPTION-TO-AUDIO DUBBING GENERATOR (.WAV FOR AD1 / AD2 VOICE-ONLY SHEETS) */}
+                <div className="p-3 sm:p-4 rounded-xl bg-gradient-to-br from-[#e50914]/15 via-black/45 to-[#ff7a00]/10 border border-[#ff1e56]/35 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-white font-black text-xs sm:text-sm">
+                      <Volume2 className="w-4 h-4 text-[#ff2a85] shrink-0" />
+                      <span>🎙️ Caption-to-Audio Dubbing Generator</span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#ff1e56]/20 text-pink-200 border border-[#ff1e56]/40">
+                      16-Bit WAV • AD&#123;ep&#125; Voice Track
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-300 leading-relaxed">
+                    Generate a downloadable multi-voice dubbed audio file (<code className="text-amber-300">.wav</code>) synced to exact subtitle timestamps. Upload the generated audio and paste <code className="text-emerald-300">AD1 = URL</code> in your Google Sheet Audio column so original BGM/SFX plays behind the dubbed voice!
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Series / Movie
+                      </label>
+                      <select
+                        value={dubGenDramaId}
+                        onChange={(e) => {
+                          setDubGenDramaId(e.target.value);
+                          setDubGenSubSource(findSubtitleSourceForEpisode(e.target.value, dubGenEpNum));
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-white/[0.06] border border-white/10 text-white text-xs outline-none focus:border-[#ff1e56]"
+                      >
+                        {localDramas.map((d) => (
+                          <option key={`dubgen-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
+                            {d.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Episode Number
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={dubGenEpNum}
+                        onChange={(e) => {
+                          setDubGenEpNum(e.target.value);
+                          setDubGenSubSource(findSubtitleSourceForEpisode(dubGenDramaId, e.target.value));
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs outline-none focus:border-[#ff1e56]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Dub Language
+                      </label>
+                      <select
+                        value={dubGenTargetLang}
+                        onChange={(e) => setDubGenTargetLang(e.target.value as 'hinglish' | 'hi' | 'en')}
+                        className="w-full px-3 py-2 rounded-lg bg-white/[0.06] border border-white/10 text-white text-xs outline-none focus:border-[#ff1e56]"
+                      >
+                        <option value="hinglish" className="bg-[#0b0d17] text-white">🇮🇳 Hinglish (Natural Mix)</option>
+                        <option value="hi" className="bg-[#0b0d17] text-white">🇮🇳 Hindi (Pure)</option>
+                        <option value="en" className="bg-[#0b0d17] text-white">🇬🇧 English (Neutral)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">
+                        Subtitle URL (.SRT / .VTT) or Paste Raw Caption Text
+                      </label>
+                      <label className="text-[10px] font-black text-sky-300 hover:text-sky-200 cursor-pointer flex items-center gap-1">
+                        <Upload className="w-3 h-3" />
+                        <span>Load Local .SRT/.VTT</span>
+                        <input
+                          type="file"
+                          accept=".srt,.vtt,.md.srt,.txt"
+                          onChange={(ev) => {
+                            const f = ev.target.files?.[0];
+                            if (!f) return;
+                            const rd = new FileReader();
+                            rd.onload = () => {
+                              if (typeof rd.result === 'string') setDubGenSubSource(rd.result);
+                            };
+                            rd.readAsText(f);
+                            ev.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={dubGenSubSource}
+                      onChange={(e) => setDubGenSubSource(e.target.value)}
+                      placeholder="https://...srt OR paste raw SRT/VTT captions here..."
+                      className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs font-mono outline-none focus:border-[#ff1e56]"
+                    />
+                  </div>
+
+                  {dubGenError && (
+                    <div className="p-2.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-bold">
+                      ❌ {dubGenError}
+                    </div>
+                  )}
+
+                  {isGeneratingDubWav && dubGenProgress && (
+                    <div className="p-3 rounded-xl bg-black/50 border border-white/10 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-200">
+                        <span className="truncate">{dubGenProgress.stage}</span>
+                        <span className="shrink-0 tabular-nums">
+                          {dubGenProgress.completed}/{dubGenProgress.total}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#e50914] to-[#ff7a00] transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, Math.round((dubGenProgress.completed / Math.max(1, dubGenProgress.total)) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isGeneratingDubWav}
+                      onClick={() => void handleGenerateEpisodeDubWav()}
+                      className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-600 hover:to-pink-600 text-white text-xs font-black shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {isGeneratingDubWav ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isGeneratingDubWav
+                          ? 'Synthesizing Episode Dub WAV...'
+                          : '⚡ Generate Full Episode Dubbed Audio'}
+                      </span>
+                    </button>
+
+                    {isGeneratingDubWav && (
+                      <button
+                        type="button"
+                        onClick={() => dubGenAbortRef.current?.abort()}
+                        className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-red-600/80 border border-white/15 text-xs font-black text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+
+                  {dubGenResult && (
+                    <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-black text-emerald-200">
+                        <span>
+                          ✅ Ready: {dubGenResult.fileName} ({dubGenResult.sizeMb} MB)
+                        </span>
+                        <span className="text-[10.5px] font-bold text-emerald-300">
+                          {dubGenResult.synthesizedCues}/{dubGenResult.totalCues} cues • {Math.round(dubGenResult.durationSec)}s
+                        </span>
+                      </div>
+                      <audio controls src={dubGenResult.url} className="w-full h-9" />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={dubGenResult.url}
+                          download={dubGenResult.fileName}
+                          className="flex-1 min-w-[200px] py-2 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>📥 Download Dubbed Audio AD{dubGenResult.epNum}.wav</span>
+                        </a>
+                        <span className="text-[10.5px] font-mono text-zinc-200 bg-black/50 px-2.5 py-2 rounded-lg border border-white/10">
+                          Sheet Tag: AD{dubGenResult.epNum} = https://.../AD{dubGenResult.epNum}.wav
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
             {/* TAB 4: BROADCAST NOTIFICATIONS & TELEGRAM GROUP MESSAGE CONTROLLER */}
             {activeTab === 'broadcast' && (
               <div className="space-y-4">
-                {/* 0. In-App Telegram Group Message Controller (@aisaflixprime) */}
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-[#0088cc]/15 via-white/[0.05] to-[#ff1e56]/10 backdrop-blur-xl border border-[#0088cc]/40 space-y-4">
+                {/* 0. In-App Telegram Group Message Controller */}
+                <div className="p-3 sm:p-4 rounded-2xl bg-gradient-to-br from-[#0088cc]/15 via-white/[0.05] to-[#ff1e56]/10 backdrop-blur-xl border border-[#0088cc]/40 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                     <div>
                       <h4 className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
                         <Send className="w-4 h-4 text-sky-400" />
-                        <span>📢 Telegram Group Message Controller ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</span>
+                        <span>📢 Telegram Group Message Controller (Official Groups)</span>
                       </h4>
                       <p className="text-[11px] text-zinc-300 mt-0.5">
                         Send new 16:9 poster announcements or custom HTML posts, toggle Auto-Broadcast, and edit, pin, or delete sent group messages right here.
@@ -3856,7 +4162,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           setTgControllerFeedback({
                             type: 'success',
                             message: next
-                              ? '✅ Auto-Broadcast New Releases turned ON for @aisaflixprime.'
+                              ? '✅ Auto-Broadcast New Releases turned ON for Official Release Groups.'
                               : '⏸ Auto-Broadcast New Releases paused.',
                           });
                         }}
@@ -3891,13 +4197,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <select
                       value={tgTargetScope}
                       onChange={(e) => setTgTargetScope(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
+                      className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
                     >
                       <option value="ALL_OFFICIAL">
-                        All Official ({OFFICIAL_STREAM_GROUP_ID}, {OFFICIAL_TELEGRAM_CHANNEL_HANDLE}, {OFFICIAL_MAIN_CHANNEL_ID})
-                      </option>
-                      <option value={OFFICIAL_TELEGRAM_CHANNEL_HANDLE}>
-                        Public Handle ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE})
+                        All Official ({OFFICIAL_STREAM_GROUP_ID}, {OFFICIAL_MAIN_CHANNEL_ID})
                       </option>
                       <option value={OFFICIAL_STREAM_GROUP_ID}>
                         Stream Group ({OFFICIAL_STREAM_GROUP_ID})
@@ -4235,7 +4538,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
                           const chosenTarget =
                             tgTargetScope === 'CUSTOM'
-                              ? chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE
+                              ? chatId || OFFICIAL_STREAM_GROUP_ID
                               : tgTargetScope;
                           const targetChatIds = resolveReleaseTargetChatIds(chosenTarget);
                           const res = await sendCustomTelegramGroupPost({
@@ -4246,7 +4549,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             buttonUrl: tgComposeBtnUrl,
                             buttonLabel2: tgComposeBtnLabel2,
                             buttonUrl2: tgComposeBtnUrl2,
-                            chatId: targetChatIds[0] || OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+                            chatId: targetChatIds[0] || OFFICIAL_STREAM_GROUP_ID,
                             chatIds: targetChatIds,
                             botToken: token,
                             pinAfterSend: tgComposePin,
@@ -4616,7 +4919,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         }
                         setIsPostingVega(true);
                         const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
-                        const targetChat = chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+                        const targetChat = chatId || OFFICIAL_STREAM_GROUP_ID;
                         let posted = 0;
                         const batch = pending.slice(0, 10);
                         for (const item of batch) {

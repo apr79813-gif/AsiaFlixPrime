@@ -1,7 +1,60 @@
 // Cloudflare Pages Function: CORS & Range-forwarding Video/HLS Proxy for OK.ru / VK direct streams
 
+interface ProxyEnv {
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_REQUEST_BOT_TOKEN?: string;
+  TELEGRAM_SUPPORT_BOT_TOKEN?: string;
+  TELEGRAM_AGENT_BOT_TOKEN?: string;
+  TELEGRAM_STREAM_BOT_TOKEN?: string;
+  TELEGRAM_BACKUP_BOT_TOKEN?: string;
+  TELEGRAM_BOT_TOKENS?: string;
+}
+
 interface PagesContext {
   request: Request;
+  env?: ProxyEnv;
+}
+
+const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
+
+function collectTelegramFileTokens(env?: ProxyEnv): string[] {
+  if (!env) return [];
+  const extraTokens = (env.TELEGRAM_BOT_TOKENS || '')
+    .split(/[\s,;]+/)
+    .map((t) => t.trim());
+  const raw = [
+    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_STREAM_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_AGENT_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
+    ...extraTokens,
+  ];
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  for (const tk of raw) {
+    if (tk && isValidBotTokenFormat(tk) && !seen.has(tk)) {
+      seen.add(tk);
+      valid.push(tk);
+    }
+  }
+  return valid;
+}
+
+function inferTelegramMediaContentType(filePath: string, headerCt: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.m4a') || lower.endsWith('.aac')) return 'audio/mp4';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.ogg') || lower.endsWith('.oga') || lower.endsWith('.opus')) return 'audio/ogg';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (headerCt && headerCt !== 'application/octet-stream') return headerCt;
+  return 'application/octet-stream';
 }
 
 const DESKTOP_UA =
@@ -116,9 +169,106 @@ export async function onRequestOptions(): Promise<Response> {
   });
 }
 
+async function handleTelegramFileProxy(
+  tgFileId: string,
+  context: PagesContext
+): Promise<Response> {
+  if (!/^[A-Za-z0-9_-]{20,200}$/.test(tgFileId)) {
+    return new Response('Invalid tg_file_id', {
+      status: 400,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+
+  const tokens = collectTelegramFileTokens(context.env);
+  if (tokens.length === 0) {
+    return new Response('Telegram bot token not configured on server', {
+      status: 500,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+
+  let resolvedToken = '';
+  let resolvedFilePath = '';
+  let lastError = 'Telegram getFile failed';
+
+  for (const tk of tokens) {
+    try {
+      const gfResp = await fetch(
+        `https://api.telegram.org/bot${tk}/getFile?file_id=${encodeURIComponent(tgFileId)}`
+      );
+      const gfJson = (await gfResp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        result?: { file_path?: string };
+        description?: string;
+      };
+      if (gfJson.ok && gfJson.result?.file_path) {
+        resolvedToken = tk;
+        resolvedFilePath = gfJson.result.file_path;
+        break;
+      }
+      if (gfJson.description) lastError = gfJson.description;
+    } catch {
+      // try next token
+    }
+  }
+
+  if (!resolvedToken || !resolvedFilePath) {
+    return new Response(lastError, {
+      status: 404,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+
+  const fileUrl = `https://api.telegram.org/file/bot${resolvedToken}/${resolvedFilePath.replace(/^\/+/, '')}`;
+  const reqHeaders: Record<string, string> = {
+    'User-Agent': DESKTOP_UA,
+    Accept: '*/*',
+  };
+  const rangeHeader = context.request.headers.get('Range');
+  if (rangeHeader) reqHeaders.Range = rangeHeader;
+
+  const upstream = await fetch(fileUrl, {
+    method: context.request.method === 'HEAD' ? 'HEAD' : 'GET',
+    headers: reqHeaders,
+    redirect: 'follow',
+  });
+
+  if (!upstream.ok && upstream.status !== 206) {
+    return new Response(`Telegram media stream error (${upstream.status})`, {
+      status: upstream.status,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+
+  const rawCt = upstream.headers.get('content-type') || 'application/octet-stream';
+  const contentType = inferTelegramMediaContentType(resolvedFilePath, rawCt);
+
+  const respHeaders = new Headers();
+  respHeaders.set('Access-Control-Allow-Origin', '*');
+  respHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
+  respHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+  respHeaders.set('Content-Type', contentType);
+  respHeaders.set('Cache-Control', 'private, max-age=300');
+  const contentRange = upstream.headers.get('content-range');
+  if (contentRange) respHeaders.set('Content-Range', contentRange);
+  const contentLength = upstream.headers.get('content-length');
+  if (contentLength) respHeaders.set('Content-Length', contentLength);
+
+  return new Response(context.request.method === 'HEAD' ? null : upstream.body, {
+    status: upstream.status,
+    headers: respHeaders,
+  });
+}
+
 export async function onRequestGet(context: PagesContext): Promise<Response> {
   try {
     const reqUrl = new URL(context.request.url);
+    const tgFileId = (reqUrl.searchParams.get('tg_file_id') || '').trim();
+    if (tgFileId) {
+      return await handleTelegramFileProxy(tgFileId, context);
+    }
+
     const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
     const ckToken = (reqUrl.searchParams.get('ck') || '').trim();
     const refParam = (reqUrl.searchParams.get('ref') || 'https://ok.ru/').trim();

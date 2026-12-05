@@ -81,6 +81,8 @@ import {
   clearAutoSubtitlesOnOfficialUpload,
   generateAutoEpisodeSubtitles,
   getAutoSubtitles,
+  applyAdVocalRemoverFilter,
+  restoreAdVocalRemoverFilter,
 } from '../services/subtitleVoiceEngine';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
@@ -595,59 +597,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       });
     }
 
-    // Case 1 / 2 / 3 Per-Episode Fan-Dub Eligibility:
-    // ONLY auto-enable Hindi Fan Dubbed for episodes that actually have subtitle tracks or explicit Fan-Dub links.
-    const dramaIsSingleOrMovie = isMovieContent(drama) || workingPool.length <= 1;
-    const hasDramaLevelSubs = Boolean(
-      (drama.subtitleTracks && drama.subtitleTracks.length > 0) ||
-        (drama.subtitles && Object.keys(drama.subtitles).length > 0)
-    );
-    const hasEpExplicitSubs = (ep: EpisodeItem) =>
-      Boolean(
-        (ep.subtitleTracks && ep.subtitleTracks.length > 0) ||
-          (ep.subtitles && Object.keys(ep.subtitles).length > 0) ||
-          ep.hindiFanDubStreamLink ||
-          ep.fanDubCustomAudioLink
-      );
-
-    if (list.length === 0 && (track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed')) {
-      workingPool.forEach((ep) => {
-        if (!hasEpExplicitSubs(ep) && !(dramaIsSingleOrMovie && hasDramaLevelSubs)) return;
-        const sUrl =
-          getStreamLinkForTrack(ep, ep.audio, drama) ||
-          getStreamLinkForTrack(ep, 'Original / Eng Sub', drama) ||
-          getStreamLinkForTrack(ep, 'Hindi Dubbed', drama);
-        if (sUrl && /^https?:\/\//i.test(sUrl)) {
-          const epNum = extractNumericEp(ep.episodeNumber);
-          if (!seenEpNums.has(epNum)) {
-            seenEpNums.add(epNum);
-            list.push({
-              epNum,
-              label:
-                typeof ep.episodeNumber === 'number' || /^\d+/.test(String(ep.episodeNumber))
-                  ? `Ep ${ep.episodeNumber}`
-                  : String(ep.episodeNumber),
-              streamUrl: sUrl,
-              telegramUrl: ep.telegramUrl && ep.telegramUrl.startsWith('http') ? ep.telegramUrl : undefined,
-              episodeKey: ep.episodeNumber,
-            });
-          }
-        }
-      });
-      if (list.length === 0 && hasDramaLevelSubs) {
-        const fallbackMovieUrl = drama.movieFanDubStreamLink || drama.movieEngSubStreamLink || drama.movieStreamLink;
-        if (fallbackMovieUrl && /^https?:\/\//i.test(fallbackMovieUrl)) {
-          list.push({
-            epNum: 1,
-            label: 'Full Movie',
-            streamUrl: fallbackMovieUrl,
-            telegramUrl: drama.telegramUrl,
-            episodeKey: 'Full Movie',
-          });
-        }
-      }
-    }
-
     return list.sort((a, b) => a.epNum - b.epNum);
   };
 
@@ -659,27 +608,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     'Original / Eng Sub': extractCleanTrackTelegram('Original / Eng Sub'),
   };
 
-  const hasAnyCaptionForFanDub = Boolean(
-    (drama?.subtitleTracks && drama.subtitleTracks.length > 0) ||
-      (drama?.subtitles && Object.keys(drama.subtitles).length > 0) ||
-      drama?.episodes?.some(
-        (ep) =>
-          (ep.subtitleTracks && ep.subtitleTracks.length > 0) ||
-          (ep.subtitles && Object.keys(ep.subtitles).length > 0) ||
-          Boolean(ep.hindiFanDubStreamLink || ep.fanDubCustomAudioLink)
-      )
-  );
-
-  // List only audio tracks that actually have an http link, online stream, or captions enabling Hindi Fan Dubbed Vault
+  // Strict Rule A: ONLY expose audio tracks that have an actual HTTP link or verified streamable episode
   const availableTrackList = (['Hindi Dubbed', 'Hindi Fan Dubbed', 'Original / Eng Sub'] as AudioType[]).filter(
     (audio) => {
       const link = audioLinkMap[audio];
       if (link && link.startsWith('http')) return true;
       if (getStreamableEpisodesForTrack(audio).length > 0) return true;
-      if (audio === 'Hindi Fan Dubbed') {
-        return hasAnyCaptionForFanDub;
-      }
-      if (drama?.availableAudios.includes(audio)) return true;
       return false;
     }
   );
@@ -750,6 +684,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isCinematicIntroPlaying, setIsCinematicIntroPlaying] = useState<boolean>(false);
   const isCinematicIntroPlayingRef = useRef<boolean>(false);
   const introAudioRef = useRef<IntroAudioHandle | null>(null);
+  const [userMasterVolume, setUserMasterVolume] = useState<number>(1);
+  const [userMasterMuted, setUserMasterMuted] = useState<boolean>(false);
   const [audioVolume, setAudioVolume] = useState<number>(1);
   const [isAudioMuted, setIsAudioMuted] = useState<boolean>(false);
   const [audioSyncOffset, setAudioSyncOffset] = useState<number>(0);
@@ -1061,6 +997,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       introAudioRef.current = null;
     }
     setAudioSyncOffset(0);
+    setUserMasterVolume(1);
+    setUserMasterMuted(false);
+    setAudioVolume(1);
+    setIsAudioMuted(false);
     setForceBuiltinAudio(false);
     setIsExternalAudioConfirmedPlaying(false);
     setIsAudioCorsFallback(false);
@@ -1317,7 +1257,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       ) {
         vid.play().catch(() => {
           vid.muted = true;
-          setIsAudioMuted(true);
           vid.play().catch(() => {});
         });
       }
@@ -2226,7 +2165,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     Boolean(trackCustomAudio) &&
     !forceBuiltinAudio &&
     (resolvedPlayerSource?.type === 'video' || isIframeFallbackActive || resolvedPlayerSource?.type === 'iframe');
-  const shouldMuteVideoForExternalAudio = isExternalAudioActive;
+  const activeEpForMode =
+    activeStreamEp !== null
+      ? drama?.episodes?.find(
+          (ep) =>
+            extractNumericEp(ep.episodeNumber) === activeStreamEp &&
+            (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason)
+        ) || drama?.episodes?.find((ep) => extractNumericEp(ep.episodeNumber) === activeStreamEp)
+      : undefined;
+  const isVoiceOnlyAdMode =
+    isExternalAudioActive &&
+    (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed') &&
+    activeEpForMode?.fanDubAudioMode === 'voice_only';
+  const shouldMuteVideoForExternalAudio = isExternalAudioActive && !isVoiceOnlyAdMode;
 
   // Reset confirmed external audio state whenever episode/track/source changes
   useEffect(() => {
@@ -2252,9 +2203,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         setForceBuiltinAudio(true);
         const vid = videoRef.current;
         if (vid) {
-          vid.muted = isAudioMuted;
+          restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+          vid.muted = userMasterMuted;
           if (!isSubtitleAudioOn) {
-            vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+            vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
           }
         }
       }
@@ -2330,9 +2282,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
 
     if (!isExternalAudioActive || !aud) {
-      vid.muted = isAudioMuted;
+      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+      vid.muted = userMasterMuted;
       if (!isSubtitleAudioOn) {
-        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
       }
       return;
     }
@@ -2340,15 +2293,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (aud.error) {
       setIsExternalAudioConfirmedPlaying(false);
       setForceBuiltinAudio(true);
-      vid.muted = isAudioMuted;
+      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+      vid.muted = userMasterMuted;
       if (!isSubtitleAudioOn) {
-        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
       }
       return;
     }
 
-    aud.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-    aud.muted = isAudioMuted;
+    aud.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
+    aud.muted = userMasterMuted;
     aud.playbackRate = vid.playbackRate || playbackSpeed;
 
     const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
@@ -2361,14 +2315,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     }
 
-    // Strictly mute native <video> whenever external dubbed audio track is active
+    // FD{ep} full mode: strictly mute native <video>; AD{ep} voice-only mode: keep <video> unmuted with BGM-preserving vocal remover
     if (shouldMuteVideoForExternalAudio) {
       vid.muted = true;
       vid.volume = 0;
+    } else if (isVoiceOnlyAdMode) {
+      vid.muted = userMasterMuted;
+      applyAdVocalRemoverFilter(vid);
     } else {
-      vid.muted = isAudioMuted;
+      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+      vid.muted = userMasterMuted;
       if (!isSubtitleAudioOn) {
-        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
       }
     }
 
@@ -2381,16 +2339,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           .then(() => {
             setIsExternalAudioConfirmedPlaying(true);
             if (videoRef.current) {
-              videoRef.current.muted = true;
-              videoRef.current.volume = 0;
+              if (shouldMuteVideoForExternalAudio) {
+                videoRef.current.muted = true;
+                videoRef.current.volume = 0;
+              } else if (isVoiceOnlyAdMode) {
+                videoRef.current.muted = userMasterMuted;
+                applyAdVocalRemoverFilter(videoRef.current);
+              }
             }
           })
           .catch(() => {
             setIsExternalAudioConfirmedPlaying(false);
             if (videoRef.current) {
-              videoRef.current.muted = isAudioMuted;
+              restoreAdVocalRemoverFilter(videoRef.current, userMasterVolume, userMasterMuted);
+              videoRef.current.muted = userMasterMuted;
               if (!isSubtitleAudioOn) {
-                videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                videoRef.current.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
               }
             }
           });
@@ -2523,11 +2487,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [effectiveVideoSrc, isHlsVideoSrc]);
 
-  // CORS-safe probe on active video load ONLY (never flips on/off during AI Dubbing so <video> never reloads mid-stream)
+  // CORS-safe probe on active video load ONLY (includes AD{ep} voice-only mode so WebAudio BGM filter works)
   const activeAudibleUrl =
-    !isExternalAudioActive && resolvedPlayerSource?.type === 'video' ? effectiveVideoSrc : '';
+    (!isExternalAudioActive || isVoiceOnlyAdMode) && resolvedPlayerSource?.type === 'video' ? effectiveVideoSrc : '';
   const wantsAudioStudio =
-    !isExternalAudioActive && !isSubtitleAudioOn && (audioEqMode !== 'normal' || volumeBoost > 100);
+    (!isExternalAudioActive || isVoiceOnlyAdMode) && !isSubtitleAudioOn && (audioEqMode !== 'normal' || volumeBoost > 100);
   const wantsCorsVideo = Boolean(activeAudibleUrl);
 
   useEffect(() => {
@@ -2664,18 +2628,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const vid = videoRef.current;
     const effectiveBoost = Math.max(100, volumeBoost, activeEditProfile?.audioGainBoost || 100);
     const effectiveSync = audioSyncOffset + (activeEditProfile?.lipSyncOffsetSec || 0);
-    const nativeVol = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume * (audibleCorsSupported && wantsAudioStudio ? 1 : effectiveBoost / 100)));
+    const nativeVol = userMasterMuted
+      ? 0
+      : Math.min(1, Math.max(0, userMasterVolume * (audibleCorsSupported && wantsAudioStudio ? 1 : effectiveBoost / 100)));
 
     voiceEngineRef.current?.setExternalAudioMode(shouldMuteVideoForExternalAudio);
     voiceEngineRef.current?.attachVideo(vid);
 
     if (isExternalAudioActive) {
       if (vid) {
-        vid.muted = shouldMuteVideoForExternalAudio ? true : isAudioMuted;
         if (shouldMuteVideoForExternalAudio) {
+          vid.muted = true;
           vid.volume = 0;
-        } else if (!isSubtitleAudioOn) {
-          vid.volume = audibleCorsSupported && wantsAudioStudio ? (isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume))) : nativeVol;
+        } else if (isVoiceOnlyAdMode) {
+          vid.muted = userMasterMuted;
+          applyAdVocalRemoverFilter(vid);
+        } else {
+          restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+          vid.muted = userMasterMuted;
+          if (!isSubtitleAudioOn) {
+            vid.volume = audibleCorsSupported && wantsAudioStudio ? (userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume))) : nativeVol;
+          }
         }
       }
       if (aud && vid) {
@@ -2684,8 +2657,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           if (!aud.paused) aud.pause();
           return;
         }
-        aud.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-        aud.muted = isAudioMuted;
+        aud.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
+        aud.muted = userMasterMuted;
         aud.playbackRate = vid.playbackRate || playbackSpeed;
         const targetTime = Math.max(0, vid.currentTime + effectiveSync);
         if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.45) {
@@ -2702,8 +2675,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               .then(() => {
                 setIsExternalAudioConfirmedPlaying(true);
                 if (videoRef.current) {
-                  videoRef.current.muted = true;
-                  videoRef.current.volume = 0;
+                  if (shouldMuteVideoForExternalAudio) {
+                    videoRef.current.muted = true;
+                    videoRef.current.volume = 0;
+                  } else if (isVoiceOnlyAdMode) {
+                    videoRef.current.muted = userMasterMuted;
+                    applyAdVocalRemoverFilter(videoRef.current);
+                  }
                 }
               })
               .catch(() => {});
@@ -2720,14 +2698,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         if (videoAudioNodeRef.current && videoAudioNodeRef.current.el === vid) {
           videoAudioNodeRef.current.gain.gain.value = 1;
         }
-        vid.muted = isAudioMuted;
         if (!isSubtitleAudioOn) {
-          vid.volume = audibleCorsSupported && wantsAudioStudio ? (isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume))) : nativeVol;
+          restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+          vid.volume = audibleCorsSupported && wantsAudioStudio ? (userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume))) : nativeVol;
         }
+        vid.muted = userMasterMuted;
         applyStudioEqGraph(vid);
       }
     }
-  }, [audioVolume, isAudioMuted, audioSyncOffset, activeEditProfile?.lipSyncOffsetSec, activeEditProfile?.audioGainBoost, isExternalAudioActive, shouldMuteVideoForExternalAudio, trackCustomAudio, activeAudio, audioEqMode, volumeBoost, audibleCorsSupported, wantsAudioStudio, isSubtitleAudioOn]);
+  }, [userMasterVolume, userMasterMuted, audioVolume, isAudioMuted, audioSyncOffset, activeEditProfile?.lipSyncOffsetSec, activeEditProfile?.audioGainBoost, isExternalAudioActive, isVoiceOnlyAdMode, shouldMuteVideoForExternalAudio, trackCustomAudio, activeAudio, audioEqMode, volumeBoost, audibleCorsSupported, wantsAudioStudio, isSubtitleAudioOn]);
 
   // Detect burned-in subtitles in lower video subtitle zone (78%–92% height) via canvas pixel contrast
   const detectLowerRegionHardSubs = (vid: HTMLVideoElement) => {
@@ -3187,28 +3166,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [activeSubLang, availableSubLanguages, currentEpObj, uploadedSubCues, drama?.id, activeEpNumForLookup, selectedSeason]);
 
-  // Auto-start translated Hindi Fan-Dub voice vault ONLY when Hindi Fan Dubbed is active and this episode has explicit subtitles
-  const autoFanDubKeyRef = useRef<string>('');
-  useEffect(() => {
-    const isFanDubMode = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
-    if (!isStreamUnlocked || activeStreamEp === null) return;
-    const hasDirectSubForEp = availableSubLanguages.some((s) => s.isDirect) || Boolean(uploadedSubCues);
-    if (isFanDubMode && !trackCustomAudio && hasDirectSubForEp) {
-      const targetKey = `${drama?.id || 'd'}:${activeStreamEp}:hinglish`;
-      if (autoFanDubKeyRef.current !== targetKey) {
-        autoFanDubKeyRef.current = targetKey;
-        if (activeSubLang === 'off') {
-          setActiveSubLang('hinglish');
-        }
-        void handleSelectAiDubTrack('hinglish');
-      }
-    } else if ((!isFanDubMode || !hasDirectSubForEp) && autoFanDubKeyRef.current) {
-      autoFanDubKeyRef.current = '';
-      if (activeAiDubTrack === 'hinglish') {
-        void handleSelectAiDubTrack(null);
-      }
-    }
-  }, [activeAudio, isStreamUnlocked, activeStreamEp, trackCustomAudio, availableSubLanguages, uploadedSubCues, drama?.id]);
+  // Strict Rule C: Caption Audio (Speak Subtitles) stays strictly OFF by default until viewer explicitly enables it.
 
   // Auto-Next 5-Second Countdown interval
   useEffect(() => {
@@ -3421,9 +3379,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             }
           })
           .catch(() => {
-            // Browser autoplay policy blocked unmuted play() after 3.5s timer — mute & start instantaneously instead of hanging at 0:00
+            // Browser autoplay policy blocked unmuted play() — mute native element silently without resetting visible 100% UI slider
             vid.muted = true;
-            setIsAudioMuted(true);
             vid
               .play()
               .then(() => {
@@ -3438,30 +3395,41 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       };
 
       if (isExternalAudioActive && aud && !aud.error && !forceBuiltinAudio) {
-        vid.muted = true;
-        vid.volume = 0;
+        if (shouldMuteVideoForExternalAudio) {
+          vid.muted = true;
+          vid.volume = 0;
+        } else if (isVoiceOnlyAdMode) {
+          vid.muted = userMasterMuted;
+          applyAdVocalRemoverFilter(vid);
+        }
         const targetAudioTime = Math.max(0, vid.currentTime + audioSyncOffset);
         try {
           aud.currentTime = targetAudioTime;
         } catch {}
         aud.playbackRate = vid.playbackRate || playbackSpeed;
-        aud.muted = isAudioMuted;
-        aud.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+        aud.muted = userMasterMuted;
+        aud.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
         startVideoWithAutoplayFallback();
         aud
           .play()
           .then(() => {
             setIsExternalAudioConfirmedPlaying(true);
             if (videoRef.current) {
-              videoRef.current.muted = true;
-              videoRef.current.volume = 0;
+              if (shouldMuteVideoForExternalAudio) {
+                videoRef.current.muted = true;
+                videoRef.current.volume = 0;
+              } else if (isVoiceOnlyAdMode) {
+                videoRef.current.muted = userMasterMuted;
+                applyAdVocalRemoverFilter(videoRef.current);
+              }
             }
           })
           .catch(() => {});
       } else {
-        vid.muted = isAudioMuted;
+        vid.muted = userMasterMuted;
         if (!isSubtitleAudioOn) {
-          vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+          restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+          vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
         }
         startVideoWithAutoplayFallback();
       }
@@ -4182,58 +4150,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     sleepTimerMode !== 'off' ||
     Boolean(watchPartyRoom);
 
-  // Episodes matching active season + audio category tab (per-episode eligibility for Hindi Fan Dubbed)
+  // Episodes matching active season + audio category tab (strictly HTTP-backed links only)
   const episodesForActiveAudio = (() => {
     const seasonScoped = hasMultipleSeasons
       ? drama.episodes.filter((ep) => getEpisodeSeasonNum(ep) === selectedSeason)
       : drama.episodes;
     const pool = seasonScoped.length > 0 ? seasonScoped : drama.episodes;
 
-    const directMatches = pool.filter((ep) =>
-      activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed'
-        ? ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed'
-        : ep.audio === activeAudio
-    );
-    if (directMatches.length > 0) return directMatches;
-
-    if (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed') {
-      const dramaIsSingleOrMovie = isMovieContent(drama) || pool.length <= 1;
-      const hasDramaSubs = Boolean(
-        (drama.subtitleTracks && drama.subtitleTracks.length > 0) ||
-          (drama.subtitles && Object.keys(drama.subtitles).length > 0)
-      );
-      const seenNums = new Set<number>();
-      const fanDubFallback: EpisodeItem[] = [];
-      const sorted = [...pool].sort((a, b) => extractNumericEp(a.episodeNumber) - extractNumericEp(b.episodeNumber));
-      for (const ep of sorted) {
-        const epNum = extractNumericEp(ep.episodeNumber);
-        if (seenNums.has(epNum)) continue;
-        const epEligibleForFanDub =
-          Boolean(
-            ep.hindiFanDubStreamLink ||
-              ep.fanDubCustomAudioLink ||
-              (ep.subtitleTracks && ep.subtitleTracks.length > 0) ||
-              (ep.subtitles && Object.keys(ep.subtitles).length > 0)
-          ) ||
-          (dramaIsSingleOrMovie && hasDramaSubs);
-        if (!epEligibleForFanDub) continue;
-        const fallbackUrl =
-          getStreamLinkForTrack(ep, 'Hindi Fan Dubbed', drama) ||
-          getStreamLinkForTrack(ep, 'Original / Eng Sub', drama) ||
-          getStreamLinkForTrack(ep, 'Hindi Dubbed', drama);
-        if (fallbackUrl && /^https?:\/\//i.test(fallbackUrl)) {
-          seenNums.add(epNum);
-          fanDubFallback.push({
-            ...ep,
-            id: `${ep.id}-fandub-auto`,
-            audio: 'Hindi Fan Dubbed',
-            hindiFanDubStreamLink: fallbackUrl,
-          });
-        }
+    const directMatches = pool.filter((ep) => {
+      if (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed') {
+        const hasRealFanLink =
+          Boolean(ep.hindiFanDubStreamLink && /^https?:\/\//i.test(ep.hindiFanDubStreamLink)) ||
+          Boolean(ep.fanDubCustomAudioLink && /^https?:\/\//i.test(ep.fanDubCustomAudioLink));
+        return (ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed')
+          ? hasRealFanLink || Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl))
+          : hasRealFanLink;
       }
-      return fanDubFallback;
-    }
-
+      return ep.audio === activeAudio;
+    });
     return directMatches;
   })();
 
@@ -4325,8 +4259,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!vid || resolvedPlayerSource?.type !== 'video' || isIframeFallbackActive) return;
     if (vid.paused) {
       if (!shouldMuteVideoForExternalAudio) {
-        vid.muted = isAudioMuted;
-        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+        vid.muted = userMasterMuted;
+        if (isVoiceOnlyAdMode) {
+          applyAdVocalRemoverFilter(vid);
+        } else if (!isSubtitleAudioOn) {
+          vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
+        }
       }
       vid.play().catch(() => {});
       triggerCenterTapFlash('play');
@@ -4337,31 +4275,42 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleToggleMute = () => {
-    const nextMuted = !isAudioMuted;
+    const nextMuted = !userMasterMuted;
+    setUserMasterMuted(nextMuted);
     setIsAudioMuted(nextMuted);
     const vid = videoRef.current;
     const aud = audioRef.current;
     if (vid && !shouldMuteVideoForExternalAudio) {
       vid.muted = nextMuted;
-      vid.volume = nextMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+      if (isVoiceOnlyAdMode && !nextMuted) {
+        applyAdVocalRemoverFilter(vid);
+      } else if (!isSubtitleAudioOn) {
+        vid.volume = nextMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
+      }
     }
     if (aud && isExternalAudioActive) {
       aud.muted = nextMuted;
-      aud.volume = nextMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+      aud.volume = nextMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
     }
     showHudFeedback(nextMuted ? '🔇 Audio Muted' : '🔊 Audio Unmuted');
   };
 
   const handleVolumeSliderChange = (nextVol: number) => {
     const clamped = Math.min(1, Math.max(0, nextVol));
+    setUserMasterVolume(clamped);
     setAudioVolume(clamped);
     const muted = clamped === 0;
+    setUserMasterMuted(muted);
     setIsAudioMuted(muted);
     const vid = videoRef.current;
     const aud = audioRef.current;
     if (vid && !shouldMuteVideoForExternalAudio) {
       vid.muted = muted;
-      vid.volume = clamped;
+      if (isVoiceOnlyAdMode && !muted) {
+        applyAdVocalRemoverFilter(vid);
+      } else if (!isSubtitleAudioOn) {
+        vid.volume = clamped;
+      }
     }
     if (aud && isExternalAudioActive) {
       aud.muted = muted;
@@ -4960,13 +4909,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 ref={videoRef}
                 key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}`}
                 src={isHlsVideoSrc ? undefined : effectiveVideoSrc || undefined}
-                crossOrigin={!isExternalAudioActive && audibleCorsSupported ? 'anonymous' : undefined}
+                crossOrigin={(!isExternalAudioActive || isVoiceOnlyAdMode) && audibleCorsSupported ? 'anonymous' : undefined}
                 poster={activeCustomThumbnail || drama.backdrop || drama.poster || ''}
                 controls={false}
                 preload="auto"
                 autoPlay={!isCinematicIntroPlaying}
                 playsInline
-                muted={shouldMuteVideoForExternalAudio || isAudioMuted}
+                muted={shouldMuteVideoForExternalAudio || userMasterMuted}
                 onLoadStart={() => {
                   setIsVideoFrameReady(false);
                   setIsVideoLoading(true);
@@ -4998,10 +4947,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   if (shouldMuteVideoForExternalAudio) {
                     vid.muted = true;
                     vid.volume = 0;
+                  } else if (isVoiceOnlyAdMode) {
+                    vid.muted = userMasterMuted;
+                    applyAdVocalRemoverFilter(vid);
                   } else {
-                    vid.muted = isAudioMuted;
+                    vid.muted = userMasterMuted;
                     if (!isSubtitleAudioOn) {
-                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+                      vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
                       applyStudioEqGraph(vid);
                     }
                   }
@@ -5044,7 +4997,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     if (!isCinematicIntroPlayingRef.current && vid.paused && !hasPlaybackStartedRef.current) {
                       vid.play().catch(() => {
                         vid.muted = true;
-                        setIsAudioMuted(true);
                         vid.play().catch(() => {});
                       });
                     }
@@ -5097,10 +5049,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   if (shouldMuteVideoForExternalAudio) {
                     vid.muted = true;
                     vid.volume = 0;
+                  } else if (isVoiceOnlyAdMode) {
+                    vid.muted = userMasterMuted;
+                    applyAdVocalRemoverFilter(vid);
                   } else {
-                    vid.muted = isAudioMuted;
+                    vid.muted = userMasterMuted;
                     if (!isSubtitleAudioOn) {
-                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+                      vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
                       applyStudioEqGraph(vid);
                     }
                   }
@@ -5110,7 +5066,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     bufferingPausedRef.current = false;
                     vid.play().catch(() => {
                       vid.muted = true;
-                      setIsAudioMuted(true);
                       vid.play().catch(() => {});
                     });
                   }
@@ -5136,10 +5091,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     if (shouldMuteVideoForExternalAudio) {
                       vid.muted = true;
                       vid.volume = 0;
+                    } else if (isVoiceOnlyAdMode) {
+                      vid.muted = userMasterMuted;
+                      applyAdVocalRemoverFilter(vid);
                     } else {
-                      vid.muted = isAudioMuted;
+                      vid.muted = userMasterMuted;
                       if (!isSubtitleAudioOn) {
-                        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                        restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+                        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
                       }
                     }
                   }
@@ -5175,10 +5134,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     if (shouldMuteVideoForExternalAudio) {
                       vid.muted = true;
                       vid.volume = 0;
+                    } else if (isVoiceOnlyAdMode) {
+                      vid.muted = userMasterMuted;
+                      applyAdVocalRemoverFilter(vid);
                     } else {
-                      vid.muted = isAudioMuted;
+                      vid.muted = userMasterMuted;
                       if (!isSubtitleAudioOn) {
-                        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                        restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+                        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
                       }
                     }
                   }
@@ -5285,14 +5248,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     vid.volume = 0;
                     return;
                   }
-                  if (vid.dataset.afpInternalDuck === '1' || isSubtitleAudioOn) {
+                  if (vid.dataset.afpInternalDuck === '1' || isSubtitleAudioOn || isVoiceOnlyAdMode) {
                     return;
                   }
-                  setAudioVolume(vid.volume);
-                  setIsAudioMuted(vid.muted);
                   if (audioRef.current) {
-                    audioRef.current.volume = vid.muted ? 0 : vid.volume;
-                    audioRef.current.muted = vid.muted;
+                    audioRef.current.volume = userMasterMuted ? 0 : userMasterVolume;
+                    audioRef.current.muted = userMasterMuted;
                   }
                 }}
                 onEnded={() => {
@@ -5826,9 +5787,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             handleToggleMute();
                           }}
                           className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer"
-                          aria-label={isAudioMuted ? 'Unmute' : 'Mute'}
+                          aria-label={userMasterMuted ? 'Unmute' : 'Mute'}
                         >
-                          {isAudioMuted || audioVolume === 0 ? (
+                          {userMasterMuted || userMasterVolume === 0 ? (
                             <VolumeX className="w-3.5 h-3.5 text-red-400" />
                           ) : (
                             <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
@@ -5840,11 +5801,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           min={0}
                           max={1}
                           step={0.05}
-                          value={isAudioMuted ? 0 : audioVolume}
+                          value={userMasterMuted ? 0 : userMasterVolume}
                           onChange={(e) => handleVolumeSliderChange(Number(e.target.value))}
                           aria-label="Volume"
                           className="w-20 sm:w-28 h-1.5 accent-[#ff2a85] cursor-pointer shrink-0"
                         />
+                        <span className="hidden sm:inline text-[10px] font-bold text-white/80 tabular-nums shrink-0">
+                          {userMasterMuted ? '0%' : `${Math.round(userMasterVolume * 100)}%`}
+                        </span>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -6114,8 +6078,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               onPlaying={() => {
                 setIsExternalAudioConfirmedPlaying(true);
                 if (videoRef.current) {
-                  videoRef.current.muted = true;
-                  videoRef.current.volume = 0;
+                  if (shouldMuteVideoForExternalAudio) {
+                    videoRef.current.muted = true;
+                    videoRef.current.volume = 0;
+                  } else if (isVoiceOnlyAdMode) {
+                    videoRef.current.muted = userMasterMuted;
+                    applyAdVocalRemoverFilter(videoRef.current);
+                  }
                 }
               }}
               onPause={() => {
@@ -6235,7 +6204,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-black uppercase tracking-wider text-[#ff7a00] flex items-center gap-1">
                     <Sparkles className="w-3 h-3" />
-                    <span>Real-Time AI Dubbing (BGM Preserved)</span>
+                    <span>🗣️ Caption Audio (Speak Subtitles)</span>
                   </span>
                   {activeAiDubTrack && (
                     <button
@@ -6243,15 +6212,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       onClick={() => void handleSelectAiDubTrack(null)}
                       className="px-2 py-0.5 rounded bg-white/10 hover:bg-[#e50914] text-[9.5px] font-black text-zinc-200 hover:text-white cursor-pointer"
                     >
-                      Original Audio
+                      Turn Off
                     </button>
                   )}
                 </div>
                 <p className="text-[10px] text-zinc-400 leading-snug">
-                  Suppresses foreign spoken vocals while keeping original BGM &amp; SFX crisp, synced with 1x–2x speed.
+                  On-demand spoken subtitles (Off by default). Preserves original background BGM &amp; SFX synced at 1x–2x.
                 </p>
 
-                {/* Live 1-Tap Switcher: Original Audio | Hinglish / Hindi (AI Dub) | English (AI Dub) */}
+                {/* Live 1-Tap Switcher: Off (Original Audio) | Hinglish / Hindi | English */}
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
@@ -6262,7 +6231,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
                     }`}
                   >
-                    Original Audio
+                    Off (Original)
                   </button>
                   <button
                     type="button"
@@ -6344,33 +6313,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       </button>
                     ))}
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  {AI_DUB_AUDIO_TRACKS.map((aiTrack) => {
-                    const isActiveAi = activeAiDubTrack === aiTrack.code;
-                    return (
-                      <button
-                        type="button"
-                        key={`hud-aidub-${aiTrack.code}`}
-                        onClick={() =>
-                          void handleSelectAiDubTrack(isActiveAi ? null : aiTrack.code)
-                        }
-                        className={`px-2.5 py-1.5 rounded-xl text-[10.5px] font-black border flex items-center justify-between gap-1 text-left cursor-pointer transition-all ${
-                          isActiveAi
-                            ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-red-300 shadow-[0_0_12px_rgba(229,9,20,0.5)]'
-                            : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
-                        }`}
-                      >
-                        <span className="truncate">{aiTrack.shortLabel}</span>
-                        {isActiveAi && isAiDubLoading ? (
-                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                        ) : isActiveAi ? (
-                          <Check className="w-3 h-3 shrink-0" />
-                        ) : null}
-                      </button>
-                    );
-                  })}
                 </div>
               </div>
 

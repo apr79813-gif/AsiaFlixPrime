@@ -2862,8 +2862,8 @@ export default function App() {
         registerParsedSubEntries(parseSheetSubtitleCell(rawSubtitleCell, { isDedicatedSubtitleCol: true }));
         registerParsedSubEntries(parseSheetSubtitleCell(rawAudioCell, { isDedicatedSubtitleCol: false }));
 
-        // Parse Column N (Audio) -> HD/Hin (Hindi Dub), FD/ED/Fan (Fan Dub), OS/OD/Orig (Original), Ep/Es/A (Default)
-        const { hindiAudioMap, fanDubAudioMap, origAudioMap, defaultAudioMap } = parseSheetAudioCell(rawAudioCell);
+        // Parse Column N (Audio) -> HD/Hin (Hindi Dub), FD/ED/AD/Fan (Fan Dub), OS/OD/Orig (Original), Ep/Es/A (Default)
+        const { hindiAudioMap, fanDubAudioMap, fanDubAudioModeMap, origAudioMap, defaultAudioMap } = parseSheetAudioCell(rawAudioCell);
 
         let parsedDefaultThumbnail: string | undefined;
         let parsedEpisodeThumbnails: Record<number, string> | undefined;
@@ -3086,15 +3086,19 @@ export default function App() {
             }
 
             const fdAudioUrl = fanDubAudioMap.get(epNum) || (fEp && !fEp.fanDubCustomAudioLink ? defaultAudioUrl : undefined);
+            const fdAudioMode = fanDubAudioModeMap.get(epNum);
             if (fdAudioUrl) {
               if (!fEp) {
                 fEp = createBorrowedEpisode('Hindi Fan Dubbed', epNum);
                 fanEpisodes.push(fEp);
               }
               fEp.fanDubCustomAudioLink = fdAudioUrl;
+              fEp.fanDubAudioMode = fdAudioMode || fEp.fanDubAudioMode || 'full';
               if (!fEp.hindiFanDubStreamLink) {
                 fEp.hindiFanDubStreamLink = fallbackVideoForEp || fdAudioUrl;
               }
+            } else if (fEp && fdAudioMode) {
+              fEp.fanDubAudioMode = fdAudioMode;
             }
 
             const osAudioUrl = origAudioMap.get(epNum) || (oEp && !oEp.origCustomAudioLink ? defaultAudioUrl : undefined);
@@ -3439,6 +3443,7 @@ export default function App() {
           heroBanner: rawHeroBannerUrl,
           heroBanner2: rawHeroBanner2Url,
           groupPostUrl: rawGroupPostUrl,
+          groupPostImage: rawGroupPostUrl,
           thumbnailUrl: parsedDefaultThumbnail,
           synopsis: synopsisVal || undefined,
           totalEpisodes: plannedTotal > 0 ? plannedTotal : parsedEpisodes.length || undefined,
@@ -3470,6 +3475,9 @@ export default function App() {
           }
           if (rawGroupPostUrl && !prev.groupPostUrl) {
             prev.groupPostUrl = rawGroupPostUrl;
+          }
+          if (rawGroupPostUrl && !prev.groupPostImage) {
+            prev.groupPostImage = rawGroupPostUrl;
           }
           if (directorVal && !prev.director) {
             prev.director = directorVal;
@@ -3525,6 +3533,7 @@ export default function App() {
               if (ep.engSubStreamLink && !existing.engSubStreamLink) existing.engSubStreamLink = ep.engSubStreamLink;
               if (ep.hindiCustomAudioLink && !existing.hindiCustomAudioLink) existing.hindiCustomAudioLink = ep.hindiCustomAudioLink;
               if (ep.fanDubCustomAudioLink && !existing.fanDubCustomAudioLink) existing.fanDubCustomAudioLink = ep.fanDubCustomAudioLink;
+              if (ep.fanDubAudioMode && (!existing.fanDubAudioMode || ep.fanDubAudioMode === 'voice_only')) existing.fanDubAudioMode = ep.fanDubAudioMode;
               if (ep.origCustomAudioLink && !existing.origCustomAudioLink) existing.origCustomAudioLink = ep.origCustomAudioLink;
               if (ep.thumbnailUrl && !existing.thumbnailUrl) existing.thumbnailUrl = ep.thumbnailUrl;
               if (ep.subtitles) {
@@ -3650,6 +3659,7 @@ export default function App() {
                   heroBanner: prev.heroBanner,
                   heroBanner2: prev.heroBanner2,
                   groupPostUrl: prev.groupPostUrl,
+                  groupPostImage: prev.groupPostImage || prev.groupPostUrl,
                   thumbnailUrl: prev.thumbnailUrl,
                   synopsis: prev.synopsis,
                   totalEpisodes: prev.totalEpisodes,
@@ -3671,6 +3681,7 @@ export default function App() {
             if (currentRowSeasonItem.heroBanner && !prevS.heroBanner) prevS.heroBanner = currentRowSeasonItem.heroBanner;
             if (currentRowSeasonItem.heroBanner2 && !prevS.heroBanner2) prevS.heroBanner2 = currentRowSeasonItem.heroBanner2;
             if (currentRowSeasonItem.groupPostUrl && !prevS.groupPostUrl) prevS.groupPostUrl = currentRowSeasonItem.groupPostUrl;
+            if (currentRowSeasonItem.groupPostImage && !prevS.groupPostImage) prevS.groupPostImage = currentRowSeasonItem.groupPostImage;
             if (currentRowSeasonItem.synopsis && !prevS.synopsis) prevS.synopsis = currentRowSeasonItem.synopsis;
           } else {
             mergedSeasons.push(currentRowSeasonItem);
@@ -3758,6 +3769,7 @@ export default function App() {
           heroBanner: rawHeroBannerUrl,
           heroBanner2: rawHeroBanner2Url,
           groupPostUrl: rawGroupPostUrl,
+          groupPostImage: rawGroupPostUrl,
           seasonNumber: rowSeasonNumber,
           seasons: [
             {
@@ -4598,9 +4610,51 @@ export default function App() {
 
   const handleSelectNotification = (notif: ReleaseNotification) => {
     markNotificationIdsAsRead([notif.id]);
-    if (notif.dramaId) {
-      const drama = dramas.find((d) => d.id === notif.dramaId);
-      if (drama) handleOpenDrama(drama);
+    let matched: DramaItem | undefined = notif.dramaId
+      ? dramas.find((d) => d.id === notif.dramaId)
+      : undefined;
+
+    if (!matched) {
+      const normalizeLookupText = (raw: string) =>
+        raw
+          .toLowerCase()
+          .replace(/^(?:hindi\s+fan\s+dubbed\s+added|hindi\s+dubbed\s+added|original\s*\/?\s*eng\s+sub\s+added|fan\s+dubbed\s+added|new\s+release|issue\s+fixed|now\s+streaming|episode\s+drop|new\s+episodes?)\s*[:\-–|]*\s*/gi, '')
+          .replace(/\((?:ep|episode|full\s*movie|hindi|fan\s*dub|eng\s*sub)[^)]*\)/gi, ' ')
+          .replace(/\[[^\]]*\]/g, ' ')
+          .replace(/\b(?:ep|episode)\s*\d+(?:\s*[-–to]+\s*\d+)?\b/gi, ' ')
+          .replace(/\bfull\s+movie\b/gi, ' ')
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+
+      const notifTitleNorm = normalizeLookupText(notif.title || '');
+      const notifMsgNorm = normalizeLookupText(notif.message || '');
+      const combinedNotifNorm = `${notifTitleNorm} ${notifMsgNorm}`.trim();
+
+      if (notifTitleNorm) {
+        matched = dramas.find((d) => {
+          const dTitleNorm = normalizeLookupText(d.title);
+          const dOrigNorm = d.originalTitle ? normalizeLookupText(d.originalTitle) : '';
+          return (dTitleNorm && dTitleNorm === notifTitleNorm) || (dOrigNorm && dOrigNorm === notifTitleNorm);
+        });
+      }
+
+      if (!matched && combinedNotifNorm) {
+        const sortedByTitleLen = [...dramas].sort(
+          (a, b) => normalizeLookupText(b.title).length - normalizeLookupText(a.title).length
+        );
+        matched = sortedByTitleLen.find((d) => {
+          const dTitleNorm = normalizeLookupText(d.title);
+          const dOrigNorm = d.originalTitle ? normalizeLookupText(d.originalTitle) : '';
+          return (
+            (dTitleNorm.length >= 3 && (notifTitleNorm.includes(dTitleNorm) || combinedNotifNorm.includes(dTitleNorm))) ||
+            (dOrigNorm.length >= 3 && (notifTitleNorm.includes(dOrigNorm) || combinedNotifNorm.includes(dOrigNorm)))
+          );
+        });
+      }
+    }
+
+    if (matched) {
+      handleOpenDrama(matched);
     }
   };
 

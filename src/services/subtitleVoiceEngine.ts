@@ -1,4 +1,10 @@
-import { SubtitleCue, convertToNaturalHinglish, trackAudioVaultUsageMB } from './vipPlayerHelper';
+import {
+  SubtitleCue,
+  convertToNaturalHinglish,
+  trackAudioVaultUsageMB,
+  fetchSubtitleTextWithFallback,
+  parseSrtOrVttContent,
+} from './vipPlayerHelper';
 
 export type ProfileId =
   | 'LEAD_MALE'
@@ -1014,6 +1020,163 @@ function estimateF0FromSamples(buf: Float32Array, sampleRate: number): number | 
   return f0 >= 80 && f0 <= 340 ? f0 : null;
 }
 
+const AD_VOCAL_GRAPH_MAP = new WeakMap<
+  HTMLVideoElement,
+  {
+    ctx: AudioContext;
+    srcNode: MediaElementAudioSourceNode;
+    dryGain: GainNode;
+    adWetGain: GainNode;
+    nMid: BiquadFilterNode;
+    nLow: BiquadFilterNode;
+    nHigh: BiquadFilterNode;
+    bgmGain: GainNode;
+  }
+>();
+
+function getOrCreateAdVocalGraph(video: HTMLVideoElement) {
+  const existing = AD_VOCAL_GRAPH_MAP.get(video);
+  if (existing) {
+    if (existing.ctx.state === 'suspended') {
+      existing.ctx.resume().catch(() => {});
+    }
+    return existing;
+  }
+  if (typeof window === 'undefined') return null;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  try {
+    const srcUrl = video.currentSrc || video.src || '';
+    const isSameOrigin =
+      srcUrl.startsWith('/') ||
+      srcUrl.startsWith('blob:') ||
+      srcUrl.startsWith(window.location.origin);
+    if (!isSameOrigin && video.crossOrigin !== 'anonymous') {
+      return null;
+    }
+    const ctx = new Ctx();
+    const srcNode = ctx.createMediaElementSource(video);
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 1.0;
+    srcNode.connect(dryGain);
+    dryGain.connect(ctx.destination);
+
+    // Center-vocal suppression (-14dB across 300Hz-3400Hz) + 42% Stereo BGM & SFX bed
+    const adWetGain = ctx.createGain();
+    adWetGain.gain.value = 0.0;
+
+    const splitter = ctx.createChannelSplitter(2);
+    const merger = ctx.createChannelMerger(2);
+    const lGain = ctx.createGain();
+    lGain.gain.value = 1.0;
+    const rInv = ctx.createGain();
+    rInv.gain.value = -1.0;
+    const rGain = ctx.createGain();
+    rGain.gain.value = 1.0;
+    const lInv = ctx.createGain();
+    lInv.gain.value = -1.0;
+    const sideGain = ctx.createGain();
+    sideGain.gain.value = 0.42;
+
+    srcNode.connect(splitter);
+    splitter.connect(lGain, 0);
+    splitter.connect(rInv, 1);
+    lGain.connect(merger, 0, 0);
+    rInv.connect(merger, 0, 0);
+    splitter.connect(rGain, 1);
+    splitter.connect(lInv, 0);
+    rGain.connect(merger, 0, 1);
+    lInv.connect(merger, 0, 1);
+    merger.connect(sideGain);
+
+    const nLow = ctx.createBiquadFilter();
+    nLow.type = 'peaking';
+    nLow.frequency.value = 480;
+    nLow.Q.value = 1.0;
+    nLow.gain.value = -7;
+
+    const nMid = ctx.createBiquadFilter();
+    nMid.type = 'peaking';
+    nMid.frequency.value = 1100;
+    nMid.Q.value = 0.85;
+    nMid.gain.value = -14;
+
+    const nHigh = ctx.createBiquadFilter();
+    nHigh.type = 'peaking';
+    nHigh.frequency.value = 2600;
+    nHigh.Q.value = 1.0;
+    nHigh.gain.value = -7;
+
+    const centerAtten = ctx.createGain();
+    centerAtten.gain.value = 0.34;
+
+    srcNode.connect(nLow);
+    nLow.connect(nMid);
+    nMid.connect(nHigh);
+    nHigh.connect(centerAtten);
+
+    const bgmGain = ctx.createGain();
+    bgmGain.gain.value = 0.48;
+    centerAtten.connect(bgmGain);
+    sideGain.connect(bgmGain);
+    bgmGain.connect(adWetGain);
+    adWetGain.connect(ctx.destination);
+
+    const bundle = { ctx, srcNode, dryGain, adWetGain, nMid, nLow, nHigh, bgmGain };
+    AD_VOCAL_GRAPH_MAP.set(video, bundle);
+    return bundle;
+  } catch {
+    return null;
+  }
+}
+
+export function applyAdVocalRemoverFilter(video: HTMLVideoElement | null): boolean {
+  if (!video) return false;
+  const graph = getOrCreateAdVocalGraph(video);
+  if (graph) {
+    const now = graph.ctx.currentTime;
+    graph.dryGain.gain.setTargetAtTime(0.0, now, 0.04);
+    graph.adWetGain.gain.setTargetAtTime(1.0, now, 0.04);
+    graph.nLow.gain.setTargetAtTime(-7, now, 0.04);
+    graph.nMid.gain.setTargetAtTime(-14, now, 0.04);
+    graph.nHigh.gain.setTargetAtTime(-7, now, 0.04);
+    graph.bgmGain.gain.setTargetAtTime(0.45, now, 0.04);
+    try {
+      video.dataset.afpInternalDuck = '0';
+      video.muted = false;
+      if (video.volume < 0.99) video.volume = 1.0;
+    } catch {}
+    return true;
+  }
+  // CORS fallback: keep original audio unmuted at soft background duck (~26%) so BGM remains audible without overpowering voice
+  try {
+    video.dataset.afpInternalDuck = '1';
+    video.muted = false;
+    video.volume = 0.26;
+  } catch {}
+  return false;
+}
+
+export function restoreAdVocalRemoverFilter(video: HTMLVideoElement | null, userVolume = 1.0, userMuted = false): void {
+  if (!video) return;
+  const graph = AD_VOCAL_GRAPH_MAP.get(video);
+  if (graph) {
+    const now = graph.ctx.currentTime;
+    graph.adWetGain.gain.setTargetAtTime(0.0, now, 0.04);
+    graph.dryGain.gain.setTargetAtTime(1.0, now, 0.04);
+  }
+  try {
+    if (video.dataset.afpInternalDuck === '1') {
+      video.dataset.afpInternalDuck = '0';
+      video.muted = userMuted;
+      video.volume = Math.max(0, Math.min(1, userVolume));
+    }
+  } catch {}
+}
+
 export class SubtitleVoiceEngine {
   private enabled = false;
   private cues: SubtitleCue[] = [];
@@ -1388,7 +1551,16 @@ export class SubtitleVoiceEngine {
 
     if (!this.videoSourceNode) {
       try {
-        const srcNode = ctx.createMediaElementSource(this.attachedVideo);
+        const srcNode = AD_VOCAL_GRAPH_MAP.get(this.attachedVideo)?.srcNode
+          ? (() => {
+              // If AD_VOCAL_GRAPH_MAP already claimed createMediaElementSource on this video, avoid calling it twice
+              return null;
+            })()
+          : ctx.createMediaElementSource(this.attachedVideo);
+        if (!srcNode) {
+          this.corsAudioBlocked = true;
+          return false;
+        }
         this.videoSourceNode = srcNode;
 
         // Pre-attenuation pitch analyser (Layer 1 Acoustic F0)
@@ -2054,7 +2226,7 @@ export class SubtitleVoiceEngine {
       if (epoch !== this.generationId || !this.enabled) return null;
       const controller = new AbortController();
       this.activeAbortControllers.add(controller);
-      const timer = setTimeout(() => controller.abort(), 1400);
+      const timer = setTimeout(() => controller.abort(), 4000);
       try {
         const resp = await doFetch(controller.signal);
         clearTimeout(timer);
@@ -2365,6 +2537,7 @@ export class SubtitleVoiceEngine {
     this.isSpeaking = true;
     const gen = this.generationId;
     this.applyBgmDucking(true);
+    this.prefetchAround(nextItem.cueIndex + 1);
 
     let cacheEntry = await (this.cache.get(nextItem.key) ||
       this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex, nextItem.turnIdx));
@@ -2653,4 +2826,234 @@ export class SubtitleVoiceEngine {
     this.ttsGainNode = null;
     this.cache.clear();
   }
+}
+
+function encodeAudioBufferToWavBlob(buffer: AudioBuffer): Blob {
+  const numChannels = Math.min(2, Math.max(1, buffer.numberOfChannels));
+  const sampleRate = buffer.sampleRate || 24000;
+  const numFrames = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = numFrames * blockAlign;
+  const ab = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(ab);
+
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const channels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    channels.push(buffer.getChannelData(ch));
+  }
+  let offset = 44;
+  for (let i = 0; i < numFrames; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const s = Math.max(-1, Math.min(1, channels[ch][i] || 0));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+
+async function translateCueForWavDub(text: string, targetLang: 'hi' | 'hinglish' | 'en'): Promise<string> {
+  const clean = (text || '').trim();
+  if (!clean || targetLang === 'en') return clean;
+  const hasDevanagari = /[\u0900-\u097F]/.test(clean);
+  if (hasDevanagari) {
+    return targetLang === 'hinglish' ? convertToNaturalHinglish(clean) : clean;
+  }
+  try {
+    const resp = await fetch(`/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`);
+    if (resp.ok) {
+      const data = (await resp.json()) as { translatedText?: string };
+      const hi = (data?.translatedText || '').trim();
+      if (hi) return targetLang === 'hinglish' ? convertToNaturalHinglish(hi) : hi;
+    }
+  } catch {}
+  try {
+    const gtx = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&q=${encodeURIComponent(clean.slice(0, 1800))}`
+    );
+    if (gtx.ok) {
+      const data = (await gtx.json()) as unknown[];
+      const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
+      const hi = sentences.map((s) => (typeof s?.[0] === 'string' ? s[0] : '')).join('').trim();
+      if (hi) return targetLang === 'hinglish' ? convertToNaturalHinglish(hi) : hi;
+    }
+  } catch {}
+  return clean;
+}
+
+async function synthesizeCueBytesForWav(text: string, voice: string, langTag: string): Promise<ArrayBuffer | null> {
+  const attempts = [
+    () =>
+      fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voice, lang: langTag, rate: 1.0, pitch: 1.0 }),
+      }),
+    () =>
+      fetch(
+        `/api/neural-tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(langTag.split('-')[0] || 'hi')}`
+      ),
+    () =>
+      fetch(
+        `/api/neural-tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(langTag.split('-')[0] || 'hi')}&provider=gtx`
+      ),
+  ];
+  for (const run of attempts) {
+    try {
+      const r = await run();
+      if (r.ok) {
+        const arr = await r.arrayBuffer();
+        if (arr.byteLength > 0) return arr;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+export async function generateFullEpisodeDubbedAudioWav(params: {
+  subtitleUrlOrText: string;
+  targetLang: 'hinglish' | 'hi' | 'en';
+  dramaTitle: string;
+  epNum: number;
+  signal?: AbortSignal;
+  onProgress?: (info: { completed: number; total: number; stage: string }) => void;
+}): Promise<{
+  wavBlob: Blob;
+  fileName: string;
+  synthesizedCues: number;
+  totalCues: number;
+  durationSec: number;
+}> {
+  const input = (params.subtitleUrlOrText || '').trim();
+  if (!input) {
+    throw new Error('Please select an episode with a subtitle file or paste SRT/VTT content.');
+  }
+
+  params.onProgress?.({ completed: 0, total: 1, stage: 'Loading & parsing subtitle cues...' });
+  const rawSrt = /^https?:\/\//i.test(input) ? await fetchSubtitleTextWithFallback(input) : input;
+  const cues = parseSrtOrVttContent(rawSrt);
+  if (cues.length === 0) {
+    throw new Error('No valid timed cues found in subtitle source.');
+  }
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) throw new Error('WebAudio API not available in this browser.');
+  const decodeCtx = new AudioCtx();
+
+  const decodedPlacements: Array<{ start: number; maxDur: number; buffer: AudioBuffer }> = [];
+  const lastMaleOrFemale: { idx: number } = { idx: 0 };
+  let synthesizedCues = 0;
+  const langTag = params.targetLang === 'en' ? 'en-IN' : 'hi-IN';
+
+  for (let i = 0; i < cues.length; i++) {
+    if (params.signal?.aborted) {
+      await decodeCtx.close().catch(() => {});
+      throw new Error('Generation cancelled.');
+    }
+    const cue = cues[i];
+    const nextCue = i + 1 < cues.length ? cues[i + 1] : null;
+    const maxDur = nextCue ? Math.max(0.8, nextCue.start - cue.start - 0.06) : Math.max(1.2, cue.end - cue.start);
+
+    const cleaned = cleanSpokenTextForDub(stripSrtMarkup(cue.text));
+    if (cleaned && !isNonSpeechCaption(cleaned)) {
+      const translated = await translateCueForWavDub(cleaned, params.targetLang);
+      const genderHint = detectGrammarGenderFromText(cleaned) || detectGrammarGenderFromText(translated);
+      const isFemale = genderHint === 'F' || (genderHint === null && lastMaleOrFemale.idx % 2 === 1);
+      lastMaleOrFemale.idx++;
+      const voice =
+        params.targetLang === 'en'
+          ? isFemale
+            ? 'en-IN-NeerjaNeural'
+            : 'en-IN-PrabhatNeural'
+          : isFemale
+          ? 'hi-IN-SwaraNeural'
+          : 'hi-IN-MadhurNeural';
+
+      const bytes = await synthesizeCueBytesForWav(translated || cleaned, voice, langTag);
+      if (bytes) {
+        try {
+          const decoded = await decodeCtx.decodeAudioData(bytes.slice(0));
+          decodedPlacements.push({ start: Math.max(0, cue.start), maxDur, buffer: decoded });
+          synthesizedCues++;
+        } catch {}
+      }
+    }
+
+    params.onProgress?.({
+      completed: i + 1,
+      total: cues.length,
+      stage: `Dubbing cue ${i + 1}/${cues.length} (${synthesizedCues} synthesized)...`,
+    });
+  }
+
+  await decodeCtx.close().catch(() => {});
+
+  if (decodedPlacements.length === 0) {
+    throw new Error('Could not synthesize any audio cues. Check subtitle text or TTS server connection.');
+  }
+
+  params.onProgress?.({
+    completed: cues.length,
+    total: cues.length,
+    stage: 'Mixing timeline into 16-bit PCM WAV track...',
+  });
+
+  const lastPlacement = decodedPlacements[decodedPlacements.length - 1];
+  const lastCueEnd = cues[cues.length - 1]?.end || 5;
+  const totalDurSec = Math.max(lastCueEnd + 1, lastPlacement.start + lastPlacement.buffer.duration + 0.5);
+  const sampleRate = 24000;
+  const frameCount = Math.ceil(totalDurSec * sampleRate);
+
+  const OfflineCtx =
+    window.OfflineAudioContext ||
+    (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+  const offline = new OfflineCtx(1, frameCount, sampleRate);
+
+  for (const item of decodedPlacements) {
+    const src = offline.createBufferSource();
+    src.buffer = item.buffer;
+    const naturalDur = item.buffer.duration || 1.5;
+    if (naturalDur > item.maxDur && item.maxDur > 0.7) {
+      src.playbackRate.value = Math.min(1.45, naturalDur / item.maxDur);
+    }
+    src.connect(offline.destination);
+    src.start(item.start);
+  }
+
+  const rendered = await offline.startRendering();
+  const wavBlob = encodeAudioBufferToWavBlob(rendered);
+  const safeSlug = (params.dramaTitle || 'episode')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'episode';
+
+  return {
+    wavBlob,
+    fileName: `${safeSlug}-AD${params.epNum}.wav`,
+    synthesizedCues,
+    totalCues: cues.length,
+    durationSec: totalDurSec,
+  };
 }

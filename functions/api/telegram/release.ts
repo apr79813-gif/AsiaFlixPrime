@@ -252,9 +252,12 @@ const collectTargetChatIds = (body: Record<string, unknown>, env: Env): string[]
     const envChat = (env.TELEGRAM_STREAM_CHAT_ID || '').trim();
     const envMain = (env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
     const defaults = envChat
-      ? envChat.split(',').map((s) => s.trim())
-      : ['-1005623977250', '@aisaflixprime', envMain];
-    rawTargets.push(...defaults);
+      ? envChat
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s.toLowerCase() !== '@aisaflixprime')
+      : ['-1005623977250', envMain];
+    rawTargets.push(...(defaults.length > 0 ? defaults : ['-1005623977250', envMain]));
   }
 
   const seen = new Set<string>();
@@ -361,6 +364,8 @@ async function postReleaseToSingleTarget(
   return { ok: false, error: msgData.description || 'Telegram release post failed.' };
 }
 
+const recentReleaseDedupCache = new Map<string, number>();
+
 export const onRequestPost = async (context: { request: Request; env: Env }) => {
   try {
     const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -432,6 +437,21 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         { status: 500 }
       );
     }
+
+    const dedupKey = `${targetChatIds.slice().sort().join(',')}|${(structuredTitle || caption.slice(0, 120)).toLowerCase()}|${caption.length}`;
+    const now = Date.now();
+    for (const [k, ts] of recentReleaseDedupCache.entries()) {
+      if (now - ts > 30_000) recentReleaseDedupCache.delete(k);
+    }
+    const prevTs = recentReleaseDedupCache.get(dedupKey);
+    if (prevTs && now - prevTs < 30_000) {
+      return Response.json({
+        ok: true,
+        deduplicated: true,
+        skippedDuplicate: true,
+      });
+    }
+    recentReleaseDedupCache.set(dedupKey, now);
 
     const rawReplyMarkup =
       body.replyMarkup && typeof body.replyMarkup === 'object'

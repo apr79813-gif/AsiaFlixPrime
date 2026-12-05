@@ -618,7 +618,7 @@ export const DramaCard: React.FC<DramaCardProps> = ({
               )
             ) : (
               <>
-                {drama.telegramHindi && (
+                {hasHindi && (
                   <span
                     className={`bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white rounded font-black tracking-wide whitespace-nowrap shadow-[0_0_8px_rgba(229,9,20,0.35)] ${
                       effectiveIsPhone ? 'text-[14px] px-3 py-1' : 'text-[8.5px] px-1.5 py-0.5'
@@ -628,7 +628,7 @@ export const DramaCard: React.FC<DramaCardProps> = ({
                     {showLiveTrackEpOnPills && t1Ep > 0 ? `Hindi Ep ${t1Ep}` : 'Hindi'}
                   </span>
                 )}
-                {drama.telegramFanDub && (
+                {hasFanDub && (
                   <span
                     className={`bg-gradient-to-r from-[#9333ea] to-[#ec4899] text-white rounded font-black tracking-wide whitespace-nowrap shadow-[0_0_8px_rgba(168,85,247,0.35)] ${
                       effectiveIsPhone ? 'text-[14px] px-3 py-1' : 'text-[8.5px] px-1.5 py-0.5'
@@ -638,7 +638,7 @@ export const DramaCard: React.FC<DramaCardProps> = ({
                     {showLiveTrackEpOnPills && t2Ep > 0 ? `Fan Ep ${t2Ep}` : 'Fan Dub'}
                   </span>
                 )}
-                {drama.telegramOrig && (
+                {hasOrig && (
                   <span
                     className={`bg-gradient-to-r from-[#0284c7] to-[#2563eb] text-white rounded font-black tracking-wide whitespace-nowrap shadow-[0_0_8px_rgba(14,165,233,0.35)] ${
                       effectiveIsPhone ? 'text-[14px] px-3 py-1' : 'text-[8.5px] px-1.5 py-0.5'

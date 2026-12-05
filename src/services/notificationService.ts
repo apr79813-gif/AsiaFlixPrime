@@ -271,7 +271,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerServiceWorker();
 }
 
-export const DEFAULT_STREAM_RELEASE_ID = '@aisaflixprime';
+export const DEFAULT_STREAM_RELEASE_ID = '-1005623977250';
 export const DEFAULT_CHAT_SUPPORT_ID = '-1004303101631';
 export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
 export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@aisaflixprime';
@@ -283,9 +283,21 @@ export const GOOGLE_SHEET_CSV_EXPORT_URL =
   'https://docs.google.com/spreadsheets/d/1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U/export?format=csv';
 export const OFFICIAL_RELEASE_CHAT_IDS = [
   OFFICIAL_STREAM_GROUP_ID,
-  OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
   OFFICIAL_MAIN_CHANNEL_ID,
 ];
+
+const CLIENT_RELEASE_DEDUP_CACHE = new Map<string, number>();
+
+function isDuplicateClientReleasePost(key: string, windowMs = 30_000): boolean {
+  const now = Date.now();
+  for (const [k, ts] of CLIENT_RELEASE_DEDUP_CACHE.entries()) {
+    if (now - ts > windowMs) CLIENT_RELEASE_DEDUP_CACHE.delete(k);
+  }
+  const prev = CLIENT_RELEASE_DEDUP_CACHE.get(key);
+  if (prev && now - prev < windowMs) return true;
+  CLIENT_RELEASE_DEDUP_CACHE.set(key, now);
+  return false;
+}
 
 export function toTelegram16x9ProxyUrl(rawUrl?: string): string {
   const clean = (rawUrl || '').trim();
@@ -350,7 +362,13 @@ export function resolveReleaseTargetChatIds(primaryChatId?: string): string[] {
   const parts = raw
     .split(',')
     .map((p) => p.trim())
-    .filter((p) => p && p !== '9127939787' && p !== DEFAULT_CHAT_SUPPORT_ID);
+    .filter(
+      (p) =>
+        p &&
+        p !== '9127939787' &&
+        p !== DEFAULT_CHAT_SUPPORT_ID &&
+        p.toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase()
+    );
   if (parts.length === 0) return [...OFFICIAL_RELEASE_CHAT_IDS];
   return Array.from(new Set(parts));
 }
@@ -363,7 +381,12 @@ export function getResolvedStreamReleaseDestination(settings?: {
 }): { token: string; chatId: string; chatIds: string[] } {
   const token = (settings?.streamBotToken || settings?.botToken || '').trim();
   const rawChat = (settings?.streamReleaseChatId || settings?.channelId || '').trim();
-  const chatId = rawChat && rawChat !== '9127939787' ? rawChat : OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const sanitized = rawChat
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s && s !== '9127939787' && s.toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase())
+    .join(',');
+  const chatId = sanitized || OFFICIAL_STREAM_GROUP_ID;
   return { token, chatId, chatIds: resolveReleaseTargetChatIds(chatId) };
 }
 
@@ -457,7 +480,10 @@ export async function sendTelegramBroadcast(
   }
 
   const cleanToken = (botToken || '').trim();
-  const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const cleanChannel =
+    (channelId || '').trim().toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase()
+      ? OFFICIAL_STREAM_GROUP_ID
+      : (channelId || '').trim() || OFFICIAL_STREAM_GROUP_ID;
   const replyMarkup =
     buttonText && buttonUrl
       ? {
@@ -964,16 +990,50 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillStyle = topScrim;
   ctx.fillRect(0, 0, 1280, 145);
 
-  // 4. Top-Left: Real pixel-transparent official AsiaFlix Prime logo (/logo-watermark.png)
+  // 4. Top-Left: Real pixel-transparent official AsiaFlix Prime logo (/logo-watermark.png) at 165x118 (x = 24, y = 20)
   const logoCanvas = await loadTransparentOfficialLogoCanvas(payload.logoUrl);
   if (logoCanvas && logoCanvas.width > 0 && logoCanvas.height > 0) {
     ctx.save();
-    const targetLogoH = 56;
-    const targetLogoW = Math.round((logoCanvas.width / logoCanvas.height) * targetLogoH);
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-    ctx.shadowBlur = 14;
+    let srcX = 0;
+    let srcY = 0;
+    let srcW = logoCanvas.width;
+    let srcH = logoCanvas.height;
+    try {
+      const lctx = logoCanvas.getContext('2d', { willReadFrequently: true });
+      if (lctx) {
+        const px = lctx.getImageData(0, 0, logoCanvas.width, logoCanvas.height).data;
+        let minX = logoCanvas.width;
+        let minY = logoCanvas.height;
+        let maxX = -1;
+        let maxY = -1;
+        for (let y = 0; y < logoCanvas.height; y++) {
+          for (let x = 0; x < logoCanvas.width; x++) {
+            const alpha = px[(y * logoCanvas.width + x) * 4 + 3];
+            if (alpha > 14) {
+              if (x < minX) minX = x;
+              if (y < minY) minY = y;
+              if (x > maxX) maxX = x;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX > minX && maxY > minY) {
+          srcX = minX;
+          srcY = minY;
+          srcW = maxX - minX + 1;
+          srcH = maxY - minY + 1;
+        }
+      }
+    } catch {}
+    const boxW = 165;
+    const boxH = 118;
+    const fitScale = Math.min(boxW / srcW, boxH / srcH);
+    const drawW = Math.round(srcW * fitScale);
+    const drawH = Math.round(srcH * fitScale);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = 16;
     ctx.shadowOffsetY = 2;
-    ctx.drawImage(logoCanvas, 36, 24, targetLogoW, targetLogoH);
+    ctx.drawImage(logoCanvas, srcX, srcY, srcW, srcH, 24, 20, drawW, drawH);
     ctx.restore();
   }
 
@@ -1156,14 +1216,19 @@ export async function sendBrandedTelegramEpisodePost(
   payload: BrandedEpisodePostPayload
 ): Promise<TelegramBroadcastResult> {
   const cleanToken = (botToken || '').trim();
-  const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const cleanChannel = (channelId || '').trim() || OFFICIAL_STREAM_GROUP_ID;
   const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
   const replyMarkup = JSON.stringify(replyMarkupObj);
+  const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
+  const primaryTarget = targetChatIds[0] || cleanChannel;
+
+  const dedupKey = `branded|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
+  if (isDuplicateClientReleasePost(dedupKey)) {
+    return { success: true };
+  }
 
   try {
     const bannerBlob = await renderBrandedEpisodeBannerBlob(payload);
-    const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
-    const primaryTarget = targetChatIds[0] || cleanChannel;
 
     let imageBase64 = '';
     if (bannerBlob) {
@@ -1435,14 +1500,19 @@ export async function sendVegaStyleTelegramReleasePost(
   payload: BrandedEpisodePostPayload
 ): Promise<TelegramBroadcastResult> {
   const cleanToken = (botToken || '').trim();
-  const cleanChannel = (channelId || '').trim() || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const cleanChannel = (channelId || '').trim() || OFFICIAL_STREAM_GROUP_ID;
   const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
   const epLabel = isMoviePost ? 'Full Movie' : payload.episodeNumber ? `Episode ${payload.episodeNumber}` : 'Episode';
+  const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
+  const primaryTarget = targetChatIds[0] || cleanChannel;
+
+  const dedupKey = `vega|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
+  if (isDuplicateClientReleasePost(dedupKey)) {
+    return { success: true };
+  }
 
   try {
     const bannerBlob = await renderBrandedEpisodeBannerBlob(payload);
-    const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
-    const primaryTarget = targetChatIds[0] || cleanChannel;
 
     let imageBase64 = '';
     if (bannerBlob) {
@@ -1758,12 +1828,18 @@ export async function sendCustomTelegramGroupPost(params: {
 }> {
   const targetChatIds =
     Array.isArray(params.chatIds) && params.chatIds.length > 0
-      ? params.chatIds
-      : resolveReleaseTargetChatIds(params.chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE);
-  const primaryChat = targetChatIds[0] || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+      ? params.chatIds.filter((c) => c.trim().toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase())
+      : resolveReleaseTargetChatIds(params.chatId || OFFICIAL_STREAM_GROUP_ID);
+  const effectiveTargets = targetChatIds.length > 0 ? targetChatIds : [...OFFICIAL_RELEASE_CHAT_IDS];
+  const primaryChat = effectiveTargets[0] || OFFICIAL_STREAM_GROUP_ID;
   const cleanTitle = params.title.trim();
   const cleanBody = params.bodyText.trim();
   const combinedHtml = cleanTitle ? `<b>${cleanTitle}</b>\n\n${cleanBody}` : cleanBody;
+
+  const customDedupKey = `custom|${effectiveTargets.slice().sort().join(',')}|${cleanTitle.toLowerCase()}|${cleanBody.slice(0, 80).toLowerCase()}`;
+  if (isDuplicateClientReleasePost(customDedupKey)) {
+    return { ok: true };
+  }
 
   const rowButtons: Array<{ text: string; url: string }> = [];
   if (params.buttonLabel?.trim() && /^https?:\/\//i.test(params.buttonUrl?.trim() || '')) {
@@ -1786,7 +1862,7 @@ export async function sendCustomTelegramGroupPost(params: {
         photoUrl: cleanPhoto,
         replyMarkup,
         chatId: primaryChat,
-        chatIds: targetChatIds,
+        chatIds: effectiveTargets,
         botToken: params.botToken?.trim() || undefined,
       }),
     });
@@ -1910,7 +1986,7 @@ export async function manageTelegramMessage(params: {
       : params.chatId?.trim()
       ? [params.chatId.trim()]
       : [...OFFICIAL_RELEASE_CHAT_IDS];
-  const chatId = targetChatIds[0] || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
+  const chatId = targetChatIds[0] || OFFICIAL_STREAM_GROUP_ID;
   try {
     const resp = await fetch('/api/telegram/manage', {
       method: 'POST',

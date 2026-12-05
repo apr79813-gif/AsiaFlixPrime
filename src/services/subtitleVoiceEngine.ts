@@ -1,6 +1,10 @@
 import { SubtitleCue, convertToNaturalHinglish, trackAudioVaultUsageMB } from './vipPlayerHelper';
 
 export type ProfileId =
+  | 'LEAD_MALE'
+  | 'LEAD_FEMALE'
+  | 'SUPPORT_MALE_AUTHORITY'
+  | 'SUPPORT_FEMALE_YOUTH'
   | 'Empress'
   | 'Emperor'
   | 'Romantic_Prince'
@@ -35,7 +39,18 @@ export interface CharacterVoiceProfile {
   gender: 'M' | 'F';
 }
 
+export const CORE_4_PERSONAS: ProfileId[] = [
+  'LEAD_MALE',
+  'LEAD_FEMALE',
+  'SUPPORT_MALE_AUTHORITY',
+  'SUPPORT_FEMALE_YOUTH',
+];
+
 export const STUDIO_15_PERSONAS: ProfileId[] = [
+  'LEAD_MALE',
+  'LEAD_FEMALE',
+  'SUPPORT_MALE_AUTHORITY',
+  'SUPPORT_FEMALE_YOUTH',
   'Empress',
   'Emperor',
   'Romantic_Prince',
@@ -54,6 +69,10 @@ export const STUDIO_15_PERSONAS: ProfileId[] = [
 ];
 
 export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
+  LEAD_MALE: { id: 'LEAD_MALE', label: 'Hero / Male Lead', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.98, detuneCents: -10, gender: 'M' },
+  LEAD_FEMALE: { id: 'LEAD_FEMALE', label: 'Heroine / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.01, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  SUPPORT_MALE_AUTHORITY: { id: 'SUPPORT_MALE_AUTHORITY', label: 'Senior Authority / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.95, basePitch: 0.89, detuneCents: -75, gender: 'M' },
+  SUPPORT_FEMALE_YOUTH: { id: 'SUPPORT_FEMALE_YOUTH', label: 'Supporting Youth / Friend', voice: 'hi-IN-SwaraNeural', baseRate: 1.05, basePitch: 1.06, detuneCents: 35, gender: 'F' },
   Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.0, basePitch: 1.02, detuneCents: 10, gender: 'F' },
   Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 0.92, detuneCents: -75, gender: 'M' },
   Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.98, detuneCents: -10, gender: 'M' },
@@ -80,36 +99,24 @@ export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
 };
 
 const PROFILE_ROTATION: ProfileId[] = [
-  'Empress',
-  'Romantic_Prince',
-  'Noble_Lady',
-  'Noble_Duke',
-  'Lady_In_Waiting',
-  'Chief_Justice',
-  'Queen_Dowager',
-  'Young_Lord',
-  'Young_Concubine',
-  'Cunning_Minister',
-  'Emperor',
+  'LEAD_FEMALE',
+  'LEAD_MALE',
+  'SUPPORT_FEMALE_YOUTH',
+  'SUPPORT_MALE_AUTHORITY',
 ];
 
 const MALE_PROFILES: ProfileId[] = [
+  'LEAD_MALE',
+  'SUPPORT_MALE_AUTHORITY',
   'Romantic_Prince',
-  'Noble_Duke',
-  'Young_Lord',
   'Emperor',
-  'Chief_Justice',
-  'Cunning_Minister',
-  'Royal_Herald',
-  'Palace_Guard',
 ];
 
 const FEMALE_PROFILES: ProfileId[] = [
+  'LEAD_FEMALE',
+  'SUPPORT_FEMALE_YOUTH',
   'Empress',
-  'Lady_In_Waiting',
-  'Noble_Lady',
   'Queen_Dowager',
-  'Young_Concubine',
 ];
 
 const LANGUAGE_VOICE_BANKS: Record<
@@ -233,6 +240,7 @@ interface DialogueTurn {
 }
 
 interface CachedTurnAudio {
+  bytes: ArrayBuffer | null;
   buffer: AudioBuffer | null;
   failed: boolean;
   usedGtxFallback?: boolean;
@@ -309,6 +317,31 @@ function detectGrammarGenderFromText(text: string): 'M' | 'F' | null {
   if (isMale && !isFemale) return 'M';
   if (isFemale && !isMale) return 'F';
   return null;
+}
+
+function detectAddresseeContext(text: string): {
+  addressedGender: 'M' | 'F' | null;
+  isAuthoritySpeaker: boolean;
+  isYouthSpeaker: boolean;
+} {
+  const low = text.toLowerCase();
+  const isAuthoritySpeaker =
+    /\b(?:order|guards|arrest|bow|kneel|dismiss|sentence|decree|punish|elder|judge|minister|chairman|ceo|director|doctor)\b|हटाओ|सजा|आदेश|गिरफ्तार|महल/i.test(
+      low
+    );
+  const isYouthSpeaker =
+    /\b(?:yaar|dost|bestie|oppa|unnie|noona|hyung|bhaiyya|didi|bhaiya|please\s+help|oh\s+no|really\?)\b|यार|दोस्त|भैया|दीदी|प्लीज/i.test(
+      low
+    );
+  const addressesFemale = /\b(?:ma'am|madam|miss|queen|princess|her\s+highness|didi|behen|sister|lady|heroine)\b|महारानी|राजकुमारी|बहन/i.test(
+    low
+  );
+  const addressesMale = /\b(?:sir|mr|your\s+majesty|king|prince|brother|bhai|bhaiya|hero|boss|general|duke)\b|महाराज|साहब|सर|भाई/i.test(
+    low
+  );
+  const addressedGender: 'M' | 'F' | null =
+    addressesMale && !addressesFemale ? 'M' : addressesFemale && !addressesMale ? 'F' : null;
+  return { addressedGender, isAuthoritySpeaker, isYouthSpeaker };
 }
 
 export type DialogueEmotion =
@@ -548,15 +581,21 @@ const EPISODE_DUB_IDB_NAME = 'AsiaFlixEpisodeAudioStore_v6';
 const EPISODE_DUB_IDB_STORE = 'episode_dubs';
 const EPISODE_DUB_LS_KEY = 'asiaflix_episode_dubs_v6_idx';
 
-function hashSubtitleUrl(url?: string): string {
-  const s = (url || '').trim();
-  if (!s) return 'default';
+export function fnv1aHash(input: string): string {
+  const s = (input || '').trim();
+  if (!s) return '0';
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
   return (h >>> 0).toString(36);
+}
+
+function hashSubtitleUrl(url?: string): string {
+  const s = (url || '').trim();
+  if (!s) return 'default';
+  return fnv1aHash(s);
 }
 const AUTO_SUB_IDB_NAME = 'AsiaFlixAutoSubtitleVault';
 const AUTO_SUB_IDB_STORE = 'auto_subtitles';
@@ -736,14 +775,21 @@ function openAutoSubIdb(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function getAutoSubtitles(dramaId: string, epNum: number): Promise<SubtitleCue[]> {
-  const key = `${dramaId}::ep${epNum}`;
+export async function getAutoSubtitles(
+  dramaId: string,
+  epNum: number,
+  seasonNum = 1
+): Promise<SubtitleCue[]> {
+  const cleanSeason = Math.max(1, Number(seasonNum) || 1);
+  const key = `${dramaId}::s${cleanSeason}::ep${epNum}`;
+  const legacyKey = cleanSeason === 1 ? `${dramaId}::ep${epNum}` : '';
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem(AUTO_SUB_LS_KEY);
       if (raw) {
         const map = JSON.parse(raw) as Record<string, SubtitleCue[]>;
         if (Array.isArray(map?.[key]) && map[key].length > 0) return map[key];
+        if (legacyKey && Array.isArray(map?.[legacyKey]) && map[legacyKey].length > 0) return map[legacyKey];
       }
     } catch {}
   }
@@ -761,9 +807,15 @@ export async function getAutoSubtitles(dramaId: string, epNum: number): Promise<
   });
 }
 
-export async function saveAutoSubtitles(dramaId: string, epNum: number, cues: SubtitleCue[]): Promise<void> {
+export async function saveAutoSubtitles(
+  dramaId: string,
+  epNum: number,
+  cues: SubtitleCue[],
+  seasonNum = 1
+): Promise<void> {
   if (!dramaId || !cues || cues.length === 0) return;
-  const key = `${dramaId}::ep${epNum}`;
+  const cleanSeason = Math.max(1, Number(seasonNum) || 1);
+  const key = `${dramaId}::s${cleanSeason}::ep${epNum}`;
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem(AUTO_SUB_LS_KEY);
@@ -780,17 +832,29 @@ export async function saveAutoSubtitles(dramaId: string, epNum: number, cues: Su
   } catch {}
 }
 
-export async function clearAutoSubtitlesOnOfficialUpload(dramaId: string, epNum: number): Promise<void> {
-  const key = `${dramaId}::ep${epNum}`;
+export async function clearAutoSubtitlesOnOfficialUpload(
+  dramaId: string,
+  epNum: number,
+  seasonNum = 1
+): Promise<void> {
+  const cleanSeason = Math.max(1, Number(seasonNum) || 1);
+  const key = `${dramaId}::s${cleanSeason}::ep${epNum}`;
+  const legacyKey = cleanSeason === 1 ? `${dramaId}::ep${epNum}` : '';
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem(AUTO_SUB_LS_KEY);
       if (raw) {
         const map = JSON.parse(raw) as Record<string, SubtitleCue[]>;
+        let dirty = false;
         if (map && key in map) {
           delete map[key];
-          localStorage.setItem(AUTO_SUB_LS_KEY, JSON.stringify(map));
+          dirty = true;
         }
+        if (legacyKey && map && legacyKey in map) {
+          delete map[legacyKey];
+          dirty = true;
+        }
+        if (dirty) localStorage.setItem(AUTO_SUB_LS_KEY, JSON.stringify(map));
       }
     } catch {}
   }
@@ -799,24 +863,31 @@ export async function clearAutoSubtitlesOnOfficialUpload(dramaId: string, epNum:
   try {
     const tx = db.transaction(AUTO_SUB_IDB_STORE, 'readwrite');
     tx.objectStore(AUTO_SUB_IDB_STORE).delete(key);
+    if (legacyKey) tx.objectStore(AUTO_SUB_IDB_STORE).delete(legacyKey);
   } catch {}
 }
 
 export async function generateAutoEpisodeSubtitles(params: {
   dramaId: string;
   epNum: number;
+  seasonNum?: number;
   dramaTitle: string;
   synopsis?: string;
   storyParagraphs?: string[];
   cast?: string[];
   durationSec?: number;
 }): Promise<SubtitleCue[]> {
-  const existing = await getAutoSubtitles(params.dramaId, params.epNum);
+  const cleanSeason = Math.max(1, Number(params.seasonNum) || 1);
+  const existing = await getAutoSubtitles(params.dramaId, params.epNum, cleanSeason);
   if (existing.length > 0) return existing;
 
   const totalDur = Math.max(90, Math.round(params.durationSec || 2100));
-  const lead = params.cast?.[0] || 'Main Lead';
-  const coLead = params.cast?.[1] || 'Partner';
+  const lead = params.cast?.[0] || 'Hero';
+  const coLead = params.cast?.[1] || 'Heroine';
+  const elder = params.cast?.[2] || 'Senior Advisor';
+  const ep = Math.max(1, Number(params.epNum) || 1);
+  const seedHash = parseInt(fnv1aHash(`${params.dramaId}:s${cleanSeason}:ep${ep}`), 36) || ep * 17;
+
   const combinedStory = [
     ...(params.storyParagraphs || []),
     params.synopsis || '',
@@ -826,30 +897,70 @@ export async function generateAutoEpisodeSubtitles(params: {
     .trim();
 
   const rawSentences = combinedStory
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?।])\s+/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 16 && s.length <= 160);
 
-  const seedLines: string[] =
-    rawSentences.length >= 4
-      ? rawSentences
-      : [
-          `${params.dramaTitle} Episode ${params.epNum} — Kahani yahin se shuru hoti hai.`,
-          `${lead}: Kya tum sach mein yeh sab chhod kar jaane wale ho?`,
-          `${coLead}: Mere paas koi aur rasta nahi bacha hai!`,
-          `${lead}: Par hamara wada abhi bhi baaki hai...`,
-          `${coLead}: Waqt aane par tumhe saari sachai samajh aa jayegi.`,
-          `${lead}: Main kisi bhi haal mein tumhe akela nahi chhodunga!`,
-          `Kya yeh raaz unki zindagi hamesha ke liye badal dega?`,
-          `${coLead}: Bas bharosa rakho... subah hone tak sab theek ho jayega.`,
-        ];
+  const epAnglePrompts: string[][] = [
+    [
+      `${params.dramaTitle} Season ${cleanSeason} Episode ${ep}: Pehli mulakat aur ek naya raaz!`,
+      `${coLead}: Main is baar peeche hatne wali nahi hoon, chahe kuch bhi ho jaye!`,
+      `${lead}: Mujhe laga tha tum yeh faisla kabhi nahi logi...`,
+      `${elder}: Sab kuch itna aasaan nahi hai jitna tum log samajh rahe ho.`,
+      `${coLead}: Sach mere saamne hai, ab jhoot chhupane ka koi fayda nahi.`,
+      `${lead}: Main apna wada zaroor poora karunga, bas mujh par bharosa rakho.`,
+    ],
+    [
+      `${params.dramaTitle} Episode ${ep}: TENSION badh rahi hai — naye dushman saamne aa gaye hain.`,
+      `${lead}: Episode ${ep} mein jo hua, uske baad sab kuch badal chuka hai!`,
+      `${coLead}: Tumne mujhse yeh baat ab tak kyun chhupa kar rakhi thi?`,
+      `${elder}: Agar yeh khabar bahar gayi toh poora parivar musibat mein pad jayega.`,
+      `${coLead}: Ab chahe toofan aaye ya kuch bhi ho, main sach bol kar rahungi!`,
+      `${lead}: Main kisi ko bhi tumhe nuksan nahi pahunchane dunga!`,
+    ],
+    [
+      `${params.dramaTitle} Episode ${ep}: Ek chhupa hua saboot poori baazi palat deta hai.`,
+      `${elder}: Faisle ka waqt aa gaya hai — is baar galti ki koi maafi nahi hogi!`,
+      `${coLead}: Kya sach mein tumhe lagta hai ki main haar maan lungi?`,
+      `${lead}: Nahi, main jaanta hoon tum aakhri saans tak ladogi.`,
+      `${coLead}: Par humare paas sirf aaj ki raat bachi hai...`,
+      `${lead}: Chalo, milkar is khel ko hamesha ke liye khatam karte hain!`,
+    ],
+    [
+      `${params.dramaTitle} Episode ${ep}: Aakhri mod par dil aur farz ki takkar!`,
+      `${coLead}: Agar aaj main chali gayi toh shayad hum phir kabhi na mil sakein.`,
+      `${lead}: Main tumhe jaane hi nahi dunga — chahe poori duniya khilaf ho jaye!`,
+      `${elder}: Waqt kam hai, jaldi apna aakhri kadam uthao.`,
+      `${coLead}: Mujhe tum par poora yakeen hai, chalo aage badhte hain.`,
+      `${lead}: Subah hone se pehle har raaz sabke saamne hoga!`,
+    ],
+  ];
+
+  const baseBank = epAnglePrompts[(ep - 1 + (seedHash % epAnglePrompts.length)) % epAnglePrompts.length];
+  let seedLines: string[] = [];
+  if (rawSentences.length >= 6) {
+    const startOffset = ((ep - 1) * 2) % rawSentences.length;
+    const rotated = [...rawSentences.slice(startOffset), ...rawSentences.slice(0, startOffset)];
+    seedLines = [
+      baseBank[0],
+      `${coLead}: ${rotated[0]}`,
+      `${lead}: ${rotated[1]}`,
+      ...baseBank.slice(2),
+      `${elder}: ${rotated[2]}`,
+    ];
+  } else {
+    seedLines = [
+      ...baseBank,
+      ...rawSentences.slice(0, 3),
+    ];
+  }
 
   const cues: SubtitleCue[] = [];
   const stepSec = Math.max(8, Math.floor(Math.min(totalDur - 12, 1800) / Math.max(8, seedLines.length * 2)));
-  let t = 6;
+  let t = 5 + ((ep - 1) % 4);
   let idCounter = 1;
   while (t < Math.min(totalDur - 8, 2400) && cues.length < 42) {
-    const line = seedLines[(idCounter - 1) % seedLines.length];
+    const line = seedLines[(idCounter - 1 + ep - 1) % seedLines.length];
     const cueDur = Math.min(5.5, Math.max(2.6, line.split(/\s+/).length * 0.42));
     cues.push({
       id: idCounter++,
@@ -860,7 +971,7 @@ export async function generateAutoEpisodeSubtitles(params: {
     t += Math.max(cueDur + 2.5, stepSec);
   }
 
-  await saveAutoSubtitles(params.dramaId, params.epNum, cues);
+  await saveAutoSubtitles(params.dramaId, params.epNum, cues, cleanSeason);
   return cues;
 }
 
@@ -925,10 +1036,15 @@ export class SubtitleVoiceEngine {
   }> = [];
   private isSpeaking = false;
   private activeSource: AudioBufferSourceNode | null = null;
+  private activeAudioEl: HTMLAudioElement | null = null;
+  private activeBlobUrl: string | null = null;
+  private activeBaseLipSyncRate = 1.0;
+  private activeAbortControllers = new Set<AbortController>();
   private generationId = 0;
 
-  // WebAudio Center-Channel Vocal Canceller (Mid-Side + -40dB vocal notch) & Pitch Analyser
+  // WebAudio Center-Vocal Peaking Suppressor (1100Hz, Q=0.85, -11dB) & Stereo BGM Bed
   private attachedVideo: HTMLVideoElement | null = null;
+  private boundRateChangeHandler: (() => void) | null = null;
   private videoSourceNode: MediaElementAudioSourceNode | null = null;
   private vocalAnalyser: AnalyserNode | null = null;
   private midSideDryGain: GainNode | null = null;
@@ -961,11 +1077,25 @@ export class SubtitleVoiceEngine {
   private preDecodedTextMap = new Map<string, string>();
   private translatedLineCache = new Map<string, string>();
   private vaultDramaId = 'ep';
+  private vaultSeasonNum = 1;
   private vaultEpNum = 1;
   private vaultSubHash = 'default';
   private vaultStoredCues = new Set<number>();
   private vaultListeners = new Set<(state: { storedCount: number; totalCues: number }) => void>();
   private prewarmNonce = 0;
+
+  public getSessionKey(): string {
+    return `${this.vaultDramaId}__S${this.vaultSeasonNum}__EP${this.vaultEpNum}__LANG_${this.activeRawLangCode}`;
+  }
+
+  private abortAllPendingRequests(): void {
+    this.activeAbortControllers.forEach((ctrl) => {
+      try {
+        ctrl.abort();
+      } catch {}
+    });
+    this.activeAbortControllers.clear();
+  }
 
   public isEnabled(): boolean {
     return this.enabled;
@@ -992,7 +1122,7 @@ export class SubtitleVoiceEngine {
     const snapshot = this.getVaultProgress();
     if (this.vaultDramaId && snapshot.storedCount > 0) {
       void saveEpisodeDubManifest({
-        key: `${this.vaultDramaId}_ep_${this.vaultEpNum}`,
+        key: `${this.vaultDramaId}_s${this.vaultSeasonNum}_ep_${this.vaultEpNum}`,
         dramaId: this.vaultDramaId,
         epNum: this.vaultEpNum,
         langCode: this.activeRawLangCode,
@@ -1009,13 +1139,15 @@ export class SubtitleVoiceEngine {
     });
   }
 
-  public resetForEpisode(dramaId: string, epNum: number, subtitleUrl?: string): void {
+  public resetForEpisode(dramaId: string, epNum: number, subtitleUrl?: string, seasonNum = 1): void {
     const cleanId = (dramaId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanSeason = Math.max(1, Number(seasonNum) || 1);
     const cleanEp = Number(epNum) || 1;
     const nextSubHash = hashSubtitleUrl(subtitleUrl);
 
     this.generationId++;
     this.prewarmNonce++;
+    this.abortAllPendingRequests();
     this.stopCurrentSpeechOnly();
     this.turnQueue = [];
     this.queuedCueKeys.clear();
@@ -1032,6 +1164,7 @@ export class SubtitleVoiceEngine {
     this.lastUnlabeledProfileIdx = 0;
 
     this.vaultDramaId = cleanId;
+    this.vaultSeasonNum = cleanSeason;
     this.vaultEpNum = cleanEp;
     this.vaultSubHash = nextSubHash;
 
@@ -1042,21 +1175,28 @@ export class SubtitleVoiceEngine {
     void this.hydrateVaultProgressFromIdb();
   }
 
-  public setEpisodeVaultContext(dramaId: string, epNum: number, subtitleUrl?: string): void {
+  public setEpisodeVaultContext(dramaId: string, epNum: number, subtitleUrl?: string, seasonNum = 1): void {
     const cleanId = (dramaId || 'ep').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanSeason = Math.max(1, Number(seasonNum) || 1);
     const cleanEp = Number(epNum) || 1;
     const nextSubHash = subtitleUrl !== undefined ? hashSubtitleUrl(subtitleUrl) : this.vaultSubHash;
-    if (this.vaultDramaId !== cleanId || this.vaultEpNum !== cleanEp || this.vaultSubHash !== nextSubHash) {
-      this.resetForEpisode(dramaId, epNum, subtitleUrl);
+    if (
+      this.vaultDramaId !== cleanId ||
+      this.vaultSeasonNum !== cleanSeason ||
+      this.vaultEpNum !== cleanEp ||
+      this.vaultSubHash !== nextSubHash
+    ) {
+      this.resetForEpisode(dramaId, epNum, subtitleUrl, cleanSeason);
     }
   }
 
-  private makeEpisodeCueVaultKey(cueIndex: number, turnIdx = 0): string {
-    return `${this.vaultDramaId}__ep_${this.vaultEpNum}__subHash_${this.vaultSubHash}__cue_${cueIndex}_${turnIdx}_${this.activeRawLangCode}_${this.voicePersona}`;
+  private makeEpisodeCueVaultKey(cueIndex: number, turnIdx = 0, cueText = ''): string {
+    const textHash = fnv1aHash(`${cueText}:${turnIdx}:${this.voicePersona}`);
+    return `${this.vaultDramaId}__S${this.vaultSeasonNum}__EP${this.vaultEpNum}__${this.activeRawLangCode}__cue_${cueIndex}__hash_${textHash}`;
   }
 
   private async hydrateVaultProgressFromIdb(): Promise<void> {
-    const prefix = `${this.vaultDramaId}__ep_${this.vaultEpNum}__subHash_${this.vaultSubHash}__cue_`;
+    const prefix = `${this.vaultDramaId}__S${this.vaultSeasonNum}__EP${this.vaultEpNum}__${this.activeRawLangCode}__cue_`;
     const indices = await countVaultKeysForEpisode(prefix);
     indices.forEach((idx) => this.vaultStoredCues.add(idx));
     this.emitVaultProgress();
@@ -1102,6 +1242,7 @@ export class SubtitleVoiceEngine {
       this.activeRawLangCode = normalizedRaw;
       this.activeLangCode = cleanCode;
       this.activeLangTag = nextTag;
+      this.abortAllPendingRequests();
       this.cache.clear();
       this.preDecodedTextMap.clear();
       this.queuedCueKeys.clear();
@@ -1138,11 +1279,34 @@ export class SubtitleVoiceEngine {
   }
 
   public setPlaybackRate(rate: number): void {
-    this.videoPlaybackRate = Math.max(0.5, Math.min(2, rate || 1));
+    const cleanRate = Math.max(0.5, Math.min(2.0, rate || 1));
+    this.videoPlaybackRate = cleanRate;
+    const effectiveVoiceRate = Math.min(2.4, Math.max(0.5, this.activeBaseLipSyncRate * cleanRate));
+    if (this.activeAudioEl) {
+      try {
+        this.activeAudioEl.preservesPitch = true;
+        (this.activeAudioEl as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+        this.activeAudioEl.playbackRate = effectiveVoiceRate;
+      } catch {}
+    }
+    if (this.activeSource) {
+      try {
+        this.activeSource.playbackRate.value = effectiveVoiceRate;
+      } catch {}
+    }
+    if (this.enabled && this.cues.length > 0) {
+      const curTime = this.attachedVideo?.currentTime ?? 0;
+      const idx = this.cues.findIndex((c) => curTime >= c.start && curTime <= c.end);
+      const upcoming = idx >= 0 ? idx : this.cues.findIndex((c) => c.start > curTime);
+      if (upcoming >= 0) {
+        this.prefetchAround(upcoming);
+      }
+    }
   }
 
   public setCues(cues: SubtitleCue[]): void {
     this.cues = cues || [];
+    this.abortAllPendingRequests();
     this.cache.clear();
     this.speakerMap.clear();
     this.queuedCueKeys.clear();
@@ -1162,10 +1326,23 @@ export class SubtitleVoiceEngine {
 
   public attachVideo(video: HTMLVideoElement | null): void {
     if (this.attachedVideo === video) return;
+    if (this.attachedVideo && this.boundRateChangeHandler) {
+      try {
+        this.attachedVideo.removeEventListener('ratechange', this.boundRateChangeHandler);
+      } catch {}
+    }
     this.detachVideoGraph();
     this.attachedVideo = video;
     if (video) {
       this.originalVideoVolume = video.volume || 1;
+      this.videoPlaybackRate = Math.max(0.5, Math.min(2.0, video.playbackRate || 1));
+      this.boundRateChangeHandler = () => {
+        if (!this.attachedVideo) return;
+        this.setPlaybackRate(this.attachedVideo.playbackRate || 1);
+      };
+      video.addEventListener('ratechange', this.boundRateChangeHandler);
+    } else {
+      this.boundRateChangeHandler = null;
     }
   }
 
@@ -1233,7 +1410,7 @@ export class SubtitleVoiceEngine {
         srcNode.connect(dryGain);
         dryGain.connect(outGain);
 
-        // Wet path: Real Stereo Mid-Side (L - R) Center-Vocal Phase Canceller + -24dB Vocal Notches
+        // Wet path: Real-Time Center-Vocal Band Suppression (1100Hz, Q=0.85, -11dB active / 0dB gap) + Stereo BGM/SFX Preservation
         const wetGain = ctx.createGain();
         wetGain.gain.value = 0.0;
         this.midSideCancellerGain = wetGain;
@@ -1249,13 +1426,13 @@ export class SubtitleVoiceEngine {
         const lInvert = ctx.createGain();
         lInvert.gain.value = -1.0;
         const sideGain = ctx.createGain();
-        sideGain.gain.value = 0.72;
+        sideGain.gain.value = 0.48;
         this.splitterNode = splitter;
         this.mergerNode = merger;
         this.invertLeftGain = lGain;
         this.invertRightGain = rInvert;
 
-        // Stereo (L - R) into left output & (R - L) into right output cancels panned-center dialogue on BOTH channels while keeping stereo BGM
+        // Stereo side stem preserves wide OST music & ambient effects cleanly
         srcNode.connect(splitter);
         splitter.connect(lGain, 0);
         splitter.connect(rInvert, 1);
@@ -1267,47 +1444,48 @@ export class SubtitleVoiceEngine {
         lInvert.connect(merger, 0, 1);
         merger.connect(sideGain);
 
-        const nLow = ctx.createBiquadFilter();
-        nLow.type = 'peaking';
-        nLow.frequency.value = 550;
-        nLow.Q.value = 1.4;
-        nLow.gain.value = -24;
-
+        // Primary WebAudio Center-Vocal Peaking Attenuator: type='peaking', frequency=1100Hz, Q=0.85, -11dB speech / 0dB gap
         const nMid = ctx.createBiquadFilter();
         nMid.type = 'peaking';
-        nMid.frequency.value = 1350;
-        nMid.Q.value = 1.4;
-        nMid.gain.value = -24;
+        nMid.frequency.value = 1100;
+        nMid.Q.value = 0.85;
+        nMid.gain.value = 0;
+
+        const nLow = ctx.createBiquadFilter();
+        nLow.type = 'peaking';
+        nLow.frequency.value = 480;
+        nLow.Q.value = 1.1;
+        nLow.gain.value = 0;
 
         const nHigh = ctx.createBiquadFilter();
         nHigh.type = 'peaking';
-        nHigh.frequency.value = 2500;
-        nHigh.Q.value = 1.4;
-        nHigh.gain.value = -24;
+        nHigh.frequency.value = 2600;
+        nHigh.Q.value = 1.1;
+        nHigh.gain.value = 0;
 
         this.vocalNotchLow = nLow;
         this.vocalNotchMid = nMid;
         this.vocalNotchHigh = nHigh;
 
-        // Warm Ambient OST Bass (180 Hz, +3.5 dB) & Crisp Sparkle (4800 Hz, +3 dB) for BGM Bed
+        // Warm Ambient OST Bass (180 Hz, +2.5 dB) & Crisp SFX Sparkle (4800 Hz, +2 dB)
         const bassShelf = ctx.createBiquadFilter();
         bassShelf.type = 'lowshelf';
         bassShelf.frequency.value = 180;
-        bassShelf.gain.value = 3.5;
+        bassShelf.gain.value = 2.5;
         this.subBassPreserveFilter = bassShelf;
 
         const trebleShelf = ctx.createBiquadFilter();
         trebleShelf.type = 'highshelf';
         trebleShelf.frequency.value = 4800;
-        trebleShelf.gain.value = 3.0;
+        trebleShelf.gain.value = 2.0;
         this.ambiencePreserveFilter = trebleShelf;
 
         const notchedCenterBed = ctx.createGain();
-        notchedCenterBed.gain.value = 0.28;
+        notchedCenterBed.gain.value = 0.56;
 
-        srcNode.connect(nLow);
-        nLow.connect(nMid);
-        nMid.connect(nHigh);
+        srcNode.connect(nMid);
+        nMid.connect(nLow);
+        nLow.connect(nHigh);
         nHigh.connect(notchedCenterBed);
         notchedCenterBed.connect(bassShelf);
         sideGain.connect(bassShelf);
@@ -1379,7 +1557,7 @@ export class SubtitleVoiceEngine {
       this.duckHoldTimer = null;
     }
 
-    // Silence original speech vocals while keeping BGM audible (side L-R / R-L + deep vocal notches when CORS-safe)
+    // Keep videoElement.volume = 1.0 & suppress center vocals via WebAudio BiquadFilterNode (1100Hz, Q=0.85, -11dB active / 0dB gaps)
     const hasGraph = this.ensureVideoBgmGraph();
 
     if (
@@ -1390,26 +1568,31 @@ export class SubtitleVoiceEngine {
       this.videoGainNode
     ) {
       const now = this.audioCtx.currentTime;
-      const targetGain = speakingNow ? 0.34 : 0.40;
-      const notchDepth = speakingNow ? -28 : -20;
-      if (this.vocalNotchLow) this.vocalNotchLow.gain.setTargetAtTime(notchDepth, now, 0.03);
-      if (this.vocalNotchMid) this.vocalNotchMid.gain.setTargetAtTime(notchDepth, now, 0.03);
-      if (this.vocalNotchHigh) this.vocalNotchHigh.gain.setTargetAtTime(notchDepth, now, 0.03);
+      const targetGain = speakingNow ? 0.65 : 0.90;
+      const midNotchDb = speakingNow ? -11 : 0;
+      const sideNotchDb = speakingNow ? -5 : 0;
+      if (this.vocalNotchMid) {
+        this.vocalNotchMid.frequency.value = 1100;
+        this.vocalNotchMid.Q.value = 0.85;
+        this.vocalNotchMid.gain.setTargetAtTime(midNotchDb, now, 0.03);
+      }
+      if (this.vocalNotchLow) this.vocalNotchLow.gain.setTargetAtTime(sideNotchDb, now, 0.03);
+      if (this.vocalNotchHigh) this.vocalNotchHigh.gain.setTargetAtTime(sideNotchDb, now, 0.03);
       this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
       this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.04);
       this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.05);
-      // Lock attachedVideo.volume at 1.0 (100%) when WebAudio graph controls BGM bed
+      // Lock attachedVideo.volume strictly at 1.0 (100%)
       try {
         this.attachedVideo.dataset.afpInternalDuck = '0';
         if (this.attachedVideo.muted) this.attachedVideo.muted = false;
         if (this.attachedVideo.volume < 0.99) this.attachedVideo.volume = 1.0;
       } catch {}
     } else {
-      // Non-CORS fallback: mute original voice completely during active dub speech while tagging afpInternalDuck so UI slider stays locked at 100%
+      // Non-CORS fallback: tag afpInternalDuck so visible slider stays at 100% while lowering foreign audio gently during speech
       try {
         this.attachedVideo.dataset.afpInternalDuck = '1';
         this.attachedVideo.muted = false;
-        this.attachedVideo.volume = speakingNow ? 0.0 : 0.18;
+        this.attachedVideo.volume = speakingNow ? 0.14 : 0.36;
       } catch {}
     }
   }
@@ -1469,6 +1652,7 @@ export class SubtitleVoiceEngine {
   public disable(): void {
     this.enabled = false;
     this.generationId++;
+    this.abortAllPendingRequests();
     this.turnQueue = [];
     this.queuedCueKeys.clear();
     this.stopCurrentSpeechOnly();
@@ -1477,6 +1661,7 @@ export class SubtitleVoiceEngine {
 
   public onSeekingStop(): void {
     this.generationId++;
+    this.abortAllPendingRequests();
     this.turnQueue = [];
     this.queuedCueKeys.clear();
     this.stopCurrentSpeechOnly();
@@ -1487,6 +1672,7 @@ export class SubtitleVoiceEngine {
 
   public handleSeek(newCueIndex: number, upcomingCueIndex?: number, isPaused = false): void {
     this.generationId++;
+    this.abortAllPendingRequests();
     this.turnQueue = [];
     this.queuedCueKeys.clear();
     this.stopCurrentSpeechOnly();
@@ -1518,6 +1704,7 @@ export class SubtitleVoiceEngine {
 
   public onPausedOrEnded(): void {
     this.generationId++;
+    this.abortAllPendingRequests();
     this.stopCurrentSpeechOnly();
     this.turnQueue = [];
     this.queuedCueKeys.clear();
@@ -1527,6 +1714,21 @@ export class SubtitleVoiceEngine {
   }
 
   private stopCurrentSpeechOnly(): void {
+    if (this.activeAudioEl) {
+      try {
+        this.activeAudioEl.onended = null;
+        this.activeAudioEl.onerror = null;
+        this.activeAudioEl.pause();
+        this.activeAudioEl.src = '';
+      } catch {}
+      this.activeAudioEl = null;
+    }
+    if (this.activeBlobUrl) {
+      try {
+        URL.revokeObjectURL(this.activeBlobUrl);
+      } catch {}
+      this.activeBlobUrl = null;
+    }
     if (this.activeSource) {
       try {
         this.activeSource.onended = null;
@@ -1540,6 +1742,7 @@ export class SubtitleVoiceEngine {
         window.speechSynthesis.cancel();
       } catch {}
     }
+    this.activeBaseLipSyncRate = 1.0;
     this.isSpeaking = false;
   }
 
@@ -1638,29 +1841,27 @@ export class SubtitleVoiceEngine {
         }
       }
 
-      // Character Persona assignment across all 15 studio voice personas + auto acoustic & cast cue
+      // Character Persona assignment across 4 canonical profiles (LEAD_MALE, LEAD_FEMALE, SUPPORT_MALE_AUTHORITY, SUPPORT_FEMALE_YOUTH) + explicit overrides
       const acousticAnalysis = analyzeOriginalAudioAndCue({
         analyser: this.vocalAnalyser,
         audioCtx: this.audioCtx,
         text: seg,
         speakerMap: this.speakerMap,
       });
+      const addresseeCtx = detectAddresseeContext(text);
 
       if (this.voicePersona === 'male') {
         explicitGender = 'M';
-        profileId = 'Romantic_Prince';
+        profileId = 'LEAD_MALE';
       } else if (this.voicePersona === 'deep_male') {
         explicitGender = 'M';
-        profileId = 'Emperor';
+        profileId = 'SUPPORT_MALE_AUTHORITY';
       } else if (this.voicePersona === 'female') {
         explicitGender = 'F';
-        profileId = 'Empress';
-      } else if (this.voicePersona === 'child') {
+        profileId = 'LEAD_FEMALE';
+      } else if (this.voicePersona === 'child' || this.voicePersona === 'young_female') {
         explicitGender = 'F';
-        profileId = 'Child_Char';
-      } else if (this.voicePersona === 'young_female') {
-        explicitGender = 'F';
-        profileId = 'Young_Concubine';
+        profileId = 'SUPPORT_FEMALE_YOUTH';
       } else if (this.voicePersona !== 'auto' && CHARACTER_PROFILES[this.voicePersona as ProfileId]) {
         profileId = this.voicePersona as ProfileId;
         explicitGender = CHARACTER_PROFILES[profileId].gender;
@@ -1669,15 +1870,29 @@ export class SubtitleVoiceEngine {
           profileId = acousticAnalysis.suggestedProfile;
           explicitGender = CHARACTER_PROFILES[profileId].gender;
         } else {
-          const chosenGender = explicitGender || (idx === 0 ? liveAcousticGender || acousticAnalysis.gender : null);
+          let chosenGender =
+            explicitGender || (idx === 0 ? liveAcousticGender || acousticAnalysis.gender : null);
+          if (!chosenGender && addresseeCtx.addressedGender) {
+            // Conversational counterpart heuristic when line addresses Sir/Madam without self verb gender
+            chosenGender = addresseeCtx.addressedGender === 'M' ? 'F' : 'M';
+          }
+
           if (chosenGender === 'M') {
-            profileId = MALE_PROFILES[this.nextMaleIdx % MALE_PROFILES.length];
+            if (addresseeCtx.isAuthoritySpeaker) {
+              profileId = 'SUPPORT_MALE_AUTHORITY';
+            } else {
+              profileId = this.nextMaleIdx % 3 === 2 ? 'SUPPORT_MALE_AUTHORITY' : 'LEAD_MALE';
+            }
             if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
               this.nextMaleIdx++;
             }
             explicitGender = 'M';
           } else if (chosenGender === 'F') {
-            profileId = FEMALE_PROFILES[this.nextFemaleIdx % FEMALE_PROFILES.length];
+            if (addresseeCtx.isYouthSpeaker) {
+              profileId = 'SUPPORT_FEMALE_YOUTH';
+            } else {
+              profileId = this.nextFemaleIdx % 3 === 2 ? 'SUPPORT_FEMALE_YOUTH' : 'LEAD_FEMALE';
+            }
             if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
               this.nextFemaleIdx++;
             }
@@ -1713,15 +1928,16 @@ export class SubtitleVoiceEngine {
   }
 
   private getCacheKey(cueIndex: number, turnIdx: number, turn: DialogueTurn): string {
-    return `${this.vaultDramaId}:ep${this.vaultEpNum}:${this.vaultSubHash}:${this.activeRawLangCode}:${this.voicePersona}:${cueIndex}:${turnIdx}:${turn.profileId}:${turn.text}`;
+    return `${this.vaultDramaId}__S${this.vaultSeasonNum}__EP${this.vaultEpNum}__${this.activeRawLangCode}__cue_${cueIndex}__hash_${fnv1aHash(`${turn.text}|${turnIdx}|${turn.profileId}|${this.voicePersona}`)}`;
   }
 
-  // Sequentially pre-synthesize the entire episode into IndexedDB AsiaFlixFanDubVault_v2 so seeks play in 0ms
+  // Sequentially pre-synthesize the entire episode into IndexedDB so seeks play in 0ms
   public async prewarmFullEpisodeVault(): Promise<void> {
     if (!this.enabled || this.cues.length === 0) return;
     const myNonce = ++this.prewarmNonce;
+    const myEpoch = this.generationId;
     for (let i = 0; i < this.cues.length; i++) {
-      if (!this.enabled || myNonce !== this.prewarmNonce) return;
+      if (!this.enabled || myNonce !== this.prewarmNonce || myEpoch !== this.generationId) return;
       const turns = this.parseCueDialogueTurns(i);
       if (turns.length === 0) {
         this.vaultStoredCues.add(i);
@@ -1729,11 +1945,11 @@ export class SubtitleVoiceEngine {
         continue;
       }
       for (let tIdx = 0; tIdx < turns.length; tIdx++) {
-        if (!this.enabled || myNonce !== this.prewarmNonce) return;
+        if (!this.enabled || myNonce !== this.prewarmNonce || myEpoch !== this.generationId) return;
         const turn = turns[tIdx];
         const key = this.getCacheKey(i, tIdx, turn);
         if (!this.cache.has(key)) {
-          const prom = this.fetchAndDecodeTurn(turn, i, tIdx);
+          const prom = this.fetchAndDecodeTurn(turn, i, tIdx, myEpoch);
           this.cache.set(key, prom);
           await prom;
         } else {
@@ -1743,13 +1959,19 @@ export class SubtitleVoiceEngine {
     }
   }
 
-  // Pre-fetch & decode next 20 cues ahead smoothly via parallel workers so every line starts at 0ms delay
+  // Dynamic playback-speed scaled lookahead pre-fetch window (18s * videoPlaybackRate)
   private prefetchAround(cueIndex: number): void {
     const start = Math.max(0, cueIndex);
-    const end = Math.min(this.cues.length - 1, start + 19);
+    if (start >= this.cues.length) return;
+    const speedMult = Math.max(0.5, this.attachedVideo?.playbackRate || this.videoPlaybackRate || 1.0);
+    const lookaheadSeconds = 18 * speedMult;
+    const anchorTime = this.cues[start]?.start ?? (this.attachedVideo?.currentTime || 0);
+    const horizonSec = anchorTime + lookaheadSeconds;
+    const myEpoch = this.generationId;
     const pendingJobs: Array<{ i: number; tIdx: number; turn: DialogueTurn; key: string }> = [];
 
-    for (let i = start; i <= end; i++) {
+    for (let i = start; i < this.cues.length && i < start + 36; i++) {
+      if (i > start + 8 && this.cues[i].start > horizonSec) break;
       const turns = this.parseCueDialogueTurns(i);
       turns.forEach((turn, tIdx) => {
         const key = this.getCacheKey(i, tIdx, turn);
@@ -1762,19 +1984,19 @@ export class SubtitleVoiceEngine {
 
     if (pendingJobs.length === 0) return;
 
-    // Immediately kick off the next 4 cues right away for 0ms latency, then worker-pool the remaining 16
+    // Immediately kick off the next 4 cues right away for 0ms latency, then worker-pool the remaining
     const immediate = pendingJobs.splice(0, 4);
     for (const job of immediate) {
-      this.cache.set(job.key, this.fetchAndDecodeTurn(job.turn, job.i, job.tIdx));
+      this.cache.set(job.key, this.fetchAndDecodeTurn(job.turn, job.i, job.tIdx, myEpoch));
     }
     if (pendingJobs.length > 0) {
       const workerCount = Math.min(3, pendingJobs.length);
       for (let w = 0; w < workerCount; w++) {
         void (async () => {
-          while (pendingJobs.length > 0 && this.enabled) {
+          while (pendingJobs.length > 0 && this.enabled && myEpoch === this.generationId) {
             const job = pendingJobs.shift();
             if (!job || this.cache.has(job.key)) continue;
-            const p = this.fetchAndDecodeTurn(job.turn, job.i, job.tIdx);
+            const p = this.fetchAndDecodeTurn(job.turn, job.i, job.tIdx, myEpoch);
             this.cache.set(job.key, p);
             await p;
           }
@@ -1788,13 +2010,18 @@ export class SubtitleVoiceEngine {
     selectedVoice: string,
     forcedGender: 'male' | 'female',
     baseRate: number,
-    effectivePitch: number
+    effectivePitch: number,
+    epoch: number
   ): Promise<{ bytes: ArrayBuffer; usedGtxFallback: boolean } | null> {
+    if (epoch !== this.generationId) return null;
+    const activePersonaParam =
+      this.voicePersona === 'auto' ? turn.profileId.toLowerCase() : this.voicePersona;
+
     const postPayload = JSON.stringify({
       text: turn.text,
       voice: selectedVoice,
       lang: this.activeLangTag,
-      persona: this.voicePersona,
+      persona: activePersonaParam,
       emotion: turn.emotion,
       rate: baseRate,
       pitch: effectivePitch,
@@ -1804,7 +2031,7 @@ export class SubtitleVoiceEngine {
       text: turn.text,
       voice: selectedVoice,
       gender: forcedGender,
-      persona: this.voicePersona,
+      persona: activePersonaParam,
       emotion: turn.emotion,
       lang: this.activeLangCode || 'hi',
       rate: String(baseRate),
@@ -1824,11 +2051,14 @@ export class SubtitleVoiceEngine {
     ];
 
     for (const doFetch of attempts) {
+      if (epoch !== this.generationId || !this.enabled) return null;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 900);
+      this.activeAbortControllers.add(controller);
+      const timer = setTimeout(() => controller.abort(), 1400);
       try {
         const resp = await doFetch(controller.signal);
         clearTimeout(timer);
+        if (epoch !== this.generationId) return null;
         if (!resp.ok) continue;
         const arr = await resp.arrayBuffer();
         if (arr.byteLength > 0) {
@@ -1837,13 +2067,16 @@ export class SubtitleVoiceEngine {
         }
       } catch {
         clearTimeout(timer);
+        if (epoch !== this.generationId) return null;
         // silently move to next TTS endpoint without blocking playback
+      } finally {
+        this.activeAbortControllers.delete(controller);
       }
     }
     return null;
   }
 
-  private async ensureTranslatedSpeechText(rawText: string): Promise<string> {
+  private async ensureTranslatedSpeechText(rawText: string, epoch = this.generationId): Promise<string> {
     const clean = (rawText || '').trim();
     if (!clean) return '';
     const wantsHindiOrHinglish = this.activeRawLangCode === 'hinglish' || this.activeLangCode === 'hi';
@@ -1862,10 +2095,14 @@ export class SubtitleVoiceEngine {
       };
 
       for (let retry = 0; retry < 2; retry++) {
+        if (epoch !== this.generationId) return clean;
+        const ctrl = new AbortController();
+        this.activeAbortControllers.add(ctrl);
         // Tier 1: Server translation proxy (/api/translate GET)
         try {
           const res = await fetch(
-            `/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`
+            `/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`,
+            { signal: ctrl.signal }
           );
           if (res.ok) {
             const data = (await res.json()) as { translatedText?: string };
@@ -1875,15 +2112,20 @@ export class SubtitleVoiceEngine {
             }
           }
         } catch {
-          // Fall through to direct browser Google GTX call
+          if (epoch !== this.generationId) return clean;
+        } finally {
+          this.activeAbortControllers.delete(ctrl);
         }
 
+        if (epoch !== this.generationId) return clean;
+        const ctrl2 = new AbortController();
+        this.activeAbortControllers.add(ctrl2);
         // Tier 2: Direct browser Google GTX fallback so English/non-Hindi subtitles ALWAYS translate to Hindi/Hinglish
         try {
           const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&q=${encodeURIComponent(
             clean.slice(0, 2000)
           )}`;
-          const gtxRes = await fetch(gtxUrl);
+          const gtxRes = await fetch(gtxUrl, { signal: ctrl2.signal });
           if (gtxRes.ok) {
             const data = (await gtxRes.json()) as unknown[];
             const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
@@ -1896,9 +2138,11 @@ export class SubtitleVoiceEngine {
             }
           }
         } catch {
-          // Retry once silently
+          if (epoch !== this.generationId) return clean;
+        } finally {
+          this.activeAbortControllers.delete(ctrl2);
         }
-        if (retry === 0) {
+        if (retry === 0 && epoch === this.generationId) {
           await new Promise<void>((r) => setTimeout(r, 250));
         }
       }
@@ -1909,9 +2153,16 @@ export class SubtitleVoiceEngine {
   private async fetchAndDecodeTurn(
     turn: DialogueTurn,
     cueIndex = -1,
-    turnIdx = 0
+    turnIdx = 0,
+    epoch = this.generationId
   ): Promise<CachedTurnAudio> {
-    const translatedText = await this.ensureTranslatedSpeechText(turn.text);
+    if (epoch !== this.generationId) {
+      return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
+    }
+    const translatedText = await this.ensureTranslatedSpeechText(turn.text, epoch);
+    if (epoch !== this.generationId) {
+      return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
+    }
     const preparedTurn: DialogueTurn =
       translatedText && translatedText !== turn.text ? { ...turn, text: translatedText } : turn;
 
@@ -1926,21 +2177,25 @@ export class SubtitleVoiceEngine {
         : profile.gender === 'M'
         ? 'male'
         : 'female';
-    const epVaultKey = cueIndex >= 0 ? this.makeEpisodeCueVaultKey(cueIndex, turnIdx) : null;
-    const idbKey = `${this.vaultDramaId}__ep_${this.vaultEpNum}__subHash_${this.vaultSubHash}__${this.activeRawLangCode}:${this.voicePersona}:${selectedVoice}:${preparedTurn.text.toLowerCase()}`;
+    const epVaultKey = cueIndex >= 0 ? this.makeEpisodeCueVaultKey(cueIndex, turnIdx, preparedTurn.text) : null;
+    const idbKey = `${this.vaultDramaId}__S${this.vaultSeasonNum}__EP${this.vaultEpNum}__${this.activeRawLangCode}__cue_${Math.max(0, cueIndex)}__hash_${fnv1aHash(`${preparedTurn.text}|${selectedVoice}|${this.voicePersona}`)}`;
 
     try {
       const ctx = this.ensureAudioContext();
       const cachedBytes =
         (epVaultKey ? await readTtsBytesFromIdb(epVaultKey) : null) ||
         (await readTtsBytesFromIdb(idbKey));
+      if (epoch !== this.generationId) {
+        return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
+      }
       if (cachedBytes && cachedBytes.byteLength > 0 && ctx) {
+        const bytesCopy = cachedBytes.slice(0);
         const decodedCached = await ctx.decodeAudioData(cachedBytes.slice(0));
-        if (cueIndex >= 0) {
+        if (cueIndex >= 0 && epoch === this.generationId) {
           this.vaultStoredCues.add(cueIndex);
           this.emitVaultProgress();
         }
-        return { buffer: decodedCached, failed: false, usedGtxFallback: false };
+        return { bytes: bytesCopy, buffer: decodedCached, failed: false, usedGtxFallback: false };
       }
 
       const result = await this.fetchTtsEndpointWithRetry(
@@ -1948,11 +2203,13 @@ export class SubtitleVoiceEngine {
         selectedVoice,
         forcedGender,
         profile.baseRate * preparedTurn.rateMult,
-        effectivePitch
+        effectivePitch,
+        epoch
       );
-      if (!result || !ctx) {
-        return { buffer: null, failed: true, usedGtxFallback: false };
+      if (!result || !ctx || epoch !== this.generationId) {
+        return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
       }
+      const bytesCopy = result.bytes.slice(0);
       void writeTtsBytesToIdb(idbKey, result.bytes, true);
       if (epVaultKey) {
         void writeTtsBytesToIdb(epVaultKey, result.bytes, false);
@@ -1962,9 +2219,9 @@ export class SubtitleVoiceEngine {
         this.emitVaultProgress();
       }
       const decoded = await ctx.decodeAudioData(result.bytes.slice(0));
-      return { buffer: decoded, failed: false, usedGtxFallback: result.usedGtxFallback };
+      return { bytes: bytesCopy, buffer: decoded, failed: false, usedGtxFallback: result.usedGtxFallback };
     } catch {
-      return { buffer: null, failed: true, usedGtxFallback: false };
+      return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
     }
   }
 
@@ -2125,7 +2382,14 @@ export class SubtitleVoiceEngine {
       return;
     }
 
-    if (cacheEntry.buffer && this.audioCtx && this.ttsGainNode) {
+    if (cacheEntry.bytes && cacheEntry.bytes.byteLength > 0) {
+      await this.playPitchPreservedAudio(
+        cacheEntry,
+        nextItem.cueDuration,
+        nextItem.turn,
+        gen
+      );
+    } else if (cacheEntry.buffer && this.audioCtx && this.ttsGainNode) {
       await this.playDecodedBuffer(
         cacheEntry.buffer,
         nextItem.cueDuration,
@@ -2138,7 +2402,8 @@ export class SubtitleVoiceEngine {
     if (gen === this.generationId) {
       this.isSpeaking = false;
       if (this.turnQueue.length > 0 && this.enabled) {
-        await new Promise<void>((r) => setTimeout(r, 90));
+        const pauseGapMs = Math.max(40, Math.round(90 / Math.max(0.5, this.videoPlaybackRate)));
+        await new Promise<void>((r) => setTimeout(r, pauseGapMs));
         if (this.enabled && gen === this.generationId) {
           void this.drainQueue();
         }
@@ -2150,6 +2415,116 @@ export class SubtitleVoiceEngine {
         }, 200);
       }
     }
+  }
+
+  private playPitchPreservedAudio(
+    entry: CachedTurnAudio,
+    cueDuration: number,
+    turn: DialogueTurn,
+    gen: number
+  ): Promise<void> {
+    return new Promise((resolve) => {
+      if (!entry.bytes || entry.bytes.byteLength === 0 || !this.enabled || gen !== this.generationId) {
+        resolve();
+        return;
+      }
+
+      const naturalTtsDur = entry.buffer?.duration || 2.2;
+      const baseLipSyncRate = Math.min(1.18, Math.max(0.95, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
+      const videoRate = Math.max(0.5, Math.min(2.0, this.attachedVideo?.playbackRate || this.videoPlaybackRate || 1.0));
+      const effectiveVoiceRate = Math.min(2.4, Math.max(0.5, baseLipSyncRate * videoRate));
+
+      let blobUrl: string | null = null;
+      try {
+        blobUrl = URL.createObjectURL(new Blob([entry.bytes], { type: 'audio/mpeg' }));
+        const audioEl = new Audio(blobUrl);
+        audioEl.preload = 'auto';
+        audioEl.preservesPitch = true;
+        (audioEl as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+        (audioEl as unknown as { mozPreservesPitch?: boolean }).mozPreservesPitch = true;
+        audioEl.playbackRate = effectiveVoiceRate;
+        audioEl.volume = Math.min(1.0, Math.max(0.3, 0.92 * turn.volumeMult));
+
+        this.activeBaseLipSyncRate = baseLipSyncRate;
+        this.activeAudioEl = audioEl;
+        this.activeBlobUrl = blobUrl;
+        this.activeSpeechStartedAtMs = Date.now();
+        this.activeSpeechExpectedMs = Math.max(350, (naturalTtsDur / effectiveVoiceRate) * 1000);
+
+        const cleanup = () => {
+          if (this.activeAudioEl === audioEl) {
+            this.activeAudioEl = null;
+            this.activeBaseLipSyncRate = 1.0;
+          }
+          if (this.activeBlobUrl === blobUrl) {
+            this.activeBlobUrl = null;
+          }
+          if (blobUrl) {
+            try {
+              URL.revokeObjectURL(blobUrl);
+            } catch {}
+            blobUrl = null;
+          }
+          this.activeSpeechStartedAtMs = 0;
+          this.activeSpeechExpectedMs = 0;
+        };
+
+        audioEl.onended = () => {
+          cleanup();
+          resolve();
+        };
+
+        audioEl.onerror = () => {
+          cleanup();
+          if (entry.buffer && this.enabled && gen === this.generationId) {
+            void this.playDecodedBuffer(
+              entry.buffer,
+              cueDuration,
+              turn,
+              gen,
+              Boolean(entry.usedGtxFallback)
+            ).then(resolve);
+          } else {
+            resolve();
+          }
+        };
+
+        const playPromise = audioEl.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            cleanup();
+            if (entry.buffer && this.enabled && gen === this.generationId) {
+              void this.playDecodedBuffer(
+                entry.buffer,
+                cueDuration,
+                turn,
+                gen,
+                Boolean(entry.usedGtxFallback)
+              ).then(resolve);
+            } else {
+              resolve();
+            }
+          });
+        }
+      } catch {
+        if (blobUrl) {
+          try {
+            URL.revokeObjectURL(blobUrl);
+          } catch {}
+        }
+        if (entry.buffer && this.enabled && gen === this.generationId) {
+          void this.playDecodedBuffer(
+            entry.buffer,
+            cueDuration,
+            turn,
+            gen,
+            Boolean(entry.usedGtxFallback)
+          ).then(resolve);
+        } else {
+          resolve();
+        }
+      }
+    });
   }
 
   private playDecodedBuffer(
@@ -2172,19 +2547,24 @@ export class SubtitleVoiceEngine {
         source.buffer = buffer;
 
         const profile = CHARACTER_PROFILES[turn.profileId];
-        // Natural conversational speed clamping (1.0x - 1.15x) so dialogues never sound rushed or cut off
         const naturalTtsDur = buffer.duration || 2.2;
-        const requiredRate = Math.min(1.15, Math.max(1.0, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
-        const targetRate = requiredRate * this.videoPlaybackRate;
+        const baseLipSyncRate = Math.min(1.18, Math.max(0.95, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
+        const videoRate = Math.max(0.5, Math.min(2.0, this.attachedVideo?.playbackRate || this.videoPlaybackRate || 1.0));
+        const effectiveRate = Math.min(2.4, Math.max(0.5, baseLipSyncRate * videoRate));
 
         const isGtxMaleShift = usedGtxFallback && profile.gender === 'M';
         const isGtxDeepShift =
           usedGtxFallback &&
-          (turn.profileId === 'Deep_Male_Char' || turn.profileId === 'Emperor' || this.voicePersona === 'deep_male');
+          (turn.profileId === 'Deep_Male_Char' ||
+            turn.profileId === 'Emperor' ||
+            turn.profileId === 'SUPPORT_MALE_AUTHORITY' ||
+            this.voicePersona === 'deep_male');
         const isYouthOrChild =
-          turn.profileId === 'Child_Char' || this.voicePersona === 'child';
+          turn.profileId === 'Child_Char' ||
+          turn.profileId === 'SUPPORT_FEMALE_YOUTH' ||
+          this.voicePersona === 'child';
 
-        const effectiveRate = Math.min(1.15 * Math.max(1, this.videoPlaybackRate), Math.max(1.0, targetRate));
+        this.activeBaseLipSyncRate = baseLipSyncRate;
         source.playbackRate.value = effectiveRate;
 
         if (typeof source.detune !== 'undefined') {
@@ -2204,11 +2584,13 @@ export class SubtitleVoiceEngine {
         const itemGain = ctx.createGain();
         itemGain.gain.value = Math.min(1.38, turn.volumeMult);
 
-        if (isGtxMaleShift || isGtxDeepShift || turn.profileId === 'Emperor') {
+        if (isGtxMaleShift || isGtxDeepShift || turn.profileId === 'Emperor' || turn.profileId === 'SUPPORT_MALE_AUTHORITY') {
           const maleFormantShelf = ctx.createBiquadFilter();
           maleFormantShelf.type = 'lowshelf';
-          maleFormantShelf.frequency.value = isGtxDeepShift || turn.profileId === 'Emperor' ? 145 : 165;
-          maleFormantShelf.gain.value = isGtxDeepShift || turn.profileId === 'Emperor' ? 5 : 3.5;
+          maleFormantShelf.frequency.value =
+            isGtxDeepShift || turn.profileId === 'Emperor' || turn.profileId === 'SUPPORT_MALE_AUTHORITY' ? 145 : 165;
+          maleFormantShelf.gain.value =
+            isGtxDeepShift || turn.profileId === 'Emperor' || turn.profileId === 'SUPPORT_MALE_AUTHORITY' ? 5 : 3.5;
           source.connect(maleFormantShelf);
           maleFormantShelf.connect(itemGain);
           itemGain.connect(gain);
@@ -2237,6 +2619,7 @@ export class SubtitleVoiceEngine {
         source.onended = () => {
           if (this.activeSource === source) {
             this.activeSource = null;
+            this.activeBaseLipSyncRate = 1.0;
           }
           this.activeSpeechStartedAtMs = 0;
           this.activeSpeechExpectedMs = 0;
@@ -2256,6 +2639,12 @@ export class SubtitleVoiceEngine {
 
   public dispose(): void {
     this.disable();
+    if (this.attachedVideo && this.boundRateChangeHandler) {
+      try {
+        this.attachedVideo.removeEventListener('ratechange', this.boundRateChangeHandler);
+      } catch {}
+      this.boundRateChangeHandler = null;
+    }
     this.detachVideoGraph();
     if (this.audioCtx && this.audioCtx.state !== 'closed') {
       this.audioCtx.close().catch(() => {});

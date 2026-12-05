@@ -310,6 +310,10 @@ async function handleTtsRequest(request: Request): Promise<Response> {
       .slice(0, 600);
 
     const PERSONA_DEFAULTS: Record<string, { rate: number; pitch: number; gender: 'male' | 'female' }> = {
+      lead_male: { rate: 1.02, pitch: 0.97, gender: 'male' },
+      lead_female: { rate: 1.01, pitch: 1.02, gender: 'female' },
+      support_male_authority: { rate: 0.94, pitch: 0.87, gender: 'male' },
+      support_female_youth: { rate: 1.05, pitch: 1.09, gender: 'female' },
       empress: { rate: 0.96, pitch: 1.02, gender: 'female' },
       emperor: { rate: 0.95, pitch: 0.86, gender: 'male' },
       romantic_prince: { rate: 1.0, pitch: 0.97, gender: 'male' },

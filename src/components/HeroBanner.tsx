@@ -150,9 +150,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             }
           }
         }}
-        className="afp-hero-stage relative overflow-hidden w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 shadow-2xl flex items-end md:items-center bg-[#07070c] backdrop-blur-xl"
+        className="afp-hero-stage relative overflow-hidden w-full aspect-video md:aspect-auto md:h-[68vh] lg:h-[72vh] max-h-[620px] rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 shadow-2xl flex items-end bg-[#07070c] backdrop-blur-xl"
       >
-      {/* Responsive 16:9 Phone (Hero Banner 2 / Home Banner 2) vs 21:9 Laptop (Hero Banner) */}
+      {/* Responsive 16:9 Phone (Hero Banner 2 / Home Banner 2) vs Desktop Hero Banner */}
       <div className="absolute inset-0 z-0">
         <img
           key={currentSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + resolvedBannerImg}
@@ -165,7 +165,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
         <div className="absolute inset-0 bg-gradient-to-t from-[#07070c] via-[#07070c]/35 to-transparent" />
       </div>
 
-      <div className="relative z-20 max-w-[1600px] mx-auto px-4 py-3.5 sm:px-8 sm:py-12 lg:py-14 w-full">
+      <div className="relative z-20 max-w-[1600px] mx-auto px-4 pt-3.5 pb-10 sm:px-8 sm:pt-10 md:pb-12 w-full">
         {/* Header Badges Row */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 mb-1.5 sm:mb-4">
           {/* Top 1 / VIP Pick Badge */}

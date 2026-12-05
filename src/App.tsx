@@ -3202,12 +3202,14 @@ export default function App() {
                 ? ep.episodeNumber
                 : ep.episodeNumber === 'Full Movie'
                 ? 1
-                : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '1', 10);
+                : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
             const scoped = isFilm
               ? parsedSubtitleTracks
-              : parsedSubtitleTracks.filter((s) =>
+              : epNum > 0
+              ? parsedSubtitleTracks.filter((s) =>
                   s.label.toLowerCase().includes(`(ep ${epNum})`)
-                );
+                )
+              : [];
             ep.subtitleTracks = scoped.length > 0 ? scoped : undefined;
           });
         }
@@ -5359,7 +5361,7 @@ export default function App() {
 
               {/* App-Exclusive: "Resume Watching" Floating Mini-Bar */}
               {latestResumeItem && !isResumeBarDismissed && (
-                <div className="fixed bottom-[74px] lg:bottom-6 left-3 right-3 sm:left-auto sm:right-6 sm:w-[340px] z-[35] rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-[#ff1e56]/45 shadow-[0_12px_35px_rgba(0,0,0,0.65)] p-2.5 flex items-center gap-2.5">
+                <div className="fixed bottom-20 sm:bottom-24 left-3 right-4 sm:left-auto sm:right-4 sm:w-[340px] z-40 rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-[#ff1e56]/45 shadow-[0_12px_35px_rgba(0,0,0,0.65)] p-2.5 flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => {

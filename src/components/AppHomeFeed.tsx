@@ -814,7 +814,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       }
                     }
                   }}
-                  className="afp-hero-stage w-full aspect-video md:aspect-[21/9] md:min-h-[380px] lg:min-h-[480px] relative rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 overflow-hidden shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
+                  className="afp-hero-stage w-full aspect-video md:aspect-auto md:h-[68vh] lg:h-[72vh] max-h-[620px] relative rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 overflow-hidden shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
                 >
                   {/* Strict Phone (16:9 Hero Banner 2 / Home Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
                   <img
@@ -846,7 +846,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
 
                   {/* Compact Bottom-Left Overlay Content (Keeps 65%+ of 16:9 Artwork Unobstructed) */}
-                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[90%] sm:max-w-[54%] pb-4 sm:pb-6">
+                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[90%] sm:max-w-[54%] pb-10 md:pb-12">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[10px] sm:text-xs font-black tracking-[0.18em] text-[#ff1e56] uppercase">
                         {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22

@@ -73,6 +73,7 @@ import { createDramaSlug, getDramaWatchPath, isMovieContent } from '../services/
 import {
   SubtitleVoiceEngine,
   AI_DUB_AUDIO_TRACKS,
+  CORE_4_PERSONAS,
   STUDIO_15_PERSONAS,
   CHARACTER_PROFILES,
   VoicePersonaMode,
@@ -1209,7 +1210,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         matchedEpForVault?.subtitleLink ||
         matchedEpForVault?.subtitleTracks?.[0]?.url ||
         '';
-      engine.setEpisodeVaultContext(drama.id, epForSub, activeSubUrlForVault);
+      engine.setEpisodeVaultContext(drama.id, epForSub, activeSubUrlForVault, selectedSeason);
     }
     engine.setCues(activeVoiceCues);
     if (isSubtitleAudioOn && activeVoiceCues.length > 0 && (Boolean(activeAiDubTrack) || activeSubLang !== 'off')) {
@@ -1217,7 +1218,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       const upcoming = idx >= 0 ? idx : activeVoiceCues.findIndex((c) => c.start > tNow);
       engine.enable(idx, upcoming, videoRef.current ? videoRef.current.paused : true);
     }
-  }, [parsedSubCues, aiDubCues, activeSubLang, activeAiDubTrack, isSubtitleAudioOn, drama?.id, activeStreamEp]);
+  }, [parsedSubCues, aiDubCues, activeSubLang, activeAiDubTrack, isSubtitleAudioOn, drama?.id, activeStreamEp, selectedSeason]);
 
   useEffect(() => {
     const engine = voiceEngineRef.current;
@@ -1742,11 +1743,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const matchesCurrentEp = (label: string): boolean => {
       if (isMovie || activeEpNumForLookup === null || drama.episodes.length <= 1) return true;
       const epTag = label.match(/\(ep\s*(\d+)\)/i);
-      if (!epTag) return true;
+      if (!epTag) return activeEpNumForLookup === 1;
       return parseInt(epTag[1], 10) === activeEpNumForLookup;
     };
     const epSubs = (currentEpObj?.subtitleTracks || []).filter((s) => matchesCurrentEp(s.label));
-    const allowDramaFallback = isMovie || drama.episodes.length <= 1;
+    const allowDramaFallback = isMovie || drama.episodes.length <= 1 || activeEpNumForLookup === 1;
     const dramaSubs = allowDramaFallback
       ? (drama.subtitleTracks || []).filter((s) => matchesCurrentEp(s.label))
       : [];
@@ -1764,12 +1765,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         ? drama.episodes.find(
             (ep) =>
               extractNumericEp(ep.episodeNumber) === activeEpNumForLookup &&
+              (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason) &&
               ep.subtitles &&
               Object.keys(ep.subtitles).length > 0
           )
         : undefined);
 
-    const allowDramaFallback = isMovie || drama.episodes.length <= 1;
+    const allowDramaFallback = isMovie || drama.episodes.length <= 1 || activeEpNumForLookup === 1;
     const subMap: Record<string, SubtitleTrackItem> =
       epMatch?.subtitles ||
       (allowDramaFallback && drama.subtitles && Object.keys(drama.subtitles).length > 0 ? drama.subtitles : {});
@@ -1870,7 +1872,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     });
 
     return finalOptions;
-  }, [currentEpObj, activeEpNumForLookup, drama.episodes, drama.subtitles, sheetSubtitleTracks, isMovie]);
+  }, [currentEpObj, activeEpNumForLookup, drama.episodes, drama.subtitles, sheetSubtitleTracks, isMovie, hasMultipleSeasons, selectedSeason]);
 
   // Reset only when explicitly needed (auto-AI subtitles keep tracks non-empty)
   useEffect(() => {
@@ -1900,7 +1902,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const raw =
       currentEpObj?.[lookupField] ||
       drama.episodes.find(
-        (ep) => extractNumericEp(ep.episodeNumber) === activeEpNumForLookup && Boolean(ep[lookupField])
+        (ep) =>
+          extractNumericEp(ep.episodeNumber) === activeEpNumForLookup &&
+          (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason) &&
+          Boolean(ep[lookupField])
       )?.[lookupField];
     const sanitized = raw ? sanitizeExternalAudioUrl(raw) : undefined;
     if (!sanitized) return undefined;
@@ -2929,7 +2934,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
 
       if (baseCues.length === 0 && drama?.id) {
-        const storedAuto = await getAutoSubtitles(drama.id, activeStreamEp || 1);
+        const storedAuto = await getAutoSubtitles(drama.id, activeStreamEp || 1, selectedSeason);
         if (storedAuto.length > 0) {
           baseCues = storedAuto;
           baseLang = 'en';
@@ -2938,6 +2943,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             dramaId: drama.id,
             dramaTitle: drama.title,
             epNum: activeStreamEp || 1,
+            seasonNum: selectedSeason,
             synopsis: effectiveSynopsis || drama.synopsis,
             storyParagraphs: wikiDetails?.storyParagraphs,
             cast: resolvedCastAndDirector.cast.map((c) => c.name),
@@ -2967,7 +2973,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               await translateSubtitleCues(
                 cuesToTranslate,
                 option.code === 'hinglish' ? 'hinglish' : option.gtxCode,
-                `aidub:${drama?.id || 'ep'}:${activeStreamEp || 1}:${option.code}`
+                `aidub:${drama?.id || 'ep'}:s${selectedSeason}:ep${activeStreamEp || 1}:${option.code}`
               )
             ).map((c) => ({ ...c, text: cleanSpokenTextForDub(c.text) || c.text }));
 
@@ -2976,14 +2982,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
       const curTime = vid?.currentTime ?? 0;
       const isPaused = vid ? vid.paused : true;
+      if (vid && !shouldMuteVideoForExternalAudio && !isAudioMuted && vid.volume < 0.99) {
+        vid.volume = 1.0;
+      }
       if (drama?.id) {
-        engine.setEpisodeVaultContext(drama.id, activeStreamEp || 1);
+        engine.setEpisodeVaultContext(drama.id, activeStreamEp || 1, '', selectedSeason);
       }
       engine.setLanguage(option.code, option.langTag);
       engine.setVoicePersona(voicePersona);
       engine.attachVideo(vid);
       engine.setExternalAudioMode(false);
-      engine.setPlaybackRate(playbackSpeed);
+      engine.setPlaybackRate(effectivePlaybackRate);
       engine.setCues(finalCues);
       const matchedIdx = finalCues.findIndex((c) => curTime >= c.start && curTime <= c.end);
       const upcomingIdx =
@@ -3109,7 +3118,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             return;
           }
           if (drama?.id) {
-            clearAutoSubtitlesOnOfficialUpload(drama.id, activeEpNumForLookup || 1);
+            clearAutoSubtitlesOnOfficialUpload(drama.id, activeEpNumForLookup || 1, selectedSeason);
           }
           if (needsAutoTranslate && track) {
             const translatedCues = await translateSubtitleCues(
@@ -3151,6 +3160,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         dramaId: drama.id,
         dramaTitle: drama.title,
         epNum: activeEpNumForLookup || 1,
+        seasonNum: selectedSeason,
         synopsis: effectiveSynopsis || drama.synopsis,
         storyParagraphs: wikiDetails?.storyParagraphs,
         cast: resolvedCastAndDirector.cast.map((c) => c.name),
@@ -3175,7 +3185,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setParsedSubCues([]);
       setIsSubLoading(false);
     }
-  }, [activeSubLang, availableSubLanguages, currentEpObj, uploadedSubCues, drama?.id, activeEpNumForLookup]);
+  }, [activeSubLang, availableSubLanguages, currentEpObj, uploadedSubCues, drama?.id, activeEpNumForLookup, selectedSeason]);
 
   // Auto-start translated Hindi Fan-Dub voice vault ONLY when Hindi Fan Dubbed is active and this episode has explicit subtitles
   const autoFanDubKeyRef = useRef<string>('');
@@ -3481,7 +3491,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           nextEpObj?.subtitleLink ||
           nextEpObj?.subtitleTracks?.[0]?.url ||
           '';
-        voiceEngineRef.current?.resetForEpisode(drama.id, epNum, nextSubUrl);
+        voiceEngineRef.current?.resetForEpisode(drama.id, epNum, nextSubUrl, selectedSeason);
       }
     }
     setMediaErrorState(null);
@@ -6221,94 +6231,148 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               </div>
 
-              {isAdmin && (
-                <div className="pt-2 border-t border-white/10 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-[#ff7a00] flex items-center gap-1">
-                      <Sparkles className="w-3 h-3" />
-                      <span>AI Dubbed Audio (BGM Preserved)</span>
-                    </span>
-                    {activeAiDubTrack && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSelectAiDubTrack(null)}
-                        className="px-2 py-0.5 rounded bg-white/10 hover:bg-[#e50914] text-[9.5px] font-black text-zinc-200 hover:text-white cursor-pointer"
-                      >
-                        Turn Off
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[10px] text-zinc-400 leading-snug">
-                    Silences original vocal dialogue while preserving soft OST/BGM (40% bed) + Studio AI Voices.
-                  </p>
-                  {fanDubVaultProgress.totalCues > 0 && (
-                    <div className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-[10px] font-bold text-emerald-300 flex items-center justify-between gap-2">
-                      <span>
-                        💾 Fan Dub Audio Vault: Stored ({fanDubVaultProgress.storedCount}/{fanDubVaultProgress.totalCues} Dialogues Ready)
-                      </span>
-                    </div>
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#ff7a00] flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Real-Time AI Dubbing (BGM Preserved)</span>
+                  </span>
+                  {activeAiDubTrack && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectAiDubTrack(null)}
+                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-[#e50914] text-[9.5px] font-black text-zinc-200 hover:text-white cursor-pointer"
+                    >
+                      Original Audio
+                    </button>
                   )}
-                  <div className="space-y-1.5 py-1">
-                    <span className="text-[10px] font-bold text-zinc-400 block">
-                      15-Character Studio AI Voice Persona (Zero Reload):
+                </div>
+                <p className="text-[10px] text-zinc-400 leading-snug">
+                  Suppresses foreign spoken vocals while keeping original BGM &amp; SFX crisp, synced with 1x–2x speed.
+                </p>
+
+                {/* Live 1-Tap Switcher: Original Audio | Hinglish / Hindi (AI Dub) | English (AI Dub) */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectAiDubTrack(null)}
+                    className={`px-2 py-1.5 rounded-xl text-[10px] font-black border text-center cursor-pointer transition-all ${
+                      !activeAiDubTrack
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/60 shadow-[0_0_10px_rgba(16,185,129,0.25)]'
+                        : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
+                    }`}
+                  >
+                    Original Audio
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectAiDubTrack(activeAiDubTrack === 'hinglish' ? null : 'hinglish')}
+                    className={`px-2 py-1.5 rounded-xl text-[10px] font-black border flex items-center justify-center gap-1 cursor-pointer transition-all ${
+                      activeAiDubTrack === 'hinglish'
+                        ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-red-300 shadow-[0_0_12px_rgba(229,9,20,0.5)]'
+                        : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="truncate">🇮🇳 Hinglish</span>
+                    {activeAiDubTrack === 'hinglish' && isAiDubLoading ? (
+                      <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
+                    ) : activeAiDubTrack === 'hinglish' ? (
+                      <Check className="w-2.5 h-2.5 shrink-0" />
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectAiDubTrack(activeAiDubTrack === 'en' ? null : 'en')}
+                    className={`px-2 py-1.5 rounded-xl text-[10px] font-black border flex items-center justify-center gap-1 cursor-pointer transition-all ${
+                      activeAiDubTrack === 'en'
+                        ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-red-300 shadow-[0_0_12px_rgba(229,9,20,0.5)]'
+                        : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="truncate">🇬🇧 English</span>
+                    {activeAiDubTrack === 'en' && isAiDubLoading ? (
+                      <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
+                    ) : activeAiDubTrack === 'en' ? (
+                      <Check className="w-2.5 h-2.5 shrink-0" />
+                    ) : null}
+                  </button>
+                </div>
+
+                {fanDubVaultProgress.totalCues > 0 && (
+                  <div className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-[10px] font-bold text-emerald-300 flex items-center justify-between gap-2">
+                    <span>
+                      💾 Episode Dub Cache: {fanDubVaultProgress.storedCount}/{fanDubVaultProgress.totalCues} Cues Ready
                     </span>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5">
-                      {(
-                        [
-                          { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (15 Cast)' },
-                          ...STUDIO_15_PERSONAS.map((pid) => ({
-                            id: pid as VoicePersonaMode,
-                            label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
-                          })),
-                        ] as const
-                      ).map((vp) => (
-                        <button
-                          key={`aud-vp-${vp.id}`}
-                          type="button"
-                          onClick={() => {
-                            setVoicePersona(vp.id);
-                            voiceEngineRef.current?.setVoicePersona(vp.id);
-                            showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
-                          }}
-                          className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
-                            voicePersona === vp.id
-                              ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
-                              : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
-                          }`}
-                        >
-                          {vp.label}
-                        </button>
-                      ))}
-                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {AI_DUB_AUDIO_TRACKS.map((aiTrack) => {
-                      const isActiveAi = activeAiDubTrack === aiTrack.code;
-                      return (
-                        <button
-                          type="button"
-                          key={`hud-aidub-${aiTrack.code}`}
-                          onClick={() =>
-                            void handleSelectAiDubTrack(isActiveAi ? null : aiTrack.code)
-                          }
-                          className={`px-2.5 py-1.5 rounded-xl text-[10.5px] font-black border flex items-center justify-between gap-1 text-left cursor-pointer transition-all ${
-                            isActiveAi
-                              ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-red-300 shadow-[0_0_12px_rgba(229,9,20,0.5)]'
-                              : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
-                          }`}
-                        >
-                          <span className="truncate">{aiTrack.shortLabel}</span>
-                          {isActiveAi && isAiDubLoading ? (
-                            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                          ) : isActiveAi ? (
-                            <Check className="w-3 h-3 shrink-0" />
-                          ) : null}
-                        </button>
-                      );
-                    })}
+                )}
+
+                <div className="space-y-1.5 py-1">
+                  <span className="text-[10px] font-bold text-zinc-400 block">
+                    Character Voice Cast (Zero Reload):
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5">
+                    {(
+                      [
+                        { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (4-Cast)' },
+                        ...CORE_4_PERSONAS.map((pid) => ({
+                          id: pid as VoicePersonaMode,
+                          label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
+                        })),
+                        ...(isAdmin
+                          ? STUDIO_15_PERSONAS.filter((pid) => !CORE_4_PERSONAS.includes(pid)).map((pid) => ({
+                              id: pid as VoicePersonaMode,
+                              label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
+                            }))
+                          : []),
+                      ] as const
+                    ).map((vp) => (
+                      <button
+                        key={`aud-vp-${vp.id}`}
+                        type="button"
+                        onClick={() => {
+                          setVoicePersona(vp.id);
+                          voiceEngineRef.current?.setVoicePersona(vp.id);
+                          showHudFeedback(`🎙️ AI Voice Cast: ${vp.label}`);
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
+                          voicePersona === vp.id
+                            ? 'bg-[#ff1e56] text-white border-pink-300 shadow-[0_0_10px_rgba(255,30,86,0.45)]'
+                            : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        {vp.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {AI_DUB_AUDIO_TRACKS.map((aiTrack) => {
+                    const isActiveAi = activeAiDubTrack === aiTrack.code;
+                    return (
+                      <button
+                        type="button"
+                        key={`hud-aidub-${aiTrack.code}`}
+                        onClick={() =>
+                          void handleSelectAiDubTrack(isActiveAi ? null : aiTrack.code)
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl text-[10.5px] font-black border flex items-center justify-between gap-1 text-left cursor-pointer transition-all ${
+                          isActiveAi
+                            ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-red-300 shadow-[0_0_12px_rgba(229,9,20,0.5)]'
+                            : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="truncate">{aiTrack.shortLabel}</span>
+                        {isActiveAi && isAiDubLoading ? (
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        ) : isActiveAi ? (
+                          <Check className="w-3 h-3 shrink-0" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="pt-2 border-t border-white/10 space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -6569,7 +6633,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <span className="font-black text-white flex items-center gap-1.5">
                   <Captions className="w-3.5 h-3.5 text-[#00f2fe]" />
-                  <span>{isAdmin ? 'Captions & Voice Dub' : 'Captions'}</span>
+                  <span>Captions &amp; Voice Dub</span>
                   {isSubLoading && (
                     <span className="text-[10px] text-cyan-300 font-bold animate-pulse">Loading...</span>
                   )}
@@ -6641,8 +6705,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 )}
               </div>
 
-              {/* Caption Voice Dub Toggle (Admin Only Studio Tool) */}
-              {isAdmin && (availableSubLanguages.length > 0 || uploadedSubCues) && (
+              {/* Live Caption Voice Dub Toggle */}
+              {(availableSubLanguages.length > 0 || uploadedSubCues) && (
                 <div className="pt-2 border-t border-white/10 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-zinc-200">🔊 Caption Voice Dub</span>
@@ -6660,16 +6724,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </div>
                   <div className="space-y-1.5">
                     <span className="text-[10px] font-bold text-zinc-400 block">
-                      15-Character Studio AI Voice Persona:
+                      AI Character Voice Cast:
                     </span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 max-h-32 overflow-y-auto pr-0.5">
                       {(
                         [
-                          { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (15 Cast)' },
-                          ...STUDIO_15_PERSONAS.map((pid) => ({
+                          { id: 'auto' as VoicePersonaMode, label: '🎭 Auto (4-Cast)' },
+                          ...CORE_4_PERSONAS.map((pid) => ({
                             id: pid as VoicePersonaMode,
                             label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
                           })),
+                          ...(isAdmin
+                            ? STUDIO_15_PERSONAS.filter((pid) => !CORE_4_PERSONAS.includes(pid)).map((pid) => ({
+                                id: pid as VoicePersonaMode,
+                                label: CHARACTER_PROFILES[pid].label.split('/')[0].trim(),
+                              }))
+                            : []),
                         ] as const
                       ).map((vp) => (
                         <button
@@ -6678,7 +6748,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           onClick={() => {
                             setVoicePersona(vp.id);
                             voiceEngineRef.current?.setVoicePersona(vp.id);
-                            showHudFeedback(`🎙️ AI Voice Persona: ${vp.label}`);
+                            showHudFeedback(`🎙️ AI Voice Cast: ${vp.label}`);
                           }}
                           className={`px-2 py-1 rounded-lg text-[9.5px] font-black border cursor-pointer transition-all truncate ${
                             voicePersona === vp.id

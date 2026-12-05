@@ -1605,7 +1605,17 @@ export function parseSheetSubtitleCell(
     pushEntry(token, parseInt(m[2], 10), m[3]);
   }
 
+  // 2b. Bare numbered lines in dedicated Subtitle column ("1 = https://...", "2 = https://...")
+  if (isDedicated) {
+    const bareNumSubRegex = /^\s*(\d+)\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gm;
+    while ((m = bareNumSubRegex.exec(cleanedSource)) !== null) {
+      const epNum = parseInt(m[1], 10);
+      if (epNum > 0) pushEntry('hi', epNum, m[2]);
+    }
+  }
+
   // 3. Unnumbered language tags ("Hin = https://...", "Maithili = https://...", "English: https://...")
+  // Unnumbered entries strictly belong to Episode 1 ONLY — never Ep 2+
   const strippedNumbered = cleanedSource
     .replace(
       /\b(?:sub|subtitle|subtitles|srt)\s*[-_#\s]*(?:ep(?:isode)?)?\s*[-_#]?\s*\d+\s*(?:[:=\-|]+\s*|\s+)https?:\/\/[^\s,\n|"'<>]+/gi,
@@ -1614,7 +1624,8 @@ export function parseSheetSubtitleCell(
     .replace(
       /\b([a-zA-Z]{2,20})\s*(?:ep(?:isode)?\s*)?[-_#]?\s*\d+\s*(?:[:=\-|]+\s*|\s+)https?:\/\/[^\s,\n|"'<>]+/gi,
       ' '
-    );
+    )
+    .replace(/^\s*\d+\s*[:=\-|]+\s*https?:\/\/[^\s,\n|"'<>]+/gm, ' ');
 
   const unnumberedLangRegex = /\b([a-zA-Z]{2,20})\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
   while ((m = unnumberedLangRegex.exec(strippedNumbered)) !== null) {
@@ -1623,7 +1634,7 @@ export function parseSheetSubtitleCell(
     pushEntry(token, 1, m[2]);
   }
 
-  // 4. Bare URLs: in dedicated Subtitle column accept any bare http(s) URL (defaulting to Hindi Ep 1);
+  // 4. Bare URLs: in dedicated Subtitle column accept any bare http(s) URL (defaulting strictly to Ep 1);
   // in fallback columns only match explicit .srt/.vtt/.md.srt URLs. Never attach unnumbered URLs to epNum > 1.
   const barePattern = isDedicated
     ? /https?:\/\/[^\s,\n|"'<>]+/gi

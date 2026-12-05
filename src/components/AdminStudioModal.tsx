@@ -44,6 +44,9 @@ import {
   Download,
   Loader2,
   Volume2,
+  Play,
+  Globe,
+  Mic,
 } from 'lucide-react';
 import { DramaItem, AudioType, DramaCategory, ReleaseNotification, WeekendSettings, HeroBannerSlide, TelegramBotSettings } from '../types/drama';
 import { AsiaFlixEditsStudio } from './AsiaFlixEditsStudio';
@@ -98,8 +101,18 @@ import {
   getAdminSubtitleOverrides,
   saveAdminSubtitleOverrides,
   AdminSubtitleEntry,
+  encodeTelegramVaultCode,
+  extractEpisodeNumberFromMediaText,
+  maskFilenameToVaultCode,
 } from '../services/vipPlayerHelper';
-import { generateFullEpisodeDubbedAudioWav } from '../services/subtitleVoiceEngine';
+import {
+  generateFullEpisodeDubbedAudioWav,
+  loadAndPrepareDubberCues,
+  retranslateDubberCues,
+  speakDubberCuePreview,
+  DubberCuePreviewItem,
+  ProfileId,
+} from '../services/subtitleVoiceEngine';
 import { INITIAL_DRAMAS } from '../data/initialCatalog';
 
 // Secure SHA-256 Hashing using Native Web Crypto API
@@ -331,6 +344,320 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [quickEpAutoPostTelegram, setQuickEpAutoPostTelegram] = useState(true);
   const [isPushingQuickEp, setIsPushingQuickEp] = useState(false);
 
+  // Bot Forwarded Videos (Code-Word Vault) State
+  interface TelegramVaultInboxItem {
+    updateId: number;
+    messageId: number;
+    chatId: string;
+    vaultCode: string;
+    kind: 'Video' | 'Audio' | 'Voice' | 'Document';
+    epNum: number;
+    fileSizeMb: string;
+    hasChannelFallback: boolean;
+    vcode: string;
+    vaultStreamUrl: string;
+    receivedAt: number;
+  }
+  const [vaultInboxItems, setVaultInboxItems] = useState<TelegramVaultInboxItem[]>(() => {
+    try {
+      const raw = localStorage.getItem('asiaflix_tg_vault_inbox_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isPollingVault, setIsPollingVault] = useState(false);
+  const [vaultAutoReply, setVaultAutoReply] = useState(true);
+  const [vaultPollNotice, setVaultPollNotice] = useState<string | null>(null);
+  const [copiedVaultKey, setCopiedVaultKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onVaultUpdate = () => {
+      try {
+        const raw = localStorage.getItem('asiaflix_tg_vault_inbox_v1');
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) setVaultInboxItems(parsed);
+      } catch {}
+    };
+    window.addEventListener('asiaflix-vault-inbox-updated', onVaultUpdate);
+    return () => window.removeEventListener('asiaflix-vault-inbox-updated', onVaultUpdate);
+  }, []);
+
+  const handleCopyVaultLine = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedVaultKey(key);
+      window.setTimeout(() => setCopiedVaultKey((prev) => (prev === key ? null : prev)), 2000);
+    } catch {
+      setVaultPollNotice('❌ Clipboard copy blocked by browser permission.');
+    }
+  };
+
+  const handlePollTelegramVault = async () => {
+    const activeToken = (botDraft.streamBotToken || botDraft.botToken || '').trim();
+    if (!/^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(activeToken)) {
+      setVaultPollNotice('⚠️ Enter your Telegram Bot Token in Dual-Bot settings below before polling.');
+      return;
+    }
+    setIsPollingVault(true);
+    setVaultPollNotice(null);
+
+    try {
+      const lastOffset = Number(localStorage.getItem('asiaflix_tg_vault_last_update_id') || '0') || 0;
+      const allowedUpdates = encodeURIComponent(
+        JSON.stringify(['message', 'edited_message', 'channel_post', 'edited_channel_post'])
+      );
+      const pollOnce = async () => {
+        const resp = await fetch(
+          `https://api.telegram.org/bot${activeToken}/getUpdates?limit=30&offset=${lastOffset}&allowed_updates=${allowedUpdates}`
+        );
+        return (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          description?: string;
+          error_code?: number;
+          result?: Array<Record<string, unknown>>;
+        };
+      };
+
+      let data = await pollOnce();
+      let switchedFromWebhook = false;
+      if (!data.ok && (data.error_code === 409 || /webhook/i.test(data.description || ''))) {
+        await fetch(`https://api.telegram.org/bot${activeToken}/deleteWebhook?drop_pending_updates=false`);
+        switchedFromWebhook = true;
+        data = await pollOnce();
+      }
+
+      if (!data.ok) {
+        setVaultPollNotice(`❌ Telegram getUpdates error: ${data.description || 'Failed to read bot inbox'}`);
+        return;
+      }
+
+      const updates = Array.isArray(data.result) ? data.result : [];
+      let maxUpdateId = lastOffset;
+      const repliedSet = new Set<number>(
+        (() => {
+          try {
+            const raw = localStorage.getItem('asiaflix_tg_vault_replied_updates_v1');
+            const arr = raw ? JSON.parse(raw) : [];
+            return Array.isArray(arr) ? arr : [];
+          } catch {
+            return [];
+          }
+        })()
+      );
+
+      const newlyAdded: TelegramVaultInboxItem[] = [];
+      for (const upd of updates) {
+        const updateId = typeof upd.update_id === 'number' ? upd.update_id : 0;
+        if (updateId >= maxUpdateId) maxUpdateId = updateId + 1;
+        const isChannelPost = Boolean(upd.channel_post || upd.edited_channel_post);
+        const msg = (
+          upd.message ||
+          upd.edited_message ||
+          upd.channel_post ||
+          upd.edited_channel_post
+        ) as Record<string, unknown> | undefined;
+        if (!msg) continue;
+
+        const fromObj = (msg.from || {}) as Record<string, unknown>;
+        const caption = typeof msg.caption === 'string' ? msg.caption.trim() : '';
+        const txt = typeof msg.text === 'string' ? msg.text.trim() : '';
+        if (fromObj.is_bot === true || caption.startsWith('🔒 Vault Code:') || txt.startsWith('🔒 Vault Code:')) {
+          continue;
+        }
+
+        const vid = msg.video as Record<string, unknown> | undefined;
+        const aud = msg.audio as Record<string, unknown> | undefined;
+        const voice = msg.voice as Record<string, unknown> | undefined;
+        const doc = msg.document as Record<string, unknown> | undefined;
+        let media: {
+          kind: 'Video' | 'Audio' | 'Voice' | 'Document';
+          fileId: string;
+          fileName: string;
+          fileSize: number;
+          mimeType: string;
+        } | null = null;
+
+        if (vid && typeof vid.file_id === 'string') {
+          media = {
+            kind: 'Video',
+            fileId: vid.file_id,
+            fileName: typeof vid.file_name === 'string' ? vid.file_name : 'video.mp4',
+            fileSize: typeof vid.file_size === 'number' ? vid.file_size : 0,
+            mimeType: typeof vid.mime_type === 'string' ? vid.mime_type : 'video/mp4',
+          };
+        } else if (aud && typeof aud.file_id === 'string') {
+          media = {
+            kind: 'Audio',
+            fileId: aud.file_id,
+            fileName: typeof aud.file_name === 'string' ? aud.file_name : 'audio.mp3',
+            fileSize: typeof aud.file_size === 'number' ? aud.file_size : 0,
+            mimeType: typeof aud.mime_type === 'string' ? aud.mime_type : 'audio/mpeg',
+          };
+        } else if (voice && typeof voice.file_id === 'string') {
+          media = {
+            kind: 'Voice',
+            fileId: voice.file_id,
+            fileName: 'voice-dub.ogg',
+            fileSize: typeof voice.file_size === 'number' ? voice.file_size : 0,
+            mimeType: typeof voice.mime_type === 'string' ? voice.mime_type : 'audio/ogg',
+          };
+        } else if (doc && typeof doc.file_id === 'string') {
+          const fn = typeof doc.file_name === 'string' ? doc.file_name : '';
+          const mt = typeof doc.mime_type === 'string' ? doc.mime_type.toLowerCase() : '';
+          if (mt.startsWith('video/') || mt.startsWith('audio/') || /\.(mp4|mkv|webm|mov|mp3|m4a|wav|ogg|aac)$/i.test(fn)) {
+            media = {
+              kind: 'Document',
+              fileId: doc.file_id,
+              fileName: fn || 'media.mp4',
+              fileSize: typeof doc.file_size === 'number' ? doc.file_size : 0,
+              mimeType: mt,
+            };
+          }
+        }
+        if (!media) continue;
+
+        const epNum = extractEpisodeNumberFromMediaText(`${media.fileName} ${caption}`);
+        const mediaKindForHash = media.kind === 'Audio' || media.kind === 'Voice' || media.mimeType.startsWith('audio/') ? 'audio' : 'video';
+        const vaultCode = maskFilenameToVaultCode(media.fileName, media.fileId, mediaKindForHash, epNum);
+
+        const chatObj = (msg.chat || {}) as Record<string, unknown>;
+        const fwdOrigin = (msg.forward_origin || {}) as Record<string, unknown>;
+        const fwdOriginChat = (fwdOrigin.chat || {}) as Record<string, unknown>;
+        const fwdLegacyChat = (msg.forward_from_chat || {}) as Record<string, unknown>;
+        const rawChanUser =
+          (typeof fwdOriginChat.username === 'string' && fwdOriginChat.username.trim()) ||
+          (typeof fwdLegacyChat.username === 'string' && fwdLegacyChat.username.trim()) ||
+          (isChannelPost && typeof chatObj.username === 'string' ? chatObj.username.trim() : '') ||
+          '';
+        const cleanChanUser = rawChanUser.replace(/^@/, '').trim();
+        const fwdMsgId =
+          (typeof fwdOrigin.message_id === 'number' && fwdOrigin.message_id) ||
+          (typeof msg.forward_from_message_id === 'number' && msg.forward_from_message_id) ||
+          (isChannelPost && typeof msg.message_id === 'number' ? msg.message_id : 0);
+
+        const hasChannelFallback = /^[A-Za-z0-9_]{3,64}$/.test(cleanChanUser) && fwdMsgId > 0;
+        const vcode = encodeTelegramVaultCode({
+          f: media.fileId,
+          ...(hasChannelFallback ? { c: cleanChanUser, m: fwdMsgId } : {}),
+        });
+        const vaultStreamUrl = `https://asiaflixprime.pages.dev/?vcode=${encodeURIComponent(vcode)}`;
+        const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
+        const msgIdNum = typeof msg.message_id === 'number' ? msg.message_id : 0;
+        const sizeMb = media.fileSize > 0 ? `${(media.fileSize / (1024 * 1024)).toFixed(2)} MB` : 'Stream Ready';
+
+        newlyAdded.push({
+          updateId,
+          messageId: msgIdNum,
+          chatId: chatIdStr,
+          vaultCode,
+          kind: media.kind,
+          epNum,
+          fileSizeMb: sizeMb,
+          hasChannelFallback,
+          vcode,
+          vaultStreamUrl,
+          receivedAt: Date.now(),
+        });
+
+        if (vaultAutoReply && chatIdStr && !repliedSet.has(updateId)) {
+          repliedSet.add(updateId);
+          let maskedMsgId: number | undefined;
+          if (!isChannelPost) {
+            const sendMethod =
+              media.kind === 'Video'
+                ? 'sendVideo'
+                : media.kind === 'Audio'
+                ? 'sendAudio'
+                : media.kind === 'Voice'
+                ? 'sendVoice'
+                : 'sendDocument';
+            const mediaField =
+              media.kind === 'Video'
+                ? 'video'
+                : media.kind === 'Audio'
+                ? 'audio'
+                : media.kind === 'Voice'
+                ? 'voice'
+                : 'document';
+            try {
+              const cpResp = await fetch(`https://api.telegram.org/bot${activeToken}/${sendMethod}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  chat_id: chatIdStr,
+                  [mediaField]: media.fileId,
+                  caption: `🔒 Vault Code: ${vaultCode}`,
+                  disable_notification: true,
+                  ...(media.kind === 'Video' ? { supports_streaming: true } : {}),
+                }),
+              });
+              const cpJson = (await cpResp.json().catch(() => ({}))) as { ok?: boolean; result?: { message_id?: number } };
+              if (cpJson.ok && typeof cpJson.result?.message_id === 'number') {
+                maskedMsgId = cpJson.result.message_id;
+              }
+            } catch {}
+          }
+          const replyLines = [
+            `🔒 <b>AsiaFlix Vault Code:</b> <code>${vaultCode}</code>`,
+            `🎞 <b>Type:</b> ${media.kind} • ${sizeMb} • Ep ${epNum}`,
+            '',
+            `<b>Copy &amp; Paste into Google Sheet:</b>`,
+            `<code>Ep ${epNum} = ${vaultStreamUrl}</code>`,
+            `<code>HD${epNum} = ${vaultStreamUrl}</code>`,
+            `<code>FD${epNum} = ${vaultStreamUrl}</code>`,
+            `<code>AD${epNum} = ${vaultStreamUrl}</code>`,
+          ].join('\n');
+          try {
+            await fetch(`https://api.telegram.org/bot${activeToken}/sendMessage`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: chatIdStr,
+                text: replyLines,
+                parse_mode: 'HTML',
+                disable_web_page_preview: true,
+                ...(maskedMsgId || msgIdNum ? { reply_to_message_id: maskedMsgId || msgIdNum } : {}),
+              }),
+            });
+          } catch {}
+        }
+      }
+
+      if (maxUpdateId > lastOffset) {
+        localStorage.setItem('asiaflix_tg_vault_last_update_id', String(maxUpdateId));
+      }
+      localStorage.setItem('asiaflix_tg_vault_replied_updates_v1', JSON.stringify(Array.from(repliedSet).slice(-120)));
+
+      if (newlyAdded.length > 0) {
+        setVaultInboxItems((prev) => {
+          const seen = new Set(prev.map((x) => x.vcode));
+          const merged = [...newlyAdded.filter((x) => !seen.has(x.vcode)).reverse(), ...prev].slice(0, 30);
+          try {
+            localStorage.setItem('asiaflix_tg_vault_inbox_v1', JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+        setVaultPollNotice(
+          `✅ Detected ${newlyAdded.length} new forwarded media item(s) & masked into Secret Vault Codes!${
+            switchedFromWebhook ? ' (Switched bot from webhook to polling mode.)' : ''
+          }`
+        );
+      } else {
+        setVaultPollNotice(
+          `✅ Bot inbox checked — no new forwarded media updates since last poll.${
+            switchedFromWebhook ? ' (Switched from webhook to polling mode.)' : ''
+          }`
+        );
+      }
+    } catch {
+      setVaultPollNotice('❌ Network error while polling Telegram Bot getUpdates.');
+    } finally {
+      setIsPollingVault(false);
+    }
+  };
+
   useEffect(() => {
     if (googleSheetUrl) {
       setSheetUrlDraft(googleSheetUrl);
@@ -485,15 +812,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     }
   }, [localDramas, subTargetDramaId]);
 
-  // Admin Caption-to-Audio Dubbing Generator (.WAV) State
+  // Admin Caption-to-Audio Dubbing Generator (.WAV) & AsiaFlix Prime Dubber Workstation State
   const [dubGenDramaId, setDubGenDramaId] = useState<string>(() => dramas[0]?.id || '');
   const [dubGenEpNum, setDubGenEpNum] = useState<string>('1');
   const [dubGenTargetLang, setDubGenTargetLang] = useState<'hinglish' | 'hi' | 'en'>('hinglish');
   const [dubGenSubSource, setDubGenSubSource] = useState<string>('');
+  const [dubGenFetchUrlInput, setDubGenFetchUrlInput] = useState<string>('');
+  const [dubGenCues, setDubGenCues] = useState<DubberCuePreviewItem[]>([]);
+  const [isPreparingDubCues, setIsPreparingDubCues] = useState<boolean>(false);
+  const [previewingCueId, setPreviewingCueId] = useState<string | null>(null);
   const [isGeneratingDubWav, setIsGeneratingDubWav] = useState<boolean>(false);
   const [dubGenProgress, setDubGenProgress] = useState<{ completed: number; total: number; stage: string } | null>(null);
   const [dubGenError, setDubGenError] = useState<string | null>(null);
   const [dubGenResult, setDubGenResult] = useState<{
+    blob: Blob;
     url: string;
     fileName: string;
     sizeMb: string;
@@ -502,6 +834,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     totalCues: number;
     epNum: number;
   } | null>(null);
+  const [isUploadingDubTg, setIsUploadingDubTg] = useState<boolean>(false);
+  const [dubTgUploadResult, setDubTgUploadResult] = useState<{
+    fileId: string;
+    streamUrl: string;
+    sizeMb: number;
+    exceedsGetFile20Mb?: boolean;
+  } | null>(null);
+  const [dubCopiedTag, setDubCopiedTag] = useState<string | null>(null);
   const dubGenAbortRef = useRef<AbortController | null>(null);
 
   const findSubtitleSourceForEpisode = (dramaId: string, epNumRaw: string): string => {
@@ -538,6 +878,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     const autoUrl = findSubtitleSourceForEpisode(dubGenDramaId, dubGenEpNum);
     if (autoUrl && !dubGenSubSource.trim().includes('-->')) {
       setDubGenSubSource(autoUrl);
+      setDubGenFetchUrlInput(autoUrl);
     }
   }, [dubGenDramaId, dubGenEpNum, localDramas]);
 
@@ -552,12 +893,86 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     };
   }, [dubGenResult?.url]);
 
+  const handleLoadAndTranslateDubCues = async (overrideSource?: string, autoTranslate = true) => {
+    const src = (overrideSource ?? (dubGenFetchUrlInput.trim() || dubGenSubSource)).trim();
+    if (!src) {
+      setDubGenError('Please upload an .srt/.vtt file, enter a Subtitle URL, or paste raw captions first.');
+      return;
+    }
+    dubGenAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    dubGenAbortRef.current = ctrl;
+    setDubGenError(null);
+    setIsPreparingDubCues(true);
+    setDubGenProgress({ completed: 0, total: 1, stage: 'Fetching captions & stripping SFX tags...' });
+    try {
+      const cues = await loadAndPrepareDubberCues({
+        subtitleUrlOrText: src,
+        targetLang: dubGenTargetLang,
+        autoTranslate,
+        signal: ctrl.signal,
+        onProgress: (info) => setDubGenProgress(info),
+      });
+      setDubGenCues(cues);
+      if (/^https?:\/\//i.test(src)) {
+        setDubGenFetchUrlInput(src);
+        setDubGenSubSource(src);
+      }
+    } catch (err) {
+      setDubGenError(err instanceof Error ? err.message : 'Failed loading subtitle cues.');
+    } finally {
+      setIsPreparingDubCues(false);
+    }
+  };
+
+  const handleAutoTranslateLoadedDubCues = async () => {
+    if (dubGenCues.length === 0) {
+      await handleLoadAndTranslateDubCues(undefined, true);
+      return;
+    }
+    dubGenAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    dubGenAbortRef.current = ctrl;
+    setDubGenError(null);
+    setIsPreparingDubCues(true);
+    setDubGenProgress({ completed: 0, total: dubGenCues.length, stage: 'Translating lines to Hinglish/Hindi...' });
+    try {
+      const translated = await retranslateDubberCues(
+        dubGenCues,
+        dubGenTargetLang,
+        (info) => setDubGenProgress(info),
+        ctrl.signal
+      );
+      setDubGenCues(translated);
+    } catch (err) {
+      setDubGenError(err instanceof Error ? err.message : 'Failed translating cues.');
+    } finally {
+      setIsPreparingDubCues(false);
+    }
+  };
+
+  const handleSpeakPreviewDubCue = async (cue: DubberCuePreviewItem) => {
+    setDubGenError(null);
+    setPreviewingCueId(cue.id);
+    try {
+      await speakDubberCuePreview({
+        text: cue.translatedText || cue.spokenText,
+        persona: cue.persona,
+        targetLang: dubGenTargetLang,
+      });
+    } catch (err) {
+      setDubGenError(err instanceof Error ? err.message : 'Preview playback failed.');
+    } finally {
+      setPreviewingCueId((prev) => (prev === cue.id ? null : prev));
+    }
+  };
+
   const handleGenerateEpisodeDubWav = async () => {
     const targetDrama = localDramas.find((d) => d.id === dubGenDramaId);
     const epNum = Math.max(1, parseInt(dubGenEpNum, 10) || 1);
-    const sourceText = dubGenSubSource.trim() || findSubtitleSourceForEpisode(dubGenDramaId, dubGenEpNum);
-    if (!sourceText) {
-      setDubGenError('Please paste an .srt/.vtt URL or raw subtitle text for this episode first.');
+    const sourceText = dubGenSubSource.trim() || dubGenFetchUrlInput.trim() || findSubtitleSourceForEpisode(dubGenDramaId, dubGenEpNum);
+    if (!sourceText && dubGenCues.length === 0) {
+      setDubGenError('Please upload an .srt/.vtt file, enter a subtitle URL, or paste raw captions first.');
       return;
     }
 
@@ -572,8 +987,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     setDubGenError(null);
     setDubGenResult(null);
+    setDubTgUploadResult(null);
     setIsGeneratingDubWav(true);
-    setDubGenProgress({ completed: 0, total: 1, stage: 'Initializing caption dubbing synthesizer...' });
+    setDubGenProgress({ completed: 0, total: 1, stage: 'Initializing AsiaFlix Prime Dubber synthesizer...' });
 
     try {
       const out = await generateFullEpisodeDubbedAudioWav({
@@ -581,11 +997,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         targetLang: dubGenTargetLang,
         dramaTitle: targetDrama?.title || 'episode',
         epNum,
+        preparedCues: dubGenCues.length > 0 ? dubGenCues : undefined,
         signal: ctrl.signal,
         onProgress: (info) => setDubGenProgress(info),
       });
       const blobUrl = URL.createObjectURL(out.wavBlob);
       setDubGenResult({
+        blob: out.wavBlob,
         url: blobUrl,
         fileName: out.fileName,
         sizeMb: (out.wavBlob.size / (1024 * 1024)).toFixed(2),
@@ -598,6 +1016,72 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       setDubGenError(err instanceof Error ? err.message : 'Failed to generate dubbed audio.');
     } finally {
       setIsGeneratingDubWav(false);
+    }
+  };
+
+  const handleUploadDubWavToTelegram = async () => {
+    if (!dubGenResult?.blob) return;
+    const targetDrama = localDramas.find((d) => d.id === dubGenDramaId);
+    const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
+    setDubGenError(null);
+    setIsUploadingDubTg(true);
+    try {
+      const qs = new URLSearchParams({
+        fileName: dubGenResult.fileName,
+        title: `${targetDrama?.title || 'AsiaFlix Prime'} Ep ${dubGenResult.epNum} (${dubGenTargetLang.toUpperCase()})`,
+        performer: 'AsiaFlix Prime Dubber',
+        epNum: String(dubGenResult.epNum),
+      });
+      if (chatId) qs.set('chatId', chatId);
+
+      let resp = await fetch(`/api/telegram/upload-audio?${qs.toString()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav' },
+        body: dubGenResult.blob,
+      });
+
+      if (resp.status === 400 || resp.status === 415) {
+        const audioBase64 = await new Promise<string>((resolve) => {
+          const rd = new FileReader();
+          rd.onloadend = () => resolve(typeof rd.result === 'string' ? rd.result : '');
+          rd.readAsDataURL(dubGenResult.blob);
+        });
+        resp = await fetch('/api/telegram/upload-audio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64,
+            fileName: dubGenResult.fileName,
+            title: `${targetDrama?.title || 'AsiaFlix Prime'} Ep ${dubGenResult.epNum}`,
+            performer: 'AsiaFlix Prime Dubber',
+            epNum: dubGenResult.epNum,
+            ...(chatId ? { chatId } : {}),
+            ...(token ? { botToken: token } : {}),
+          }),
+        });
+      }
+
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        fileId?: string;
+        streamUrl?: string;
+        sizeMb?: number;
+        exceedsGetFile20Mb?: boolean;
+        error?: string;
+      };
+      if (!data.ok || !data.fileId || !data.streamUrl) {
+        throw new Error(data.error || 'Telegram Bot audio upload failed.');
+      }
+      setDubTgUploadResult({
+        fileId: data.fileId,
+        streamUrl: data.streamUrl,
+        sizeMb: data.sizeMb || Number(dubGenResult.sizeMb),
+        exceedsGetFile20Mb: data.exceedsGetFile20Mb,
+      });
+    } catch (err) {
+      setDubGenError(err instanceof Error ? err.message : 'Failed uploading dubbed audio to Telegram Bot.');
+    } finally {
+      setIsUploadingDubTg(false);
     }
   };
 
@@ -931,7 +1415,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         storyline: targetDrama.synopsis,
         rating: targetDrama.rating,
         releaseYear: targetDrama.releaseYear,
-        imageUrl: targetDrama.episodeThumbnails?.[latestEpNum] || (targetDrama as { groupPostImage?: string }).groupPostImage || targetDrama.groupPostUrl || targetDrama.heroBanner2 || targetDrama.thumbnailUrl || targetDrama.heroBanner || targetDrama.poster,
+        imageUrl: (targetDrama as { groupPostImage?: string }).groupPostImage || targetDrama.groupPostUrl || targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.heroBanner2 || targetDrama.thumbnailUrl || targetDrama.heroBanner || targetDrama.poster,
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${streamDest.chatId})!` : ` (Telegram: ${tgRes.error})`;
@@ -2247,10 +2731,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     },
                     {
                       id: 'subtitles' as const,
-                      icon: '🎧',
-                      title: 'AI 15-Voice Hinglish Fan Dub & Subtitle Vault',
-                      desc: 'Upload .SRT / .VTT files & manage 15 neural emotional voice personas',
-                      badge: '15 VOICES',
+                      icon: '🎙️',
+                      title: 'AsiaFlix Prime Dubber & Subtitle Vault',
+                      desc: 'Real spoken Hindi caption-to-audio dubber, .SRT/.VTT loader & Telegram Bot uploader',
+                      badge: 'DUBBER PRO',
                       badgeColor: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
                     },
                     {
@@ -3932,20 +4416,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
                 )}
 
-                {/* CAPTION-TO-AUDIO DUBBING GENERATOR (.WAV FOR AD1 / AD2 VOICE-ONLY SHEETS) */}
+                {/* ASIAFLIX PRIME DUBBER WORKSTATION (.WAV + REAL SPOKEN HINDI TTS + TELEGRAM UPLOADER) */}
                 <div className="p-3 sm:p-4 rounded-xl bg-gradient-to-br from-[#e50914]/15 via-black/45 to-[#ff7a00]/10 border border-[#ff1e56]/35 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-white font-black text-xs sm:text-sm">
-                      <Volume2 className="w-4 h-4 text-[#ff2a85] shrink-0" />
-                      <span>🎙️ Caption-to-Audio Dubbing Generator</span>
+                      <Mic className="w-4 h-4 text-[#ff2a85] shrink-0" />
+                      <span>🎙️ AsiaFlix Prime Dubber</span>
                     </div>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#ff1e56]/20 text-pink-200 border border-[#ff1e56]/40">
-                      16-Bit WAV • AD&#123;ep&#125; Voice Track
+                      Real Spoken Hindi • AD/FD/HD&#123;ep&#125;
                     </span>
                   </div>
 
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Generate a downloadable multi-voice dubbed audio file (<code className="text-amber-300">.wav</code>) synced to exact subtitle timestamps. Upload the generated audio and paste <code className="text-emerald-300">AD1 = URL</code> in your Google Sheet Audio column so original BGM/SFX plays behind the dubbed voice!
+                    Load any <strong>.SRT / .VTT</strong> file or URL, strip <code className="text-zinc-200">[SFX]</code> tags, auto-translate to <strong>Hinglish / Pure Hindi</strong>, preview each character line with real spoken MP3 voices, export 16-bit <code className="text-amber-300">.wav</code>, and upload straight to your Telegram Bot for instant <code className="text-emerald-300">AD&#123;ep&#125;</code> / <code className="text-sky-300">FD&#123;ep&#125;</code> / <code className="text-pink-300">HD&#123;ep&#125;</code> Sheet links.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -3957,7 +4441,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         value={dubGenDramaId}
                         onChange={(e) => {
                           setDubGenDramaId(e.target.value);
-                          setDubGenSubSource(findSubtitleSourceForEpisode(e.target.value, dubGenEpNum));
+                          const src = findSubtitleSourceForEpisode(e.target.value, dubGenEpNum);
+                          setDubGenSubSource(src);
+                          setDubGenFetchUrlInput(src);
+                          setDubGenCues([]);
                         }}
                         className="w-full px-3 py-2 rounded-lg bg-white/[0.06] border border-white/10 text-white text-xs outline-none focus:border-[#ff1e56]"
                       >
@@ -3979,7 +4466,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         value={dubGenEpNum}
                         onChange={(e) => {
                           setDubGenEpNum(e.target.value);
-                          setDubGenSubSource(findSubtitleSourceForEpisode(dubGenDramaId, e.target.value));
+                          const src = findSubtitleSourceForEpisode(dubGenDramaId, e.target.value);
+                          setDubGenSubSource(src);
+                          setDubGenFetchUrlInput(src);
+                          setDubGenCues([]);
                         }}
                         className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs outline-none focus:border-[#ff1e56]"
                       />
@@ -4001,14 +4491,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   </div>
 
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">
-                        Subtitle URL (.SRT / .VTT) or Paste Raw Caption Text
-                      </label>
-                      <label className="text-[10px] font-black text-sky-300 hover:text-sky-200 cursor-pointer flex items-center gap-1">
-                        <Upload className="w-3 h-3" />
-                        <span>Load Local .SRT/.VTT</span>
+                  {/* Loader 1 + 2: Upload .SRT/.VTT File & Fetch Subtitle URL */}
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="px-3 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-[11px] font-black text-sky-200 cursor-pointer flex items-center gap-1.5 shrink-0 transition-colors">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>📂 Upload .SRT / .VTT</span>
                         <input
                           type="file"
                           accept=".srt,.vtt,.md.srt,.txt"
@@ -4017,7 +4505,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             if (!f) return;
                             const rd = new FileReader();
                             rd.onload = () => {
-                              if (typeof rd.result === 'string') setDubGenSubSource(rd.result);
+                              if (typeof rd.result === 'string') {
+                                setDubGenSubSource(rd.result);
+                                setDubGenFetchUrlInput('');
+                                void handleLoadAndTranslateDubCues(rd.result, true);
+                              }
                             };
                             rd.readAsText(f);
                             ev.target.value = '';
@@ -4025,15 +4517,121 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           className="hidden"
                         />
                       </label>
+
+                      <input
+                        type="url"
+                        value={dubGenFetchUrlInput}
+                        onChange={(e) => setDubGenFetchUrlInput(e.target.value)}
+                        placeholder="https://huggingface.co/.../subtitle.srt"
+                        className="flex-1 min-w-[180px] px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs font-mono outline-none focus:border-sky-400"
+                      />
+
+                      <button
+                        type="button"
+                        disabled={isPreparingDubCues}
+                        onClick={() => void handleLoadAndTranslateDubCues(dubGenFetchUrlInput.trim(), true)}
+                        className="px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] font-black text-sky-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>Fetch Subtitle URL</span>
+                      </button>
                     </div>
-                    <textarea
-                      rows={3}
-                      value={dubGenSubSource}
-                      onChange={(e) => setDubGenSubSource(e.target.value)}
-                      placeholder="https://...srt OR paste raw SRT/VTT captions here..."
-                      className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs font-mono outline-none focus:border-[#ff1e56]"
-                    />
+
+                    {/* Loader 3: Paste Raw .SRT / .VTT Text */}
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">
+                          Or Paste Raw .SRT / .VTT Captions
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isPreparingDubCues}
+                          onClick={() => void handleAutoTranslateLoadedDubCues()}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-[10.5px] font-black text-amber-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          {isPreparingDubCues ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                          <span>Auto-Translate to Hinglish/Hindi</span>
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={dubGenSubSource}
+                        onChange={(e) => setDubGenSubSource(e.target.value)}
+                        placeholder="Paste raw .srt or .vtt content (or subtitle URL) here..."
+                        className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs font-mono outline-none focus:border-[#ff1e56]"
+                      />
+                    </div>
                   </div>
+
+                  {/* Live Cues Preview & Character Resampling Table with Per-Line Spoken MP3 Preview */}
+                  {dubGenCues.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-black text-emerald-300">
+                          🎬 {dubGenCues.length} Spoken Cues Loaded ([SFX] cues stripped)
+                        </span>
+                        <span className="text-zinc-400">Edit lines or switch character voice before export</span>
+                      </div>
+                      <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+                        {dubGenCues.slice(0, 120).map((cue) => (
+                          <div
+                            key={cue.id}
+                            className="p-2 rounded-lg bg-white/[0.04] border border-white/10 flex flex-col sm:flex-row sm:items-center gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                                #{cue.index} ({Math.floor(cue.start / 60)}:{String(Math.floor(cue.start % 60)).padStart(2, '0')})
+                              </span>
+                              <select
+                                value={cue.persona}
+                                onChange={(ev) => {
+                                  const nextPersona = ev.target.value as ProfileId;
+                                  setDubGenCues((prev) =>
+                                    prev.map((c) => (c.id === cue.id ? { ...c, persona: nextPersona } : c))
+                                  );
+                                }}
+                                className="px-2 py-1 rounded bg-[#0b0d17] border border-white/15 text-[10px] font-bold text-pink-200 outline-none"
+                              >
+                                <option value="LEAD_MALE">Hero M (0.90x)</option>
+                                <option value="LEAD_FEMALE">Heroine F (1.03x)</option>
+                                <option value="SUPPORT_MALE_AUTHORITY">Elder M (0.84x)</option>
+                                <option value="SUPPORT_FEMALE_YOUTH">Youth F (1.12x)</option>
+                              </select>
+                            </div>
+                            <input
+                              type="text"
+                              value={cue.translatedText}
+                              onChange={(ev) => {
+                                const val = ev.target.value;
+                                setDubGenCues((prev) =>
+                                  prev.map((c) => (c.id === cue.id ? { ...c, translatedText: val } : c))
+                                );
+                              }}
+                              className="flex-1 min-w-0 px-2 py-1 rounded bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-[#ff1e56]"
+                            />
+                            <button
+                              type="button"
+                              disabled={previewingCueId === cue.id}
+                              onClick={() => void handleSpeakPreviewDubCue(cue)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-[10.5px] font-black text-emerald-200 flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {previewingCueId === cue.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Play className="w-3 h-3 fill-current" />
+                              )}
+                              <span>Speak</span>
+                            </button>
+                          </div>
+                        ))}
+                        {dubGenCues.length > 120 && (
+                          <p className="text-[10.5px] text-zinc-400 text-center py-1">
+                            Showing first 120 cues in preview table (all {dubGenCues.length} cues will be synthesized into WAV).
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {dubGenError && (
                     <div className="p-2.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-bold">
@@ -4041,7 +4639,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
-                  {isGeneratingDubWav && dubGenProgress && (
+                  {(isGeneratingDubWav || isPreparingDubCues) && dubGenProgress && (
                     <div className="p-3 rounded-xl bg-black/50 border border-white/10 space-y-2">
                       <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-200">
                         <span className="truncate">{dubGenProgress.stage}</span>
@@ -4063,9 +4661,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={isGeneratingDubWav}
+                      disabled={isGeneratingDubWav || isPreparingDubCues}
                       onClick={() => void handleGenerateEpisodeDubWav()}
-                      className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-600 hover:to-pink-600 text-white text-xs font-black shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="flex-1 min-w-[210px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-600 hover:to-pink-600 text-white text-xs font-black shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       {isGeneratingDubWav ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -4074,12 +4672,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       )}
                       <span>
                         {isGeneratingDubWav
-                          ? 'Synthesizing Episode Dub WAV...'
-                          : '⚡ Generate Full Episode Dubbed Audio'}
+                          ? 'Synthesizing Spoken Hindi WAV...'
+                          : '⚡ Generate Master Audio (.WAV Download)'}
                       </span>
                     </button>
 
-                    {isGeneratingDubWav && (
+                    {(isGeneratingDubWav || isPreparingDubCues) && (
                       <button
                         type="button"
                         onClick={() => dubGenAbortRef.current?.abort()}
@@ -4105,15 +4703,68 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         <a
                           href={dubGenResult.url}
                           download={dubGenResult.fileName}
-                          className="flex-1 min-w-[200px] py-2 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+                          className="flex-1 min-w-[180px] py-2 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
                         >
                           <Download className="w-4 h-4" />
-                          <span>📥 Download Dubbed Audio AD{dubGenResult.epNum}.wav</span>
+                          <span>📥 Download Master .WAV</span>
                         </a>
-                        <span className="text-[10.5px] font-mono text-zinc-200 bg-black/50 px-2.5 py-2 rounded-lg border border-white/10">
-                          Sheet Tag: AD{dubGenResult.epNum} = https://.../AD{dubGenResult.epNum}.wav
-                        </span>
+                        <button
+                          type="button"
+                          disabled={isUploadingDubTg}
+                          onClick={() => void handleUploadDubWavToTelegram()}
+                          className="flex-1 min-w-[180px] py-2 px-4 rounded-xl bg-[#0088cc] hover:bg-[#0099e6] text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          {isUploadingDubTg ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Send className="w-4 h-4" />
+                          )}
+                          <span>{isUploadingDubTg ? 'Uploading to Telegram Bot...' : '☁️ Upload to Telegram Bot'}</span>
+                        </button>
                       </div>
+
+                      {dubTgUploadResult && (
+                        <div className="p-2.5 rounded-xl bg-black/55 border border-sky-400/35 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-black text-sky-200">
+                            <span>✅ Telegram Audio Hosted ({dubTgUploadResult.sizeMb} MB)</span>
+                            {dubTgUploadResult.exceedsGetFile20Mb && (
+                              <span className="text-amber-300">⚠️ Over 20MB Telegram getFile proxy limit</span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {(['AD', 'FD', 'HD'] as const).map((prefix) => {
+                              const tagText = `${prefix}${dubGenResult.epNum} = ${dubTgUploadResult.streamUrl}`;
+                              const isCopied = dubCopiedTag === prefix;
+                              return (
+                                <button
+                                  key={prefix}
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(tagText).catch(() => {});
+                                    setDubCopiedTag(prefix);
+                                    setTimeout(() => setDubCopiedTag((p) => (p === prefix ? null : p)), 2200);
+                                  }}
+                                  className="px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="block text-[11px] font-black text-white">
+                                      Copy {prefix}{dubGenResult.epNum} Tag
+                                    </span>
+                                    <span className="block text-[9.5px] font-mono text-zinc-400 truncate">
+                                      {tagText}
+                                    </span>
+                                  </div>
+                                  {isCopied ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -4382,11 +5033,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           )}`;
                           const totalEps = target.totalEpisodes || target.episodes.length || 1;
                           const poster16x9 =
+                            (target as { groupPostImage?: string }).groupPostImage ||
+                            target.groupPostUrl ||
                             (!rangeMatch && !isFilmMode && !isCompleteMode && singleEpMatch
                               ? target.episodeThumbnails?.[parseInt(singleEpMatch[1], 10)]
                               : undefined) ||
-                            (target as { groupPostImage?: string }).groupPostImage ||
-                            target.groupPostUrl ||
                             target.heroBanner2 ||
                             target.thumbnailUrl ||
                             target.heroBanner ||
@@ -4726,6 +5377,129 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </div>
                     )}
                   </div>
+                </div>
+
+                {/* 0C. 🤖 Bot Forwarded Videos (Code-Word Vault) Panel */}
+                <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/35 via-[#0b101b] to-indigo-950/25 border border-emerald-500/35 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-white font-black text-xs">
+                      <Lock className="w-4 h-4 text-emerald-400" />
+                      <span>🤖 Bot Forwarded Videos (Code-Word Vault)</span>
+                    </div>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300">
+                      Original Filenames Masked
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-300 leading-relaxed">
+                    Forward any video, audio (<code>.mp3/.wav</code>), or public channel post to your bot. Every filename is masked into a Secret Code Word (<code>AFP-Vxxx-E01</code>) with instant 1-click Google Sheet lines (<code>Ep</code> / <code>HD</code> / <code>FD</code> / <code>AD</code>).
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <label className="inline-flex items-center gap-2 text-[11px] font-bold text-zinc-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={vaultAutoReply}
+                        onChange={(e) => setVaultAutoReply(e.target.checked)}
+                        className="accent-emerald-500 w-3.5 h-3.5"
+                      />
+                      <span>Auto-Reply Masked Vault Copy &amp; Codes to Telegram Chat</span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isPollingVault}
+                        onClick={handlePollTelegramVault}
+                        className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 disabled:opacity-60 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isPollingVault ? 'animate-spin' : ''}`} />
+                        <span>{isPollingVault ? 'Checking Bot...' : 'Fetch Forwarded Bot Media'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await setupTelegramWebhook();
+                          setVaultPollNotice(
+                            ok
+                              ? '✅ Cloud Webhook re-bound cleanly for 24/7 automatic Telegram replies.'
+                              : '⚠️ Could not bind webhook from current host (try on production domain).'
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[10.5px] font-bold text-zinc-200 cursor-pointer"
+                      >
+                        Restore Webhook
+                      </button>
+                    </div>
+                  </div>
+
+                  {vaultPollNotice && (
+                    <div className="p-2.5 rounded-lg bg-black/50 border border-white/10 text-[11px] font-semibold text-emerald-200">
+                      {vaultPollNotice}
+                    </div>
+                  )}
+
+                  {vaultInboxItems.length > 0 && (
+                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                          Masked Vault Links ({vaultInboxItems.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVaultInboxItems([]);
+                            localStorage.removeItem('asiaflix_tg_vault_inbox_v1');
+                          }}
+                          className="text-[10px] font-bold text-zinc-400 hover:text-red-300 cursor-pointer"
+                        >
+                          Clear Inbox
+                        </button>
+                      </div>
+                      {vaultInboxItems.map((entry) => (
+                        <div
+                          key={`${entry.updateId}-${entry.vaultCode}`}
+                          className="p-2.5 rounded-lg bg-black/55 border border-emerald-500/25 space-y-2"
+                        >
+                          <div className="flex items-center justify-between flex-wrap gap-1.5">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-mono text-[11px] font-black">
+                                🔒 {entry.vaultCode}
+                              </span>
+                              <span className="text-[10.5px] font-bold text-zinc-300">
+                                {entry.kind} • Ep {entry.epNum} • {entry.fileSizeMb}
+                              </span>
+                            </div>
+                            {entry.hasChannelFallback && (
+                              <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300">
+                                &gt;20MB Telescope CDN Ready
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[
+                              { id: `${entry.updateId}-ep`, label: `Copy Ep ${entry.epNum}`, value: `Ep ${entry.epNum} = ${entry.vaultStreamUrl}` },
+                              { id: `${entry.updateId}-hd`, label: `Copy HD${entry.epNum}`, value: `HD${entry.epNum} = ${entry.vaultStreamUrl}` },
+                              { id: `${entry.updateId}-fd`, label: `Copy FD${entry.epNum}`, value: `FD${entry.epNum} = ${entry.vaultStreamUrl}` },
+                              { id: `${entry.updateId}-ad`, label: `Copy AD${entry.epNum}`, value: `AD${entry.epNum} = ${entry.vaultStreamUrl}` },
+                            ].map((btn) => (
+                              <button
+                                key={btn.id}
+                                type="button"
+                                onClick={() => void handleCopyVaultLine(btn.id, btn.value)}
+                                className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-emerald-600/80 border border-white/15 text-[10px] font-black text-white flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>{copiedVaultKey === btn.id ? 'Copied!' : btn.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* 1. Dual Telegram Bot Integration Card */}

@@ -93,6 +93,10 @@ const ALLOWED_HOST_SUFFIXES = [
   'i.imgur.com',
   'postimg.cc',
   'i.postimg.cc',
+  'telesco.pe',
+  't.me',
+  'telegram.org',
+  'cdn-telegram.org',
 ];
 
 function isAllowedMediaHost(hostname: string): boolean {
@@ -173,7 +177,7 @@ async function handleTelegramFileProxy(
   tgFileId: string,
   context: PagesContext
 ): Promise<Response> {
-  if (!/^[A-Za-z0-9_-]{20,200}$/.test(tgFileId)) {
+  if (!/^[A-Za-z0-9_-]{10,220}$/.test(tgFileId)) {
     return new Response('Invalid tg_file_id', {
       status: 400,
       headers: { 'Access-Control-Allow-Origin': '*' },
@@ -261,9 +265,161 @@ async function handleTelegramFileProxy(
   });
 }
 
+async function handleTelegramChannelTelescopeProxy(
+  channelUser: string,
+  msgId: number,
+  context: PagesContext
+): Promise<Response | null> {
+  if (!/^[A-Za-z0-9_]{3,64}$/.test(channelUser) || !Number.isFinite(msgId) || msgId <= 0) {
+    return null;
+  }
+
+  try {
+    const embedUrl = `https://t.me/${encodeURIComponent(channelUser)}/${encodeURIComponent(String(msgId))}?embed=1`;
+    const embedResp = await fetch(embedUrl, {
+      headers: {
+        'User-Agent': DESKTOP_UA,
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      redirect: 'follow',
+    });
+    if (!embedResp.ok) return null;
+    const html = await embedResp.text();
+
+    const rawCandidates: string[] = [];
+    const videoSrcRegex = /<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["']/gi;
+    let m: RegExpExecArray | null;
+    while ((m = videoSrcRegex.exec(html)) !== null) {
+      rawCandidates.push(m[1]);
+    }
+    const telescopeDirectRegex = /https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*telesco\.pe(?:\\\/|\/)file(?:\\\/|\/)[^"'\s<>\\]+/gi;
+    while ((m = telescopeDirectRegex.exec(html)) !== null) {
+      rawCandidates.push(m[0]);
+    }
+    const cdnDirectRegex = /https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*(?:cdn-telegram\.org|telegram\.org)(?:\\\/|\/)[^"'\s<>\\]+\.mp4[^"'\s<>\\]*/gi;
+    while ((m = cdnDirectRegex.exec(html)) !== null) {
+      rawCandidates.push(m[0]);
+    }
+
+    let resolvedCdnUrl = '';
+    for (const raw of rawCandidates) {
+      const unescaped = raw.replace(/\\\//g, '/').replace(/&amp;/g, '&').trim();
+      try {
+        const parsed = new URL(unescaped);
+        const host = parsed.hostname.toLowerCase();
+        if (
+          parsed.protocol === 'https:' &&
+          isAllowedMediaHost(host) &&
+          /(?:^|\.)(?:telesco\.pe|cdn-telegram\.org|telegram\.org)$/i.test(host)
+        ) {
+          resolvedCdnUrl = parsed.toString();
+          break;
+        }
+      } catch {
+        // skip invalid candidate
+      }
+    }
+
+    if (!resolvedCdnUrl) return null;
+
+    const cdnHeaders: Record<string, string> = {
+      'User-Agent': DESKTOP_UA,
+      Accept: '*/*',
+      Referer: 'https://t.me/',
+    };
+    const rangeHeader = context.request.headers.get('Range');
+    if (rangeHeader) {
+      cdnHeaders.Range = rangeHeader;
+    }
+
+    const upstream = await fetch(resolvedCdnUrl, {
+      method: context.request.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers: cdnHeaders,
+      redirect: 'follow',
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      return null;
+    }
+
+    const rawCt = upstream.headers.get('content-type') || '';
+    const ct =
+      rawCt && rawCt !== 'application/octet-stream'
+        ? rawCt
+        : inferTelegramMediaContentType(resolvedCdnUrl, rawCt || 'video/mp4');
+
+    const respHeaders = new Headers();
+    respHeaders.set('Access-Control-Allow-Origin', '*');
+    respHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
+    respHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+    respHeaders.set('Content-Type', ct === 'application/octet-stream' ? 'video/mp4' : ct);
+    respHeaders.set('Cache-Control', 'private, max-age=180');
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange) respHeaders.set('Content-Range', contentRange);
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) respHeaders.set('Content-Length', contentLength);
+
+    return new Response(context.request.method === 'HEAD' ? null : upstream.body, {
+      status: upstream.status,
+      headers: respHeaders,
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function onRequestGet(context: PagesContext): Promise<Response> {
   try {
     const reqUrl = new URL(context.request.url);
+    const vcodeParam = (reqUrl.searchParams.get('vcode') || '').trim();
+    if (vcodeParam) {
+      if (!vcodeParam.startsWith('AFP_') || vcodeParam.length > 1024) {
+        return new Response('Invalid vcode', {
+          status: 400,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+        });
+      }
+      const decodedJson = fromBase64Url(vcodeParam.slice(4));
+      let payload: { f?: unknown; c?: unknown; m?: unknown } | null = null;
+      try {
+        payload = decodedJson ? (JSON.parse(decodedJson) as { f?: unknown; c?: unknown; m?: unknown }) : null;
+      } catch {
+        payload = null;
+      }
+      if (!payload || typeof payload !== 'object') {
+        return new Response('Malformed vcode payload', {
+          status: 400,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+        });
+      }
+      const fileId = typeof payload.f === 'string' ? payload.f.trim() : '';
+      const channelUser = typeof payload.c === 'string' ? payload.c.replace(/^@/, '').trim() : '';
+      const msgId = typeof payload.m === 'number' ? payload.m : Number(payload.m || 0);
+
+      let botApiResp: Response | null = null;
+      if (fileId) {
+        botApiResp = await handleTelegramFileProxy(fileId, context);
+        if (botApiResp.ok || botApiResp.status === 206) {
+          return botApiResp;
+        }
+      }
+
+      if (channelUser && Number.isFinite(msgId) && msgId > 0) {
+        const telescopeResp = await handleTelegramChannelTelescopeProxy(channelUser, msgId, context);
+        if (telescopeResp) {
+          return telescopeResp;
+        }
+      }
+
+      return (
+        botApiResp ||
+        new Response('Vault media stream unavailable', {
+          status: 404,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+        })
+      );
+    }
+
     const tgFileId = (reqUrl.searchParams.get('tg_file_id') || '').trim();
     if (tgFileId) {
       return await handleTelegramFileProxy(tgFileId, context);

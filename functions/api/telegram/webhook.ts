@@ -132,9 +132,117 @@ function formatBytesMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const toBase64Url = (input: string): string => {
+  const bytes = new TextEncoder().encode(input);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+};
+
+const extractEpisodeNumberFromMediaText = (text: string): number => {
+  const s = (text || '').trim();
+  if (!s) return 1;
+  const seMatch = s.match(/S\d{1,2}\s*E(\d{1,3})/i);
+  if (seMatch) {
+    const n = parseInt(seMatch[1], 10);
+    if (!Number.isNaN(n) && n > 0 && n <= 999) return n;
+  }
+  const epMatch = s.match(/\bEp(?:isode)?[-_.\s#]*(\d{1,3})\b/i);
+  if (epMatch) {
+    const n = parseInt(epMatch[1], 10);
+    if (!Number.isNaN(n) && n > 0 && n <= 999) return n;
+  }
+  const eMatch = s.match(/(?:^|[^a-zA-Z])E(\d{1,3})(?:[^0-9]|$)/i);
+  if (eMatch) {
+    const n = parseInt(eMatch[1], 10);
+    if (!Number.isNaN(n) && n > 0 && n <= 999) return n;
+  }
+  return 1;
+};
+
+const computeVaultCode = (
+  fileId: string,
+  fileName: string,
+  kind: ExtractedTelegramMedia['kind'],
+  mimeType: string,
+  epNum: number
+): string => {
+  const seed = `${fileId}|${fileName}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const prefix = kind === 'Audio' || kind === 'Voice' || mimeType.startsWith('audio/') ? 'A' : 'V';
+  const numTag = String((hash % 900) + 100);
+  const letterTag = String.fromCharCode(65 + ((hash >>> 10) % 26));
+  const epStr = String(Math.max(1, epNum)).padStart(2, '0');
+  return `AFP-${prefix}${numTag}${letterTag}-E${epStr}`;
+};
+
+async function sendMaskedTelegramCopy(
+  tokens: string[],
+  chatId: string | number,
+  media: ExtractedTelegramMedia,
+  vaultCode: string
+): Promise<number | undefined> {
+  const caption = `🔒 Vault Code: ${vaultCode}`;
+  let method = 'sendDocument';
+  const payloadBase: Record<string, unknown> = {
+    chat_id: chatId,
+    caption,
+    disable_notification: true,
+  };
+
+  if (media.kind === 'Video') {
+    method = 'sendVideo';
+    payloadBase.video = media.fileId;
+    payloadBase.supports_streaming = true;
+  } else if (media.kind === 'Audio') {
+    method = 'sendAudio';
+    payloadBase.audio = media.fileId;
+    payloadBase.title = vaultCode;
+    payloadBase.performer = 'AsiaFlix Vault';
+  } else if (media.kind === 'Voice') {
+    method = 'sendVoice';
+    payloadBase.voice = media.fileId;
+  } else {
+    method = 'sendDocument';
+    payloadBase.document = media.fileId;
+  }
+
+  for (const token of tokens) {
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadBase),
+      });
+      const json = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        result?: { message_id?: number };
+      };
+      if (json.ok) {
+        return typeof json.result?.message_id === 'number' ? json.result.message_id : undefined;
+      }
+    } catch {
+      // try next token
+    }
+  }
+  return undefined;
+}
+
 export const onRequestPost = async (context: { request: Request; env: Env }) => {
   const update = ((await context.request.json().catch(() => ({}))) || {}) as Record<string, unknown>;
-  const msg = (update.message || update.edited_message) as Record<string, unknown> | undefined;
+  const isChannelPost = Boolean(update.channel_post || update.edited_channel_post);
+  const msg = (
+    update.message ||
+    update.edited_message ||
+    update.channel_post ||
+    update.edited_channel_post
+  ) as Record<string, unknown> | undefined;
 
   if (
     !msg ||
@@ -148,12 +256,24 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     return Response.json({ ok: true, ignored: true }, { status: 200 });
   }
 
+  const fromObj = (msg.from || {}) as Record<string, unknown>;
+  const rawMsgCaption = typeof msg.caption === 'string' ? msg.caption.trim() : '';
+  const msgText = typeof msg.text === 'string' ? msg.text.trim() : '';
+
+  // Prevent recursive self-echoes on bot replies or masked Vault copies
+  if (
+    fromObj.is_bot === true ||
+    rawMsgCaption.startsWith('🔒 Vault Code:') ||
+    msgText.startsWith('🔒 Vault Code:')
+  ) {
+    return Response.json({ ok: true, ignored: true }, { status: 200 });
+  }
+
   const chatObj = (msg.chat || {}) as Record<string, unknown>;
   const chatType = typeof chatObj.type === 'string' ? chatObj.type : '';
   const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
   const supportGroupId = (context.env.TELEGRAM_SUPPORT_CHAT_ID || '-1004303101631').trim();
   const tokens = collectWebhookTokens(context.env);
-  const msgText = typeof msg.text === 'string' ? msg.text.trim() : '';
 
   // Admin reply inside Support Group (-1004303101631) -> forward back to requester User ID
   if (chatIdStr === supportGroupId) {
@@ -174,21 +294,23 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     return Response.json({ ok: true, ignored: true }, { status: 200 });
   }
 
-  // Strictly ignore non-private group/channel chatter
-  if (chatType !== 'private') {
+  const extractedMedia = extractTelegramMediaFromMessage(msg);
+
+  // Allow private chat messages/forwards OR channel_post / media forwards
+  if (!extractedMedia && chatType !== 'private') {
     return Response.json({ ok: true, ignored: true }, { status: 200 });
   }
 
-  const fromObj = (msg.from || {}) as Record<string, unknown>;
   const fromId = fromObj.id !== undefined ? String(fromObj.id) : '';
-  const fromName = [fromObj.first_name, fromObj.last_name]
-    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    .join(' ') || 'Viewer';
+  const replyChatId = chatType === 'private' ? fromId || chatIdStr : chatIdStr || fromId;
+  const fromName =
+    [fromObj.first_name, fromObj.last_name]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' ') || 'Viewer';
   const username = typeof fromObj.username === 'string' && fromObj.username ? `@${fromObj.username}` : '';
 
-  // Handle forwarded or uploaded Video / Audio / Voice / Media Document in Private Chat
-  const extractedMedia = extractTelegramMediaFromMessage(msg);
-  if (extractedMedia && tokens.length > 0 && fromId) {
+  // Handle forwarded or uploaded Video / Audio / Voice / Media Document with Secret Code-Word Vault Masking
+  if (extractedMedia && tokens.length > 0 && replyChatId) {
     const reqOrigin = (() => {
       try {
         const u = new URL(context.request.url);
@@ -200,33 +322,76 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         return SAFE_BOT_ORIGIN;
       }
     })();
-    const proxyStreamUrl = `${reqOrigin}/api/okru-proxy?tg_file_id=${encodeURIComponent(extractedMedia.fileId)}`;
-    const sizeLimitWarning =
+
+    const epNum = extractEpisodeNumberFromMediaText(`${extractedMedia.fileName} ${rawMsgCaption}`);
+    const vaultCode = computeVaultCode(
+      extractedMedia.fileId,
+      extractedMedia.fileName,
+      extractedMedia.kind,
+      extractedMedia.mimeType,
+      epNum
+    );
+
+    const fwdOrigin = (msg.forward_origin || {}) as Record<string, unknown>;
+    const fwdOriginChat = (fwdOrigin.chat || {}) as Record<string, unknown>;
+    const fwdLegacyChat = (msg.forward_from_chat || {}) as Record<string, unknown>;
+    const rawChannelUser =
+      (typeof fwdOriginChat.username === 'string' && fwdOriginChat.username.trim()) ||
+      (typeof fwdLegacyChat.username === 'string' && fwdLegacyChat.username.trim()) ||
+      (isChannelPost && typeof chatObj.username === 'string' ? chatObj.username.trim() : '') ||
+      '';
+    const cleanChannelUser = rawChannelUser.replace(/^@/, '').trim();
+    const rawChannelMsgId =
+      (typeof fwdOrigin.message_id === 'number' && fwdOrigin.message_id) ||
+      (typeof msg.forward_from_message_id === 'number' && msg.forward_from_message_id) ||
+      (isChannelPost && typeof msg.message_id === 'number' ? msg.message_id : 0);
+
+    const vaultPayload: Record<string, string | number> = { f: extractedMedia.fileId };
+    const hasPublicChannelFallback =
+      /^[A-Za-z0-9_]{3,64}$/.test(cleanChannelUser) && rawChannelMsgId > 0;
+    if (hasPublicChannelFallback) {
+      vaultPayload.c = cleanChannelUser;
+      vaultPayload.m = rawChannelMsgId;
+    }
+
+    const vcode = `AFP_${toBase64Url(JSON.stringify(vaultPayload))}`;
+    const vaultStreamUrl = `${reqOrigin}/?vcode=${encodeURIComponent(vcode)}`;
+
+    // Re-send masked clean Vault copy in private chat (never leak original filename or series name)
+    let maskedCopyMsgId: number | undefined;
+    if (chatType === 'private') {
+      maskedCopyMsgId = await sendMaskedTelegramCopy(tokens, replyChatId, extractedMedia, vaultCode);
+    }
+
+    const sizeNotice =
       extractedMedia.fileSize > 20 * 1024 * 1024
-        ? `\n\n⚠️ <b>20MB Telegram Bot API Notice:</b> File size is <b>${escapeHtml(formatBytesMb(extractedMedia.fileSize))}</b>. Standard Telegram Bot API <code>getFile</code> supports files up to 20 MB; larger files may require compressing audio/video or hosting on Archive/Catbox/HuggingFace.`
+        ? hasPublicChannelFallback
+          ? `\n\n✅ <b>&gt;20MB Public Channel Telescope Fallback Active</b> (${escapeHtml(
+              formatBytesMb(extractedMedia.fileSize)
+            )}) — Full byte-range seeking enabled.`
+          : `\n\n⚠️ <b>20MB Bot API Notice:</b> File is <b>${escapeHtml(
+              formatBytesMb(extractedMedia.fileSize)
+            )}</b>. Forward from a public Telegram channel to automatically embed &gt;20MB Telescope CDN streaming.`
         : '';
 
     const replyHtml = [
-      `🎬 <b>AsiaFlix Prime Stream Link Ready (${escapeHtml(extractedMedia.kind)})</b>`,
-      `📁 <b>File:</b> ${escapeHtml(extractedMedia.fileName)} (${escapeHtml(formatBytesMb(extractedMedia.fileSize))})`,
+      `🔒 <b>AsiaFlix Vault Code:</b> <code>${escapeHtml(vaultCode)}</code>`,
+      `🎞 <b>Type:</b> ${escapeHtml(extractedMedia.kind)} • ${escapeHtml(formatBytesMb(extractedMedia.fileSize))} • Ep ${epNum}`,
       '',
       `<b>Copy &amp; Paste into Google Sheet:</b>`,
-      `<code>Ep 1 = ${escapeHtml(proxyStreamUrl)}</code>`,
-      '',
-      `<b>For AsiaFlix Voice-Only Dub (preserves BGM):</b>`,
-      `<code>AD1 = ${escapeHtml(proxyStreamUrl)}</code>`,
-      '',
-      `<b>For Full Fan Dub Audio (replaces video audio):</b>`,
-      `<code>FD1 = ${escapeHtml(proxyStreamUrl)}</code>${sizeLimitWarning}`,
+      `<code>Ep ${epNum} = ${escapeHtml(vaultStreamUrl)}</code>`,
+      `<code>HD${epNum} = ${escapeHtml(vaultStreamUrl)}</code>`,
+      `<code>FD${epNum} = ${escapeHtml(vaultStreamUrl)}</code>`,
+      `<code>AD${epNum} = ${escapeHtml(vaultStreamUrl)}</code>${sizeNotice}`,
     ].join('\n');
 
     await sendTelegramText(
       tokens,
-      fromId,
+      replyChatId,
       replyHtml,
-      typeof msg.message_id === 'number' ? msg.message_id : undefined
+      maskedCopyMsgId || (typeof msg.message_id === 'number' ? msg.message_id : undefined)
     );
-    return Response.json({ ok: true, mediaLinkGenerated: true }, { status: 200 });
+    return Response.json({ ok: true, mediaLinkGenerated: true, vaultCode }, { status: 200 });
   }
 
   const isEmptyOrSpam =

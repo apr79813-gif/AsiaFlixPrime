@@ -433,7 +433,7 @@ export interface UniversalMirrorOption {
 }
 
 export interface AsyncStreamProviderMeta {
-  provider: 'archive' | 'okru' | 'vk';
+  provider: 'archive' | 'okru' | 'vk' | 'telegram';
   id: string;
   rawUrl: string;
 }
@@ -457,7 +457,7 @@ export interface ExtractedQualityStream {
 
 export interface ExtractedNativeStreamResult {
   ok: boolean;
-  provider?: 'okru' | 'vk' | 'archive';
+  provider?: 'okru' | 'vk' | 'archive' | 'telegram';
   id?: string;
   title?: string;
   hlsUrl?: string;
@@ -876,6 +876,8 @@ export async function preResolveStreamUrl(rawUrl?: string): Promise<void> {
     await resolveArchiveOrgDirectStream(meta.asyncProvider.id);
   } else if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
     await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
+  } else if (meta.asyncProvider?.provider === 'telegram') {
+    await resolveTelegramVaultStream(meta.asyncProvider.rawUrl);
   }
 }
 
@@ -940,9 +942,197 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
   return trimmed;
 }
 
+export interface TelegramVaultPayload {
+  f?: string;
+  c?: string;
+  m?: number;
+}
+
+const telegramVaultResolvedCache = new Map<string, string>();
+
+function toBase64UrlUtf8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64UrlUtf8(token: string): string {
+  if (!token) return '';
+  try {
+    const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((token.length + 3) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+export function extractEpisodeNumberFromMediaText(text: string): number {
+  const s = (text || '').trim();
+  if (!s) return 1;
+  const seMatch = s.match(/S\d{1,2}\s*E(\d{1,3})/i);
+  if (seMatch) {
+    const n = parseInt(seMatch[1], 10);
+    if (!Number.isNaN(n) && n > 0 && n <= 999) return n;
+  }
+  const epMatch = s.match(/\bEp(?:isode)?[-_.\s#]*(\d{1,3})\b/i);
+  if (epMatch) {
+    const n = parseInt(epMatch[1], 10);
+    if (!Number.isNaN(n) && n > 0 && n <= 999) return n;
+  }
+  const eMatch = s.match(/(?:^|[^a-zA-Z])E(\d{1,3})(?:[^0-9]|$)/i);
+  if (eMatch) {
+    const n = parseInt(eMatch[1], 10);
+    if (!Number.isNaN(n) && n > 0 && n <= 999) return n;
+  }
+  return 1;
+}
+
+export function maskFilenameToVaultCode(
+  fileName: string,
+  fileId: string,
+  kind: 'video' | 'audio' = 'video',
+  epNum?: number
+): string {
+  const resolvedEp = epNum && epNum > 0 ? epNum : extractEpisodeNumberFromMediaText(fileName);
+  const seed = `${fileId}|${fileName}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const prefix = kind === 'audio' ? 'A' : 'V';
+  const numTag = String((hash % 900) + 100);
+  const letterTag = String.fromCharCode(65 + ((hash >>> 10) % 26));
+  const epStr = String(Math.max(1, resolvedEp)).padStart(2, '0');
+  return `AFP-${prefix}${numTag}${letterTag}-E${epStr}`;
+}
+
+export function encodeTelegramVaultCode(payload: TelegramVaultPayload): string {
+  const clean: TelegramVaultPayload = {};
+  if (typeof payload.f === 'string' && payload.f.trim()) {
+    clean.f = payload.f.trim();
+  }
+  if (typeof payload.c === 'string' && /^[A-Za-z0-9_]{3,64}$/.test(payload.c.replace(/^@/, '').trim())) {
+    clean.c = payload.c.replace(/^@/, '').trim();
+  }
+  if (typeof payload.m === 'number' && Number.isFinite(payload.m) && payload.m > 0) {
+    clean.m = Math.floor(payload.m);
+  }
+  return `AFP_${toBase64UrlUtf8(JSON.stringify(clean))}`;
+}
+
+export function extractVcodeToken(rawInput: string): string | null {
+  const s = (rawInput || '').trim();
+  if (!s) return null;
+  if (/^AFP_[A-Za-z0-9_-]{4,1020}$/.test(s)) return s;
+  const m = s.match(/[?&]vcode=(AFP_[A-Za-z0-9_-]{4,1020})/i);
+  return m ? m[1] : null;
+}
+
+export function decodeTelegramVaultCode(rawInput: string): TelegramVaultPayload | null {
+  const token = extractVcodeToken(rawInput);
+  if (!token || !token.startsWith('AFP_')) return null;
+  try {
+    const jsonStr = fromBase64UrlUtf8(token.slice(4));
+    if (!jsonStr) return null;
+    const parsed = JSON.parse(jsonStr) as { f?: unknown; c?: unknown; m?: unknown };
+    if (!parsed || typeof parsed !== 'object') return null;
+    const f = typeof parsed.f === 'string' && parsed.f.trim() ? parsed.f.trim() : undefined;
+    const c =
+      typeof parsed.c === 'string' && /^[A-Za-z0-9_]{3,64}$/.test(parsed.c.replace(/^@/, '').trim())
+        ? parsed.c.replace(/^@/, '').trim()
+        : undefined;
+    const mRaw = typeof parsed.m === 'number' ? parsed.m : Number(parsed.m || 0);
+    const m = Number.isFinite(mRaw) && mRaw > 0 ? Math.floor(mRaw) : undefined;
+    if (!f && !(c && m)) return null;
+    return { ...(f ? { f } : {}), ...(c ? { c } : {}), ...(m ? { m } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+export function extractSinglePostTelegramLink(rawUrl: string): { channel: string; msgId: number } | null {
+  const trimmed = (rawUrl || '').trim();
+  const m = trimmed.match(
+    /^https?:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/([A-Za-z0-9_]{3,64})\/(\d{1,12})(?:[?#].*)?$/i
+  );
+  if (!m) return null;
+  const channel = m[1];
+  if (channel.toLowerCase() === 's' || channel.toLowerCase() === 'c') return null;
+  const msgId = parseInt(m[2], 10);
+  if (!Number.isFinite(msgId) || msgId <= 0) return null;
+  return { channel, msgId };
+}
+
+export function isTelegramVaultStreamUrl(rawUrl?: string): boolean {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return false;
+  if (extractVcodeToken(trimmed)) return Boolean(decodeTelegramVaultCode(trimmed));
+  if (/[?&]tg_file_id=[A-Za-z0-9_-]{10,220}/i.test(trimmed)) return true;
+  if (extractSinglePostTelegramLink(trimmed)) return true;
+  return false;
+}
+
+export function resolveTelegramVaultStreamSync(rawUrl: string): string | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/api/okru-proxy')) return trimmed;
+
+  const vcode = extractVcodeToken(trimmed);
+  if (vcode && decodeTelegramVaultCode(vcode)) {
+    const proxied = `/api/okru-proxy?vcode=${encodeURIComponent(vcode)}`;
+    telegramVaultResolvedCache.set(trimmed, proxied);
+    return proxied;
+  }
+
+  const tgMatch = trimmed.match(/[?&]tg_file_id=([A-Za-z0-9_-]{10,220})/i);
+  if (tgMatch) {
+    const proxied = `/api/okru-proxy?tg_file_id=${encodeURIComponent(tgMatch[1])}`;
+    telegramVaultResolvedCache.set(trimmed, proxied);
+    return proxied;
+  }
+
+  const singlePost = extractSinglePostTelegramLink(trimmed);
+  if (singlePost) {
+    const syntheticVcode = encodeTelegramVaultCode({ c: singlePost.channel, m: singlePost.msgId });
+    const proxied = `/api/okru-proxy?vcode=${encodeURIComponent(syntheticVcode)}`;
+    telegramVaultResolvedCache.set(trimmed, proxied);
+    return proxied;
+  }
+
+  return null;
+}
+
+export function getCachedTelegramVaultStream(rawUrl: string): string | null {
+  const key = (rawUrl || '').trim();
+  if (!key) return null;
+  return telegramVaultResolvedCache.get(key) || resolveTelegramVaultStreamSync(key);
+}
+
+export async function resolveTelegramVaultStream(rawUrl: string): Promise<string | null> {
+  const key = (rawUrl || '').trim();
+  if (!key) return null;
+  const cached = getCachedTelegramVaultStream(key);
+  if (cached) {
+    telegramVaultResolvedCache.set(key, cached);
+    return cached;
+  }
+  return null;
+}
+
 export function isDeadExternalAudioUrl(rawUrl?: string): boolean {
   if (!rawUrl) return true;
-  return !/^https?:\/\//i.test(rawUrl.trim());
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('/api/okru-proxy')) return false;
+  return !/^https?:\/\//i.test(trimmed);
 }
 
 export function buildProxiedMediaUrl(rawUrl: string): string {
@@ -977,6 +1167,9 @@ export function buildProxiedMediaUrl(rawUrl: string): string {
 export function isExtractorAudioUrl(rawUrl?: string): boolean {
   if (!rawUrl) return false;
   const trimmed = rawUrl.trim();
+  if (isTelegramVaultStreamUrl(trimmed)) {
+    return true;
+  }
   if (/(?:ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru)\/(?:video|videoembed|live)/i.test(trimmed)) {
     return true;
   }
@@ -992,6 +1185,16 @@ export function getCachedExternalAudioResolution(
 ): { src: string; isHls: boolean } | null {
   const trimmed = (rawAudioUrl || '').trim();
   if (!trimmed) return null;
+
+  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed)) {
+    return { src: trimmed, isHls: false };
+  }
+
+  if (isTelegramVaultStreamUrl(trimmed)) {
+    const tgResolved = getCachedTelegramVaultStream(trimmed);
+    if (tgResolved) return { src: tgResolved, isHls: false };
+    return null;
+  }
 
   if (/(?:ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru)\/(?:video|videoembed|live)/i.test(trimmed)) {
     const cached = getCachedOkRuOrVkNativeStream(trimmed);
@@ -1021,6 +1224,23 @@ export async function resolveExternalAudioStream(
   const trimmed = (rawAudioUrl || '').trim();
   if (!trimmed || isDeadExternalAudioUrl(trimmed)) {
     return { ok: false, src: '', isHls: false, error: 'Invalid or unavailable audio URL.' };
+  }
+
+  // 0. Telegram Vault (?vcode=AFP_..., ?tg_file_id=..., single-post t.me/<chan>/<id>, or /api/okru-proxy)
+  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed)) {
+    return { ok: true, src: trimmed, isHls: false };
+  }
+  if (isTelegramVaultStreamUrl(trimmed)) {
+    const resolvedTg = await resolveTelegramVaultStream(trimmed);
+    if (resolvedTg) {
+      return { ok: true, src: resolvedTg, isHls: false };
+    }
+    return {
+      ok: false,
+      src: '',
+      isHls: false,
+      error: 'Could not decode Telegram Vault audio link.',
+    };
   }
 
   // 1. OK.ru / VK Video Extractor (pick lowest-bandwidth progressive MP4 or proxied HLS)
@@ -1106,6 +1326,25 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
   const ghBlobMatch = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/i);
   if (ghBlobMatch) {
     trimmed = `https://raw.githubusercontent.com/${ghBlobMatch[1]}/${ghBlobMatch[2]}/${ghBlobMatch[3]}`;
+  }
+
+  // Already-proxied /api/okru-proxy streams -> native HTML5 <video> immediately
+  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed)) {
+    return { type: 'video', src: trimmed, mirrors: [] };
+  }
+
+  // Telegram Code-Word Vault (?vcode=AFP_...), ?tg_file_id=..., or single-post t.me/<chan>/<id> -> native <video> via proxy
+  if (isTelegramVaultStreamUrl(trimmed)) {
+    const vcode = extractVcodeToken(trimmed);
+    const tgIdMatch = trimmed.match(/[?&]tg_file_id=([A-Za-z0-9_-]{10,220})/i);
+    const singlePost = extractSinglePostTelegramLink(trimmed);
+    const id = vcode || tgIdMatch?.[1] || (singlePost ? `${singlePost.channel}/${singlePost.msgId}` : trimmed);
+    return {
+      type: 'video',
+      src: '',
+      mirrors: [],
+      asyncProvider: { provider: 'telegram', id, rawUrl: trimmed },
+    };
   }
 
   // Archive.org -> ALWAYS resolve to native HTML5 <video> stream (NEVER archive.org/embed/ iframe)
@@ -1770,21 +2009,21 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     }
   });
 
-  const hdUnnumbered = cellWithoutSubtitles.match(/\b(?:hd|hindi|hin)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const hdUnnumbered = cellWithoutSubtitles.match(/\b(?:hd|hindi(?:\s*dub(?:bed)?)?|hin)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
   if (hdUnnumbered && !hindiAudioMap.has(1)) {
     hindiAudioMap.set(1, normalizeAudioTarget(hdUnnumbered[1]));
   }
-  const fdUnnumbered = cellWithoutSubtitles.match(/\b(?:hfd|fd|ed|fan(?:\s*dub)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const fdUnnumbered = cellWithoutSubtitles.match(/\b(?:hfd|fd|ed|fan(?:\s*dub(?:bed)?)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
   if (fdUnnumbered && !fanDubAudioMap.has(1)) {
     fanDubAudioMap.set(1, normalizeAudioTarget(fdUnnumbered[1]));
     fanDubAudioModeMap.set(1, 'full');
   }
-  const adUnnumbered = cellWithoutSubtitles.match(/\b(?:ad|asiaflix\s*dub)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const adUnnumbered = cellWithoutSubtitles.match(/\b(?:ad|asiaflix\s*dub(?:bed)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
   if (adUnnumbered && !fanDubAudioMap.has(1)) {
     fanDubAudioMap.set(1, normalizeAudioTarget(adUnnumbered[1]));
     fanDubAudioModeMap.set(1, 'voice_only');
   }
-  const osUnnumbered = cellWithoutSubtitles.match(/\b(?:os|od|orig|original)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const osUnnumbered = cellWithoutSubtitles.match(/\b(?:os|od|orig(?:inal)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
   if (osUnnumbered && !origAudioMap.has(1)) {
     origAudioMap.set(1, normalizeAudioTarget(osUnnumbered[1]));
   }

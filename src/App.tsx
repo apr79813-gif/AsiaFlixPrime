@@ -76,6 +76,9 @@ import {
   resolveSubtitleLangMeta,
   isExternalAudioFileUrl,
   applyAppThemeToDom,
+  encodeTelegramVaultCode,
+  extractEpisodeNumberFromMediaText,
+  maskFilenameToVaultCode,
 } from './services/vipPlayerHelper';
 import { 
   fetchDramasFromSupabase, 
@@ -1700,6 +1703,255 @@ export default function App() {
     localStorage.setItem('asiaflix_telegram_bot_settings_v1', JSON.stringify(telegramBotSettings));
   }, [telegramBotSettings]);
 
+  // Guarded optional client-side getUpdates Vault responder (ONLY runs if Admin saved a runtime bot token & polling is active)
+  useEffect(() => {
+    const activeToken = (telegramBotSettings.streamBotToken || telegramBotSettings.botToken || '').trim();
+    if (!/^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(activeToken)) return;
+
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollVaultUpdates = async () => {
+      if (cancelled || inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const lastOffset = Number(localStorage.getItem('asiaflix_tg_vault_last_update_id') || '0') || 0;
+        const allowed = encodeURIComponent(
+          JSON.stringify(['message', 'edited_message', 'channel_post', 'edited_channel_post'])
+        );
+        const resp = await fetch(
+          `https://api.telegram.org/bot${activeToken}/getUpdates?limit=20&offset=${lastOffset}&allowed_updates=${allowed}`
+        );
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          result?: Array<Record<string, unknown>>;
+        };
+        if (!data.ok || !Array.isArray(data.result) || data.result.length === 0) return;
+
+        let maxUpdateId = lastOffset;
+        const repliedSet = new Set<number>(
+          (() => {
+            try {
+              const raw = localStorage.getItem('asiaflix_tg_vault_replied_updates_v1');
+              const arr = raw ? JSON.parse(raw) : [];
+              return Array.isArray(arr) ? arr : [];
+            } catch {
+              return [];
+            }
+          })()
+        );
+        const addedEntries: Array<Record<string, unknown>> = [];
+
+        for (const upd of data.result) {
+          const updateId = typeof upd.update_id === 'number' ? upd.update_id : 0;
+          if (updateId >= maxUpdateId) maxUpdateId = updateId + 1;
+          const isChannelPost = Boolean(upd.channel_post || upd.edited_channel_post);
+          const msg = (
+            upd.message ||
+            upd.edited_message ||
+            upd.channel_post ||
+            upd.edited_channel_post
+          ) as Record<string, unknown> | undefined;
+          if (!msg) continue;
+
+          const fromObj = (msg.from || {}) as Record<string, unknown>;
+          const caption = typeof msg.caption === 'string' ? msg.caption.trim() : '';
+          const txt = typeof msg.text === 'string' ? msg.text.trim() : '';
+          if (fromObj.is_bot === true || caption.startsWith('🔒 Vault Code:') || txt.startsWith('🔒 Vault Code:')) {
+            continue;
+          }
+
+          const vid = msg.video as Record<string, unknown> | undefined;
+          const aud = msg.audio as Record<string, unknown> | undefined;
+          const voice = msg.voice as Record<string, unknown> | undefined;
+          const doc = msg.document as Record<string, unknown> | undefined;
+          let media: {
+            kind: 'Video' | 'Audio' | 'Voice' | 'Document';
+            fileId: string;
+            fileName: string;
+            fileSize: number;
+            mimeType: string;
+          } | null = null;
+
+          if (vid && typeof vid.file_id === 'string') {
+            media = {
+              kind: 'Video',
+              fileId: vid.file_id,
+              fileName: typeof vid.file_name === 'string' ? vid.file_name : 'video.mp4',
+              fileSize: typeof vid.file_size === 'number' ? vid.file_size : 0,
+              mimeType: typeof vid.mime_type === 'string' ? vid.mime_type : 'video/mp4',
+            };
+          } else if (aud && typeof aud.file_id === 'string') {
+            media = {
+              kind: 'Audio',
+              fileId: aud.file_id,
+              fileName: typeof aud.file_name === 'string' ? aud.file_name : 'audio.mp3',
+              fileSize: typeof aud.file_size === 'number' ? aud.file_size : 0,
+              mimeType: typeof aud.mime_type === 'string' ? aud.mime_type : 'audio/mpeg',
+            };
+          } else if (voice && typeof voice.file_id === 'string') {
+            media = {
+              kind: 'Voice',
+              fileId: voice.file_id,
+              fileName: 'voice-dub.ogg',
+              fileSize: typeof voice.file_size === 'number' ? voice.file_size : 0,
+              mimeType: typeof voice.mime_type === 'string' ? voice.mime_type : 'audio/ogg',
+            };
+          } else if (doc && typeof doc.file_id === 'string') {
+            const fn = typeof doc.file_name === 'string' ? doc.file_name : '';
+            const mt = typeof doc.mime_type === 'string' ? doc.mime_type.toLowerCase() : '';
+            if (mt.startsWith('video/') || mt.startsWith('audio/') || /\.(mp4|mkv|webm|mov|mp3|m4a|wav|ogg|aac)$/i.test(fn)) {
+              media = {
+                kind: 'Document',
+                fileId: doc.file_id,
+                fileName: fn || 'media.mp4',
+                fileSize: typeof doc.file_size === 'number' ? doc.file_size : 0,
+                mimeType: mt,
+              };
+            }
+          }
+          if (!media) continue;
+
+          const epNum = extractEpisodeNumberFromMediaText(`${media.fileName} ${caption}`);
+          const mediaKindForHash =
+            media.kind === 'Audio' || media.kind === 'Voice' || media.mimeType.startsWith('audio/') ? 'audio' : 'video';
+          const vaultCode = maskFilenameToVaultCode(media.fileName, media.fileId, mediaKindForHash, epNum);
+
+          const chatObj = (msg.chat || {}) as Record<string, unknown>;
+          const fwdOrigin = (msg.forward_origin || {}) as Record<string, unknown>;
+          const fwdOriginChat = (fwdOrigin.chat || {}) as Record<string, unknown>;
+          const fwdLegacyChat = (msg.forward_from_chat || {}) as Record<string, unknown>;
+          const rawChanUser =
+            (typeof fwdOriginChat.username === 'string' && fwdOriginChat.username.trim()) ||
+            (typeof fwdLegacyChat.username === 'string' && fwdLegacyChat.username.trim()) ||
+            (isChannelPost && typeof chatObj.username === 'string' ? chatObj.username.trim() : '') ||
+            '';
+          const cleanChanUser = rawChanUser.replace(/^@/, '').trim();
+          const fwdMsgId =
+            (typeof fwdOrigin.message_id === 'number' && fwdOrigin.message_id) ||
+            (typeof msg.forward_from_message_id === 'number' && msg.forward_from_message_id) ||
+            (isChannelPost && typeof msg.message_id === 'number' ? msg.message_id : 0);
+
+          const hasChannelFallback = /^[A-Za-z0-9_]{3,64}$/.test(cleanChanUser) && fwdMsgId > 0;
+          const vcode = encodeTelegramVaultCode({
+            f: media.fileId,
+            ...(hasChannelFallback ? { c: cleanChanUser, m: fwdMsgId } : {}),
+          });
+          const vaultStreamUrl = `${OFFICIAL_SITE_URL}/?vcode=${encodeURIComponent(vcode)}`;
+          const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
+          const msgIdNum = typeof msg.message_id === 'number' ? msg.message_id : 0;
+          const sizeMb = media.fileSize > 0 ? `${(media.fileSize / (1024 * 1024)).toFixed(2)} MB` : 'Stream Ready';
+
+          addedEntries.push({
+            updateId,
+            messageId: msgIdNum,
+            chatId: chatIdStr,
+            vaultCode,
+            kind: media.kind,
+            epNum,
+            fileSizeMb: sizeMb,
+            hasChannelFallback,
+            vcode,
+            vaultStreamUrl,
+            receivedAt: Date.now(),
+          });
+
+          if (chatIdStr && !repliedSet.has(updateId)) {
+            repliedSet.add(updateId);
+            let maskedMsgId: number | undefined;
+            if (!isChannelPost) {
+              const sendMethod =
+                media.kind === 'Video'
+                  ? 'sendVideo'
+                  : media.kind === 'Audio'
+                  ? 'sendAudio'
+                  : media.kind === 'Voice'
+                  ? 'sendVoice'
+                  : 'sendDocument';
+              const mediaField =
+                media.kind === 'Video'
+                  ? 'video'
+                  : media.kind === 'Audio'
+                  ? 'audio'
+                  : media.kind === 'Voice'
+                  ? 'voice'
+                  : 'document';
+              try {
+                const cpResp = await fetch(`https://api.telegram.org/bot${activeToken}/${sendMethod}`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    chat_id: chatIdStr,
+                    [mediaField]: media.fileId,
+                    caption: `🔒 Vault Code: ${vaultCode}`,
+                    disable_notification: true,
+                    ...(media.kind === 'Video' ? { supports_streaming: true } : {}),
+                  }),
+                });
+                const cpJson = (await cpResp.json().catch(() => ({}))) as {
+                  ok?: boolean;
+                  result?: { message_id?: number };
+                };
+                if (cpJson.ok && typeof cpJson.result?.message_id === 'number') {
+                  maskedMsgId = cpJson.result.message_id;
+                }
+              } catch {}
+            }
+            const replyLines = [
+              `🔒 <b>AsiaFlix Vault Code:</b> <code>${vaultCode}</code>`,
+              `🎞 <b>Type:</b> ${media.kind} • ${sizeMb} • Ep ${epNum}`,
+              '',
+              `<b>Copy &amp; Paste into Google Sheet:</b>`,
+              `<code>Ep ${epNum} = ${vaultStreamUrl}</code>`,
+              `<code>HD${epNum} = ${vaultStreamUrl}</code>`,
+              `<code>FD${epNum} = ${vaultStreamUrl}</code>`,
+              `<code>AD${epNum} = ${vaultStreamUrl}</code>`,
+            ].join('\n');
+            try {
+              await fetch(`https://api.telegram.org/bot${activeToken}/sendMessage`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  chat_id: chatIdStr,
+                  text: replyLines,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  ...(maskedMsgId || msgIdNum ? { reply_to_message_id: maskedMsgId || msgIdNum } : {}),
+                }),
+              });
+            } catch {}
+          }
+        }
+
+        if (maxUpdateId > lastOffset) {
+          localStorage.setItem('asiaflix_tg_vault_last_update_id', String(maxUpdateId));
+        }
+        localStorage.setItem('asiaflix_tg_vault_replied_updates_v1', JSON.stringify(Array.from(repliedSet).slice(-120)));
+
+        if (addedEntries.length > 0) {
+          try {
+            const rawPrev = localStorage.getItem('asiaflix_tg_vault_inbox_v1');
+            const prev = rawPrev ? (JSON.parse(rawPrev) as Array<{ vcode?: string }>) : [];
+            const seen = new Set(Array.isArray(prev) ? prev.map((x) => x.vcode) : []);
+            const merged = [...addedEntries.filter((x) => !seen.has(x.vcode as string)).reverse(), ...(Array.isArray(prev) ? prev : [])].slice(0, 30);
+            localStorage.setItem('asiaflix_tg_vault_inbox_v1', JSON.stringify(merged));
+            window.dispatchEvent(new CustomEvent('asiaflix-vault-inbox-updated'));
+          } catch {}
+        }
+      } catch {
+        // silent fail when offline or webhook-bound
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = window.setInterval(pollVaultUpdates, 12000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [telegramBotSettings.botToken, telegramBotSettings.streamBotToken]);
+
   useEffect(() => {
     localStorage.setItem('asiaflix_catalog_layout_mode_v1', catalogLayoutMode);
   }, [catalogLayoutMode]);
@@ -2261,6 +2513,9 @@ export default function App() {
   const normalizeDirectMediaUrl = (rawUrl: string): string => {
     const trimmed = (rawUrl || '').trim();
     if (!trimmed) return '';
+    if (/[?&](?:vcode|tg_file_id)=/i.test(trimmed) || trimmed.startsWith('/api/okru-proxy')) {
+      return trimmed;
+    }
     if (trimmed.includes('huggingface.co') && trimmed.includes('/blob/')) {
       return trimmed.replace('/blob/', '/resolve/');
     }
@@ -2380,7 +2635,8 @@ export default function App() {
       const urlMatch = lineForTelegram.match(/https?:\/\/[^\s"',|<>]+/);
       if (!urlMatch) return;
       const rawMatchedUrl = urlMatch[0];
-      const isTelegramUrl = /(?:t\.me|telegram\.me|telegram\.dog)\//i.test(rawMatchedUrl);
+      const isTelegramVaultStream = /[?&](?:vcode|tg_file_id)=/i.test(rawMatchedUrl);
+      const isTelegramUrl = !isTelegramVaultStream && /(?:t\.me|telegram\.me|telegram\.dog)\//i.test(rawMatchedUrl);
       const url = isTelegramUrl ? rawMatchedUrl : normalizeDirectMediaUrl(rawMatchedUrl);
 
       // Extract optional season prefix like S2 Ep 1, Season 2 Ep 3, S02 = ...
@@ -2670,8 +2926,14 @@ export default function App() {
         (h) => (h.includes('hero banner') || h.includes('home banner') || h.includes('banner')) && (h.includes('2') || h.includes('mobile') || h.includes('phone')),
       ]);
       const groupPostIdx = findHeaderCol([
-        (h) => h === 'group post' || h === 'grouppost' || h === 'group poster' || h === 'telegram poster' || h === 'telegram post',
-        (h) => h.includes('group post') || h.includes('grouppost') || h.includes('group poster'),
+        (h) =>
+          h === 'group post' ||
+          h === 'grouppost' ||
+          h === 'group_post' ||
+          h === 'group poster' ||
+          h === 'telegram poster' ||
+          h === 'telegram post',
+        (h) => h.includes('group post') || h.includes('grouppost') || h.includes('group_post') || h.includes('group poster'),
       ]);
       const seasonIdx = findHeaderCol([
         (h) => h === 'season' || h === 'seasons' || h === 'season no' || h === 'season number',

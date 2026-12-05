@@ -83,6 +83,7 @@ import {
   getAutoSubtitles,
   applyAdVocalRemoverFilter,
   restoreAdVocalRemoverFilter,
+  silenceVideoForFdTrack,
 } from '../services/subtitleVoiceEngine';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
@@ -130,9 +131,11 @@ import {
   resolveArchiveOrgDirectStream,
   resolveArchiveOrgMultiQualityStreams,
   resolveOkRuOrVkNativeStream,
+  resolveTelegramVaultStream,
   getCachedArchiveOrgDirectStream,
   getCachedArchiveOrgMultiQualityStreams,
   getCachedOkRuOrVkNativeStream,
+  getCachedTelegramVaultStream,
   preResolveStreamUrl,
   UniversalResolvedVideo,
   ExtractedQualityStream,
@@ -795,7 +798,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     src: string;
     hlsUrl?: string;
     qualities?: ExtractedQualityStream[];
-    provider?: 'archive' | 'okru' | 'vk';
+    provider?: 'archive' | 'okru' | 'vk' | 'telegram';
     errorMsg?: string;
   }>({ key: '', status: 'idle', src: '' });
   const [centerTapFlash, setCenterTapFlash] = useState<'play' | 'pause' | null>(null);
@@ -1923,7 +1926,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
 
     // 0ms Instant Hydrate from Memory / sessionStorage pre-resolution cache
-    if (meta.provider === 'archive') {
+    if (meta.provider === 'telegram') {
+      const instantTgUrl = getCachedTelegramVaultStream(meta.rawUrl);
+      if (instantTgUrl) {
+        setMediaErrorState(null);
+        setAsyncResolvedStream({
+          key: asyncResolveKey,
+          status: 'ready',
+          src: instantTgUrl,
+          provider: 'telegram',
+        });
+        return;
+      }
+    } else if (meta.provider === 'archive') {
       const instantArchiveStreams = getCachedArchiveOrgMultiQualityStreams(meta.id);
       const instantArchiveUrl = instantArchiveStreams?.length
         ? pickStreamQualityUrl(instantArchiveStreams, undefined, selectedQuality)
@@ -1966,7 +1981,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoLoading(true);
     setMediaErrorState(null);
 
-    if (meta.provider === 'archive') {
+    if (meta.provider === 'telegram') {
+      resolveTelegramVaultStream(meta.rawUrl).then((resolvedUrl) => {
+        if (cancelled) return;
+        if (resolvedUrl) {
+          setAsyncResolvedStream({
+            key: asyncResolveKey,
+            status: 'ready',
+            src: resolvedUrl,
+            provider: 'telegram',
+          });
+        } else {
+          setIsVideoLoading(false);
+          setMediaErrorState({
+            source: 'video',
+            reason: 'Could not decode this Telegram Vault stream link.',
+          });
+        }
+      });
+    } else if (meta.provider === 'archive') {
       resolveArchiveOrgMultiQualityStreams(meta.id).then((archiveStreams) => {
         if (cancelled) return;
         const picked = pickStreamQualityUrl(archiveStreams, undefined, selectedQuality);
@@ -2227,6 +2260,36 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     ? resolveVideoPlayerSource(currentPlayingStream.streamUrl, activeMirrorIndex)
     : null;
 
+  const enforceExternalAudioRouting = (vid: HTMLVideoElement | null) => {
+    if (!vid) return;
+    if (shouldMuteVideoForExternalAudio) {
+      silenceVideoForFdTrack(vid);
+      if (videoAudioNodeRef.current && videoAudioNodeRef.current.el === vid) {
+        videoAudioNodeRef.current.gain.gain.value = 0.0001;
+      }
+      if (studioAudioGraphRef.current && studioAudioGraphRef.current.el === vid) {
+        studioAudioGraphRef.current.gain.gain.value = 0.0001;
+      }
+      return;
+    }
+    if (isVoiceOnlyAdMode) {
+      if (videoAudioNodeRef.current && videoAudioNodeRef.current.el === vid) {
+        videoAudioNodeRef.current.gain.gain.value = 1;
+      }
+      vid.muted = userMasterMuted;
+      applyAdVocalRemoverFilter(vid);
+      return;
+    }
+    if (videoAudioNodeRef.current && videoAudioNodeRef.current.el === vid) {
+      videoAudioNodeRef.current.gain.gain.value = 1;
+    }
+    restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+    vid.muted = userMasterMuted;
+    if (!isSubtitleAudioOn) {
+      vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
+    }
+  };
+
   const attachVideoSilenceRouter = (vid: HTMLVideoElement, shouldSilence: boolean) => {
     try {
       let entry = videoAudioNodeRef.current;
@@ -2245,13 +2308,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         const ctx = new AudioCtx();
         const source = ctx.createMediaElementSource(vid);
         const gain = ctx.createGain();
-        gain.gain.value = shouldSilence ? 0 : 1;
+        gain.gain.value = shouldSilence ? 0.0001 : 1;
         source.connect(gain);
         gain.connect(ctx.destination);
         entry = { el: vid, ctx, gain };
         videoAudioNodeRef.current = entry;
       } else {
-        entry.gain.gain.value = shouldSilence ? 0 : 1;
+        entry.gain.gain.value = shouldSilence ? 0.0001 : 1;
       }
       if (entry.ctx.state === 'suspended') {
         entry.ctx.resume().catch(() => {});
@@ -2305,9 +2368,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     aud.muted = userMasterMuted;
     aud.playbackRate = vid.playbackRate || playbackSpeed;
 
-    const targetTime = Math.max(0, vid.currentTime + audioSyncOffset);
+    const effectiveSyncOffset = audioSyncOffset + (activeEditProfile?.lipSyncOffsetSec || 0);
+    const targetTime = Math.max(0, vid.currentTime + effectiveSyncOffset);
     const drift = Math.abs(aud.currentTime - targetTime);
-    if (Number.isFinite(targetTime) && (immediateSeek ? drift > 0.12 : drift > 0.45)) {
+    if (Number.isFinite(targetTime) && (immediateSeek ? drift > 0.08 : drift > 0.45)) {
       try {
         aud.currentTime = targetTime;
       } catch {
@@ -2315,20 +2379,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     }
 
-    // FD{ep} full mode: strictly mute native <video>; AD{ep} voice-only mode: keep <video> unmuted with BGM-preserving vocal remover
-    if (shouldMuteVideoForExternalAudio) {
-      vid.muted = true;
-      vid.volume = 0;
-    } else if (isVoiceOnlyAdMode) {
-      vid.muted = userMasterMuted;
-      applyAdVocalRemoverFilter(vid);
-    } else {
-      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
-      vid.muted = userMasterMuted;
-      if (!isSubtitleAudioOn) {
-        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
-      }
-    }
+    // FD{ep} full mode: strictly mute native <video> + all WebAudio gains; AD{ep} voice-only mode: keep <video> unmuted with -16dB vocal-remover + 45% BGM
+    enforceExternalAudioRouting(vid);
 
     // Lockstep external audio start as soon as first video frame is ready (readyState >= 2)
     const videoReadyAndPlaying = vid.readyState >= 2 && !vid.paused;
@@ -2338,15 +2390,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           .play()
           .then(() => {
             setIsExternalAudioConfirmedPlaying(true);
-            if (videoRef.current) {
-              if (shouldMuteVideoForExternalAudio) {
-                videoRef.current.muted = true;
-                videoRef.current.volume = 0;
-              } else if (isVoiceOnlyAdMode) {
-                videoRef.current.muted = userMasterMuted;
-                applyAdVocalRemoverFilter(videoRef.current);
-              }
-            }
+            enforceExternalAudioRouting(videoRef.current);
           })
           .catch(() => {
             setIsExternalAudioConfirmedPlaying(false);
@@ -2447,7 +2491,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           } else {
             setIsVideoLoading(false);
             setIsMidStreamBuffering(false);
-            if (resolvedPlayerSource?.asyncProvider && resolvedPlayerSource.src) {
+            if (
+              resolvedPlayerSource?.asyncProvider &&
+              resolvedPlayerSource.asyncProvider.provider !== 'telegram' &&
+              resolvedPlayerSource.src
+            ) {
               setMediaErrorState(null);
               setAsyncResolvedStream({
                 key: asyncResolveKey,
@@ -2491,7 +2539,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const activeAudibleUrl =
     (!isExternalAudioActive || isVoiceOnlyAdMode) && resolvedPlayerSource?.type === 'video' ? effectiveVideoSrc : '';
   const wantsAudioStudio =
-    (!isExternalAudioActive || isVoiceOnlyAdMode) && !isSubtitleAudioOn && (audioEqMode !== 'normal' || volumeBoost > 100);
+    (!isExternalAudioActive || isVoiceOnlyAdMode) &&
+    !shouldMuteVideoForExternalAudio &&
+    !isSubtitleAudioOn &&
+    (audioEqMode !== 'normal' || volumeBoost > 100);
   const wantsCorsVideo = Boolean(activeAudibleUrl);
 
   useEffect(() => {
@@ -2637,18 +2688,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     if (isExternalAudioActive) {
       if (vid) {
-        if (shouldMuteVideoForExternalAudio) {
-          vid.muted = true;
-          vid.volume = 0;
-        } else if (isVoiceOnlyAdMode) {
-          vid.muted = userMasterMuted;
-          applyAdVocalRemoverFilter(vid);
-        } else {
-          restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
-          vid.muted = userMasterMuted;
-          if (!isSubtitleAudioOn) {
-            vid.volume = audibleCorsSupported && wantsAudioStudio ? (userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume))) : nativeVol;
-          }
+        enforceExternalAudioRouting(vid);
+        if (!shouldMuteVideoForExternalAudio && !isVoiceOnlyAdMode && !isSubtitleAudioOn) {
+          vid.volume = audibleCorsSupported && wantsAudioStudio ? (userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume))) : nativeVol;
         }
       }
       if (aud && vid) {
@@ -2674,15 +2716,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               .play()
               .then(() => {
                 setIsExternalAudioConfirmedPlaying(true);
-                if (videoRef.current) {
-                  if (shouldMuteVideoForExternalAudio) {
-                    videoRef.current.muted = true;
-                    videoRef.current.volume = 0;
-                  } else if (isVoiceOnlyAdMode) {
-                    videoRef.current.muted = userMasterMuted;
-                    applyAdVocalRemoverFilter(videoRef.current);
-                  }
-                }
+                enforceExternalAudioRouting(videoRef.current);
               })
               .catch(() => {});
           }
@@ -3395,13 +3429,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       };
 
       if (isExternalAudioActive && aud && !aud.error && !forceBuiltinAudio) {
-        if (shouldMuteVideoForExternalAudio) {
-          vid.muted = true;
-          vid.volume = 0;
-        } else if (isVoiceOnlyAdMode) {
-          vid.muted = userMasterMuted;
-          applyAdVocalRemoverFilter(vid);
-        }
+        enforceExternalAudioRouting(vid);
         const targetAudioTime = Math.max(0, vid.currentTime + audioSyncOffset);
         try {
           aud.currentTime = targetAudioTime;
@@ -3414,15 +3442,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           .play()
           .then(() => {
             setIsExternalAudioConfirmedPlaying(true);
-            if (videoRef.current) {
-              if (shouldMuteVideoForExternalAudio) {
-                videoRef.current.muted = true;
-                videoRef.current.volume = 0;
-              } else if (isVoiceOnlyAdMode) {
-                videoRef.current.muted = userMasterMuted;
-                applyAdVocalRemoverFilter(videoRef.current);
-              }
-            }
+            enforceExternalAudioRouting(videoRef.current);
           })
           .catch(() => {});
       } else {
@@ -3584,9 +3604,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     if (videoRef.current) {
       const vid = videoRef.current;
-      const nextTime = Math.max(0, vid.currentTime + deltaSeconds);
+      const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : videoDuration;
+      const rawNext = Math.max(0, vid.currentTime + deltaSeconds);
+      const nextTime = dur > 0 ? Math.min(dur, rawNext) : rawNext;
       voiceEngineRef.current?.onSeekingStop();
-      vid.currentTime = nextTime;
+      try {
+        vid.currentTime = nextTime;
+      } catch {}
+      lastTimeCommitMsRef.current = Date.now();
+      setCurrentVideoTime(nextTime);
       syncAudioToVideo(!vid.paused, true);
       syncSubtitleAndVoiceOnTime(nextTime, true, vid.paused);
       if (deltaSeconds === -10 || deltaSeconds === 10) {
@@ -4322,11 +4348,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const vid = videoRef.current;
     if (!vid || resolvedPlayerSource?.type !== 'video') return;
     const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : videoDuration;
-    const clamped = Math.max(0, Math.min(dur || nextSec, nextSec));
+    const clamped = Math.max(0, dur > 0 ? Math.min(dur, nextSec) : nextSec);
     voiceEngineRef.current?.onSeekingStop();
     try {
       vid.currentTime = clamped;
     } catch {}
+    lastTimeCommitMsRef.current = Date.now();
     setCurrentVideoTime(clamped);
     syncAudioToVideo(!vid.paused, true);
     syncSubtitleAndVoiceOnTime(clamped, true, vid.paused);
@@ -4909,7 +4936,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 ref={videoRef}
                 key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}`}
                 src={isHlsVideoSrc ? undefined : effectiveVideoSrc || undefined}
-                crossOrigin={(!isExternalAudioActive || isVoiceOnlyAdMode) && audibleCorsSupported ? 'anonymous' : undefined}
+                crossOrigin={
+                  (!isExternalAudioActive || isVoiceOnlyAdMode) &&
+                  (!(
+                    resolvedPlayerSource?.asyncProvider?.provider === 'telegram' ||
+                    /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id)=/i.test(effectiveVideoSrc || '')
+                  ) ||
+                    isVoiceOnlyAdMode) &&
+                  audibleCorsSupported
+                    ? 'anonymous'
+                    : undefined
+                }
                 poster={activeCustomThumbnail || drama.backdrop || drama.poster || ''}
                 controls={false}
                 preload="auto"
@@ -4944,19 +4981,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     setVideoDuration(vid.duration);
                   }
                   voiceEngineRef.current?.attachVideo(vid);
-                  if (shouldMuteVideoForExternalAudio) {
-                    vid.muted = true;
-                    vid.volume = 0;
-                  } else if (isVoiceOnlyAdMode) {
-                    vid.muted = userMasterMuted;
-                    applyAdVocalRemoverFilter(vid);
-                  } else {
-                    vid.muted = userMasterMuted;
-                    if (!isSubtitleAudioOn) {
-                      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
-                      vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
-                      applyStudioEqGraph(vid);
-                    }
+                  enforceExternalAudioRouting(vid);
+                  if (!shouldMuteVideoForExternalAudio && !isVoiceOnlyAdMode && !isSubtitleAudioOn) {
+                    applyStudioEqGraph(vid);
                   }
                   const trimStart = activeEditProfile?.trimStartSec || 0;
                   const pending = pendingRestoreTimeRef.current;
@@ -5022,7 +5049,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                   setIsVideoLoading(false);
                   setIsMidStreamBuffering(false);
-                  if (resolvedPlayerSource?.asyncProvider && resolvedPlayerSource.src) {
+                  if (
+                    resolvedPlayerSource?.asyncProvider &&
+                    resolvedPlayerSource.asyncProvider.provider !== 'telegram' &&
+                    resolvedPlayerSource.src
+                  ) {
                     setMediaErrorState(null);
                     setAsyncResolvedStream({
                       key: asyncResolveKey,
@@ -5046,19 +5077,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   setIsMidStreamBuffering(false);
                   setIsVideoFrameReady(true);
                   setMediaErrorState(null);
-                  if (shouldMuteVideoForExternalAudio) {
-                    vid.muted = true;
-                    vid.volume = 0;
-                  } else if (isVoiceOnlyAdMode) {
-                    vid.muted = userMasterMuted;
-                    applyAdVocalRemoverFilter(vid);
-                  } else {
-                    vid.muted = userMasterMuted;
-                    if (!isSubtitleAudioOn) {
-                      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
-                      vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
-                      applyStudioEqGraph(vid);
-                    }
+                  enforceExternalAudioRouting(vid);
+                  if (!shouldMuteVideoForExternalAudio && !isVoiceOnlyAdMode && !isSubtitleAudioOn) {
+                    applyStudioEqGraph(vid);
                   }
                   if (isCinematicIntroPlayingRef.current) {
                     if (!vid.paused) vid.pause();
@@ -5087,21 +5108,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   bufferingPausedRef.current = false;
                   lastPlaybackTickMsRef.current = Date.now();
                   bumpPlayerControlsActivity();
-                  if (vid) {
-                    if (shouldMuteVideoForExternalAudio) {
-                      vid.muted = true;
-                      vid.volume = 0;
-                    } else if (isVoiceOnlyAdMode) {
-                      vid.muted = userMasterMuted;
-                      applyAdVocalRemoverFilter(vid);
-                    } else {
-                      vid.muted = userMasterMuted;
-                      if (!isSubtitleAudioOn) {
-                        restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
-                        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
-                      }
-                    }
-                  }
+                  enforceExternalAudioRouting(vid);
                   voiceEngineRef.current?.attachVideo(vid);
                   syncAudioToVideo(false);
                   if (vid) {
@@ -5130,21 +5137,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   setIsVideoFrameReady(true);
                   setMediaErrorState(null);
                   lastPlaybackTickMsRef.current = Date.now();
-                  if (vid) {
-                    if (shouldMuteVideoForExternalAudio) {
-                      vid.muted = true;
-                      vid.volume = 0;
-                    } else if (isVoiceOnlyAdMode) {
-                      vid.muted = userMasterMuted;
-                      applyAdVocalRemoverFilter(vid);
-                    } else {
-                      vid.muted = userMasterMuted;
-                      if (!isSubtitleAudioOn) {
-                        restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
-                        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
-                      }
-                    }
-                  }
+                  enforceExternalAudioRouting(vid);
                   voiceEngineRef.current?.attachVideo(vid);
                   syncAudioToVideo(true);
                   if (vid) {
@@ -5215,19 +5208,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     audioRef.current.pause();
                   }
                   const vid = videoRef.current;
-                  syncAudioToVideo(false, true);
                   if (vid) {
+                    lastTimeCommitMsRef.current = Date.now();
+                    setCurrentVideoTime(vid.currentTime || 0);
                     const { matchedCue } = getSubtitleIndicesAtTime(vid.currentTime);
                     activeCueRef.current = matchedCue;
                     setActiveCue(matchedCue);
                   }
+                  syncAudioToVideo(false, true);
                 }}
                 onSeeked={() => {
                   const vid = videoRef.current;
                   clearMidBufferTimer();
                   setIsMidStreamBuffering(false);
-                  if (vid && vid.readyState >= 2) {
-                    setIsVideoFrameReady(true);
+                  if (vid) {
+                    if (vid.readyState >= 2) {
+                      setIsVideoFrameReady(true);
+                    }
+                    vid.playbackRate = effectivePlaybackRate;
+                    lastTimeCommitMsRef.current = Date.now();
+                    setCurrentVideoTime(vid.currentTime || 0);
                   }
                   syncAudioToVideo(!vid?.paused, true);
                   if (vid) {
@@ -5244,8 +5244,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 onVolumeChange={(e) => {
                   const vid = e.currentTarget;
                   if (shouldMuteVideoForExternalAudio) {
-                    vid.muted = true;
-                    vid.volume = 0;
+                    silenceVideoForFdTrack(vid);
+                    if (videoAudioNodeRef.current && videoAudioNodeRef.current.el === vid) {
+                      videoAudioNodeRef.current.gain.gain.value = 0.0001;
+                    }
+                    if (studioAudioGraphRef.current && studioAudioGraphRef.current.el === vid) {
+                      studioAudioGraphRef.current.gain.gain.value = 0.0001;
+                    }
                     return;
                   }
                   if (vid.dataset.afpInternalDuck === '1' || isSubtitleAudioOn || isVoiceOnlyAdMode) {
@@ -5435,6 +5440,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       nextMeta.asyncProvider?.provider === 'vk'
                     ) {
                       void resolveOkRuOrVkNativeStream(nextMeta.asyncProvider.rawUrl);
+                    } else if (nextMeta.asyncProvider?.provider === 'telegram') {
+                      void resolveTelegramVaultStream(nextMeta.asyncProvider.rawUrl);
                     }
                   }
 
@@ -5452,8 +5459,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   if (isExternalAudioActive && audioRef.current && nowWall - lastExternalAudioSyncMsRef.current >= 250) {
                     lastExternalAudioSyncMsRef.current = nowWall;
                     const aud = audioRef.current;
-                    vid.muted = true;
-                    vid.volume = 0;
+                    enforceExternalAudioRouting(vid);
                     if (vid.readyState >= 2 && !vid.paused) {
                       const targetTime = Math.max(0, vid.currentTime + effectiveSyncOffset);
                       if (Number.isFinite(targetTime) && Math.abs(aud.currentTime - targetTime) > 0.45) {
@@ -5732,6 +5738,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       max={videoDuration > 0 ? videoDuration : 100}
                       step={0.1}
                       value={Math.min(currentVideoTime, videoDuration > 0 ? videoDuration : 100)}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onInput={(e) => handleTimelineScrub(Number((e.target as HTMLInputElement).value))}
                       onChange={(e) => handleTimelineScrub(Number(e.target.value))}
                       aria-label="Seek video timeline"
                       className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
@@ -6077,15 +6086,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               }}
               onPlaying={() => {
                 setIsExternalAudioConfirmedPlaying(true);
-                if (videoRef.current) {
-                  if (shouldMuteVideoForExternalAudio) {
-                    videoRef.current.muted = true;
-                    videoRef.current.volume = 0;
-                  } else if (isVoiceOnlyAdMode) {
-                    videoRef.current.muted = userMasterMuted;
-                    applyAdVocalRemoverFilter(videoRef.current);
-                  }
-                }
+                enforceExternalAudioRouting(videoRef.current);
               }}
               onPause={() => {
                 setIsExternalAudioConfirmedPlaying(false);

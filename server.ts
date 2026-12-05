@@ -681,7 +681,7 @@ function injectWatchOgMeta(
 
 async function startServer(): Promise<void> {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '35mb' }));
 
   const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
   const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
@@ -1257,6 +1257,131 @@ async function startServer(): Promise<void> {
       res.status(500).json({ ok: false, error: 'Telegram release proxy error.' });
     }
   });
+
+  // Admin Dubbed Audio Upload to Telegram Bot (returns streamable /api/okru-proxy?tg_file_id=... URL)
+  app.post(
+    '/api/telegram/upload-audio',
+    express.raw({ type: ['audio/*', 'application/octet-stream'], limit: '45mb' }),
+    async (req: Request, res: Response) => {
+      try {
+        const ct = (req.headers['content-type'] || '').toLowerCase();
+        let audioBuffer: Buffer | null = null;
+        let fileName = 'dubbed-audio.wav';
+        let title = 'AsiaFlix Prime Dubbed Track';
+        let performer = 'AsiaFlix Prime Studio';
+        let epNum = 1;
+        let requestedChatId: unknown = '';
+        let requestedBotToken: unknown = '';
+
+        if (Buffer.isBuffer(req.body) && req.body.length > 0) {
+          audioBuffer = req.body;
+          fileName = typeof req.query.fileName === 'string' && req.query.fileName.trim() ? req.query.fileName.trim() : fileName;
+          title = typeof req.query.title === 'string' && req.query.title.trim() ? req.query.title.trim() : title;
+          performer = typeof req.query.performer === 'string' && req.query.performer.trim() ? req.query.performer.trim() : performer;
+          epNum = Math.max(1, parseInt(String(req.query.epNum || '1'), 10) || 1);
+          requestedChatId = req.query.chatId || '';
+        } else if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+          const body = req.body as Record<string, unknown>;
+          const rawB64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+          if (rawB64) {
+            const b64Part = rawB64.includes(',') ? rawB64.split(',')[1] || '' : rawB64;
+            audioBuffer = Buffer.from(b64Part, 'base64');
+          }
+          if (typeof body.fileName === 'string' && body.fileName.trim()) fileName = body.fileName.trim();
+          if (typeof body.title === 'string' && body.title.trim()) title = body.title.trim();
+          if (typeof body.performer === 'string' && body.performer.trim()) performer = body.performer.trim();
+          if (typeof body.epNum === 'number' || typeof body.epNum === 'string') {
+            epNum = Math.max(1, parseInt(String(body.epNum), 10) || 1);
+          }
+          requestedChatId = body.chatId;
+          requestedBotToken = body.botToken;
+        }
+
+        if (!audioBuffer || audioBuffer.length === 0) {
+          res.status(400).json({ ok: false, error: ct.includes('multipart/form-data') ? 'Use JSON audioBase64 or binary audio/* body.' : 'Missing audio payload.' });
+          return;
+        }
+
+        const tokens = collectTelegramTokens(requestedBotToken, false);
+        if (tokens.length === 0) {
+          res.status(500).json({
+            ok: false,
+            error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in environment variables.',
+          });
+          return;
+        }
+
+        const rawChat = typeof requestedChatId === 'string' && isValidChatIdFormat(requestedChatId.trim()) ? requestedChatId.trim() : '';
+        const envArchive = (process.env.TELEGRAM_AUDIO_CHAT_ID || '').trim();
+        const envStream = (process.env.TELEGRAM_STREAM_CHAT_ID || '')
+          .split(',')
+          .map((s) => s.trim())
+          .find((s) => isValidChatIdFormat(s) && s.toLowerCase() !== '@aisaflixprime');
+        const targetChatId = rawChat || (envArchive && isValidChatIdFormat(envArchive) ? envArchive : '') || envStream || '-1005623977250';
+
+        const safeFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || `episode-AD${epNum}.wav`;
+        const mimeType = safeFileName.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav';
+        const caption = `🎙️ ${title} — Ep ${epNum} Dubbed Track (${(audioBuffer.length / (1024 * 1024)).toFixed(2)} MB)`;
+        let lastError = 'Telegram upload failed.';
+
+        for (const token of tokens) {
+          for (const method of ['sendAudio', 'sendDocument'] as const) {
+            try {
+              const tgForm = new FormData();
+              tgForm.append('chat_id', targetChatId);
+              tgForm.append(
+                method === 'sendAudio' ? 'audio' : 'document',
+                new Blob([Uint8Array.from(audioBuffer)], { type: mimeType }),
+                safeFileName
+              );
+              if (method === 'sendAudio') {
+                tgForm.append('title', title.slice(0, 120));
+                tgForm.append('performer', performer.slice(0, 80));
+              }
+              tgForm.append('caption', caption.slice(0, 1024));
+              tgForm.append('disable_notification', 'true');
+
+              const tgResp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+                method: 'POST',
+                body: tgForm,
+              });
+              const data = (await tgResp.json().catch(() => ({}))) as {
+                ok?: boolean;
+                result?: {
+                  audio?: { file_id?: string; file_size?: number };
+                  document?: { file_id?: string; file_size?: number };
+                  voice?: { file_id?: string; file_size?: number };
+                };
+                description?: string;
+              };
+              const mediaMeta = data.result?.audio || data.result?.document || data.result?.voice;
+              if (data.ok && mediaMeta?.file_id) {
+                const finalSize = Number(mediaMeta.file_size || audioBuffer.length);
+                const streamUrl = `${SITE_BASE_URL}/api/okru-proxy?tg_file_id=${encodeURIComponent(mediaMeta.file_id)}`;
+                res.json({
+                  ok: true,
+                  fileId: mediaMeta.file_id,
+                  fileSize: finalSize,
+                  sizeMb: Number((finalSize / (1024 * 1024)).toFixed(2)),
+                  exceedsGetFile20Mb: finalSize > 20 * 1024 * 1024,
+                  streamUrl,
+                  chatId: targetChatId,
+                });
+                return;
+              }
+              if (data.description) lastError = data.description;
+            } catch (err) {
+              lastError = err instanceof Error ? err.message : 'Network error uploading audio.';
+            }
+          }
+        }
+
+        res.status(502).json({ ok: false, error: lastError });
+      } catch (err) {
+        res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Telegram audio upload error.' });
+      }
+    }
+  );
 
   // 0. Server-side Subtitle / Caption Translation Proxy (/api/translate — supports GET & POST)
   const handleTranslate = async (text: string, targetLang: string, res: Response) => {

@@ -368,7 +368,49 @@ const recentReleaseDedupCache = new Map<string, number>();
 
 export const onRequestPost = async (context: { request: Request; env: Env }) => {
   try {
-    const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
+    const contentType = (context.request.headers.get('content-type') || '').toLowerCase();
+    let body: Record<string, unknown> = {};
+    let multipartPhotoBin: Uint8Array | null = null;
+
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await context.request.formData();
+      const photoEntry = formData.get('photo') || formData.get('image') || formData.get('file');
+      if (photoEntry && typeof photoEntry !== 'string') {
+        const ab = await photoEntry.arrayBuffer();
+        if (ab.byteLength > 0) multipartPhotoBin = new Uint8Array(ab);
+      }
+      const chatIdsRaw = formData.get('chatIds');
+      let parsedChatIds: unknown;
+      if (typeof chatIdsRaw === 'string' && chatIdsRaw.trim()) {
+        try {
+          parsedChatIds = JSON.parse(chatIdsRaw);
+        } catch {
+          parsedChatIds = chatIdsRaw.split(',').map((s) => s.trim());
+        }
+      }
+      const markupRaw = formData.get('replyMarkup');
+      let parsedMarkup: unknown;
+      if (typeof markupRaw === 'string' && markupRaw.trim()) {
+        try {
+          parsedMarkup = JSON.parse(markupRaw);
+        } catch {}
+      }
+      body = {
+        caption: formData.get('caption') ?? '',
+        text: formData.get('text') ?? '',
+        chatId: formData.get('chatId') ?? '',
+        chatIds: parsedChatIds,
+        imageUrl: formData.get('imageUrl') ?? '',
+        photoUrl: formData.get('photoUrl') ?? '',
+        imageBase64: formData.get('imageBase64') ?? '',
+        title: formData.get('title') ?? '',
+        botToken: formData.get('botToken') ?? '',
+        replyMarkup: parsedMarkup,
+      };
+    } else {
+      body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
+    }
+
     const rawCaptionInput =
       typeof body.caption === 'string' && body.caption.trim()
         ? body.caption.trim()
@@ -466,8 +508,8 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         ? body.photoUrl.trim()
         : '';
 
-    let imageBin: Uint8Array | null = null;
-    if (imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
+    let imageBin: Uint8Array | null = multipartPhotoBin;
+    if (!imageBin && imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
       const b64 = imageBase64.split(',')[1] || '';
       const rawStr = atob(b64);
       imageBin = new Uint8Array(rawStr.length);

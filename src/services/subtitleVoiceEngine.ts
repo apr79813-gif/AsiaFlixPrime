@@ -75,33 +75,33 @@ export const STUDIO_15_PERSONAS: ProfileId[] = [
 ];
 
 export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
-  LEAD_MALE: { id: 'LEAD_MALE', label: 'Hero / Male Lead', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.98, detuneCents: -10, gender: 'M' },
-  LEAD_FEMALE: { id: 'LEAD_FEMALE', label: 'Heroine / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.01, basePitch: 1.02, detuneCents: 10, gender: 'F' },
-  SUPPORT_MALE_AUTHORITY: { id: 'SUPPORT_MALE_AUTHORITY', label: 'Senior Authority / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.95, basePitch: 0.89, detuneCents: -75, gender: 'M' },
-  SUPPORT_FEMALE_YOUTH: { id: 'SUPPORT_FEMALE_YOUTH', label: 'Supporting Youth / Friend', voice: 'hi-IN-SwaraNeural', baseRate: 1.05, basePitch: 1.06, detuneCents: 35, gender: 'F' },
-  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.0, basePitch: 1.02, detuneCents: 10, gender: 'F' },
-  Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 0.92, detuneCents: -75, gender: 'M' },
-  Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.98, detuneCents: -10, gender: 'M' },
+  LEAD_MALE: { id: 'LEAD_MALE', label: 'Hero / Male Lead', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.98, detuneCents: -10, gender: 'M' },
+  LEAD_FEMALE: { id: 'LEAD_FEMALE', label: 'Heroine / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  SUPPORT_MALE_AUTHORITY: { id: 'SUPPORT_MALE_AUTHORITY', label: 'Senior Authority / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.89, detuneCents: -75, gender: 'M' },
+  SUPPORT_FEMALE_YOUTH: { id: 'SUPPORT_FEMALE_YOUTH', label: 'Supporting Youth / Friend', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.06, detuneCents: 35, gender: 'F' },
+  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.92, detuneCents: -75, gender: 'M' },
+  Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.98, detuneCents: -10, gender: 'M' },
   Young_Concubine: { id: 'Young_Concubine', label: 'Young Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.04, detuneCents: 25, gender: 'F' },
-  Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.97, basePitch: 0.94, detuneCents: -60, gender: 'M' },
-  Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 1.01, basePitch: 0.96, detuneCents: -35, gender: 'M' },
+  Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.94, detuneCents: -60, gender: 'M' },
+  Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 0.96, detuneCents: -35, gender: 'M' },
   Lady_In_Waiting: { id: 'Lady_In_Waiting', label: 'Lady-in-Waiting / Friend', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 1.03, detuneCents: 20, gender: 'F' },
-  Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 1.04, basePitch: 1.0, detuneCents: 0, gender: 'M' },
+  Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 1.0, detuneCents: 0, gender: 'M' },
   Queen_Dowager: { id: 'Queen_Dowager', label: 'Queen Dowager / Matriarch', voice: 'en-IN-NeerjaNeural', baseRate: 0.96, basePitch: 0.97, detuneCents: -35, gender: 'F' },
-  Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 1.02, basePitch: 0.97, detuneCents: -20, gender: 'M' },
-  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.01, basePitch: 1.01, detuneCents: 0, gender: 'F' },
-  Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 1.04, basePitch: 1.0, detuneCents: 10, gender: 'M' },
-  Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.93, detuneCents: -80, gender: 'M' },
-  Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant (Adult F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.04, basePitch: 1.03, detuneCents: 20, gender: 'F' },
-  Child_Char: { id: 'Child_Char', label: 'Young Character', voice: 'hi-IN-SwaraNeural', baseRate: 1.05, basePitch: 1.08, detuneCents: 65, gender: 'F' },
-  Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 1.02, basePitch: 0.98, detuneCents: 0, gender: 'M' },
-  Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 1.04, basePitch: 1.01, detuneCents: 15, gender: 'M' },
-  Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.99, basePitch: 0.93, detuneCents: -75, gender: 'M' },
-  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.02, basePitch: 1.02, detuneCents: 0, gender: 'F' },
+  Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 0.97, detuneCents: -20, gender: 'M' },
+  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.01, detuneCents: 0, gender: 'F' },
+  Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 1.0, detuneCents: 10, gender: 'M' },
+  Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.93, detuneCents: -80, gender: 'M' },
+  Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant (Adult F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 1.03, detuneCents: 20, gender: 'F' },
+  Child_Char: { id: 'Child_Char', label: 'Young Character', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.08, detuneCents: 65, gender: 'F' },
+  Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.98, detuneCents: 0, gender: 'M' },
+  Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 1.01, detuneCents: 15, gender: 'M' },
+  Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.93, detuneCents: -75, gender: 'M' },
+  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.02, detuneCents: 0, gender: 'F' },
   Female_Char_2: { id: 'Female_Char_2', label: 'Noble Woman (F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 0.99, detuneCents: -15, gender: 'F' },
-  Female_Char_3: { id: 'Female_Char_3', label: 'Young Woman (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 25, gender: 'F' },
-  Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.99, basePitch: 0.92, detuneCents: -90, gender: 'M' },
-  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 30, gender: 'F' },
+  Female_Char_3: { id: 'Female_Char_3', label: 'Young Woman (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.04, detuneCents: 25, gender: 'F' },
+  Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.92, detuneCents: -90, gender: 'M' },
+  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.04, detuneCents: 30, gender: 'F' },
 };
 
 const PROFILE_ROTATION: ProfileId[] = [
@@ -1064,7 +1064,7 @@ function getOrCreateAdVocalGraph(video: HTMLVideoElement) {
     srcNode.connect(dryGain);
     dryGain.connect(ctx.destination);
 
-    // Center-vocal suppression (-14dB across 300Hz-3400Hz) + 42% Stereo BGM & SFX bed
+    // Center-vocal suppression (-16dB across 300Hz-3400Hz) + 45% Stereo BGM & SFX bed
     const adWetGain = ctx.createGain();
     adWetGain.gain.value = 0.0;
 
@@ -1079,7 +1079,7 @@ function getOrCreateAdVocalGraph(video: HTMLVideoElement) {
     const lInv = ctx.createGain();
     lInv.gain.value = -1.0;
     const sideGain = ctx.createGain();
-    sideGain.gain.value = 0.42;
+    sideGain.gain.value = 0.45;
 
     srcNode.connect(splitter);
     splitter.connect(lGain, 0);
@@ -1102,7 +1102,7 @@ function getOrCreateAdVocalGraph(video: HTMLVideoElement) {
     nMid.type = 'peaking';
     nMid.frequency.value = 1100;
     nMid.Q.value = 0.85;
-    nMid.gain.value = -14;
+    nMid.gain.value = -16;
 
     const nHigh = ctx.createBiquadFilter();
     nHigh.type = 'peaking';
@@ -1119,7 +1119,7 @@ function getOrCreateAdVocalGraph(video: HTMLVideoElement) {
     nHigh.connect(centerAtten);
 
     const bgmGain = ctx.createGain();
-    bgmGain.gain.value = 0.48;
+    bgmGain.gain.value = 0.45;
     centerAtten.connect(bgmGain);
     sideGain.connect(bgmGain);
     bgmGain.connect(adWetGain);
@@ -1141,7 +1141,7 @@ export function applyAdVocalRemoverFilter(video: HTMLVideoElement | null): boole
     graph.dryGain.gain.setTargetAtTime(0.0, now, 0.04);
     graph.adWetGain.gain.setTargetAtTime(1.0, now, 0.04);
     graph.nLow.gain.setTargetAtTime(-7, now, 0.04);
-    graph.nMid.gain.setTargetAtTime(-14, now, 0.04);
+    graph.nMid.gain.setTargetAtTime(-16, now, 0.04);
     graph.nHigh.gain.setTargetAtTime(-7, now, 0.04);
     graph.bgmGain.gain.setTargetAtTime(0.45, now, 0.04);
     try {
@@ -1160,13 +1160,35 @@ export function applyAdVocalRemoverFilter(video: HTMLVideoElement | null): boole
   return false;
 }
 
+export function silenceVideoForFdTrack(video: HTMLVideoElement | null): void {
+  if (!video) return;
+  try {
+    video.dataset.afpInternalDuck = '0';
+    video.muted = true;
+    video.volume = 0;
+  } catch {}
+  const graph = AD_VOCAL_GRAPH_MAP.get(video);
+  if (graph) {
+    try {
+      const now = graph.ctx.currentTime;
+      graph.dryGain.gain.setValueAtTime(0.0001, now);
+      graph.adWetGain.gain.setValueAtTime(0.0001, now);
+      graph.bgmGain.gain.setValueAtTime(0.0001, now);
+      graph.dryGain.gain.value = 0.0001;
+      graph.adWetGain.gain.value = 0.0001;
+      graph.bgmGain.gain.value = 0.0001;
+    } catch {}
+  }
+}
+
 export function restoreAdVocalRemoverFilter(video: HTMLVideoElement | null, userVolume = 1.0, userMuted = false): void {
   if (!video) return;
   const graph = AD_VOCAL_GRAPH_MAP.get(video);
   if (graph) {
     const now = graph.ctx.currentTime;
     graph.adWetGain.gain.setTargetAtTime(0.0, now, 0.04);
-    graph.dryGain.gain.setTargetAtTime(1.0, now, 0.04);
+    graph.bgmGain.gain.setTargetAtTime(0.45, now, 0.04);
+    graph.dryGain.gain.setTargetAtTime(userMuted ? 0.0001 : 1.0, now, 0.04);
   }
   try {
     if (video.dataset.afpInternalDuck === '1') {
@@ -2210,6 +2232,11 @@ export class SubtitleVoiceEngine {
       pitch: String(effectivePitch),
     });
 
+    const gtxLang = encodeURIComponent(this.activeLangCode || 'hi');
+    const gtxDirectUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${gtxLang}&client=tw-ob&q=${encodeURIComponent(
+      turn.text.slice(0, 220)
+    )}`;
+
     const attempts: Array<(signal: AbortSignal) => Promise<Response>> = [
       (signal) =>
         fetch('/api/tts', {
@@ -2220,6 +2247,8 @@ export class SubtitleVoiceEngine {
         }),
       (signal) => fetch(`/api/neural-tts?${qsBase.toString()}`, { signal }),
       (signal) => fetch(`/api/neural-tts?${qsBase.toString()}&provider=gtx`, { signal }),
+      (signal) => fetch(`https://corsproxy.io/?${encodeURIComponent(gtxDirectUrl)}`, { signal }),
+      (signal) => fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(gtxDirectUrl)}`, { signal }),
     ];
 
     for (const doFetch of attempts) {
@@ -2467,44 +2496,9 @@ export class SubtitleVoiceEngine {
     mood: 'murmur' | 'cheer' | 'gasp' = 'murmur',
     durationSec = 2.4
   ): void {
-    const ctx = this.ensureAudioContext();
-    if (!ctx || !this.enabled) return;
-    try {
-      const len = Math.floor(ctx.sampleRate * Math.max(0.9, Math.min(4.0, durationSec)));
-      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
-      for (let ch = 0; ch < 2; ch++) {
-        const data = buf.getChannelData(ch);
-        let b0 = 0;
-        let b1 = 0;
-        let b2 = 0;
-        for (let i = 0; i < len; i++) {
-          const white = Math.random() * 2 - 1;
-          b0 = 0.99 * b0 + white * 0.05;
-          b1 = 0.96 * b1 + white * 0.08;
-          b2 = 0.85 * b2 + white * 0.12;
-          const env =
-            Math.sin((Math.PI * i) / len) *
-            (mood === 'cheer' ? 0.22 : mood === 'gasp' ? 0.19 : 0.12);
-          const wave = Math.sin((i / ctx.sampleRate) * (mood === 'cheer' ? 280 : 145) + ch * 1.4);
-          data[i] = (b0 + b1 * 0.6 + b2 * 0.25 + wave * 0.04) * env;
-        }
-      }
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = mood === 'cheer' ? 980 : mood === 'gasp' ? 760 : 520;
-      bp.Q.value = 0.8;
-      const pan = ctx.createStereoPanner();
-      pan.pan.value = mood === 'gasp' ? 0.15 : -0.1;
-      const g = ctx.createGain();
-      g.gain.value = 0.14;
-      src.connect(bp);
-      bp.connect(pan);
-      pan.connect(g);
-      g.connect(ctx.destination);
-      src.start();
-    } catch {}
+    // Strictly disabled: never synthesize artificial sine-wave / white-noise oscillators during spoken dubbing.
+    void mood;
+    void durationSec;
   }
 
   private async drainQueue(): Promise<void> {
@@ -2900,7 +2894,35 @@ async function translateCueForWavDub(text: string, targetLang: 'hi' | 'hinglish'
   return clean;
 }
 
+export interface DubberCuePreviewItem {
+  id: string;
+  index: number;
+  start: number;
+  end: number;
+  rawText: string;
+  spokenText: string;
+  translatedText: string;
+  persona: ProfileId;
+}
+
+export function getCharacterResampleRate(persona: ProfileId): number {
+  if (persona === 'SUPPORT_MALE_AUTHORITY' || persona === 'Emperor' || persona === 'Chief_Justice' || persona === 'Deep_Male_Char' || persona === 'Male_Char_3') {
+    return 0.84;
+  }
+  if (persona === 'LEAD_MALE' || persona === 'Romantic_Prince' || persona === 'Noble_Duke' || persona === 'Young_Lord' || persona === 'Cunning_Minister' || persona === 'Royal_Herald' || persona === 'Palace_Guard' || persona === 'Male_Lead_1' || persona === 'Male_Char_2') {
+    return 0.90;
+  }
+  if (persona === 'SUPPORT_FEMALE_YOUTH' || persona === 'Child_Char' || persona === 'Female_Char_3' || persona === 'Young_Female_Char') {
+    return 1.12;
+  }
+  return 1.03;
+}
+
 async function synthesizeCueBytesForWav(text: string, voice: string, langTag: string): Promise<ArrayBuffer | null> {
+  const shortLang = langTag.split('-')[0] || 'hi';
+  const gtxDirectUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(shortLang)}&client=tw-ob&q=${encodeURIComponent(
+    text.slice(0, 220)
+  )}`;
   const attempts = [
     () =>
       fetch('/api/tts', {
@@ -2910,23 +2932,177 @@ async function synthesizeCueBytesForWav(text: string, voice: string, langTag: st
       }),
     () =>
       fetch(
-        `/api/neural-tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(langTag.split('-')[0] || 'hi')}`
+        `/api/neural-tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(shortLang)}`
       ),
     () =>
       fetch(
-        `/api/neural-tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(langTag.split('-')[0] || 'hi')}&provider=gtx`
+        `/api/neural-tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&lang=${encodeURIComponent(shortLang)}&provider=gtx`
       ),
+    () => fetch(`https://corsproxy.io/?${encodeURIComponent(gtxDirectUrl)}`),
+    () => fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(gtxDirectUrl)}`),
   ];
   for (const run of attempts) {
     try {
       const r = await run();
       if (r.ok) {
         const arr = await r.arrayBuffer();
-        if (arr.byteLength > 0) return arr;
+        if (arr.byteLength > 256) return arr;
       }
     } catch {}
   }
   return null;
+}
+
+function assignDubberPersonaForLine(rawClean: string, translated: string, rowIndex: number): ProfileId {
+  const hint = detectGrammarGenderFromText(rawClean) || detectGrammarGenderFromText(translated);
+  if (hint === 'M') {
+    return rowIndex % 4 === 3 ? 'SUPPORT_MALE_AUTHORITY' : 'LEAD_MALE';
+  }
+  if (hint === 'F') {
+    return rowIndex % 4 === 2 ? 'SUPPORT_FEMALE_YOUTH' : 'LEAD_FEMALE';
+  }
+  const cycle: ProfileId[] = ['LEAD_MALE', 'LEAD_FEMALE', 'SUPPORT_MALE_AUTHORITY', 'SUPPORT_FEMALE_YOUTH'];
+  return cycle[rowIndex % cycle.length];
+}
+
+export async function loadAndPrepareDubberCues(params: {
+  subtitleUrlOrText: string;
+  targetLang: 'hinglish' | 'hi' | 'en';
+  autoTranslate?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (info: { completed: number; total: number; stage: string }) => void;
+}): Promise<DubberCuePreviewItem[]> {
+  const input = (params.subtitleUrlOrText || '').trim();
+  if (!input) {
+    throw new Error('Please upload a subtitle file, enter a subtitle URL, or paste .srt/.vtt text.');
+  }
+
+  params.onProgress?.({ completed: 0, total: 1, stage: 'Fetching & parsing subtitle file...' });
+  const rawSrt = /^https?:\/\//i.test(input) ? await fetchSubtitleTextWithFallback(input) : input;
+  const rawCues = parseSrtOrVttContent(rawSrt);
+  if (rawCues.length === 0) {
+    throw new Error('No valid timed cues found in subtitle source.');
+  }
+
+  const results: DubberCuePreviewItem[] = [];
+  let spokenIdx = 0;
+  for (let i = 0; i < rawCues.length; i++) {
+    if (params.signal?.aborted) throw new Error('Operation cancelled.');
+    const cue = rawCues[i];
+    const stripped = stripSrtMarkup(cue.text);
+    const cleaned = cleanSpokenTextForDub(stripped);
+    if (!cleaned || isNonSpeechCaption(cleaned)) continue;
+
+    let translated = cleaned;
+    if (params.autoTranslate !== false && params.targetLang !== 'en') {
+      translated = await translateCueForWavDub(cleaned, params.targetLang);
+    }
+    const persona = assignDubberPersonaForLine(cleaned, translated, spokenIdx);
+    spokenIdx++;
+
+    results.push({
+      id: `dub-cue-${i + 1}-${Math.round(cue.start * 100)}`,
+      index: results.length + 1,
+      start: Math.max(0, cue.start),
+      end: Math.max(cue.start + 0.8, cue.end),
+      rawText: stripped,
+      spokenText: cleaned,
+      translatedText: translated || cleaned,
+      persona,
+    });
+
+    if (params.autoTranslate !== false && (i % 4 === 0 || i === rawCues.length - 1)) {
+      params.onProgress?.({
+        completed: i + 1,
+        total: rawCues.length,
+        stage: `Preparing & translating line ${i + 1}/${rawCues.length}...`,
+      });
+    }
+  }
+
+  if (results.length === 0) {
+    throw new Error('All subtitle lines were sound-effect markers; no spoken dialogue lines found.');
+  }
+  return results;
+}
+
+export async function retranslateDubberCues(
+  cues: DubberCuePreviewItem[],
+  targetLang: 'hinglish' | 'hi' | 'en',
+  onProgress?: (info: { completed: number; total: number; stage: string }) => void,
+  signal?: AbortSignal
+): Promise<DubberCuePreviewItem[]> {
+  const next: DubberCuePreviewItem[] = [];
+  for (let i = 0; i < cues.length; i++) {
+    if (signal?.aborted) throw new Error('Translation cancelled.');
+    const item = cues[i];
+    const translated = targetLang === 'en' ? item.spokenText : await translateCueForWavDub(item.spokenText, targetLang);
+    next.push({
+      ...item,
+      translatedText: translated || item.spokenText,
+    });
+    if (i % 3 === 0 || i === cues.length - 1) {
+      onProgress?.({
+        completed: i + 1,
+        total: cues.length,
+        stage: `Translating cue ${i + 1}/${cues.length} to ${targetLang === 'hi' ? 'Hindi' : targetLang === 'hinglish' ? 'Hinglish' : 'English'}...`,
+      });
+    }
+  }
+  return next;
+}
+
+export async function speakDubberCuePreview(params: {
+  text: string;
+  persona: ProfileId;
+  targetLang: 'hinglish' | 'hi' | 'en';
+}): Promise<void> {
+  const spoken = cleanSpokenTextForDub(params.text || '');
+  if (!spoken) throw new Error('Empty line text to speak.');
+  const langTag = params.targetLang === 'en' ? 'en-IN' : 'hi-IN';
+  const profile = CHARACTER_PROFILES[params.persona] || CHARACTER_PROFILES.LEAD_MALE;
+  const voice =
+    params.targetLang === 'en'
+      ? profile.gender === 'F'
+        ? 'en-IN-NeerjaNeural'
+        : 'en-IN-PrabhatNeural'
+      : profile.gender === 'F'
+      ? 'hi-IN-SwaraNeural'
+      : 'hi-IN-MadhurNeural';
+
+  const bytes = await synthesizeCueBytesForWav(spoken, voice, langTag);
+  if (!bytes) {
+    throw new Error('Real Hindi/English MP3 TTS unreachable. Check TTS API or network connection.');
+  }
+
+  const blob = new Blob([bytes], { type: 'audio/mpeg' });
+  const url = URL.createObjectURL(blob);
+  const rate = getCharacterResampleRate(params.persona);
+
+  await new Promise<void>((resolve, reject) => {
+    const audioEl = new Audio(url);
+    audioEl.preservesPitch = true;
+    (audioEl as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+    audioEl.playbackRate = rate;
+    audioEl.volume = 1.0;
+    const cleanup = () => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    };
+    audioEl.onended = () => {
+      cleanup();
+      resolve();
+    };
+    audioEl.onerror = () => {
+      cleanup();
+      reject(new Error('Audio playback failed for preview cue.'));
+    };
+    audioEl.play().catch((err) => {
+      cleanup();
+      reject(err instanceof Error ? err : new Error('Audio preview blocked by browser.'));
+    });
+  });
 }
 
 export async function generateFullEpisodeDubbedAudioWav(params: {
@@ -2934,6 +3110,7 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   targetLang: 'hinglish' | 'hi' | 'en';
   dramaTitle: string;
   epNum: number;
+  preparedCues?: DubberCuePreviewItem[];
   signal?: AbortSignal;
   onProgress?: (info: { completed: number; total: number; stage: string }) => void;
 }): Promise<{
@@ -2943,17 +3120,16 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   totalCues: number;
   durationSec: number;
 }> {
-  const input = (params.subtitleUrlOrText || '').trim();
-  if (!input) {
-    throw new Error('Please select an episode with a subtitle file or paste SRT/VTT content.');
-  }
-
-  params.onProgress?.({ completed: 0, total: 1, stage: 'Loading & parsing subtitle cues...' });
-  const rawSrt = /^https?:\/\//i.test(input) ? await fetchSubtitleTextWithFallback(input) : input;
-  const cues = parseSrtOrVttContent(rawSrt);
-  if (cues.length === 0) {
-    throw new Error('No valid timed cues found in subtitle source.');
-  }
+  const workCues =
+    params.preparedCues && params.preparedCues.length > 0
+      ? params.preparedCues
+      : await loadAndPrepareDubberCues({
+          subtitleUrlOrText: params.subtitleUrlOrText,
+          targetLang: params.targetLang,
+          autoTranslate: true,
+          signal: params.signal,
+          onProgress: params.onProgress,
+        });
 
   const AudioCtx =
     window.AudioContext ||
@@ -2961,40 +3137,41 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   if (!AudioCtx) throw new Error('WebAudio API not available in this browser.');
   const decodeCtx = new AudioCtx();
 
-  const decodedPlacements: Array<{ start: number; maxDur: number; buffer: AudioBuffer }> = [];
-  const lastMaleOrFemale: { idx: number } = { idx: 0 };
+  const decodedPlacements: Array<{ start: number; maxDur: number; persona: ProfileId; buffer: AudioBuffer }> = [];
   let synthesizedCues = 0;
   const langTag = params.targetLang === 'en' ? 'en-IN' : 'hi-IN';
 
-  for (let i = 0; i < cues.length; i++) {
+  for (let i = 0; i < workCues.length; i++) {
     if (params.signal?.aborted) {
       await decodeCtx.close().catch(() => {});
       throw new Error('Generation cancelled.');
     }
-    const cue = cues[i];
-    const nextCue = i + 1 < cues.length ? cues[i + 1] : null;
+    const cue = workCues[i];
+    const nextCue = i + 1 < workCues.length ? workCues[i + 1] : null;
     const maxDur = nextCue ? Math.max(0.8, nextCue.start - cue.start - 0.06) : Math.max(1.2, cue.end - cue.start);
 
-    const cleaned = cleanSpokenTextForDub(stripSrtMarkup(cue.text));
-    if (cleaned && !isNonSpeechCaption(cleaned)) {
-      const translated = await translateCueForWavDub(cleaned, params.targetLang);
-      const genderHint = detectGrammarGenderFromText(cleaned) || detectGrammarGenderFromText(translated);
-      const isFemale = genderHint === 'F' || (genderHint === null && lastMaleOrFemale.idx % 2 === 1);
-      lastMaleOrFemale.idx++;
+    const lineText = cleanSpokenTextForDub(cue.translatedText || cue.spokenText);
+    if (lineText && !isNonSpeechCaption(lineText)) {
+      const profile = CHARACTER_PROFILES[cue.persona] || CHARACTER_PROFILES.LEAD_MALE;
       const voice =
         params.targetLang === 'en'
-          ? isFemale
+          ? profile.gender === 'F'
             ? 'en-IN-NeerjaNeural'
             : 'en-IN-PrabhatNeural'
-          : isFemale
+          : profile.gender === 'F'
           ? 'hi-IN-SwaraNeural'
           : 'hi-IN-MadhurNeural';
 
-      const bytes = await synthesizeCueBytesForWav(translated || cleaned, voice, langTag);
+      const bytes = await synthesizeCueBytesForWav(lineText, voice, langTag);
       if (bytes) {
         try {
           const decoded = await decodeCtx.decodeAudioData(bytes.slice(0));
-          decodedPlacements.push({ start: Math.max(0, cue.start), maxDur, buffer: decoded });
+          decodedPlacements.push({
+            start: Math.max(0, cue.start),
+            maxDur,
+            persona: cue.persona,
+            buffer: decoded,
+          });
           synthesizedCues++;
         } catch {}
       }
@@ -3002,8 +3179,8 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
 
     params.onProgress?.({
       completed: i + 1,
-      total: cues.length,
-      stage: `Dubbing cue ${i + 1}/${cues.length} (${synthesizedCues} synthesized)...`,
+      total: workCues.length,
+      stage: `Synthesizing spoken audio ${i + 1}/${workCues.length} (${synthesizedCues} lines)...`,
     });
   }
 
@@ -3014,13 +3191,13 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   }
 
   params.onProgress?.({
-    completed: cues.length,
-    total: cues.length,
-    stage: 'Mixing timeline into 16-bit PCM WAV track...',
+    completed: workCues.length,
+    total: workCues.length,
+    stage: 'Mixing multi-character voice timeline into 16-bit PCM WAV track...',
   });
 
   const lastPlacement = decodedPlacements[decodedPlacements.length - 1];
-  const lastCueEnd = cues[cues.length - 1]?.end || 5;
+  const lastCueEnd = workCues[workCues.length - 1]?.end || 5;
   const totalDurSec = Math.max(lastCueEnd + 1, lastPlacement.start + lastPlacement.buffer.duration + 0.5);
   const sampleRate = 24000;
   const frameCount = Math.ceil(totalDurSec * sampleRate);
@@ -3033,10 +3210,13 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   for (const item of decodedPlacements) {
     const src = offline.createBufferSource();
     src.buffer = item.buffer;
-    const naturalDur = item.buffer.duration || 1.5;
+    const baseCharacterRate = getCharacterResampleRate(item.persona);
+    const naturalDur = (item.buffer.duration || 1.5) / baseCharacterRate;
+    let finalRate = baseCharacterRate;
     if (naturalDur > item.maxDur && item.maxDur > 0.7) {
-      src.playbackRate.value = Math.min(1.45, naturalDur / item.maxDur);
+      finalRate = Math.min(1.48, baseCharacterRate * (naturalDur / item.maxDur));
     }
+    src.playbackRate.value = finalRate;
     src.connect(offline.destination);
     src.start(item.start);
   }
@@ -3053,7 +3233,7 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
     wavBlob,
     fileName: `${safeSlug}-AD${params.epNum}.wav`,
     synthesizedCues,
-    totalCues: cues.length,
+    totalCues: workCues.length,
     durationSec: totalDurSec,
   };
 }

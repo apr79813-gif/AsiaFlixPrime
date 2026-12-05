@@ -647,7 +647,11 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
       img.src = targetSrc;
     });
 
-  if (cleanUrl.startsWith('/') || cleanUrl.startsWith('data:')) {
+  const isLocalOrigin =
+    typeof window !== 'undefined' &&
+    Boolean(window.location?.origin) &&
+    cleanUrl.startsWith(`${window.location.origin}/`);
+  if (cleanUrl.startsWith('/') || cleanUrl.startsWith('data:') || isLocalOrigin) {
     return await tryLoad(cleanUrl);
   }
 
@@ -677,10 +681,17 @@ async function loadTransparentOfficialLogoCanvas(customUrl?: string): Promise<HT
     return cachedCleanOfficialLogoCanvas;
   }
 
-  const targetUrl = (customUrl || '').trim() || '/logo-watermark.png';
+  const localOriginLogoUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}/logo-watermark.png`
+      : '/logo-watermark.png';
+  const targetUrl = (customUrl || '').trim() || localOriginLogoUrl;
   let img = await loadImageForCanvas(targetUrl);
   if (!img && targetUrl !== '/logo-watermark.png') {
     img = await loadImageForCanvas('/logo-watermark.png');
+  }
+  if (!img && targetUrl !== localOriginLogoUrl) {
+    img = await loadImageForCanvas(localOriginLogoUrl);
   }
   if (!img) {
     img = await loadImageForCanvas(DEFAULT_LOGO_URL);
@@ -990,7 +1001,7 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillStyle = topScrim;
   ctx.fillRect(0, 0, 1280, 145);
 
-  // 4. Top-Left: Real pixel-transparent official AsiaFlix Prime logo (/logo-watermark.png) at 165x118 (x = 24, y = 20)
+  // 4. Top-Left: Real pixel-transparent official AsiaFlix Prime logo (/logo-watermark.png) at 170x120 (x = 32, y = 20)
   const logoCanvas = await loadTransparentOfficialLogoCanvas(payload.logoUrl);
   if (logoCanvas && logoCanvas.width > 0 && logoCanvas.height > 0) {
     ctx.save();
@@ -1025,15 +1036,15 @@ export async function renderBrandedEpisodeBannerBlob(
         }
       }
     } catch {}
-    const boxW = 165;
-    const boxH = 118;
+    const boxW = 170;
+    const boxH = 120;
     const fitScale = Math.min(boxW / srcW, boxH / srcH);
     const drawW = Math.round(srcW * fitScale);
     const drawH = Math.round(srcH * fitScale);
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetY = 2;
-    ctx.drawImage(logoCanvas, srcX, srcY, srcW, srcH, 24, 20, drawW, drawH);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 3;
+    ctx.drawImage(logoCanvas, srcX, srcY, srcW, srcH, 32, 20, drawW, drawH);
     ctx.restore();
   }
 

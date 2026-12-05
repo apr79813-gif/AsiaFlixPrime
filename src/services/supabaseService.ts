@@ -99,16 +99,23 @@ export function parseHeroBanner2Cell(rawCell: string): string | undefined {
 export function parseGroupPostCell(rawCell: string): string | undefined {
   const trimmed = (rawCell || '').trim();
   if (!trimmed) return undefined;
-  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
-  if (!urlMatch) return undefined;
-  const rawUrl = urlMatch[0].replace(/[,;]+$/, '');
-  const driveFileMatch =
-    rawUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
-    rawUrl.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:.*&)?id=([a-zA-Z0-9_-]+)/i);
-  if (driveFileMatch) {
-    return `https://drive.google.com/thumbnail?id=${driveFileMatch[1]}&sz=w1600`;
+  const lines = trimmed
+    .split(/\r?\n|;(?=\s*[^=\n]*https?:\/\/)/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (const line of lines.length > 0 ? lines : [trimmed]) {
+    const urlMatch = line.match(/https?:\/\/[^\s"'<>]+/i);
+    if (!urlMatch) continue;
+    const rawUrl = urlMatch[0].replace(/[,;]+$/, '');
+    const driveFileMatch =
+      rawUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+      rawUrl.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:.*&)?id=([a-zA-Z0-9_-]+)/i);
+    if (driveFileMatch) {
+      return `https://drive.google.com/thumbnail?id=${driveFileMatch[1]}&sz=w1600`;
+    }
+    return normalizeUniversalAssetUrl(rawUrl) || rawUrl;
   }
-  return normalizeUniversalAssetUrl(rawUrl) || rawUrl;
+  return undefined;
 }
 
 export interface SupabaseTitleRow {
@@ -182,13 +189,27 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
       const uploads = (uploadRows || []).filter((u) => u.title_id === t.id);
 
       const availableAudios: AudioType[] = audios.length > 0
-        ? (Array.from(new Set(audios.map((a) => (a.audio_type === 'Original' ? 'Original / Eng Sub' : a.audio_type)))) as AudioType[])
+        ? (Array.from(
+            new Set(
+              audios.map((a) =>
+                a.audio_type === 'Original'
+                  ? 'Original / Eng Sub'
+                  : a.audio_type === 'Fan Dubbed'
+                  ? 'Hindi Fan Dubbed'
+                  : a.audio_type
+              )
+            )
+          ) as AudioType[])
         : ['Hindi Dubbed'];
 
       const episodes: EpisodeItem[] = uploads.map((u, idx) => {
         const foundAudio = audios.find((a) => a.id === u.audio_version_id);
         const mappedAudio = foundAudio 
-          ? (foundAudio.audio_type === 'Original' ? 'Original / Eng Sub' : foundAudio.audio_type as AudioType)
+          ? ((foundAudio.audio_type === 'Original'
+              ? 'Original / Eng Sub'
+              : foundAudio.audio_type === 'Fan Dubbed'
+              ? 'Hindi Fan Dubbed'
+              : foundAudio.audio_type) as AudioType)
           : availableAudios[0] || 'Hindi Dubbed';
 
         const epNum = u.episode_number || (u.upload_format === 'complete_series' ? 1 : idx + 1);
@@ -307,6 +328,12 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
       else if (t.status === 'Coming Soon') status = 'Coming Soon';
 
       const mainTelegram = uploads[0]?.telegram_url || 'https://t.me/+kdsMdfdfnSA1Zjll';
+      const parsedGroupPost = parseGroupPostCell(
+        (t as unknown as { group_post_image?: string; group_post?: string; group_post_url?: string }).group_post_image ||
+          (t as unknown as { group_post?: string }).group_post ||
+          (t as unknown as { group_post_url?: string }).group_post_url ||
+          ''
+      );
 
       return {
         id: t.slug || t.id,
@@ -319,6 +346,7 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
         backdrop: (t as any).hero_banner || t.backdrop_url || t.poster_url || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1400',
         heroBanner: (t as any).hero_banner || t.backdrop_url || undefined,
         heroBanner2: (t as any).hero_banner_2 || undefined,
+        ...(parsedGroupPost ? { groupPostUrl: parsedGroupPost, groupPostImage: parsedGroupPost } : {}),
         director: (t as any).director || undefined,
         synopsis: t.description || 'Watch on AsiaFlix Prime Private Channel in clean 1080p FHD.',
         cast: ['AsiaFlix Exclusive'],

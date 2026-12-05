@@ -1820,9 +1820,11 @@ export default function App() {
           const chatObj = (msg.chat || {}) as Record<string, unknown>;
           const fwdOrigin = (msg.forward_origin || {}) as Record<string, unknown>;
           const fwdOriginChat = (fwdOrigin.chat || {}) as Record<string, unknown>;
+          const fwdOriginSenderChat = (fwdOrigin.sender_chat || {}) as Record<string, unknown>;
           const fwdLegacyChat = (msg.forward_from_chat || {}) as Record<string, unknown>;
           const rawChanUser =
             (typeof fwdOriginChat.username === 'string' && fwdOriginChat.username.trim()) ||
+            (typeof fwdOriginSenderChat.username === 'string' && fwdOriginSenderChat.username.trim()) ||
             (typeof fwdLegacyChat.username === 'string' && fwdLegacyChat.username.trim()) ||
             (isChannelPost && typeof chatObj.username === 'string' ? chatObj.username.trim() : '') ||
             '';
@@ -1836,6 +1838,7 @@ export default function App() {
           const vcode = encodeTelegramVaultCode({
             f: media.fileId,
             ...(hasChannelFallback ? { c: cleanChanUser, m: fwdMsgId } : {}),
+            ...(media.fileSize > 0 ? { s: media.fileSize } : {}),
           });
           const vaultStreamUrl = `${OFFICIAL_SITE_URL}/?vcode=${encodeURIComponent(vcode)}`;
           const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
@@ -2895,6 +2898,10 @@ export default function App() {
       const synopsisIdx = findHeaderCol([(h) => h.includes('synopsis') || h.includes('desc') || h.includes('plot')]);
       const castIdx = findHeaderCol([(h) => h.includes('lead cast') || h.includes('cast') || h.includes('actor')]);
       const ratingIdx = findHeaderCol([(h) => h === 'rating' || h === 'score']);
+      const genresIdx = findHeaderCol([
+        (h) => h === 'genre' || h === 'genres',
+        (h) => h.includes('genre') && !h.includes('sub'),
+      ]);
       const tagsIdx = findHeaderCol([(h) => h.includes('hashtag') || h.includes('hastag') || h.includes('tags')]);
       const detailsIdx = findHeaderCol([(h) => h === 'details' || h.includes('detail')]);
 
@@ -3161,6 +3168,7 @@ export default function App() {
         const synopsisVal = synopsisIdx >= 0 ? row[synopsisIdx]?.trim() || '' : '';
         const castRaw = castIdx >= 0 ? row[castIdx]?.trim() || '' : '';
         const ratingVal = ratingIdx >= 0 && row[ratingIdx]?.trim() ? parseFloat(row[ratingIdx]) : 9.3;
+        const genresRaw = genresIdx >= 0 ? row[genresIdx]?.trim() || '' : '';
         const tagsRaw = tagsIdx >= 0 ? row[tagsIdx]?.trim() || '' : '';
         const detailsRaw = detailsIdx >= 0 ? row[detailsIdx]?.trim() || '' : '';
         const scheduleRaw = scheduleIdx >= 0 ? row[scheduleIdx]?.trim() || '' : '';
@@ -3228,14 +3236,28 @@ export default function App() {
             : ''
         );
 
-        // Parse lead cast
-        const parsedCast = castRaw 
-          ? castRaw.split(',').map((c) => c.trim()).filter(Boolean)
+        // Parse lead cast (supports comma, pipe, semicolon, bullet, slash, and newline delimiters)
+        const parsedCast = castRaw
+          ? castRaw
+              .replace(/^(?:starring|lead cast|cast)\s*[:\-]\s*/i, '')
+              .split(/[,;|•\n/]+/)
+              .map((c) => c.trim())
+              .filter((c) => Boolean(c) && !/^(?:asiaflix exclusive|asiaflix prime|unknown|n\/a|none)$/i.test(c))
           : [];
 
-        // Parse hashtags
-        const parsedTags = tagsRaw 
-          ? tagsRaw.split(/[\s,]+/).map((t) => t.trim().replace(/^#/, '')).filter(Boolean)
+        // Parse dedicated Genres + Hashtags cleanly (never inject audio labels as genres)
+        const parsedGenres = genresRaw
+          ? genresRaw
+              .split(/[,;|•\n/]+/)
+              .map((g) => g.trim().replace(/^#/, ''))
+              .filter((g) => Boolean(g) && !/dubbed|eng sub/i.test(g))
+          : [];
+
+        const parsedTags = tagsRaw
+          ? tagsRaw
+              .split(/[\s,;|•]+/)
+              .map((t) => t.trim().replace(/^#/, ''))
+              .filter((t) => Boolean(t) && !/dubbed|eng sub/i.test(t))
           : [];
 
         // Check if Trending
@@ -3776,10 +3798,19 @@ export default function App() {
             prev.comingSoonAudios = Array.from(new Set([...(prev.comingSoonAudios || []), ...filteredCs]));
           }
           if (parsedCast.length > 0) {
+            const cleanExistingCast = (prev.cast || []).filter(
+              (c) => c && !/^(?:asiaflix exclusive|asiaflix prime|top asian cast)$/i.test(c.trim())
+            );
+            const mergedCastList = Array.from(new Set([...cleanExistingCast, ...parsedCast]));
+            prev.cast = mergedCastList;
             prev.leadCast = Array.from(new Set([...(prev.leadCast || []), ...parsedCast]));
           }
-          if (parsedTags.length > 0) {
-            prev.hashtags = Array.from(new Set([...(prev.hashtags || []), ...parsedTags]));
+          if (parsedGenres.length > 0 || parsedTags.length > 0) {
+            const cleanExistingTags = (prev.tags || []).filter(
+              (t) => t && !/dubbed|eng sub/i.test(t)
+            );
+            prev.tags = Array.from(new Set([...parsedGenres, ...cleanExistingTags, ...parsedTags]));
+            prev.hashtags = Array.from(new Set([...(prev.hashtags || []), ...parsedTags, ...parsedGenres]));
           }
           // Merge parsed episodes avoiding duplicates while combining Telegram, Stream & Custom Audio links
           const existingEpById = new Map(prev.episodes.map((e) => [e.id, e]));
@@ -4043,10 +4074,13 @@ export default function App() {
           thumbnailUrl: parsedDefaultThumbnail,
           episodeThumbnails: parsedEpisodeThumbnails,
           synopsis: synopsisVal || `Watch ${cleanTitle} in high definition on AsiaFlix Prime Private Channel.`,
-          cast: parsedCast.length > 0 ? Array.from(new Set(parsedCast)) : ['AsiaFlix Exclusive'],
-          tags: parsedTags.length > 0 
-            ? Array.from(new Set(parsedTags)) 
-            : Array.from(new Set([dramaCategory, defaultAudio, subCategory].filter(Boolean))),
+          cast: parsedCast.length > 0 ? Array.from(new Set(parsedCast)) : [],
+          tags:
+            parsedGenres.length > 0
+              ? Array.from(new Set([...parsedGenres, ...parsedTags]))
+              : parsedTags.length > 0
+              ? Array.from(new Set(parsedTags))
+              : Array.from(new Set([subCategory, dramaCategory].filter(Boolean))),
           scheduleInfo: scheduleRaw || detailsRaw || '2026 VIP Release',
           availableAudios,
           defaultAudio,
@@ -4497,15 +4531,18 @@ export default function App() {
                     const watchPath = getDramaWatchPath(matchedDrama, isFilmPost ? null : epNum ?? null);
                     const watchUrl = `${OFFICIAL_SITE_URL}${watchPath}`;
                     const bestPosterImg =
-                      (epNum && matchedDrama.episodeThumbnails?.[epNum]) ||
                       (matchedDrama as { groupPostImage?: string }).groupPostImage ||
                       matchedDrama.groupPostUrl ||
+                      (epNum && matchedDrama.episodeThumbnails?.[epNum]) ||
                       matchedDrama.heroBanner2 ||
                       matchedDrama.heroBanner ||
                       matchedDrama.backdrop ||
                       matchedDrama.thumbnailUrl ||
                       matchedDrama.poster;
                     const audioLabelStr = epNotif.audioType || matchedDrama.defaultAudio || 'Hindi Dubbed';
+                    const cleanAutoGenres = (matchedDrama.tags || []).filter(
+                      (t) => t && !/dubbed|eng sub|other series|asiaflix/i.test(t.trim())
+                    );
                     const releasePayload = {
                       title: matchedDrama.title,
                       episodeNumber: isFilmPost ? undefined : epNum,
@@ -4516,11 +4553,14 @@ export default function App() {
                       totalEpisodesText:
                         matchedDrama.details || (isFilmPost ? 'Full Movie' : `${totalEpsCount} Episodes`),
                       genres:
-                        (matchedDrama.tags && matchedDrama.tags.length > 0
-                          ? matchedDrama.tags.slice(0, 3).join(', ')
+                        (cleanAutoGenres.length > 0
+                          ? cleanAutoGenres.slice(0, 3).join(', ')
                           : matchedDrama.subCategory || matchedDrama.category) || 'Asian Drama',
-                      hashtags: matchedDrama.tags,
-                      cast: matchedDrama.cast,
+                      hashtags: matchedDrama.hashtags || cleanAutoGenres,
+                      cast:
+                        matchedDrama.cast && matchedDrama.cast.length > 0
+                          ? matchedDrama.cast
+                          : matchedDrama.leadCast,
                       slug:
                         (matchedDrama.title || '')
                           .toLowerCase()

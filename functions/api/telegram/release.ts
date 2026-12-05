@@ -1,9 +1,10 @@
 interface Env {
-  TELEGRAM_BOT_TOKEN?: string;
-  TELEGRAM_REQUEST_BOT_TOKEN?: string;
-  TELEGRAM_AGENT_BOT_TOKEN?: string;
+  TELEGRAM_ASSISTANT_BOT_TOKEN?: string;
   TELEGRAM_STREAM_BOT_TOKEN?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_AGENT_BOT_TOKEN?: string;
   TELEGRAM_BACKUP_BOT_TOKEN?: string;
+  TELEGRAM_REQUEST_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKENS?: string;
   TELEGRAM_STREAM_CHAT_ID?: string;
   TELEGRAM_MAIN_CHANNEL_ID?: string;
@@ -102,17 +103,40 @@ const buildSpacedSeasonEpisodeLine = (payload: StructuredReleaseFields): string 
   return `${seasonPrefix} · N o w   S t r e a m i n g`;
 };
 
+const INVALID_CAST_PLACEHOLDERS = new Set([
+  'asiaflix exclusive',
+  'asiaflix prime',
+  'top asian cast',
+  'unknown',
+  'n/a',
+  'na',
+  'none',
+  'cast',
+  'tbd',
+]);
+
 const formatTopTwoCastNames = (cast?: string[]): string => {
   if (!Array.isArray(cast) || cast.length === 0) return 'Top Asian Cast';
-  const cleaned = cast
-    .map((entry) =>
-      String(entry || '')
-        .replace(/\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-    )
-    .filter(Boolean)
-    .slice(0, 2);
+  const expanded = cast.flatMap((entry) =>
+    String(entry || '')
+      .replace(/^(?:starring|lead cast|cast)\s*[:\-]\s*/i, '')
+      .split(/[,;|•\n/]+/)
+  );
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const rawItem of expanded) {
+    const clean = rawItem
+      .replace(/\([^)]*\)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean || clean.length < 2 || INVALID_CAST_PLACEHOLDERS.has(clean.toLowerCase())) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      cleaned.push(clean);
+      if (cleaned.length >= 2) break;
+    }
+  }
   return cleaned.length > 0 ? cleaned.join(', ') : 'Top Asian Cast';
 };
 
@@ -218,12 +242,13 @@ const collectCandidateTokens = (bodyToken: unknown, env: Env): string[] => {
     .map((t) => t.trim());
   const rawList = [
     typeof bodyToken === 'string' ? bodyToken.trim() : '',
-    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
-    env.TELEGRAM_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_ASSISTANT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_STREAM_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_AGENT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
     ...extraTokens,
+    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
   ];
   const seen = new Set<string>();
   const valid: string[] = [];
@@ -474,7 +499,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       return Response.json(
         {
           ok: false,
-          error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+          error: 'Telegram bot token not configured on server. Add TELEGRAM_STREAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN in server environment variables.',
         },
         { status: 500 }
       );

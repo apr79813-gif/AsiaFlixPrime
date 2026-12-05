@@ -4,7 +4,7 @@ export const OFFICIAL_WATERMARK_LOGO_URL = '/logo-watermark.png';
 export const FALLBACK_RAW_LOGO_URL =
   'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 
-export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v3';
+export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v4';
 
 const transparentLogoCache = new Map<string, string>();
 const transparentLogoInflight = new Map<string, Promise<string>>();
@@ -77,7 +77,7 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
           const canvas = document.createElement('canvas');
           canvas.width = w;
           canvas.height = h;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (!ctx) {
             resolve(candidate);
             return;
@@ -85,17 +85,66 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
           ctx.drawImage(img, 0, 0, w, h);
           const imageData = ctx.getImageData(0, 0, w, h);
           const data = imageData.data;
+          const totalPx = w * h;
+          const visited = new Uint8Array(totalPx);
+          const queue = new Int32Array(totalPx);
+          let qHead = 0;
+          let qTail = 0;
+
+          const isEdgeDarkBoxPixel = (idx4: number): boolean => {
+            const a = data[idx4 + 3];
+            if (a === 0) return false;
+            const r = data[idx4];
+            const g = data[idx4 + 1];
+            const b = data[idx4 + 2];
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            return maxC <= 88 && maxC - minC <= 26;
+          };
+
+          const enqueueIfDark = (x: number, y: number) => {
+            if (x < 0 || y < 0 || x >= w || y >= h) return;
+            const pIdx = y * w + x;
+            if (visited[pIdx]) return;
+            if (isEdgeDarkBoxPixel(pIdx * 4)) {
+              visited[pIdx] = 1;
+              queue[qTail++] = pIdx;
+            }
+          };
+
+          for (let x = 0; x < w; x++) {
+            enqueueIfDark(x, 0);
+            enqueueIfDark(x, h - 1);
+          }
+          for (let y = 1; y < h - 1; y++) {
+            enqueueIfDark(0, y);
+            enqueueIfDark(w - 1, y);
+          }
+
+          while (qHead < qTail) {
+            const pIdx = queue[qHead++];
+            data[pIdx * 4 + 3] = 0;
+            const px = pIdx % w;
+            const py = (pIdx - px) / w;
+            enqueueIfDark(px - 1, py);
+            enqueueIfDark(px + 1, py);
+            enqueueIfDark(px, py - 1);
+            enqueueIfDark(px, py + 1);
+          }
+
           for (let i = 0; i < data.length; i += 4) {
+            const a = data[i + 3];
+            if (a === 0) continue;
             const r = data[i];
             const g = data[i + 1];
             const b = data[i + 2];
-            const a = data[i + 3];
-            if (a === 0) continue;
-            if (r < 32 && g < 32 && b < 42) {
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = maxC - minC;
+            if (r < 34 && g < 34 && b < 42 && sat <= 18) {
               data[i + 3] = 0;
-            } else if (r < 60 && g < 60 && b < 70) {
-              const dist = Math.max(r - 32, g - 32, b - 42, 0);
-              const feather = Math.min(1, dist / 28);
+            } else if (maxC < 70 && sat <= 18) {
+              const feather = Math.max(0, Math.min(1, (maxC - 34) / 36));
               data[i + 3] = Math.round(a * feather);
             }
           }
@@ -195,6 +244,7 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
   alt = 'AsiaFlix Prime',
 }) => {
   const transparentLogo = useTransparentLogo(src || OFFICIAL_WATERMARK_LOGO_URL);
+  const isCleanPng = transparentLogo.startsWith('data:image/png');
 
   return (
     <div
@@ -205,7 +255,7 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
         src={transparentLogo}
         alt={alt}
         referrerPolicy="no-referrer"
-        style={{ background: 'transparent' }}
+        style={{ background: 'transparent', mixBlendMode: isCleanPng ? 'normal' : 'screen' }}
         className="h-10 sm:h-12 w-auto object-contain opacity-85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] select-none"
       />
     </div>
@@ -767,33 +817,38 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
             src={transparentLogo}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
-            style={{ background: 'transparent' }}
+            style={{
+              background: 'transparent',
+              mixBlendMode: transparentLogo.startsWith('data:image/png') ? 'normal' : 'screen',
+            }}
             className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 drop-shadow-[0_0_16px_rgba(255,42,133,0.65)]"
           />
 
-          <div
-            aria-hidden="true"
-            style={{
-              WebkitMaskImage: `url("${transparentLogo}")`,
-              maskImage: `url("${transparentLogo}")`,
-              WebkitMaskSize: 'contain',
-              maskSize: 'contain',
-              WebkitMaskRepeat: 'no-repeat',
-              maskRepeat: 'no-repeat',
-              WebkitMaskPosition: 'center',
-              maskPosition: 'center',
-            }}
-            className="pointer-events-none absolute inset-4 z-20 overflow-hidden"
-          >
+          {transparentLogo.startsWith('data:image/png') && (
             <div
+              aria-hidden="true"
               style={{
-                background:
-                  'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.85) 48%, rgba(255,184,0,0.45) 56%, transparent 85%)',
-                animation: 'afpAppSplashLightSweep 1.5s ease-in-out infinite',
+                WebkitMaskImage: `url("${transparentLogo}")`,
+                maskImage: `url("${transparentLogo}")`,
+                WebkitMaskSize: 'contain',
+                maskSize: 'contain',
+                WebkitMaskRepeat: 'no-repeat',
+                maskRepeat: 'no-repeat',
+                WebkitMaskPosition: 'center',
+                maskPosition: 'center',
               }}
-              className="absolute inset-y-0 -left-1/3 w-[65%]"
-            />
-          </div>
+              className="pointer-events-none absolute inset-4 z-20 overflow-hidden"
+            >
+              <div
+                style={{
+                  background:
+                    'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.85) 48%, rgba(255,184,0,0.45) 56%, transparent 85%)',
+                  animation: 'afpAppSplashLightSweep 1.5s ease-in-out infinite',
+                }}
+                className="absolute inset-y-0 -left-1/3 w-[65%]"
+              />
+            </div>
+          )}
         </div>
       </div>
     </div>

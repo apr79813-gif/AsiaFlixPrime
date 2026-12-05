@@ -101,7 +101,10 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
             src={logoUrl}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
-            style={{ background: 'transparent' }}
+            style={{
+              background: 'transparent',
+              mixBlendMode: logoUrl.startsWith('data:image/png') ? 'normal' : 'screen',
+            }}
             className="h-14 sm:h-16 w-auto object-contain select-none drop-shadow-[0_4px_16px_rgba(255,30,86,0.45)]"
           />
         </button>

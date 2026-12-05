@@ -1,13 +1,15 @@
 // Cloudflare Pages Function: CORS & Range-forwarding Video/HLS Proxy for OK.ru / VK direct streams
 
 interface ProxyEnv {
+  TELEGRAM_ASSISTANT_BOT_TOKEN?: string;
+  TELEGRAM_STREAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
-  TELEGRAM_REQUEST_BOT_TOKEN?: string;
   TELEGRAM_SUPPORT_BOT_TOKEN?: string;
   TELEGRAM_AGENT_BOT_TOKEN?: string;
-  TELEGRAM_STREAM_BOT_TOKEN?: string;
   TELEGRAM_BACKUP_BOT_TOKEN?: string;
+  TELEGRAM_REQUEST_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKENS?: string;
+  TELEGRAM_BOT_API_SERVER?: string;
 }
 
 interface PagesContext {
@@ -17,19 +19,28 @@ interface PagesContext {
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 
+function getTelegramApiBaseUrl(env?: ProxyEnv): string {
+  const custom = (env?.TELEGRAM_BOT_API_SERVER || '').trim().replace(/\/+$/, '');
+  if (custom && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(custom)) {
+    return custom;
+  }
+  return 'https://api.telegram.org';
+}
+
 function collectTelegramFileTokens(env?: ProxyEnv): string[] {
   if (!env) return [];
   const extraTokens = (env.TELEGRAM_BOT_TOKENS || '')
     .split(/[\s,;]+/)
     .map((t) => t.trim());
   const raw = [
-    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
-    env.TELEGRAM_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_ASSISTANT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_STREAM_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_AGENT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
     ...extraTokens,
+    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
   ];
   const seen = new Set<string>();
   const valid: string[] = [];
@@ -97,6 +108,7 @@ const ALLOWED_HOST_SUFFIXES = [
   't.me',
   'telegram.org',
   'cdn-telegram.org',
+  'telegram-cdn.org',
 ];
 
 function isAllowedMediaHost(hostname: string): boolean {
@@ -195,11 +207,12 @@ async function handleTelegramFileProxy(
   let resolvedToken = '';
   let resolvedFilePath = '';
   let lastError = 'Telegram getFile failed';
+  const apiBase = getTelegramApiBaseUrl(context.env);
 
   for (const tk of tokens) {
     try {
       const gfResp = await fetch(
-        `https://api.telegram.org/bot${tk}/getFile?file_id=${encodeURIComponent(tgFileId)}`
+        `${apiBase}/bot${tk}/getFile?file_id=${encodeURIComponent(tgFileId)}`
       );
       const gfJson = (await gfResp.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -224,7 +237,7 @@ async function handleTelegramFileProxy(
     });
   }
 
-  const fileUrl = `https://api.telegram.org/file/bot${resolvedToken}/${resolvedFilePath.replace(/^\/+/, '')}`;
+  const fileUrl = `${apiBase}/file/bot${resolvedToken}/${resolvedFilePath.replace(/^\/+/, '')}`;
   const reqHeaders: Record<string, string> = {
     'User-Agent': DESKTOP_UA,
     Accept: '*/*',
@@ -275,49 +288,65 @@ async function handleTelegramChannelTelescopeProxy(
   }
 
   try {
-    const embedUrl = `https://t.me/${encodeURIComponent(channelUser)}/${encodeURIComponent(String(msgId))}?embed=1`;
-    const embedResp = await fetch(embedUrl, {
-      headers: {
-        'User-Agent': DESKTOP_UA,
-        Accept: 'text/html,application/xhtml+xml',
-      },
-      redirect: 'follow',
-    });
-    if (!embedResp.ok) return null;
-    const html = await embedResp.text();
-
-    const rawCandidates: string[] = [];
-    const videoSrcRegex = /<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["']/gi;
-    let m: RegExpExecArray | null;
-    while ((m = videoSrcRegex.exec(html)) !== null) {
-      rawCandidates.push(m[1]);
-    }
-    const telescopeDirectRegex = /https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*telesco\.pe(?:\\\/|\/)file(?:\\\/|\/)[^"'\s<>\\]+/gi;
-    while ((m = telescopeDirectRegex.exec(html)) !== null) {
-      rawCandidates.push(m[0]);
-    }
-    const cdnDirectRegex = /https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*(?:cdn-telegram\.org|telegram\.org)(?:\\\/|\/)[^"'\s<>\\]+\.mp4[^"'\s<>\\]*/gi;
-    while ((m = cdnDirectRegex.exec(html)) !== null) {
-      rawCandidates.push(m[0]);
-    }
+    const encodedChan = encodeURIComponent(channelUser);
+    const encodedMsg = encodeURIComponent(String(msgId));
+    const pageCandidates = [
+      `https://t.me/${encodedChan}/${encodedMsg}?embed=1`,
+      `https://t.me/${encodedChan}/${encodedMsg}?embed=1&single=1`,
+      `https://t.me/s/${encodedChan}/${encodedMsg}`,
+    ];
 
     let resolvedCdnUrl = '';
-    for (const raw of rawCandidates) {
-      const unescaped = raw.replace(/\\\//g, '/').replace(/&amp;/g, '&').trim();
-      try {
-        const parsed = new URL(unescaped);
-        const host = parsed.hostname.toLowerCase();
-        if (
-          parsed.protocol === 'https:' &&
-          isAllowedMediaHost(host) &&
-          /(?:^|\.)(?:telesco\.pe|cdn-telegram\.org|telegram\.org)$/i.test(host)
-        ) {
-          resolvedCdnUrl = parsed.toString();
-          break;
-        }
-      } catch {
-        // skip invalid candidate
+    for (const pageUrl of pageCandidates) {
+      const embedResp = await fetch(pageUrl, {
+        headers: {
+          'User-Agent': DESKTOP_UA,
+          Accept: 'text/html,application/xhtml+xml',
+        },
+        redirect: 'follow',
+      });
+      if (!embedResp.ok) continue;
+      const html = await embedResp.text();
+
+      const rawCandidates: string[] = [];
+      const videoSrcRegex = /<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["']/gi;
+      let m: RegExpExecArray | null;
+      while ((m = videoSrcRegex.exec(html)) !== null) {
+        rawCandidates.push(m[1]);
       }
+      const dataVideoRegex = /data-video=["']([^"']+)["']/gi;
+      while ((m = dataVideoRegex.exec(html)) !== null) {
+        rawCandidates.push(m[1]);
+      }
+      const telescopeDirectRegex =
+        /https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*telesco\.pe(?:\\\/|\/)file(?:\\\/|\/)[^"'\s<>\\]+/gi;
+      while ((m = telescopeDirectRegex.exec(html)) !== null) {
+        rawCandidates.push(m[0]);
+      }
+      const cdnDirectRegex =
+        /https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*(?:cdn-telegram\.org|telegram-cdn\.org|telegram\.org)(?:\\\/|\/)[^"'\s<>\\]+\.(?:mp4|m4v|webm)[^"'\s<>\\]*/gi;
+      while ((m = cdnDirectRegex.exec(html)) !== null) {
+        rawCandidates.push(m[0]);
+      }
+
+      for (const raw of rawCandidates) {
+        const unescaped = raw.replace(/\\\//g, '/').replace(/&amp;/g, '&').trim();
+        try {
+          const parsed = new URL(unescaped);
+          const host = parsed.hostname.toLowerCase();
+          if (
+            parsed.protocol === 'https:' &&
+            isAllowedMediaHost(host) &&
+            /(?:^|\.)(?:telesco\.pe|cdn-telegram\.org|telegram-cdn\.org|telegram\.org)$/i.test(host)
+          ) {
+            resolvedCdnUrl = parsed.toString();
+            break;
+          }
+        } catch {
+          // skip invalid candidate
+        }
+      }
+      if (resolvedCdnUrl) break;
     }
 
     if (!resolvedCdnUrl) return null;
@@ -380,9 +409,9 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         });
       }
       const decodedJson = fromBase64Url(vcodeParam.slice(4));
-      let payload: { f?: unknown; c?: unknown; m?: unknown } | null = null;
+      let payload: { f?: unknown; c?: unknown; m?: unknown; s?: unknown } | null = null;
       try {
-        payload = decodedJson ? (JSON.parse(decodedJson) as { f?: unknown; c?: unknown; m?: unknown }) : null;
+        payload = decodedJson ? (JSON.parse(decodedJson) as { f?: unknown; c?: unknown; m?: unknown; s?: unknown }) : null;
       } catch {
         payload = null;
       }
@@ -395,9 +424,19 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       const fileId = typeof payload.f === 'string' ? payload.f.trim() : '';
       const channelUser = typeof payload.c === 'string' ? payload.c.replace(/^@/, '').trim() : '';
       const msgId = typeof payload.m === 'number' ? payload.m : Number(payload.m || 0);
+      const fileSize = typeof payload.s === 'number' ? payload.s : Number(payload.s || 0);
+      const hasCustomApiServer = Boolean(context.env?.TELEGRAM_BOT_API_SERVER?.trim());
+      const isOver20Mb = Number.isFinite(fileSize) && fileSize > 20 * 1024 * 1024;
+
+      if (isOver20Mb && !hasCustomApiServer && channelUser && Number.isFinite(msgId) && msgId > 0) {
+        const telescopeResp = await handleTelegramChannelTelescopeProxy(channelUser, msgId, context);
+        if (telescopeResp) {
+          return telescopeResp;
+        }
+      }
 
       let botApiResp: Response | null = null;
-      if (fileId) {
+      if (fileId && (!isOver20Mb || hasCustomApiServer || !(channelUser && msgId > 0))) {
         botApiResp = await handleTelegramFileProxy(fileId, context);
         if (botApiResp.ok || botApiResp.status === 206) {
           return botApiResp;
@@ -409,6 +448,13 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         if (telescopeResp) {
           return telescopeResp;
         }
+      }
+
+      if (isOver20Mb && !hasCustomApiServer) {
+        return new Response('Telegram file exceeds 20MB Bot API limit and has no public channel stream fallback', {
+          status: 413,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+        });
       }
 
       return (

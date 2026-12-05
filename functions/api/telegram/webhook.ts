@@ -1,11 +1,15 @@
 interface Env {
+  TELEGRAM_ASSISTANT_BOT_TOKEN?: string;
+  TELEGRAM_STREAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
-  TELEGRAM_REQUEST_BOT_TOKEN?: string;
   TELEGRAM_SUPPORT_BOT_TOKEN?: string;
   TELEGRAM_AGENT_BOT_TOKEN?: string;
   TELEGRAM_BACKUP_BOT_TOKEN?: string;
+  TELEGRAM_REQUEST_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKENS?: string;
   TELEGRAM_SUPPORT_CHAT_ID?: string;
+  TELEGRAM_PUBLIC_VAULT_CHANNEL?: string;
+  TELEGRAM_VAULT_CHANNEL_ID?: string;
 }
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
@@ -15,12 +19,14 @@ const collectWebhookTokens = (env: Env): string[] => {
     .split(/[\s,;]+/)
     .map((t) => t.trim());
   const rawList = [
-    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_ASSISTANT_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_STREAM_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_AGENT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
     ...extraTokens,
+    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
   ];
   const seen = new Set<string>();
   const valid: string[] = [];
@@ -334,17 +340,45 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
 
     const fwdOrigin = (msg.forward_origin || {}) as Record<string, unknown>;
     const fwdOriginChat = (fwdOrigin.chat || {}) as Record<string, unknown>;
+    const fwdOriginSenderChat = (fwdOrigin.sender_chat || {}) as Record<string, unknown>;
     const fwdLegacyChat = (msg.forward_from_chat || {}) as Record<string, unknown>;
     const rawChannelUser =
       (typeof fwdOriginChat.username === 'string' && fwdOriginChat.username.trim()) ||
+      (typeof fwdOriginSenderChat.username === 'string' && fwdOriginSenderChat.username.trim()) ||
       (typeof fwdLegacyChat.username === 'string' && fwdLegacyChat.username.trim()) ||
       (isChannelPost && typeof chatObj.username === 'string' ? chatObj.username.trim() : '') ||
       '';
-    const cleanChannelUser = rawChannelUser.replace(/^@/, '').trim();
-    const rawChannelMsgId =
+    let cleanChannelUser = rawChannelUser.replace(/^@/, '').trim();
+    let rawChannelMsgId =
       (typeof fwdOrigin.message_id === 'number' && fwdOrigin.message_id) ||
       (typeof msg.forward_from_message_id === 'number' && msg.forward_from_message_id) ||
       (isChannelPost && typeof msg.message_id === 'number' ? msg.message_id : 0);
+
+    // Optional server-configured public vault channel auto-mirror for >20MB private uploads
+    if (
+      extractedMedia.fileSize > 20 * 1024 * 1024 &&
+      (!/^[A-Za-z0-9_]{3,64}$/.test(cleanChannelUser) || rawChannelMsgId <= 0)
+    ) {
+      const publicVaultTarget = (
+        context.env.TELEGRAM_PUBLIC_VAULT_CHANNEL ||
+        context.env.TELEGRAM_VAULT_CHANNEL_ID ||
+        ''
+      )
+        .replace(/^@/, '')
+        .trim();
+      if (/^[A-Za-z0-9_]{3,64}$/.test(publicVaultTarget)) {
+        const publicMirrorMsgId = await sendMaskedTelegramCopy(
+          tokens,
+          `@${publicVaultTarget}`,
+          extractedMedia,
+          vaultCode
+        );
+        if (publicMirrorMsgId && publicMirrorMsgId > 0) {
+          cleanChannelUser = publicVaultTarget;
+          rawChannelMsgId = publicMirrorMsgId;
+        }
+      }
+    }
 
     const vaultPayload: Record<string, string | number> = { f: extractedMedia.fileId };
     const hasPublicChannelFallback =
@@ -352,6 +386,9 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     if (hasPublicChannelFallback) {
       vaultPayload.c = cleanChannelUser;
       vaultPayload.m = rawChannelMsgId;
+    }
+    if (extractedMedia.fileSize > 0) {
+      vaultPayload.s = extractedMedia.fileSize;
     }
 
     const vcode = `AFP_${toBase64Url(JSON.stringify(vaultPayload))}`;
@@ -366,12 +403,12 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     const sizeNotice =
       extractedMedia.fileSize > 20 * 1024 * 1024
         ? hasPublicChannelFallback
-          ? `\n\n✅ <b>&gt;20MB Public Channel Telescope Fallback Active</b> (${escapeHtml(
+          ? `\n\n✅ <b>1GB+ / &gt;20MB Public Channel Telescope &amp; Embed Fallback Active</b> (${escapeHtml(
               formatBytesMb(extractedMedia.fileSize)
-            )}) — Full byte-range seeking enabled.`
+            )}) — Full app playback enabled.`
           : `\n\n⚠️ <b>20MB Bot API Notice:</b> File is <b>${escapeHtml(
               formatBytesMb(extractedMedia.fileSize)
-            )}</b>. Forward from a public Telegram channel to automatically embed &gt;20MB Telescope CDN streaming.`
+            )}</b> from a private chat. Forward from any public channel (or set <code>TELEGRAM_PUBLIC_VAULT_CHANNEL</code>) to unlock 1GB+ Telescope streaming inside the app.`
         : '';
 
     const replyHtml = [

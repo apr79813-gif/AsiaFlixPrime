@@ -196,7 +196,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 src={transparentLogoSrc}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{ background: 'transparent' }}
+                style={{
+                  background: 'transparent',
+                  mixBlendMode: transparentLogoSrc.startsWith('data:image/png') ? 'normal' : 'screen',
+                }}
                 className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
               />
               {isUserBirthdayToday && (

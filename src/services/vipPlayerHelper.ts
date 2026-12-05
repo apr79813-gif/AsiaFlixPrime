@@ -946,6 +946,7 @@ export interface TelegramVaultPayload {
   f?: string;
   c?: string;
   m?: number;
+  s?: number;
 }
 
 const telegramVaultResolvedCache = new Map<string, string>();
@@ -1026,6 +1027,9 @@ export function encodeTelegramVaultCode(payload: TelegramVaultPayload): string {
   if (typeof payload.m === 'number' && Number.isFinite(payload.m) && payload.m > 0) {
     clean.m = Math.floor(payload.m);
   }
+  if (typeof payload.s === 'number' && Number.isFinite(payload.s) && payload.s > 0) {
+    clean.s = Math.floor(payload.s);
+  }
   return `AFP_${toBase64UrlUtf8(JSON.stringify(clean))}`;
 }
 
@@ -1043,7 +1047,7 @@ export function decodeTelegramVaultCode(rawInput: string): TelegramVaultPayload 
   try {
     const jsonStr = fromBase64UrlUtf8(token.slice(4));
     if (!jsonStr) return null;
-    const parsed = JSON.parse(jsonStr) as { f?: unknown; c?: unknown; m?: unknown };
+    const parsed = JSON.parse(jsonStr) as { f?: unknown; c?: unknown; m?: unknown; s?: unknown };
     if (!parsed || typeof parsed !== 'object') return null;
     const f = typeof parsed.f === 'string' && parsed.f.trim() ? parsed.f.trim() : undefined;
     const c =
@@ -1052,8 +1056,10 @@ export function decodeTelegramVaultCode(rawInput: string): TelegramVaultPayload 
         : undefined;
     const mRaw = typeof parsed.m === 'number' ? parsed.m : Number(parsed.m || 0);
     const m = Number.isFinite(mRaw) && mRaw > 0 ? Math.floor(mRaw) : undefined;
+    const sRaw = typeof parsed.s === 'number' ? parsed.s : Number(parsed.s || 0);
+    const s = Number.isFinite(sRaw) && sRaw > 0 ? Math.floor(sRaw) : undefined;
     if (!f && !(c && m)) return null;
-    return { ...(f ? { f } : {}), ...(c ? { c } : {}), ...(m ? { m } : {}) };
+    return { ...(f ? { f } : {}), ...(c ? { c } : {}), ...(m ? { m } : {}), ...(s ? { s } : {}) };
   } catch {
     return null;
   }
@@ -1111,6 +1117,64 @@ export function resolveTelegramVaultStreamSync(rawUrl: string): string | null {
   return null;
 }
 
+export function getTelegramVaultMeta(rawUrl: string): {
+  payload: TelegramVaultPayload | null;
+  embedFallbackUrl: string | null;
+  isOver20Mb: boolean;
+  hasChannelFallback: boolean;
+} {
+  const trimmed = (rawUrl || '').trim();
+  const payload = decodeTelegramVaultCode(trimmed);
+  if (payload) {
+    const hasChannelFallback = Boolean(payload.c && payload.m && payload.m > 0);
+    const embedFallbackUrl = hasChannelFallback
+      ? `https://t.me/${encodeURIComponent(payload.c!)}/${encodeURIComponent(String(payload.m!))}?embed=1&autoplay=1`
+      : null;
+    const isOver20Mb = Boolean(payload.s && payload.s > 20 * 1024 * 1024);
+    return { payload, embedFallbackUrl, isOver20Mb, hasChannelFallback };
+  }
+  const singlePost = extractSinglePostTelegramLink(trimmed);
+  if (singlePost) {
+    const embedFallbackUrl = `https://t.me/${encodeURIComponent(singlePost.channel)}/${encodeURIComponent(String(singlePost.msgId))}?embed=1&autoplay=1`;
+    return {
+      payload: { c: singlePost.channel, m: singlePost.msgId },
+      embedFallbackUrl,
+      isOver20Mb: false,
+      hasChannelFallback: true,
+    };
+  }
+  return { payload: null, embedFallbackUrl: null, isOver20Mb: false, hasChannelFallback: false };
+}
+
+async function resolveTelescopeCdnUrlClientFallback(channel: string, msgId: number): Promise<string | null> {
+  const targetEmbed = `https://t.me/${encodeURIComponent(channel)}/${encodeURIComponent(String(msgId))}?embed=1`;
+  const proxyCandidates = [
+    `https://corsproxy.io/?${encodeURIComponent(targetEmbed)}`,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(targetEmbed)}`,
+  ];
+  for (const proxyUrl of proxyCandidates) {
+    try {
+      const resp = await fetch(proxyUrl);
+      if (!resp.ok) continue;
+      const html = await resp.text();
+      const videoMatch =
+        html.match(/<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["']/i) ||
+        html.match(/https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*telesco\.pe(?:\\\/|\/)file(?:\\\/|\/)[^"'\s<>\\]+/i) ||
+        html.match(/https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*(?:cdn-telegram\.org|telegram-cdn\.org)(?:\\\/|\/)[^"'\s<>\\]+\.(?:mp4|m4v)[^"'\s<>\\]*/i);
+      const rawCandidate = (videoMatch?.[1] || videoMatch?.[0] || '')
+        .replace(/\\\//g, '/')
+        .replace(/&amp;/g, '&')
+        .trim();
+      if (rawCandidate && /^https:\/\//i.test(rawCandidate)) {
+        return `/api/okru-proxy?url=${encodeURIComponent(rawCandidate)}&ref=${encodeURIComponent('https://t.me/')}`;
+      }
+    } catch {
+      // try next proxy
+    }
+  }
+  return null;
+}
+
 export function getCachedTelegramVaultStream(rawUrl: string): string | null {
   const key = (rawUrl || '').trim();
   if (!key) return null;
@@ -1122,6 +1186,23 @@ export async function resolveTelegramVaultStream(rawUrl: string): Promise<string
   if (!key) return null;
   const cached = getCachedTelegramVaultStream(key);
   if (cached) {
+    const meta = getTelegramVaultMeta(key);
+    if (meta.hasChannelFallback && meta.payload?.c && meta.payload?.m) {
+      try {
+        const probe = await fetch(cached, { method: 'HEAD' });
+        if (probe.ok || probe.status === 206) {
+          telegramVaultResolvedCache.set(key, cached);
+          return cached;
+        }
+        const clientCdn = await resolveTelescopeCdnUrlClientFallback(meta.payload.c, meta.payload.m);
+        if (clientCdn) {
+          telegramVaultResolvedCache.set(key, clientCdn);
+          return clientCdn;
+        }
+      } catch {
+        // continue using cached URL
+      }
+    }
     telegramVaultResolvedCache.set(key, cached);
     return cached;
   }

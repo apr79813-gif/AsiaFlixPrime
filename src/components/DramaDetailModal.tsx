@@ -136,6 +136,7 @@ import {
   getCachedArchiveOrgMultiQualityStreams,
   getCachedOkRuOrVkNativeStream,
   getCachedTelegramVaultStream,
+  getTelegramVaultMeta,
   preResolveStreamUrl,
   UniversalResolvedVideo,
   ExtractedQualityStream,
@@ -1927,8 +1928,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     // 0ms Instant Hydrate from Memory / sessionStorage pre-resolution cache
     if (meta.provider === 'telegram') {
+      const tgMeta = getTelegramVaultMeta(meta.rawUrl);
       const instantTgUrl = getCachedTelegramVaultStream(meta.rawUrl);
-      if (instantTgUrl) {
+      if (instantTgUrl && (!tgMeta.isOver20Mb || !tgMeta.hasChannelFallback)) {
         setMediaErrorState(null);
         setAsyncResolvedStream({
           key: asyncResolveKey,
@@ -1982,6 +1984,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setMediaErrorState(null);
 
     if (meta.provider === 'telegram') {
+      const tgMeta = getTelegramVaultMeta(meta.rawUrl);
       resolveTelegramVaultStream(meta.rawUrl).then((resolvedUrl) => {
         if (cancelled) return;
         if (resolvedUrl) {
@@ -1991,11 +1994,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             src: resolvedUrl,
             provider: 'telegram',
           });
+        } else if (tgMeta.embedFallbackUrl) {
+          setMediaErrorState(null);
+          setIsVideoLoading(false);
+          setAsyncResolvedStream({
+            key: asyncResolveKey,
+            status: 'iframe',
+            src: tgMeta.embedFallbackUrl,
+            provider: 'telegram',
+          });
         } else {
           setIsVideoLoading(false);
           setMediaErrorState({
             source: 'video',
-            reason: 'Could not decode this Telegram Vault stream link.',
+            reason: tgMeta.isOver20Mb
+              ? 'This 1GB+ Telegram video exceeds the 20MB Bot API limit. Forward it from a public Telegram channel to the Vault Bot for instant in-app streaming.'
+              : 'Could not decode this Telegram Vault stream link.',
           });
         }
       });
@@ -2491,7 +2505,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           } else {
             setIsVideoLoading(false);
             setIsMidStreamBuffering(false);
-            if (
+            const tgMetaFallback =
+              resolvedPlayerSource?.asyncProvider?.provider === 'telegram'
+                ? getTelegramVaultMeta(resolvedPlayerSource.asyncProvider.rawUrl)
+                : null;
+            if (tgMetaFallback?.embedFallbackUrl) {
+              setMediaErrorState(null);
+              setAsyncResolvedStream({
+                key: asyncResolveKey,
+                status: 'iframe',
+                src: tgMetaFallback.embedFallbackUrl,
+                provider: 'telegram',
+              });
+            } else if (
               resolvedPlayerSource?.asyncProvider &&
               resolvedPlayerSource.asyncProvider.provider !== 'telegram' &&
               resolvedPlayerSource.src
@@ -2507,7 +2533,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               setIsVideoPlaying(false);
               setMediaErrorState({
                 source: 'video',
-                reason: 'HLS adaptive stream interrupted on the host server. Click Reload or Telegram Backup.',
+                reason: tgMetaFallback?.isOver20Mb
+                  ? 'This 1GB+ Telegram file exceeds Telegram’s 20MB Bot API download limit and needs a public channel source to play inside the app.'
+                  : 'HLS adaptive stream interrupted on the host server. Click Reload or Telegram Backup.',
               });
             }
           }
@@ -5049,6 +5077,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                   setIsVideoLoading(false);
                   setIsMidStreamBuffering(false);
+                  const tgMetaFallback =
+                    resolvedPlayerSource?.asyncProvider?.provider === 'telegram'
+                      ? getTelegramVaultMeta(resolvedPlayerSource.asyncProvider.rawUrl)
+                      : null;
+                  if (tgMetaFallback?.embedFallbackUrl) {
+                    setMediaErrorState(null);
+                    setAsyncResolvedStream({
+                      key: asyncResolveKey,
+                      status: 'iframe',
+                      src: tgMetaFallback.embedFallbackUrl,
+                      provider: 'telegram',
+                    });
+                    return;
+                  }
                   if (
                     resolvedPlayerSource?.asyncProvider &&
                     resolvedPlayerSource.asyncProvider.provider !== 'telegram' &&
@@ -5066,7 +5108,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   setIsVideoPlaying(false);
                   setMediaErrorState({
                     source: 'video',
-                    reason: 'This stream link is temporarily unavailable or expired on the host server.',
+                    reason:
+                      resolvedPlayerSource?.asyncProvider?.provider === 'telegram'
+                        ? tgMetaFallback?.isOver20Mb
+                          ? 'This >20MB / 1GB+ Telegram file came from a private forward. Forward it from any public Telegram channel to the Vault Bot (or configure TELEGRAM_PUBLIC_VAULT_CHANNEL) to unlock seamless streaming inside the app.'
+                          : 'Telegram Vault proxy could not fetch this file right now. Click Reload or Telegram Backup.'
+                        : 'This stream link is temporarily unavailable or expired on the host server.',
                   });
                 }}
                 onCanPlay={(e) => {
@@ -6050,7 +6097,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                 }}
                 title={`${drama.title} Ep ${activeStreamEp}`}
-                style={{ transform: 'scale(1.22)', transformOrigin: 'center center' }}
+                style={
+                  isIframeFallbackActive && asyncResolvedStream.provider === 'telegram'
+                    ? { transform: 'none' }
+                    : { transform: 'scale(1.22)', transformOrigin: 'center center' }
+                }
                 className="w-full h-full border-0 bg-black"
                 allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                 allowFullScreen

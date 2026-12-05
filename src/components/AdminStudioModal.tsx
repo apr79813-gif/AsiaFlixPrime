@@ -110,6 +110,9 @@ import {
   loadAndPrepareDubberCues,
   retranslateDubberCues,
   speakDubberCuePreview,
+  assignDubberPersonaForLine,
+  DUBBER_16_PERSONAS,
+  CHARACTER_PROFILES,
   DubberCuePreviewItem,
   ProfileId,
 } from '../services/subtitleVoiceEngine';
@@ -525,9 +528,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         const chatObj = (msg.chat || {}) as Record<string, unknown>;
         const fwdOrigin = (msg.forward_origin || {}) as Record<string, unknown>;
         const fwdOriginChat = (fwdOrigin.chat || {}) as Record<string, unknown>;
+        const fwdOriginSenderChat = (fwdOrigin.sender_chat || {}) as Record<string, unknown>;
         const fwdLegacyChat = (msg.forward_from_chat || {}) as Record<string, unknown>;
         const rawChanUser =
           (typeof fwdOriginChat.username === 'string' && fwdOriginChat.username.trim()) ||
+          (typeof fwdOriginSenderChat.username === 'string' && fwdOriginSenderChat.username.trim()) ||
           (typeof fwdLegacyChat.username === 'string' && fwdLegacyChat.username.trim()) ||
           (isChannelPost && typeof chatObj.username === 'string' ? chatObj.username.trim() : '') ||
           '';
@@ -541,6 +546,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         const vcode = encodeTelegramVaultCode({
           f: media.fileId,
           ...(hasChannelFallback ? { c: cleanChanUser, m: fwdMsgId } : {}),
+          ...(media.fileSize > 0 ? { s: media.fileSize } : {}),
         });
         const vaultStreamUrl = `https://asiaflixprime.pages.dev/?vcode=${encodeURIComponent(vcode)}`;
         const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
@@ -3742,16 +3748,19 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               const slug = createDramaSlug(drama);
                               const watchUrl = `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum || 1}&track=${encodeURIComponent(audioLabel)}`;
                               const poster16x9 =
-                                (epNum && drama.episodeThumbnails?.[epNum]) ||
                                 (drama as { groupPostImage?: string }).groupPostImage ||
                                 drama.groupPostUrl ||
+                                (epNum && drama.episodeThumbnails?.[epNum]) ||
                                 drama.heroBanner2 ||
                                 drama.thumbnailUrl ||
                                 drama.heroBanner ||
                                 drama.backdrop ||
                                 drama.poster;
+                              const cleanGenres = (drama.tags || []).filter(
+                                (t) => t && !/dubbed|eng sub|other series|asiaflix/i.test(t.trim())
+                              );
                               const genres =
-                                (drama.tags && drama.tags.length > 0 ? drama.tags.slice(0, 2).join(', ') : drama.category) ||
+                                (cleanGenres.length > 0 ? cleanGenres.slice(0, 2).join(', ') : drama.category) ||
                                 'Asian Drama';
 
                                 const res = await sendVegaStyleTelegramReleasePost(token, OFFICIAL_TELEGRAM_CHANNEL_HANDLE, {
@@ -4424,12 +4433,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       <span>🎙️ AsiaFlix Prime Dubber</span>
                     </div>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#ff1e56]/20 text-pink-200 border border-[#ff1e56]/40">
-                      Real Spoken Hindi • AD/FD/HD&#123;ep&#125;
+                      ⚡ 64x Turbo • 16-Character Engine • AD/FD/HD&#123;ep&#125;
                     </span>
                   </div>
 
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Load any <strong>.SRT / .VTT</strong> file or URL, strip <code className="text-zinc-200">[SFX]</code> tags, auto-translate to <strong>Hinglish / Pure Hindi</strong>, preview each character line with real spoken MP3 voices, export 16-bit <code className="text-amber-300">.wav</code>, and upload straight to your Telegram Bot for instant <code className="text-emerald-300">AD&#123;ep&#125;</code> / <code className="text-sky-300">FD&#123;ep&#125;</code> / <code className="text-pink-300">HD&#123;ep&#125;</code> Sheet links.
+                    Load any <strong>.SRT / .VTT</strong> file or URL, strip <code className="text-zinc-200">[SFX]</code> tags, run <strong>64x Turbo</strong> translation &amp; neural synthesis across <strong>16 distinct character voices</strong>, export 16-bit <code className="text-amber-300">.wav</code>, and upload straight to your Telegram Bot for instant <code className="text-emerald-300">AD&#123;ep&#125;</code> / <code className="text-sky-300">FD&#123;ep&#125;</code> / <code className="text-pink-300">HD&#123;ep&#125;</code> Sheet links.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -4568,9 +4577,25 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <span className="font-black text-emerald-300">
-                          🎬 {dubGenCues.length} Spoken Cues Loaded ([SFX] cues stripped)
+                          🎬 {dubGenCues.length} Spoken Cues Loaded (16-Character Cast • [SFX] stripped)
                         </span>
-                        <span className="text-zinc-400">Edit lines or switch character voice before export</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDubGenCues((prev) =>
+                                prev.map((c, idx) => ({
+                                  ...c,
+                                  persona: assignDubberPersonaForLine(c.spokenText, c.translatedText, idx),
+                                }))
+                              );
+                            }}
+                            className="px-2 py-1 rounded-md bg-pink-500/20 hover:bg-pink-500/35 border border-pink-400/40 text-[10px] font-black text-pink-200 cursor-pointer"
+                          >
+                            🎭 Re-Assign 16 Voices
+                          </button>
+                          <span className="text-zinc-400 hidden sm:inline">Edit lines or switch voice before export</span>
+                        </div>
                       </div>
                       <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
                         {dubGenCues.slice(0, 120).map((cue) => (
@@ -4590,12 +4615,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                     prev.map((c) => (c.id === cue.id ? { ...c, persona: nextPersona } : c))
                                   );
                                 }}
-                                className="px-2 py-1 rounded bg-[#0b0d17] border border-white/15 text-[10px] font-bold text-pink-200 outline-none"
+                                className="px-2 py-1 rounded bg-[#0b0d17] border border-white/15 text-[10px] font-bold text-pink-200 outline-none max-w-[165px]"
                               >
-                                <option value="LEAD_MALE">Hero M (0.90x)</option>
-                                <option value="LEAD_FEMALE">Heroine F (1.03x)</option>
-                                <option value="SUPPORT_MALE_AUTHORITY">Elder M (0.84x)</option>
-                                <option value="SUPPORT_FEMALE_YOUTH">Youth F (1.12x)</option>
+                                {DUBBER_16_PERSONAS.map((pid) => {
+                                  const p = CHARACTER_PROFILES[pid];
+                                  return (
+                                    <option key={pid} value={pid}>
+                                      {p.label} ({p.gender} • {p.baseRate.toFixed(2)}x)
+                                    </option>
+                                  );
+                                })}
                               </select>
                             </div>
                             <input
@@ -4672,8 +4701,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       )}
                       <span>
                         {isGeneratingDubWav
-                          ? 'Synthesizing Spoken Hindi WAV...'
-                          : '⚡ Generate Master Audio (.WAV Download)'}
+                          ? '⚡ 64x Turbo Synthesizing 16-Voice WAV...'
+                          : '⚡ Generate Master Audio (64x Turbo .WAV)'}
                       </span>
                     </button>
 
@@ -5056,9 +5085,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             totalEpisodesCount: totalEps,
                             seasonNumber: target.seasonNumber || 1,
                             releaseYear: target.releaseYear || 2026,
-                            genres: (target.tags || []).slice(0, 2).join(', ') || target.category,
+                            genres:
+                              (target.tags || [])
+                                .filter((t) => t && !/dubbed|eng sub|other series|asiaflix/i.test(t.trim()))
+                                .slice(0, 2)
+                                .join(', ') || target.category,
                             hashtags: target.tags,
-                            cast: target.cast,
+                            cast: target.cast?.length ? target.cast : target.leadCast,
                             slug,
                             ageRating: target.ageRating || 'UA 13+',
                             rating: target.rating || 9.0,

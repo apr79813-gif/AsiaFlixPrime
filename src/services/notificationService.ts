@@ -709,19 +709,69 @@ async function loadTransparentOfficialLogoCanvas(customUrl?: string): Promise<HT
   try {
     const imageData = octx.getImageData(0, 0, offscreen.width, offscreen.height);
     const data = imageData.data;
+    const w = offscreen.width;
+    const h = offscreen.height;
+    const totalPx = w * h;
+    const visited = new Uint8Array(totalPx);
+    const queue = new Int32Array(totalPx);
+    let qHead = 0;
+    let qTail = 0;
+
+    const isEdgeDarkBox = (idx4: number): boolean => {
+      const a = data[idx4 + 3];
+      if (a === 0) return false;
+      const r = data[idx4];
+      const g = data[idx4 + 1];
+      const b = data[idx4 + 2];
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      return maxC <= 88 && maxC - minC <= 26;
+    };
+
+    const enqueueDark = (x: number, y: number) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return;
+      const pIdx = y * w + x;
+      if (visited[pIdx]) return;
+      if (isEdgeDarkBox(pIdx * 4)) {
+        visited[pIdx] = 1;
+        queue[qTail++] = pIdx;
+      }
+    };
+
+    for (let x = 0; x < w; x++) {
+      enqueueDark(x, 0);
+      enqueueDark(x, h - 1);
+    }
+    for (let y = 1; y < h - 1; y++) {
+      enqueueDark(0, y);
+      enqueueDark(w - 1, y);
+    }
+
+    while (qHead < qTail) {
+      const pIdx = queue[qHead++];
+      data[pIdx * 4 + 3] = 0;
+      const px = pIdx % w;
+      const py = (pIdx - px) / w;
+      enqueueDark(px - 1, py);
+      enqueueDark(px + 1, py);
+      enqueueDark(px, py - 1);
+      enqueueDark(px, py + 1);
+    }
 
     for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a === 0) continue;
       const r = data[i];
       const g = data[i + 1];
       const b = data[i + 2];
-      const a = data[i + 3];
-      if (a === 0) continue;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const sat = maxC - minC;
 
-      if (r < 32 && g < 32 && b < 42) {
+      if (r < 34 && g < 34 && b < 42 && sat <= 18) {
         data[i + 3] = 0;
-      } else if (r < 60 && g < 60 && b < 70) {
-        const lum = Math.max(r, g, b);
-        const factor = Math.max(0, Math.min(1, (lum - 28) / 36));
+      } else if (maxC < 70 && sat <= 18) {
+        const factor = Math.max(0, Math.min(1, (maxC - 34) / 36));
         data[i + 3] = Math.round(a * factor);
       }
     }
@@ -796,10 +846,32 @@ function buildBannerEpisodePillText(payload: BrandedEpisodePostPayload): string 
   return 'NOW STREAMING';
 }
 
+const NON_GENRE_NOISE_SET = new Set([
+  'hindi dubbed',
+  'hindi fan dubbed',
+  'fan dubbed',
+  'original / eng sub',
+  'original',
+  'eng sub',
+  'dual audio',
+  '1080p',
+  '1080p fhd',
+  'fhd',
+  'hd',
+  'now streaming',
+  'completed',
+  'ongoing',
+  'asiaflix exclusive',
+  'asiaflix prime',
+  'vip',
+  'vip pick',
+  'other series',
+]);
+
 function buildTopGenresLine(payload: BrandedEpisodePostPayload): string {
   const rawList: string[] = [];
   if (payload.genres) {
-    rawList.push(...stripRawMediaUrls(payload.genres).split(/[,/|•]+/));
+    rawList.push(...stripRawMediaUrls(payload.genres).split(/[,;|/•\n]+/));
   }
   if (Array.isArray(payload.hashtags)) {
     rawList.push(...payload.hashtags);
@@ -812,9 +884,17 @@ function buildTopGenresLine(payload: BrandedEpisodePostPayload): string {
       .replace(/^#+/, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!token || token.length > 26) continue;
+    if (!token || token.length < 2 || token.length > 26) continue;
     if (/https?:\/\/|\.com|\.dev|\.org/i.test(token)) continue;
     const key = token.toLowerCase();
+    if (
+      NON_GENRE_NOISE_SET.has(key) ||
+      key.includes('dubbed') ||
+      key.includes('eng sub') ||
+      /^\d{4}$/.test(key)
+    ) {
+      continue;
+    }
     if (!seen.has(key)) {
       seen.add(key);
       cleaned.push(token);
@@ -866,17 +946,40 @@ function buildSpacedSeasonEpisodeLine(payload: BrandedEpisodePostPayload): strin
   return `${seasonPrefix} · N o w   S t r e a m i n g`;
 }
 
+const INVALID_CAST_PLACEHOLDERS = new Set([
+  'asiaflix exclusive',
+  'asiaflix prime',
+  'top asian cast',
+  'unknown',
+  'n/a',
+  'na',
+  'none',
+  'cast',
+  'tbd',
+]);
+
 function formatTopTwoCastNames(cast?: string[]): string {
   if (!Array.isArray(cast) || cast.length === 0) return 'Top Asian Cast';
-  const cleaned = cast
-    .map((entry) =>
-      String(entry || '')
-        .replace(/\([^)]*\)/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-    )
-    .filter(Boolean)
-    .slice(0, 2);
+  const expanded = cast.flatMap((entry) =>
+    String(entry || '')
+      .replace(/^(?:starring|lead cast|cast)\s*[:\-]\s*/i, '')
+      .split(/[,;|•\n/]+/)
+  );
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const rawItem of expanded) {
+    const clean = rawItem
+      .replace(/\([^)]*\)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean || clean.length < 2 || INVALID_CAST_PLACEHOLDERS.has(clean.toLowerCase())) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      cleaned.push(clean);
+      if (cleaned.length >= 2) break;
+    }
+  }
   return cleaned.length > 0 ? cleaned.join(', ') : 'Top Asian Cast';
 }
 
@@ -1432,7 +1535,14 @@ export function detectUnannouncedSheetStreams(
       .replace(/^-+|-+$/g, '') || d.id;
     const poster16x9 =
       d.groupPostImage || d.groupPostUrl || d.heroBanner2 || d.thumbnailUrl || d.heroBanner || d.backdrop || d.poster || DEFAULT_LOGO_URL;
-    const genres = (d.tags && d.tags.length > 0 ? d.tags.slice(0, 2).join(', ') : d.category) || 'Asian Drama';
+    const cleanTagsForGenres = (d.tags || []).filter(
+      (t) =>
+        t &&
+        !NON_GENRE_NOISE_SET.has(t.trim().toLowerCase()) &&
+        !/dubbed|eng sub/i.test(t)
+    );
+    const genres =
+      (cleanTagsForGenres.length > 0 ? cleanTagsForGenres.slice(0, 2).join(', ') : d.category) || 'Asian Drama';
 
     const eps = Array.isArray(d.episodes) ? d.episodes : [];
     for (const ep of eps) {

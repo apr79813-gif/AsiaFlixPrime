@@ -52,6 +52,25 @@ export const CORE_4_PERSONAS: ProfileId[] = [
   'SUPPORT_FEMALE_YOUTH',
 ];
 
+export const DUBBER_16_PERSONAS: ProfileId[] = [
+  'LEAD_MALE',
+  'LEAD_FEMALE',
+  'SUPPORT_MALE_AUTHORITY',
+  'SUPPORT_FEMALE_YOUTH',
+  'Emperor',
+  'Empress',
+  'Romantic_Prince',
+  'Young_Concubine',
+  'Chief_Justice',
+  'Noble_Duke',
+  'Lady_In_Waiting',
+  'Young_Lord',
+  'Queen_Dowager',
+  'Cunning_Minister',
+  'Noble_Lady',
+  'Child_Char',
+];
+
 export const STUDIO_15_PERSONAS: ProfileId[] = [
   'LEAD_MALE',
   'LEAD_FEMALE',
@@ -2865,19 +2884,59 @@ function encodeAudioBufferToWavBlob(buffer: AudioBuffer): Blob {
   return new Blob([ab], { type: 'audio/wav' });
 }
 
+const DUBBER_TURBO_CONCURRENCY = 64;
+const wavTranslationCache = new Map<string, string>();
+const wavSynthesisBytesCache = new Map<string, ArrayBuffer>();
+
+async function runConcurrentBatch<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+  signal?: AbortSignal
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+
+  const runners = Array.from({ length: limit }, async () => {
+    while (true) {
+      if (signal?.aborted) {
+        throw new Error('Operation cancelled.');
+      }
+      const idx = nextIdx++;
+      if (idx >= items.length) break;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+
+  await Promise.all(runners);
+  return results;
+}
+
 async function translateCueForWavDub(text: string, targetLang: 'hi' | 'hinglish' | 'en'): Promise<string> {
   const clean = (text || '').trim();
   if (!clean || targetLang === 'en') return clean;
+  const cacheKey = `${targetLang}::${clean}`;
+  const cached = wavTranslationCache.get(cacheKey);
+  if (cached) return cached;
+
   const hasDevanagari = /[\u0900-\u097F]/.test(clean);
   if (hasDevanagari) {
-    return targetLang === 'hinglish' ? convertToNaturalHinglish(clean) : clean;
+    const out = targetLang === 'hinglish' ? convertToNaturalHinglish(clean) : clean;
+    wavTranslationCache.set(cacheKey, out);
+    return out;
   }
   try {
     const resp = await fetch(`/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`);
     if (resp.ok) {
       const data = (await resp.json()) as { translatedText?: string };
       const hi = (data?.translatedText || '').trim();
-      if (hi) return targetLang === 'hinglish' ? convertToNaturalHinglish(hi) : hi;
+      if (hi) {
+        const out = targetLang === 'hinglish' ? convertToNaturalHinglish(hi) : hi;
+        wavTranslationCache.set(cacheKey, out);
+        return out;
+      }
     }
   } catch {}
   try {
@@ -2888,7 +2947,11 @@ async function translateCueForWavDub(text: string, targetLang: 'hi' | 'hinglish'
       const data = (await gtx.json()) as unknown[];
       const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
       const hi = sentences.map((s) => (typeof s?.[0] === 'string' ? s[0] : '')).join('').trim();
-      if (hi) return targetLang === 'hinglish' ? convertToNaturalHinglish(hi) : hi;
+      if (hi) {
+        const out = targetLang === 'hinglish' ? convertToNaturalHinglish(hi) : hi;
+        wavTranslationCache.set(cacheKey, out);
+        return out;
+      }
     }
   } catch {}
   return clean;
@@ -2906,6 +2969,8 @@ export interface DubberCuePreviewItem {
 }
 
 export function getCharacterResampleRate(persona: ProfileId): number {
+  const profile = CHARACTER_PROFILES[persona];
+  if (profile?.baseRate) return profile.baseRate;
   if (persona === 'SUPPORT_MALE_AUTHORITY' || persona === 'Emperor' || persona === 'Chief_Justice' || persona === 'Deep_Male_Char' || persona === 'Male_Char_3') {
     return 0.84;
   }
@@ -2919,6 +2984,12 @@ export function getCharacterResampleRate(persona: ProfileId): number {
 }
 
 async function synthesizeCueBytesForWav(text: string, voice: string, langTag: string): Promise<ArrayBuffer | null> {
+  const cacheKey = `${langTag}::${voice}::${text}`;
+  const cached = wavSynthesisBytesCache.get(cacheKey);
+  if (cached && cached.byteLength > 256) {
+    return cached.slice(0);
+  }
+
   const shortLang = langTag.split('-')[0] || 'hi';
   const gtxDirectUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(shortLang)}&client=tw-ob&q=${encodeURIComponent(
     text.slice(0, 220)
@@ -2946,23 +3017,74 @@ async function synthesizeCueBytesForWav(text: string, voice: string, langTag: st
       const r = await run();
       if (r.ok) {
         const arr = await r.arrayBuffer();
-        if (arr.byteLength > 256) return arr;
+        if (arr.byteLength > 256) {
+          wavSynthesisBytesCache.set(cacheKey, arr.slice(0));
+          return arr;
+        }
       }
     } catch {}
   }
   return null;
 }
 
-function assignDubberPersonaForLine(rawClean: string, translated: string, rowIndex: number): ProfileId {
+const DUBBER_MALE_8_ROTATION: ProfileId[] = [
+  'LEAD_MALE',
+  'Emperor',
+  'Romantic_Prince',
+  'Noble_Duke',
+  'SUPPORT_MALE_AUTHORITY',
+  'Chief_Justice',
+  'Young_Lord',
+  'Cunning_Minister',
+];
+
+const DUBBER_FEMALE_8_ROTATION: ProfileId[] = [
+  'LEAD_FEMALE',
+  'Empress',
+  'SUPPORT_FEMALE_YOUTH',
+  'Young_Concubine',
+  'Lady_In_Waiting',
+  'Queen_Dowager',
+  'Noble_Lady',
+  'Child_Char',
+];
+
+export function assignDubberPersonaForLine(rawClean: string, translated: string, rowIndex: number): ProfileId {
+  const combinedLower = `${rawClean} ${translated}`.toLowerCase();
+
+  if (/\b(?:your majesty|emperor|king|sovereign|his highness|father|grandfather|elder|director|chairman|master)\b/i.test(combinedLower)) {
+    return rowIndex % 2 === 0 ? 'Emperor' : 'SUPPORT_MALE_AUTHORITY';
+  }
+  if (/\b(?:queen dowager|empress dowager|grandmother|matriarch|mother)\b/i.test(combinedLower)) {
+    return rowIndex % 2 === 0 ? 'Queen_Dowager' : 'Empress';
+  }
+  if (/\b(?:general|commander|captain|duke|marshal|detective|inspector|chief)\b/i.test(combinedLower)) {
+    return rowIndex % 2 === 0 ? 'Noble_Duke' : 'Chief_Justice';
+  }
+  if (/\b(?:minister|counselor|advisor|chancellor|villain|secretary)\b/i.test(combinedLower)) {
+    return 'Cunning_Minister';
+  }
+  if (/\b(?:empress|her majesty|queen)\b/i.test(combinedLower)) {
+    return 'Empress';
+  }
+  if (/\b(?:princess|concubine|lady|miss|sister|unnie|noona|girlfriend)\b/i.test(combinedLower)) {
+    return DUBBER_FEMALE_8_ROTATION[rowIndex % DUBBER_FEMALE_8_ROTATION.length];
+  }
+  if (/\b(?:prince|oppa|hyung|lord|scholar|boyfriend)\b/i.test(combinedLower)) {
+    return rowIndex % 2 === 0 ? 'Romantic_Prince' : 'Young_Lord';
+  }
+  if (/\b(?:child|kid|little girl|little boy|baby)\b/i.test(combinedLower)) {
+    return 'Child_Char';
+  }
+
   const hint = detectGrammarGenderFromText(rawClean) || detectGrammarGenderFromText(translated);
   if (hint === 'M') {
-    return rowIndex % 4 === 3 ? 'SUPPORT_MALE_AUTHORITY' : 'LEAD_MALE';
+    return DUBBER_MALE_8_ROTATION[rowIndex % DUBBER_MALE_8_ROTATION.length];
   }
   if (hint === 'F') {
-    return rowIndex % 4 === 2 ? 'SUPPORT_FEMALE_YOUTH' : 'LEAD_FEMALE';
+    return DUBBER_FEMALE_8_ROTATION[rowIndex % DUBBER_FEMALE_8_ROTATION.length];
   }
-  const cycle: ProfileId[] = ['LEAD_MALE', 'LEAD_FEMALE', 'SUPPORT_MALE_AUTHORITY', 'SUPPORT_FEMALE_YOUTH'];
-  return cycle[rowIndex % cycle.length];
+  return DUBBER_16_PERSONAS[rowIndex % DUBBER_16_PERSONAS.length];
 }
 
 export async function loadAndPrepareDubberCues(params: {
@@ -2984,45 +3106,74 @@ export async function loadAndPrepareDubberCues(params: {
     throw new Error('No valid timed cues found in subtitle source.');
   }
 
-  const results: DubberCuePreviewItem[] = [];
-  let spokenIdx = 0;
+  const spokenCues: Array<{
+    origIdx: number;
+    spokenIdx: number;
+    start: number;
+    end: number;
+    stripped: string;
+    cleaned: string;
+  }> = [];
+
   for (let i = 0; i < rawCues.length; i++) {
-    if (params.signal?.aborted) throw new Error('Operation cancelled.');
     const cue = rawCues[i];
     const stripped = stripSrtMarkup(cue.text);
     const cleaned = cleanSpokenTextForDub(stripped);
     if (!cleaned || isNonSpeechCaption(cleaned)) continue;
-
-    let translated = cleaned;
-    if (params.autoTranslate !== false && params.targetLang !== 'en') {
-      translated = await translateCueForWavDub(cleaned, params.targetLang);
-    }
-    const persona = assignDubberPersonaForLine(cleaned, translated, spokenIdx);
-    spokenIdx++;
-
-    results.push({
-      id: `dub-cue-${i + 1}-${Math.round(cue.start * 100)}`,
-      index: results.length + 1,
+    spokenCues.push({
+      origIdx: i,
+      spokenIdx: spokenCues.length,
       start: Math.max(0, cue.start),
       end: Math.max(cue.start + 0.8, cue.end),
-      rawText: stripped,
-      spokenText: cleaned,
-      translatedText: translated || cleaned,
-      persona,
+      stripped,
+      cleaned,
     });
-
-    if (params.autoTranslate !== false && (i % 4 === 0 || i === rawCues.length - 1)) {
-      params.onProgress?.({
-        completed: i + 1,
-        total: rawCues.length,
-        stage: `Preparing & translating line ${i + 1}/${rawCues.length}...`,
-      });
-    }
   }
 
-  if (results.length === 0) {
+  if (spokenCues.length === 0) {
     throw new Error('All subtitle lines were sound-effect markers; no spoken dialogue lines found.');
   }
+
+  let completedCount = 0;
+  const shouldTranslate = params.autoTranslate !== false && params.targetLang !== 'en';
+  if (shouldTranslate) {
+    params.onProgress?.({
+      completed: 0,
+      total: spokenCues.length,
+      stage: `⚡ 64x Turbo translating ${spokenCues.length} lines across 16 characters...`,
+    });
+  }
+
+  const results = await runConcurrentBatch(
+    spokenCues,
+    DUBBER_TURBO_CONCURRENCY,
+    async (entry) => {
+      const translated = shouldTranslate
+        ? await translateCueForWavDub(entry.cleaned, params.targetLang)
+        : entry.cleaned;
+      const persona = assignDubberPersonaForLine(entry.cleaned, translated, entry.spokenIdx);
+      completedCount++;
+      if (shouldTranslate && (completedCount % 8 === 0 || completedCount === spokenCues.length)) {
+        params.onProgress?.({
+          completed: completedCount,
+          total: spokenCues.length,
+          stage: `⚡ 64x Turbo preparing line ${completedCount}/${spokenCues.length} (16-Voice Auto-Cast)...`,
+        });
+      }
+      return {
+        id: `dub-cue-${entry.origIdx + 1}-${Math.round(entry.start * 100)}`,
+        index: entry.spokenIdx + 1,
+        start: entry.start,
+        end: entry.end,
+        rawText: entry.stripped,
+        spokenText: entry.cleaned,
+        translatedText: translated || entry.cleaned,
+        persona,
+      } satisfies DubberCuePreviewItem;
+    },
+    params.signal
+  );
+
   return results;
 }
 
@@ -3032,24 +3183,36 @@ export async function retranslateDubberCues(
   onProgress?: (info: { completed: number; total: number; stage: string }) => void,
   signal?: AbortSignal
 ): Promise<DubberCuePreviewItem[]> {
-  const next: DubberCuePreviewItem[] = [];
-  for (let i = 0; i < cues.length; i++) {
-    if (signal?.aborted) throw new Error('Translation cancelled.');
-    const item = cues[i];
-    const translated = targetLang === 'en' ? item.spokenText : await translateCueForWavDub(item.spokenText, targetLang);
-    next.push({
-      ...item,
-      translatedText: translated || item.spokenText,
-    });
-    if (i % 3 === 0 || i === cues.length - 1) {
-      onProgress?.({
-        completed: i + 1,
-        total: cues.length,
-        stage: `Translating cue ${i + 1}/${cues.length} to ${targetLang === 'hi' ? 'Hindi' : targetLang === 'hinglish' ? 'Hinglish' : 'English'}...`,
-      });
-    }
-  }
-  return next;
+  if (cues.length === 0) return [];
+  let completedCount = 0;
+  const langLabel = targetLang === 'hi' ? 'Hindi' : targetLang === 'hinglish' ? 'Hinglish' : 'English';
+  onProgress?.({
+    completed: 0,
+    total: cues.length,
+    stage: `⚡ 64x Turbo translating ${cues.length} cues to ${langLabel}...`,
+  });
+
+  return await runConcurrentBatch(
+    cues,
+    DUBBER_TURBO_CONCURRENCY,
+    async (item) => {
+      const translated =
+        targetLang === 'en' ? item.spokenText : await translateCueForWavDub(item.spokenText, targetLang);
+      completedCount++;
+      if (completedCount % 8 === 0 || completedCount === cues.length) {
+        onProgress?.({
+          completed: completedCount,
+          total: cues.length,
+          stage: `⚡ 64x Turbo translated ${completedCount}/${cues.length} cues to ${langLabel}...`,
+        });
+      }
+      return {
+        ...item,
+        translatedText: translated || item.spokenText,
+      };
+    },
+    signal
+  );
 }
 
 export async function speakDubberCuePreview(params: {
@@ -3075,9 +3238,39 @@ export async function speakDubberCuePreview(params: {
     throw new Error('Real Hindi/English MP3 TTS unreachable. Check TTS API or network connection.');
   }
 
+  const rate = getCharacterResampleRate(params.persona);
+  const detuneCents = profile.detuneCents || 0;
+
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+      const decoded = await ctx.decodeAudioData(bytes.slice(0));
+      await new Promise<void>((resolve) => {
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.playbackRate.value = rate;
+        if (typeof src.detune?.value === 'number') {
+          src.detune.value = detuneCents;
+        }
+        src.connect(ctx.destination);
+        src.onended = () => {
+          void ctx.close().catch(() => {});
+          resolve();
+        };
+        src.start(0);
+      });
+      return;
+    }
+  } catch {
+    // fallback to HTMLAudioElement below
+  }
+
   const blob = new Blob([bytes], { type: 'audio/mpeg' });
   const url = URL.createObjectURL(blob);
-  const rate = getCharacterResampleRate(params.persona);
 
   await new Promise<void>((resolve, reject) => {
     const audioEl = new Audio(url);
@@ -3137,54 +3330,77 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   if (!AudioCtx) throw new Error('WebAudio API not available in this browser.');
   const decodeCtx = new AudioCtx();
 
-  const decodedPlacements: Array<{ start: number; maxDur: number; persona: ProfileId; buffer: AudioBuffer }> = [];
-  let synthesizedCues = 0;
   const langTag = params.targetLang === 'en' ? 'en-IN' : 'hi-IN';
+  let completedSynth = 0;
+  let synthesizedCues = 0;
 
-  for (let i = 0; i < workCues.length; i++) {
-    if (params.signal?.aborted) {
-      await decodeCtx.close().catch(() => {});
-      throw new Error('Generation cancelled.');
-    }
-    const cue = workCues[i];
-    const nextCue = i + 1 < workCues.length ? workCues[i + 1] : null;
-    const maxDur = nextCue ? Math.max(0.8, nextCue.start - cue.start - 0.06) : Math.max(1.2, cue.end - cue.start);
+  params.onProgress?.({
+    completed: 0,
+    total: workCues.length,
+    stage: `⚡ 64x Turbo Engine starting (${workCues.length} lines across 16 character voices)...`,
+  });
 
-    const lineText = cleanSpokenTextForDub(cue.translatedText || cue.spokenText);
-    if (lineText && !isNonSpeechCaption(lineText)) {
-      const profile = CHARACTER_PROFILES[cue.persona] || CHARACTER_PROFILES.LEAD_MALE;
-      const voice =
-        params.targetLang === 'en'
-          ? profile.gender === 'F'
-            ? 'en-IN-NeerjaNeural'
-            : 'en-IN-PrabhatNeural'
-          : profile.gender === 'F'
-          ? 'hi-IN-SwaraNeural'
-          : 'hi-IN-MadhurNeural';
+  type DecodedPlacement = { start: number; maxDur: number; persona: ProfileId; buffer: AudioBuffer } | null;
 
-      const bytes = await synthesizeCueBytesForWav(lineText, voice, langTag);
-      if (bytes) {
-        try {
-          const decoded = await decodeCtx.decodeAudioData(bytes.slice(0));
-          decodedPlacements.push({
-            start: Math.max(0, cue.start),
-            maxDur,
-            persona: cue.persona,
-            buffer: decoded,
+  let rawPlacements: DecodedPlacement[];
+  try {
+    rawPlacements = await runConcurrentBatch(
+      workCues,
+      DUBBER_TURBO_CONCURRENCY,
+      async (cue, i): Promise<DecodedPlacement> => {
+        const nextCue = i + 1 < workCues.length ? workCues[i + 1] : null;
+        const maxDur = nextCue
+          ? Math.max(0.8, nextCue.start - cue.start - 0.06)
+          : Math.max(1.2, cue.end - cue.start);
+
+        const lineText = cleanSpokenTextForDub(cue.translatedText || cue.spokenText);
+        let placed: DecodedPlacement = null;
+
+        if (lineText && !isNonSpeechCaption(lineText)) {
+          const profile = CHARACTER_PROFILES[cue.persona] || CHARACTER_PROFILES.LEAD_MALE;
+          const voice =
+            params.targetLang === 'en'
+              ? profile.gender === 'F'
+                ? 'en-IN-NeerjaNeural'
+                : 'en-IN-PrabhatNeural'
+              : profile.gender === 'F'
+              ? 'hi-IN-SwaraNeural'
+              : 'hi-IN-MadhurNeural';
+
+          const bytes = await synthesizeCueBytesForWav(lineText, voice, langTag);
+          if (bytes) {
+            try {
+              const decoded = await decodeCtx.decodeAudioData(bytes.slice(0));
+              placed = {
+                start: Math.max(0, cue.start),
+                maxDur,
+                persona: cue.persona,
+                buffer: decoded,
+              };
+              synthesizedCues++;
+            } catch {}
+          }
+        }
+
+        completedSynth++;
+        if (completedSynth % 6 === 0 || completedSynth === workCues.length) {
+          params.onProgress?.({
+            completed: completedSynth,
+            total: workCues.length,
+            stage: `⚡ 64x Turbo synthesizing ${completedSynth}/${workCues.length} (${synthesizedCues} spoken)...`,
           });
-          synthesizedCues++;
-        } catch {}
-      }
-    }
-
-    params.onProgress?.({
-      completed: i + 1,
-      total: workCues.length,
-      stage: `Synthesizing spoken audio ${i + 1}/${workCues.length} (${synthesizedCues} lines)...`,
-    });
+        }
+        return placed;
+      },
+      params.signal
+    );
+  } finally {
+    await decodeCtx.close().catch(() => {});
   }
 
-  await decodeCtx.close().catch(() => {});
+  const decodedPlacements = rawPlacements.filter(
+    (item): item is NonNullable<DecodedPlacement> => item !== null
+  );
 
   if (decodedPlacements.length === 0) {
     throw new Error('Could not synthesize any audio cues. Check subtitle text or TTS server connection.');
@@ -3193,7 +3409,7 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   params.onProgress?.({
     completed: workCues.length,
     total: workCues.length,
-    stage: 'Mixing multi-character voice timeline into 16-bit PCM WAV track...',
+    stage: 'Mixing 16-character voice timeline with per-character formant EQ into 16-bit WAV...',
   });
 
   const lastPlacement = decodedPlacements[decodedPlacements.length - 1];
@@ -3210,6 +3426,7 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
   for (const item of decodedPlacements) {
     const src = offline.createBufferSource();
     src.buffer = item.buffer;
+    const profile = CHARACTER_PROFILES[item.persona] || CHARACTER_PROFILES.LEAD_MALE;
     const baseCharacterRate = getCharacterResampleRate(item.persona);
     const naturalDur = (item.buffer.duration || 1.5) / baseCharacterRate;
     let finalRate = baseCharacterRate;
@@ -3217,7 +3434,29 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
       finalRate = Math.min(1.48, baseCharacterRate * (naturalDur / item.maxDur));
     }
     src.playbackRate.value = finalRate;
-    src.connect(offline.destination);
+    if (typeof src.detune?.value === 'number' && profile.detuneCents) {
+      src.detune.value = profile.detuneCents;
+    }
+
+    // Distinct formant sculpting across all 16 voices
+    const toneFilter = offline.createBiquadFilter();
+    if (profile.gender === 'M' && (profile.detuneCents || 0) <= -30) {
+      toneFilter.type = 'lowshelf';
+      toneFilter.frequency.value = 220;
+      toneFilter.gain.value = 3.2;
+    } else if (profile.gender === 'F' && (profile.detuneCents || 0) >= 20) {
+      toneFilter.type = 'highshelf';
+      toneFilter.frequency.value = 2600;
+      toneFilter.gain.value = 2.8;
+    } else {
+      toneFilter.type = 'peaking';
+      toneFilter.frequency.value = profile.gender === 'M' ? 1150 : 1850;
+      toneFilter.Q.value = 1.1;
+      toneFilter.gain.value = 1.6;
+    }
+
+    src.connect(toneFilter);
+    toneFilter.connect(offline.destination);
     src.start(item.start);
   }
 

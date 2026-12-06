@@ -264,8 +264,8 @@ export interface IntroAudioHandle {
 }
 
 /**
- * Synthesizes a 3.5-second Dolby-style cinema sub-bass thump & warm crystal harmonic chord
- * using WebAudio API. Synced tightly to the 3.5-second original-logo intro sequence.
+ * Synthesizes a 9-second Dolby-style cinema sub-bass thump & warm evolving crystal harmonic chord
+ * using WebAudio API. Synced tightly to the 9-second AsiaFlix Prime intro sequence.
  */
 export function startAsiaFlixIntroAudio(): IntroAudioHandle {
   if (typeof window === 'undefined') {
@@ -345,24 +345,29 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       oscWarm.stop(start + 0.34);
     };
 
-    triggerSubThump(0.06, 0.94, 0.85);
+    triggerSubThump(0.06, 0.94, 0.95);
+    triggerSubThump(4.65, 0.42, 0.8);
 
-    // 0.22s - 3.35s: Warm Crystal Maj7 Swell + Prismatic Shimmer
+    // 0.22s - 8.65s: Warm Crystal Maj9 Multi-Phase Swell + Prismatic Shimmer
     const chordStart = t0 + 0.22;
-    const chordEnd = t0 + 3.35;
+    const chordEnd = t0 + 8.65;
 
     const padBus = ctx.createGain();
     padBus.gain.setValueAtTime(0.0001, chordStart);
-    padBus.gain.linearRampToValueAtTime(0.22, chordStart + 0.45);
-    padBus.gain.linearRampToValueAtTime(0.26, t0 + 1.65);
+    padBus.gain.linearRampToValueAtTime(0.2, chordStart + 0.65);
+    padBus.gain.linearRampToValueAtTime(0.25, t0 + 2.6);
+    padBus.gain.linearRampToValueAtTime(0.19, t0 + 4.5);
+    padBus.gain.linearRampToValueAtTime(0.26, t0 + 6.4);
     padBus.gain.exponentialRampToValueAtTime(0.0001, chordEnd);
 
     const padLowPass = ctx.createBiquadFilter();
     padLowPass.type = 'lowpass';
     padLowPass.Q.value = 1.05;
     padLowPass.frequency.setValueAtTime(540, chordStart);
-    padLowPass.frequency.exponentialRampToValueAtTime(1420, t0 + 1.65);
-    padLowPass.frequency.linearRampToValueAtTime(980, chordEnd);
+    padLowPass.frequency.exponentialRampToValueAtTime(1480, t0 + 2.6);
+    padLowPass.frequency.linearRampToValueAtTime(980, t0 + 4.5);
+    padLowPass.frequency.exponentialRampToValueAtTime(1680, t0 + 6.4);
+    padLowPass.frequency.linearRampToValueAtTime(920, chordEnd);
 
     const wetGain = ctx.createGain();
     wetGain.gain.value = 0.24;
@@ -421,28 +426,30 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       strTri.stop(chordEnd + 0.05);
     });
 
-    // 1.25s: Prismatic crystal bell overtone synced to light sweep
-    [523.25, 783.99, 1046.5].forEach((freq, i) => {
-      if (!ctx) return;
-      const start = t0 + 1.22 + i * 0.11;
-      const bell = ctx.createOscillator();
-      bell.type = 'sine';
-      bell.frequency.setValueAtTime(freq, start);
-      const bellGain = ctx.createGain();
-      bellGain.gain.setValueAtTime(0.0001, start);
-      bellGain.gain.linearRampToValueAtTime(0.055 - i * 0.012, start + 0.05);
-      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.15);
-      bell.connect(bellGain);
-      bellGain.connect(padLowPass);
-      bell.start(start);
-      bell.stop(start + 1.2);
+    // Multi-phase prismatic crystal bell overtones synced to 9-second neon sweep
+    [1.3, 4.75, 7.15].forEach((phaseOffset) => {
+      [523.25, 783.99, 1046.5].forEach((freq, i) => {
+        if (!ctx) return;
+        const start = t0 + phaseOffset + i * 0.12;
+        const bell = ctx.createOscillator();
+        bell.type = 'sine';
+        bell.frequency.setValueAtTime(freq, start);
+        const bellGain = ctx.createGain();
+        bellGain.gain.setValueAtTime(0.0001, start);
+        bellGain.gain.linearRampToValueAtTime(0.05 - i * 0.011, start + 0.05);
+        bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.25);
+        bell.connect(bellGain);
+        bellGain.connect(padLowPass);
+        bell.start(start);
+        bell.stop(start + 1.3);
+      });
     });
 
     const autoCloseId = window.setTimeout(() => {
       if (!stopped && ctx && ctx.state !== 'closed') {
         ctx.close().catch(() => {});
       }
-    }, 3800);
+    }, 9350);
     activeTimers.push(autoCloseId);
   } catch {
     // WebAudio blocked or unsupported — fail silently
@@ -513,8 +520,8 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       onCompleteRef.current();
     };
 
-    const TOTAL_INTRO_SEC = 3.5;
-    const hardTimeoutId = window.setTimeout(finish, 3550);
+    const TOTAL_INTRO_SEC = 9.0;
+    const hardTimeoutId = window.setTimeout(finish, 9050);
 
     const tick = (now: number) => {
       const t = Math.min(TOTAL_INTRO_SEC, (now - startMs) / 1000);
@@ -534,29 +541,34 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
     };
   }, []);
 
-  // 0.0s - 1.2s: Dramatic Logo Emergence (scale 0.75 -> 1.0 + volumetric crimson-magenta radial aura)
-  // 1.2s - 2.7s: Prismatic diagonal golden-crimson sheen across /logo-watermark.png + horizontal anamorphic flare + subtitle
-  // 2.7s - 3.5s: Cinema Zoom-Through Dissolve (scale 1.0 -> 1.16, opacity -> 0) into pre-buffered stream
-  const emergeP = Math.min(1, elapsedSec / 1.2);
-  const emergeEase = 1 - Math.pow(1 - emergeP, 3);
-  const emergeOpacity = Math.min(1, elapsedSec / 0.42);
+  // 0.0s - 1.4s: Dramatic Logo Emergence (scale 0.74 -> 1.0 + volumetric crimson-magenta radial aura)
+  // 1.4s - 8.1s: Multi-Phase Neon Orbital Rings + Prismatic Golden-Crimson Sheen + Anamorphic Flare + Subtitle while stream pre-buffers underneath
+  // 8.1s - 9.0s: Cinema Zoom-Through Dissolve (scale 1.0 -> 1.16, opacity -> 0) into pre-buffered stream
+  const TOTAL_INTRO_SEC = 9.0;
+  const progressPct = Math.min(100, Math.max(0, (elapsedSec / TOTAL_INTRO_SEC) * 100));
 
-  const flareP = Math.max(0, Math.min(1, (elapsedSec - 1.15) / 1.1));
+  const emergeP = Math.min(1, elapsedSec / 1.4);
+  const emergeEase = 1 - Math.pow(1 - emergeP, 3);
+  const emergeOpacity = Math.min(1, elapsedSec / 0.45);
+
+  const flareP = Math.max(0, Math.min(1, (elapsedSec - 1.2) / 1.4));
   const flareEase = 1 - Math.pow(1 - flareP, 2);
 
-  const subtitleP = Math.max(0, Math.min(1, (elapsedSec - 1.25) / 0.65));
+  const subtitleP = Math.max(0, Math.min(1, (elapsedSec - 1.35) / 0.75));
   const subtitleEase = 1 - Math.pow(1 - subtitleP, 3);
 
-  const exitP = Math.max(0, Math.min(1, (elapsedSec - 2.7) / 0.8));
+  const exitP = Math.max(0, Math.min(1, (elapsedSec - 8.15) / 0.85));
   const exitEase = exitP * exitP;
 
+  const phasePulse = elapsedSec >= 1.4 && elapsedSec < 8.15 ? Math.sin((elapsedSec - 1.4) * 1.65) * 0.025 : 0;
   const logoScale =
-    elapsedSec < 2.7
-      ? 0.75 + emergeEase * 0.25
+    elapsedSec < 8.15
+      ? 0.74 + emergeEase * 0.26 + phasePulse
       : 1.0 + exitEase * 0.16;
 
-  const overlayOpacity = elapsedSec >= 2.7 ? Math.max(0, 1 - exitEase) : 1;
-  const rotateYDeg = elapsedSec < 1.2 ? (1 - emergeEase) * -10 : 0;
+  const overlayOpacity = elapsedSec >= 8.15 ? Math.max(0, 1 - exitEase) : 1;
+  const rotateYDeg = elapsedSec < 1.4 ? (1 - emergeEase) * -10 : 0;
+  const ringPhase = elapsedSec < 3.0 ? 1 : elapsedSec < 6.0 ? 2 : 3;
 
   return (
     <div
@@ -591,6 +603,15 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
           0%, 100% { transform: scale(0.95); opacity: 0.78; }
           50% { transform: scale(1.06); opacity: 1; }
         }
+        @keyframes afpIntroRingSpin {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
+        }
+        @keyframes afpIntroRingCounter {
+          0% { transform: rotate(360deg) scale(0.97); }
+          50% { transform: rotate(180deg) scale(1.03); }
+          100% { transform: rotate(0deg) scale(0.97); }
+        }
       `}</style>
 
       {/* Pure Obsidian Center Radial Volumetric Crimson-Magenta Aura */}
@@ -599,10 +620,12 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         style={{
           opacity: emergeOpacity * 0.95,
           background:
-            'radial-gradient(circle at center, rgba(255,30,86,0.28) 0%, rgba(229,9,20,0.16) 28%, rgba(255,122,0,0.06) 48%, rgba(4,4,7,0) 72%)',
+            ringPhase === 2
+              ? 'radial-gradient(circle at center, rgba(255,122,0,0.24) 0%, rgba(255,30,86,0.18) 32%, rgba(0,242,254,0.08) 54%, rgba(4,4,7,0) 74%)'
+              : 'radial-gradient(circle at center, rgba(255,30,86,0.28) 0%, rgba(229,9,20,0.16) 28%, rgba(255,122,0,0.06) 48%, rgba(4,4,7,0) 72%)',
           animation: 'afpAuraPulse 2.8s ease-in-out infinite',
         }}
-        className="pointer-events-none absolute inset-0"
+        className="pointer-events-none absolute inset-0 transition-all duration-700"
       />
 
       {/* Subtle Floating Cinema Micro-Light Particles */}
@@ -624,7 +647,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         ))}
       </div>
 
-      {/* Centered Original Transparent Logo Stage + Prismatic Sweep + Anamorphic Flare + Subtitle */}
+      {/* Centered Original Transparent Logo Stage + Multi-Phase Neon Orbital Rings + Prismatic Sweep */}
       <div
         style={{
           transform: `perspective(900px) scale(${logoScale.toFixed(4)}) rotateY(${rotateYDeg.toFixed(2)}deg)`,
@@ -632,17 +655,49 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         }}
         className="relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none"
       >
-        <div className="relative flex items-center justify-center">
+        <div className="relative flex items-center justify-center w-40 h-40 sm:w-52 sm:h-52">
+          {/* Outer Multi-Phase Spinning Neon Ring */}
+          <div
+            aria-hidden="true"
+            style={{
+              background:
+                ringPhase === 2
+                  ? 'conic-gradient(from 0deg, transparent 0deg, #ff7a00 95deg, #ff1e56 185deg, #00f2fe 265deg, transparent 360deg)'
+                  : 'conic-gradient(from 0deg, transparent 0deg, #e50914 95deg, #ff1e56 185deg, #f59e0b 255deg, transparent 360deg)',
+              WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
+              mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
+              animation: 'afpIntroRingSpin 2.2s linear infinite',
+            }}
+            className="absolute inset-0 rounded-full opacity-90 drop-shadow-[0_0_22px_rgba(255,30,86,0.65)]"
+          />
+
+          {/* Inner Counter-Rotating Halo Ring */}
+          <div
+            aria-hidden="true"
+            style={{
+              background:
+                'conic-gradient(from 180deg, transparent 0deg, rgba(255,190,110,0.85) 85deg, rgba(255,255,255,0.65) 145deg, transparent 245deg)',
+              WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+              mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+              animation: 'afpIntroRingCounter 3.2s linear infinite',
+            }}
+            className="absolute inset-3 rounded-full opacity-75"
+          />
+
           <img
             src={transparentLogo}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
-            style={{ background: 'transparent' }}
-            className="h-24 sm:h-36 md:h-40 w-auto object-contain select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)]"
+            style={{
+              background: 'transparent',
+              backgroundColor: 'transparent',
+              mixBlendMode: 'screen',
+            }}
+            className="h-24 sm:h-32 md:h-36 w-auto object-contain relative z-10 select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)]"
           />
 
-          {/* Masked Diagonal Metallic Golden-Crimson Light Sheen across /logo-watermark.png (1.2s - 2.7s) */}
-          {elapsedSec >= 1.15 && elapsedSec <= 2.8 && (
+          {/* Masked Diagonal Metallic Golden-Crimson Light Sheen across logo */}
+          {elapsedSec >= 1.15 && (
             <div
               aria-hidden="true"
               style={{
@@ -655,13 +710,13 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
                 WebkitMaskPosition: 'center',
                 maskPosition: 'center',
               }}
-              className="pointer-events-none absolute inset-0 overflow-hidden"
+              className="pointer-events-none absolute inset-4 z-20 overflow-hidden"
             >
               <div
                 style={{
                   background:
                     'linear-gradient(105deg, transparent 10%, rgba(255,215,128,0.88) 44%, rgba(255,255,255,0.95) 50%, rgba(255,30,86,0.85) 58%, transparent 90%)',
-                  animation: 'afpLogoMaskSheen 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+                  animation: 'afpLogoMaskSheen 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite',
                 }}
                 className="absolute inset-y-0 -left-1/3 w-[68%]"
               />
@@ -692,6 +747,29 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         >
           ORIGINAL SERIES &amp; MOVIES • HD
         </p>
+      </div>
+
+      {/* Smooth 9-Second Pre-Buffering Progress Bar */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '16px',
+          right: '132px',
+          bottom: '18px',
+          zIndex: 45,
+        }}
+        className="pointer-events-none flex flex-col gap-1"
+      >
+        <div className="flex items-center justify-between text-[10px] font-bold tracking-wider uppercase text-zinc-300/90">
+          <span>Preparing HD Stream...</span>
+          <span className="tabular-nums text-amber-300">{Math.round(progressPct)}%</span>
+        </div>
+        <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+          <div
+            style={{ width: `${progressPct.toFixed(1)}%` }}
+            className="h-full rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] shadow-[0_0_12px_rgba(255,30,86,0.85)] transition-[width] duration-75 ease-linear"
+          />
+        </div>
       </div>
 
       {/* Instant Frosted-Glass Skip Intro Pill (Visible from 0.0s) */}
@@ -726,32 +804,54 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
 }) => {
   const transparentLogo = useTransparentLogo(logoUrl);
   const [phase, setPhase] = useState<'enter' | 'exit'>('enter');
+  const [elapsedMs, setElapsedMs] = useState<number>(0);
   const completedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   const finishSplash = () => {
     if (completedRef.current) return;
     completedRef.current = true;
-    onComplete();
+    onCompleteRef.current();
   };
 
   useEffect(() => {
+    const TOTAL_SPLASH_MS = 9000;
+    const EXIT_START_MS = 8450;
+    const startMs = performance.now();
+    let rafId = 0;
+
     const exitTimer = window.setTimeout(() => {
       setPhase('exit');
-    }, 2150);
+    }, EXIT_START_MS);
     const doneTimer = window.setTimeout(() => {
       finishSplash();
-    }, 2650);
+    }, TOTAL_SPLASH_MS);
+
+    const tick = (now: number) => {
+      const elapsed = Math.min(TOTAL_SPLASH_MS, now - startMs);
+      setElapsedMs(elapsed);
+      if (elapsed < TOTAL_SPLASH_MS && !completedRef.current) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
+      window.cancelAnimationFrame(rafId);
     };
   }, []);
+
+  const splashProgressPct = Math.min(100, Math.max(0, (elapsedMs / 9000) * 100));
+  const ringPhase = elapsedMs < 3000 ? 1 : elapsedMs < 6000 ? 2 : 3;
 
   return (
     <div
       onClick={finishSplash}
       role="presentation"
-      className={`fixed inset-0 z-[100001] bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[500ms] ease-out ${
+      className={`fixed inset-0 z-[100001] bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[550ms] ease-out ${
         phase === 'exit'
           ? 'opacity-0 scale-[1.12] pointer-events-none'
           : 'opacity-100 scale-100'
@@ -766,6 +866,10 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           0% { transform: rotate(360deg) scale(0.96); }
           50% { transform: rotate(180deg) scale(1.03); }
           100% { transform: rotate(0deg) scale(0.96); }
+        }
+        @keyframes afpAppSplashRingPulse {
+          0%, 100% { transform: scale(0.94); opacity: 0.45; }
+          50% { transform: scale(1.08); opacity: 0.9; }
         }
         @keyframes afpAppSplashLogoPop {
           0% { opacity: 0; transform: perspective(900px) scale(0.68) rotateY(-14deg); }
@@ -789,13 +893,15 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
         }
       `}</style>
 
-      {/* Ambient Crimson-Magenta-Gold Aura */}
+      {/* Ambient Multi-Phase Crimson-Magenta-Gold Aura */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute w-[400px] h-[400px] sm:w-[540px] sm:h-[540px] rounded-full blur-3xl opacity-80"
+        className="pointer-events-none absolute w-[400px] h-[400px] sm:w-[540px] sm:h-[540px] rounded-full blur-3xl opacity-80 transition-all duration-1000"
         style={{
           background:
-            'radial-gradient(circle, rgba(229,9,20,0.34) 0%, rgba(255,30,86,0.18) 42%, rgba(255,122,0,0.09) 64%, rgba(0,0,0,0) 76%)',
+            ringPhase === 2
+              ? 'radial-gradient(circle, rgba(255,122,0,0.3) 0%, rgba(255,30,86,0.2) 42%, rgba(0,242,254,0.1) 66%, rgba(0,0,0,0) 76%)'
+              : 'radial-gradient(circle, rgba(229,9,20,0.34) 0%, rgba(255,30,86,0.18) 42%, rgba(255,122,0,0.09) 64%, rgba(0,0,0,0) 76%)',
         }}
       />
 
@@ -824,7 +930,7 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
         style={{
           background:
             'linear-gradient(112deg, transparent 32%, rgba(229,9,20,0.18) 48%, rgba(251,191,36,0.22) 52%, transparent 68%)',
-          animation: 'afpAppSplashLightSweep 1.6s ease-in-out infinite',
+          animation: 'afpAppSplashLightSweep 2.4s ease-in-out infinite',
         }}
         className="pointer-events-none fixed inset-y-0 -left-1/2 w-[90%] blur-xl"
       />
@@ -835,15 +941,26 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
         className="relative flex flex-col items-center justify-center gap-4"
       >
         <div className="relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center bg-transparent border-0 shadow-none">
+          {/* Outer Pulsing Orbital Aura Ring */}
+          <div
+            aria-hidden="true"
+            style={{
+              animation: 'afpAppSplashRingPulse 2.6s ease-in-out infinite',
+            }}
+            className="absolute -inset-3 rounded-full border border-[#ff1e56]/30 shadow-[0_0_30px_rgba(255,30,86,0.35)]"
+          />
+
           {/* Outer Crimson/Neon Pink/Gold Spinning Orbital Ring */}
           <div
             aria-hidden="true"
             style={{
               background:
-                'conic-gradient(from 0deg, transparent 0deg, #e50914 95deg, #ff1e56 185deg, #f59e0b 255deg, transparent 360deg)',
+                ringPhase === 2
+                  ? 'conic-gradient(from 0deg, transparent 0deg, #ff7a00 95deg, #ff1e56 185deg, #00f2fe 265deg, transparent 360deg)'
+                  : 'conic-gradient(from 0deg, transparent 0deg, #e50914 95deg, #ff1e56 185deg, #f59e0b 255deg, transparent 360deg)',
               WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
               mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
-              animation: 'afpAppSplashRingSpin 1.4s linear infinite',
+              animation: 'afpAppSplashRingSpin 1.6s linear infinite',
             }}
             className="absolute inset-0 rounded-full opacity-95 drop-shadow-[0_0_22px_rgba(229,9,20,0.8)]"
           />
@@ -856,7 +973,7 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
                 'conic-gradient(from 180deg, transparent 0deg, rgba(255,122,0,0.85) 80deg, rgba(255,255,255,0.65) 140deg, transparent 240deg)',
               WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
               mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
-              animation: 'afpAppSplashRingCounter 2.2s linear infinite',
+              animation: 'afpAppSplashRingCounter 2.4s linear infinite',
             }}
             className="absolute inset-3 rounded-full opacity-80"
           />
@@ -866,6 +983,7 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
             style={{
+              background: 'transparent',
               backgroundColor: 'transparent',
               mixBlendMode: 'screen',
             }}
@@ -891,7 +1009,7 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
                 style={{
                   background:
                     'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.88) 48%, rgba(255,184,0,0.48) 56%, transparent 85%)',
-                  animation: 'afpAppSplashLightSweep 1.5s ease-in-out infinite',
+                  animation: 'afpAppSplashLightSweep 2.2s ease-in-out infinite',
                 }}
                 className="absolute inset-y-0 -left-1/3 w-[65%]"
               />
@@ -899,10 +1017,10 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           )}
         </div>
 
-        {/* PRIME Badge & Tagline Reveal */}
+        {/* PRIME Badge, Tagline Reveal & Smooth 9-Second Progress Bar */}
         <div
           style={{ animation: 'afpAppSplashBadgeReveal 0.8s ease-out 0.45s both' }}
-          className="flex flex-col items-center gap-1.5"
+          className="flex flex-col items-center gap-2 w-56 sm:w-64"
         >
           <div className="flex items-center gap-2">
             <span className="text-lg sm:text-xl font-black tracking-[0.22em] text-white">ASIAFLIX</span>
@@ -913,6 +1031,19 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-zinc-400">
             VIP ASIAN CINEMA
           </span>
+
+          <div className="w-full pt-2 space-y-1.5">
+            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                style={{ width: `${splashProgressPct.toFixed(1)}%` }}
+                className="h-full rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] shadow-[0_0_14px_rgba(255,30,86,0.8)] transition-[width] duration-75 ease-linear"
+              />
+            </div>
+            <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-widest text-zinc-500">
+              <span>{ringPhase === 1 ? 'Initializing Studio' : ringPhase === 2 ? 'Syncing Streams' : 'Ready to Watch'}</span>
+              <span className="tabular-nums text-zinc-300">{Math.round(splashProgressPct)}%</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>

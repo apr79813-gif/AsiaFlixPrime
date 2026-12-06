@@ -759,6 +759,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isAmbilightOn, setIsAmbilightOn] = useState<boolean>(false);
   const [isEyeCareOn, setIsEyeCareOn] = useState<boolean>(false);
   const [isTouchLocked, setIsTouchLocked] = useState<boolean>(false);
+  const [isStreamLockMode, setIsStreamLockMode] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && localStorage.getItem('asiaflix_stream_lock_mode_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleStreamLockMode = (nextVal?: boolean) => {
+    setIsStreamLockMode((prev) => {
+      const next = typeof nextVal === 'boolean' ? nextVal : !prev;
+      try {
+        localStorage.setItem('asiaflix_stream_lock_mode_v1', next ? '1' : '0');
+      } catch {}
+      showHudFeedback(
+        next ? '🔒 Direct No-Controls Mode: ON' : '🔓 Standard Player Controls: ON'
+      );
+      return next;
+    });
+  };
   const [touchLockPillFlash, setTouchLockPillFlash] = useState<boolean>(false);
   const [seekRipple, setSeekRipple] = useState<{ side: 'left' | 'right'; nonce: number } | null>(null);
 
@@ -2115,6 +2134,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       asyncResolvedStream.key === asyncResolveKey &&
       asyncResolvedStream.status === 'iframe'
   );
+
+  const rawCurrentStreamUrl = currentPlayingStream?.streamUrl || '';
+  const isEmbedStream = Boolean(
+    currentPlayingStream &&
+      (isIframeFallbackActive ||
+        resolvedPlayerSource?.type === 'iframe' ||
+        isPlaydriveOrCleanEmbedUrl(rawCurrentStreamUrl) ||
+        /playdrive\.vip|\/(?:e|embed)\//i.test(rawCurrentStreamUrl))
+  );
+  const isNoControlsStreamMode = isEmbedStream || isStreamLockMode || isTouchLocked;
 
   const baseVideoSrcWithoutTrack = useMemo(() => {
     let baseSrc = '';
@@ -5092,6 +5121,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
+          {/* Stream Lock Mode Silent Touch-Shield Overlay for Direct <video>/.m3u8 Streams */}
+          {isStreamLockMode &&
+            !isTouchLocked &&
+            !isEmbedStream &&
+            !isCinematicIntroPlaying &&
+            resolvedPlayerSource?.type === 'video' && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                aria-hidden="true"
+                className="absolute inset-0 z-[29] bg-transparent select-none"
+              />
+            )}
+
           {/* Netflix-Style Auto-Next Episode Countdown Card (Last 8 Seconds / Episode End) */}
           {autoNextCountdown !== null && nextStreamItem && (
             <div className="absolute bottom-16 right-3 sm:right-5 z-[42] max-w-[300px] sm:max-w-[340px] rounded-2xl bg-[#0b0d17]/80 backdrop-blur-2xl border border-[#e50914]/55 shadow-[0_12px_40px_rgba(0,0,0,0.92)] p-3.5 sm:p-4 space-y-2.5 animate-fade-in">
@@ -5225,7 +5269,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           ) : resolvedPlayerSource.type === 'video' && !isIframeFallbackActive ? (
             <div className="relative w-full h-full bg-black flex items-center justify-center">
               {/* Clean 1-Tap Play/Pause Surface + Double-Tap Left/Right Seek Gesture Zones */}
-              {!isTouchLocked && !isMiniPlayer && (
+              {!isTouchLocked && !isStreamLockMode && !isMiniPlayer && (
                 <>
                   <div
                     onClick={() => {
@@ -6031,6 +6075,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               {/* Clean Single Center Pause Feedback (Shown Only When Paused or Briefly on Tap) */}
               {!isCinematicIntroPlaying &&
                 !isTouchLocked &&
+                !isStreamLockMode &&
                 !isMiniPlayer &&
                 !isVideoLoading &&
                 !isMidStreamBuffering &&
@@ -6074,7 +6119,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </div>
                 )}
             </div>
-          ) : !isCinematicIntroPlaying ? (
+          ) : (
             <div className="w-full h-full overflow-hidden flex items-center justify-center bg-black">
               <iframe
                 ref={iframeRef}
@@ -6102,6 +6147,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   (isIframeFallbackActive && asyncResolvedStream.provider === 'telegram') ||
                   isPlaydriveOrCleanEmbedUrl(
                     isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src
+                  ) ||
+                  /\/(?:e|embed)\//i.test(
+                    isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src
                   )
                     ? { transform: 'none' }
                     : { transform: 'scale(1.22)', transformOrigin: 'center center' }
@@ -6112,8 +6160,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 referrerPolicy="no-referrer-when-downgrade"
               />
             </div>
-          ) : (
-            <div className="w-full h-full bg-black" />
           )}
 
           {/* Track-Specific Synced External Dubbed Media Element (hidden <video> exposes multi-audio tracks on .mp4/.mkv files) */}
@@ -6204,7 +6250,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             />
           )}
 
-          {/* 3-Second Classic "AsiaFlix Prime" Cinematic Intro Overlay */}
+          {/* 9-Second Classic "AsiaFlix Prime" Cinematic Intro Overlay (Stream pre-buffers underneath) */}
           {isStreamUnlocked && isCinematicIntroPlaying && (
             <AsiaFlixCinematicIntro
               logoSrc={transparentLogoUrl}
@@ -6226,7 +6272,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Dedicated Solid Control Deck & Inline Menus Strictly OUTSIDE and BELOW the 16:9 Video Screen
   const renderPlayerControlDeck = () => {
-    if (!currentPlayingStream || isCinematicIntroPlaying || isTouchLocked || isMiniPlayer) return null;
+    if (!currentPlayingStream || isCinematicIntroPlaying || isNoControlsStreamMode || isMiniPlayer) return null;
     return (
       <div
         onClick={(e) => e.stopPropagation()}
@@ -9014,7 +9060,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       <div
         ref={modalScrollRef}
         onWheel={(e) => e.stopPropagation()}
-        className={`fixed inset-0 z-[99999] w-full text-white max-md:h-[100dvh] max-md:overflow-hidden max-md:flex max-md:flex-col md:block md:h-screen md:overflow-y-auto overscroll-contain touch-pan-y pb-28 md:pb-24 animate-fade-in transition-colors duration-300 ${
+        className={`fixed inset-0 z-[99999] w-full text-white h-[100dvh] overflow-hidden flex flex-col overscroll-contain touch-pan-y pb-0 animate-fade-in transition-colors duration-300 ${
           isLightsOff && isPlayerActive ? 'bg-black' : 'bg-[#07070c]'
         }`}
       >
@@ -9062,7 +9108,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         )}
 
         {!isPlayerActive || !currentPlayingStream ? (
-          <div className="w-full max-md:flex-1 max-md:overflow-y-auto md:overflow-visible pb-24">
+          <div className="w-full flex-1 min-h-0 overflow-y-auto pb-4">
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
             {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
             <div className="relative aspect-video w-full overflow-hidden bg-black shrink-0">
@@ -9251,6 +9297,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     <span className="text-white/35">•</span>
                     <span>{sessionDataMb.toFixed(1)} MB</span>
                   </span>
+                  {!isEmbedStream && (
+                    <button
+                      type="button"
+                      onClick={() => toggleStreamLockMode()}
+                      className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 border cursor-pointer ${
+                        isStreamLockMode
+                          ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
+                          : 'bg-white/[0.06] border-white/15 text-zinc-300'
+                      }`}
+                      title="Toggle Direct No-Controls Stream Lock Mode"
+                    >
+                      <Lock className="w-3 h-3" />
+                      <span>{isStreamLockMode ? 'Locked' : 'Direct'}</span>
+                    </button>
+                  )}
                   <button
                     onClick={handleCopyEpisodeLink}
                     className="px-2 py-1 rounded bg-[#f59e0b]/15 border border-[#f59e0b]/40 text-amber-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
@@ -9270,13 +9331,38 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             )}
 
             {/* Mobile-Only Sticky 16:9 Video + Control Bar Below (Scrolls naturally on Laptop) */}
-            <div className="max-md:shrink-0 md:relative w-full bg-black border-b border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.9)]">
+            <div className="shrink-0 w-full bg-black border-b border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.9)]">
               {renderVideoViewport()}
               {renderPlayerControlDeck()}
             </div>
 
-            <div className="w-full max-md:flex-1 max-md:overflow-y-auto md:overflow-visible pb-24">
-            {!isTouchLocked && (
+            <div className="w-full flex-1 min-h-0 overflow-y-auto pb-4">
+            {isNoControlsStreamMode ? (
+              !isMovie &&
+              activeTrackStreamables.length > 0 && (
+                <div className="px-3 py-2 bg-[#0b0d17]/70 border-b border-white/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  <span className="text-[10px] font-black text-zinc-400 uppercase tracking-wider shrink-0 mr-1">
+                    EPISODES:
+                  </span>
+                  {activeTrackStreamables.map((item) => {
+                    const isPlayingThis = item.epNum === currentPlayingStream.epNum;
+                    return (
+                      <button
+                        key={`mob-clean-ep-${activeAudio}-${item.epNum}`}
+                        onClick={(e) => handleOpenStream(item.epNum, activeAudio, item.episodeKey, e)}
+                        className={`text-[11px] px-2.5 py-1 rounded-md font-bold whitespace-nowrap shrink-0 border cursor-pointer ${
+                          isPlayingThis
+                            ? 'bg-[#e50914] text-white border-red-400/50 shadow-[0_0_12px_rgba(229,9,20,0.45)]'
+                            : 'bg-white/[0.07] text-zinc-300 border-white/10 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
               <div className="px-2 py-1.5 bg-[#0b0d17]/65 backdrop-blur-xl border-t border-b border-white/10 space-y-1.5">
                 {/* Compact Mobile Quick Action Row (Primary playback controls now live inside the video HUD) */}
                 <div className="overflow-x-auto no-scrollbar flex items-center gap-1.5 py-0.5">
@@ -9445,7 +9531,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             )}
 
             {/* DMCA Notice Box */}
-            {!isTouchLocked && (
+            {!isNoControlsStreamMode && (
               <div className="px-3 py-1.5 bg-white/[0.04] backdrop-blur-xl border-b border-white/[0.07] flex items-center justify-between gap-2">
                 <p className="text-[10px] text-zinc-400 leading-snug">
                   🛡️ DMCA Safe-Harbor: AsiaFlix Prime embeds third-party cloud hosts and stores no video files.
@@ -9461,7 +9547,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </div>
             )}
             {/* Mobile Player Engagement Action Bar & Live Comments */}
-            {!isTouchLocked && currentPlayingStream && (
+            {currentPlayingStream && (
               <div className="px-3 py-2 bg-[#0b0d17]/65 backdrop-blur-xl border-b border-white/[0.08]">
                 <VideoEngagementBar
                   itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
@@ -9521,7 +9607,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       className={
         isMiniPlayer
           ? 'fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-[99990] w-60 sm:w-72 rounded-2xl border-2 border-[#e50914] bg-[#0b0d17]/65 backdrop-blur-2xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden text-white touch-none'
-          : `fixed inset-0 z-[99999] max-md:h-[100dvh] max-md:overflow-hidden max-md:flex max-md:flex-col md:block md:h-screen md:overflow-y-auto overscroll-contain touch-pan-y text-white pb-24 animate-fade-in transition-colors duration-300 ${
+          : `fixed inset-0 z-[99999] max-md:h-[100dvh] max-md:overflow-hidden max-md:flex max-md:flex-col md:block md:h-screen md:overflow-y-auto overscroll-contain touch-pan-y text-white max-md:pb-0 md:pb-12 animate-fade-in transition-colors duration-300 ${
               isLightsOff && isPlayerActive ? 'bg-black' : 'bg-[#07070c]'
             }`
       }
@@ -9900,6 +9986,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {!isEmbedStream && (
+                            <button
+                              type="button"
+                              onClick={() => toggleStreamLockMode()}
+                              className={`px-3 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                                isStreamLockMode
+                                  ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
+                                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 border-white/15'
+                              }`}
+                              title="Toggle Direct No-Controls Stream Lock Mode"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>{isStreamLockMode ? 'Locked Playback' : 'Direct Mode'}</span>
+                            </button>
+                          )}
                           {activeStreamEp !== null && (
                             <button
                               onClick={handleCopyEpisodeLink}
@@ -9940,11 +10041,36 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
 
             {/* LOWER STUDIO CONTROLS, EPISODES, ENGAGEMENT & DETAILS */}
-            <div className="w-full max-md:flex-1 max-md:overflow-y-auto md:overflow-visible pb-24">
+            <div className="w-full flex-1 min-h-0 overflow-y-auto md:overflow-visible pb-4">
               <div className={`mx-auto w-full space-y-6 p-3 sm:p-6 pt-3 ${isTheaterMode ? 'max-w-none' : 'max-w-[1600px]'}`}>
+                {isNoControlsStreamMode ? (
+                  !isMovie &&
+                  activeTrackStreamables.length > 0 && (
+                    <div className="rounded-2xl border border-white/15 bg-[#0b0d17]/70 backdrop-blur-2xl px-4 py-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                      <span className="text-[11px] font-black text-zinc-400 uppercase tracking-wider shrink-0 mr-1">
+                        Episodes:
+                      </span>
+                      {activeTrackStreamables.map((item) => {
+                        const isPlayingThis = item.epNum === currentPlayingStream.epNum;
+                        return (
+                          <button
+                            key={`desk-clean-ep-${activeAudio}-${item.epNum}`}
+                            onClick={(e) => handleOpenStream(item.epNum, activeAudio, item.episodeKey, e)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-black shrink-0 border transition-all cursor-pointer ${
+                              isPlayingThis
+                                ? 'bg-[#e50914] text-white border-red-400/50 shadow-[0_0_14px_rgba(229,9,20,0.45)]'
+                                : 'bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 border-white/10'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
                 <div className="rounded-2xl border border-white/15 bg-[#0b0d17]/65 backdrop-blur-2xl shadow-[0_12px_40px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col">
-                  {!isTouchLocked && (
-                    <>
+                  <>
                     <div className="bg-[#0b0d17]/65 backdrop-blur-2xl border-t border-b border-white/10 px-4 py-3 flex flex-col gap-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2.5">
                         <div className="flex flex-wrap items-center gap-2">
@@ -10241,11 +10367,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       )}
                     </div>
                   </>
-                )}
                 </div>
+                )}
 
                 {/* Desktop Player Engagement Action Bar & Live Comments */}
-                {!isTouchLocked && currentPlayingStream && (
+                {currentPlayingStream && (
                   <div>
                     <VideoEngagementBar
                       itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}

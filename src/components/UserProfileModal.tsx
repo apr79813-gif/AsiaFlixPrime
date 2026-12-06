@@ -3215,27 +3215,82 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsLangPickerOpen(true)}
-                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 hover:border-[#ff7a00]/45 flex items-center justify-between gap-3 text-left cursor-pointer transition-all"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-9 h-9 rounded-xl bg-[#ff7a00]/15 text-[#ff7a00] border border-[#ff7a00]/30 flex items-center justify-center shrink-0">
-                        <Globe className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <span className="block text-sm font-bold text-white">{t('language')}</span>
-                        <span className="block text-[11px] text-zinc-400 truncate">
-                          App interface &amp; subtitle language preference
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsLangPickerOpen((prev) => !prev)}
+                      aria-expanded={isLangPickerOpen}
+                      className={`w-full px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${
+                        isLangPickerOpen
+                          ? 'border-[#ff7a00]/65 bg-white/[0.09]'
+                          : 'border-white/15 hover:border-[#ff7a00]/45'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-9 h-9 rounded-xl bg-[#ff7a00]/15 text-[#ff7a00] border border-[#ff7a00]/30 flex items-center justify-center shrink-0">
+                          <Globe className="w-4 h-4" />
                         </span>
+                        <div className="min-w-0">
+                          <span className="block text-sm font-bold text-white">{t('language')}</span>
+                          <span className="block text-[11px] text-zinc-400 truncate">
+                            App interface &amp; subtitle language preference
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#ff7a00] shrink-0">
-                      <span>{getLanguageNativeLabel(appLang)}</span>
-                      <ChevronRight className="w-4 h-4 text-zinc-500" />
-                    </span>
-                  </button>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#ff7a00] shrink-0">
+                        <span>{getLanguageNativeLabel(appLang)}</span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-zinc-400 transition-transform duration-200 ${
+                            isLangPickerOpen ? 'rotate-180 text-[#ff7a00]' : ''
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    {/* Inline 8-Language Accordion Directly Below "Language" Row */}
+                    {isLangPickerOpen && (
+                      <div className="rounded-2xl bg-[#10111a]/95 border border-[#ff7a00]/35 p-3.5 space-y-2.5 animate-fade-in shadow-[0_12px_32px_rgba(0,0,0,0.6)]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+                            <Globe className="w-3.5 h-3.5 text-[#ff7a00]" />
+                            <span>{t('chooseLanguage')}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsLangPickerOpen(false)}
+                            className="w-6 h-6 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
+                            aria-label="Close Language Picker"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          {APP_LANGUAGES.map((item) => {
+                            const active = appLang === item.code;
+                            return (
+                              <button
+                                key={item.code}
+                                type="button"
+                                onClick={() => handleSelectAppLanguage(item.code)}
+                                className={`p-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                                  active
+                                    ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/20 border-[#ff1e56] text-white shadow-[0_0_16px_rgba(229,9,20,0.28)]'
+                                    : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/10 text-zinc-200'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs sm:text-sm font-black truncate">{item.nativeLabel}</div>
+                                  <div className="text-[10px] text-zinc-400 truncate">{item.englishName}</div>
+                                </div>
+                                {active && <Check className="w-3.5 h-3.5 text-[#ff7a00] shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
                   {/* 1-Tap Smart Data Saver Toggle */}
                   <button
@@ -3514,61 +3569,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               )}
 
-              {/* 8-Language Selector Sheet */}
-              {isLangPickerOpen && (
-                <div
-                  onClick={() => setIsLangPickerOpen(false)}
-                  className="fixed inset-0 z-[140] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
-                >
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[#10111a] border border-[#ff1e56]/35 shadow-[0_25px_70px_rgba(0,0,0,0.95)] p-5 space-y-4"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="text-base font-black text-white flex items-center gap-2">
-                          <Globe className="w-4 h-4 text-[#ff7a00]" />
-                          <span>{t('chooseLanguage')}</span>
-                        </h4>
-                        <p className="text-[11px] text-zinc-400">
-                          Instant UI translation across Home, Player &amp; Profile
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsLangPickerOpen(false)}
-                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      {APP_LANGUAGES.map((item) => {
-                        const active = appLang === item.code;
-                        return (
-                          <button
-                            key={item.code}
-                            type="button"
-                            onClick={() => handleSelectAppLanguage(item.code)}
-                            className={`p-3 rounded-2xl border text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
-                              active
-                                ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/20 border-[#ff1e56] text-white shadow-[0_0_18px_rgba(229,9,20,0.3)]'
-                                : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/10 text-zinc-200'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="text-sm font-black truncate">{item.nativeLabel}</div>
-                              <div className="text-[10.5px] text-zinc-400 truncate">{item.englishName}</div>
-                            </div>
-                            {active && <Check className="w-4 h-4 text-[#ff7a00] shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
             </>
           )}
 

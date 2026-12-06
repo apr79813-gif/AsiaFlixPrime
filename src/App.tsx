@@ -5529,7 +5529,7 @@ export default function App() {
       {/* Cinematic App Launch Splash Animation (Always plays on app open) */}
       {showAppSplash && (
         <AppLaunchSplash
-          logoUrl={customLogoUrl}
+          logoUrl={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
           onComplete={() => setShowAppSplash(false)}
         />
       )}
@@ -6767,7 +6767,7 @@ export default function App() {
                 src={transparentAppLogo}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{ background: 'transparent' }}
+                style={{ background: 'transparent', backgroundColor: 'transparent', mixBlendMode: 'screen' }}
                 className="w-12 h-12 object-contain shrink-0 drop-shadow-[0_0_12px_rgba(255,42,133,0.65)]"
               />
               <div>
@@ -7230,7 +7230,7 @@ export default function App() {
             <img
               src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
               alt="AsiaFlix Prime"
-              style={{ background: 'transparent' }}
+              style={{ background: 'transparent', backgroundColor: 'transparent', mixBlendMode: 'screen' }}
               className="w-20 h-20 mx-auto mb-4 object-contain drop-shadow-[0_2px_12px_rgba(255,30,86,0.4)]"
             />
 

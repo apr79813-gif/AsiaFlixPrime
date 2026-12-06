@@ -6,10 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import os from 'node:os';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { WebSocket } from 'ws';
 import { createServer as createViteServer, ViteDevServer } from 'vite';
+
+const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -2023,6 +2028,700 @@ async function startServer(): Promise<void> {
     }
   });
 
+  const resolveSafeRedirectTarget = async (
+    rawUrl: string,
+    baseHeaders: Record<string, string>
+  ): Promise<string> => {
+    let current = (await assertSafePublicUrl(rawUrl)).toString();
+    for (let hop = 0; hop < 5; hop++) {
+      const probe = await fetch(current, {
+        method: 'HEAD',
+        headers: baseHeaders,
+        redirect: 'manual',
+      }).catch(() => null);
+      if (!probe) break;
+      if (probe.status >= 300 && probe.status < 400) {
+        const loc = probe.headers.get('location');
+        if (!loc) break;
+        const resolved = new URL(loc, current).toString();
+        current = (await assertSafePublicUrl(resolved)).toString();
+        continue;
+      }
+      break;
+    }
+    return current;
+  };
+
+  const resolveTelegramTokenAndPath = async (
+    tgFileId: string
+  ): Promise<{ ok: boolean; fileUrl: string; filePath: string; error: string; status: number }> => {
+    if (!/^[A-Za-z0-9_-]{10,220}$/.test(tgFileId)) {
+      return { ok: false, fileUrl: '', filePath: '', error: 'Invalid tg_file_id', status: 400 };
+    }
+    const tokens = collectTelegramTokens(undefined, false);
+    if (tokens.length === 0) {
+      return { ok: false, fileUrl: '', filePath: '', error: 'Telegram bot token not configured on server', status: 500 };
+    }
+    let resolvedToken = '';
+    let resolvedPath = '';
+    let errMsg = 'Telegram getFile failed';
+    for (const tk of tokens) {
+      try {
+        const gf = await fetch(`https://api.telegram.org/bot${tk}/getFile?file_id=${encodeURIComponent(tgFileId)}`);
+        const gj = (await gf.json().catch(() => ({}))) as {
+          ok?: boolean;
+          result?: { file_path?: string };
+          description?: string;
+        };
+        if (gj.ok && gj.result?.file_path) {
+          resolvedToken = tk;
+          resolvedPath = gj.result.file_path;
+          break;
+        }
+        if (gj.description) errMsg = gj.description;
+      } catch {
+        // try next token
+      }
+    }
+    if (!resolvedToken || !resolvedPath) {
+      return { ok: false, fileUrl: '', filePath: '', error: errMsg, status: 404 };
+    }
+    const fileUrl = `https://api.telegram.org/file/bot${resolvedToken}/${resolvedPath.replace(/^\/+/, '')}`;
+    return { ok: true, fileUrl, filePath: resolvedPath, error: '', status: 200 };
+  };
+
+  const resolveChannelTelescopeUrlNode = async (channelUser: string, msgId: number): Promise<string> => {
+    if (!/^[A-Za-z0-9_]{3,64}$/.test(channelUser) || !Number.isFinite(msgId) || msgId <= 0) return '';
+    try {
+      const pageCandidates = [
+        `https://t.me/${encodeURIComponent(channelUser)}/${encodeURIComponent(String(msgId))}?embed=1`,
+        `https://t.me/s/${encodeURIComponent(channelUser)}/${encodeURIComponent(String(msgId))}`,
+      ];
+      for (const pageUrl of pageCandidates) {
+        const resp = await fetch(pageUrl, {
+          headers: { 'User-Agent': OKRU_DESKTOP_UA, Accept: 'text/html,application/xhtml+xml' },
+          redirect: 'follow',
+        });
+        if (!resp.ok) continue;
+        const html = await resp.text();
+        const m =
+          html.match(/<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["']/i) ||
+          html.match(/https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*telesco\.pe(?:\\\/|\/)file(?:\\\/|\/)[^"'\s<>\\]+/i) ||
+          html.match(/https?:(?:\\\/\\\/|\/\/)[a-zA-Z0-9.-]*(?:cdn-telegram\.org|telegram-cdn\.org)(?:\\\/|\/)[^"'\s<>\\]+\.(?:mp4|m4v|webm)[^"'\s<>\\]*/i);
+        const raw = (m?.[1] || m?.[0] || '').replace(/\\\//g, '/').replace(/&amp;/g, '&').trim();
+        if (raw && /^https:\/\//i.test(raw)) {
+          await assertSafePublicUrl(raw);
+          return raw;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  };
+
+  const resolveVcodeToMediaUrlNode = async (
+    vcodeParam: string
+  ): Promise<{ ok: boolean; fileUrl: string; filePath: string; error: string; status: number }> => {
+    if (!vcodeParam.startsWith('AFP_') || vcodeParam.length > 1024) {
+      return { ok: false, fileUrl: '', filePath: '', error: 'Invalid vcode', status: 400 };
+    }
+    try {
+      const jsonStr = Buffer.from(vcodeParam.slice(4), 'base64url').toString('utf8');
+      const payload = JSON.parse(jsonStr) as { f?: unknown; c?: unknown; m?: unknown; s?: unknown };
+      const fileId = typeof payload?.f === 'string' ? payload.f.trim() : '';
+      const channelUser = typeof payload?.c === 'string' ? payload.c.replace(/^@/, '').trim() : '';
+      const msgId = typeof payload?.m === 'number' ? payload.m : Number(payload?.m || 0);
+      const fileSize = typeof payload?.s === 'number' ? payload.s : Number(payload?.s || 0);
+      const isOver20Mb = Number.isFinite(fileSize) && fileSize > 20 * 1024 * 1024;
+
+      if (isOver20Mb && channelUser && Number.isFinite(msgId) && msgId > 0) {
+        const cdn = await resolveChannelTelescopeUrlNode(channelUser, msgId);
+        if (cdn) return { ok: true, fileUrl: cdn, filePath: cdn, error: '', status: 200 };
+      }
+      if (fileId && (!isOver20Mb || !(channelUser && msgId > 0))) {
+        const tgRes = await resolveTelegramTokenAndPath(fileId);
+        if (tgRes.ok) return tgRes;
+      }
+      if (channelUser && Number.isFinite(msgId) && msgId > 0) {
+        const cdn = await resolveChannelTelescopeUrlNode(channelUser, msgId);
+        if (cdn) return { ok: true, fileUrl: cdn, filePath: cdn, error: '', status: 200 };
+      }
+      return { ok: false, fileUrl: '', filePath: '', error: 'Vault media stream unavailable', status: 404 };
+    } catch {
+      return { ok: false, fileUrl: '', filePath: '', error: 'Malformed vcode payload', status: 400 };
+    }
+  };
+
+  interface FfprobeAudioStreamInfo {
+    index: number;
+    trackNumber: number;
+    streamIndex: number;
+    codec: string;
+    channels: number;
+    channelLayout: string;
+    language: string;
+    title: string;
+    label: string;
+    isHindi: boolean;
+  }
+
+  const FFPROBE_FRIENDLY_LANGS: Record<string, string> = {
+    hi: 'Hindi',
+    hin: 'Hindi',
+    ind: 'Hindi',
+    hindi: 'Hindi',
+    ko: 'Korean',
+    kor: 'Korean',
+    ja: 'Japanese',
+    jpn: 'Japanese',
+    zh: 'Chinese',
+    chi: 'Chinese',
+    zho: 'Chinese',
+    cmn: 'Chinese',
+    en: 'English',
+    eng: 'English',
+    ta: 'Tamil',
+    tam: 'Tamil',
+    te: 'Telugu',
+    tel: 'Telugu',
+    th: 'Thai',
+    tha: 'Thai',
+    ml: 'Malayalam',
+    mal: 'Malayalam',
+    mr: 'Marathi',
+    mar: 'Marathi',
+    bn: 'Bengali',
+    ben: 'Bengali',
+    es: 'Spanish',
+    spa: 'Spanish',
+  };
+
+  const isHindiStreamMeta = (lang: string, title: string): boolean =>
+    /^(hi|hin|hindi|ind)$/i.test(lang.trim()) ||
+    /(hindi|hin|हिंदी|हिन्दी|hinglish)/i.test(title.trim());
+
+  const formatAudioStreamLabel = (lang: string, rawTitle: string, channels: number, idx: number): string => {
+    const cleanLang = (lang || '').trim().toLowerCase();
+    const friendly = FFPROBE_FRIENDLY_LANGS[cleanLang] || '';
+    const cleanedTitle = (rawTitle || '')
+      .replace(/^(SoundHandler|AudioHandler|VideoHandler|ISO Media.*|GPAC.*|Bento4.*)$/i, '')
+      .trim();
+    const chTag = channels === 1 ? 'Mono' : channels >= 6 ? '5.1' : 'Stereo';
+    if (cleanedTitle && !/^track\s*\d+$/i.test(cleanedTitle)) {
+      if (friendly && !cleanedTitle.toLowerCase().includes(friendly.toLowerCase())) {
+        return `${friendly} (${cleanedTitle})`;
+      }
+      return cleanedTitle;
+    }
+    if (friendly) return `${friendly} (${chTag})`;
+    if (cleanLang && cleanLang !== 'und') return `${cleanLang.toUpperCase()} (${chTag})`;
+    return `Audio Track ${idx + 1} (${chTag})`;
+  };
+
+  const probeMediaWithFfprobe = async (
+    targetInput: string,
+    headerLines: string[] = []
+  ): Promise<{ hasVideo: boolean; audioStreams: FfprobeAudioStreamInfo[] }> => {
+    const args = ['-v', 'quiet', '-print_format', 'json', '-show_streams'];
+    if (headerLines.length > 0 && /^https?:\/\//i.test(targetInput)) {
+      args.push('-headers', `${headerLines.join('\r\n')}\r\n`);
+    }
+    args.push(targetInput);
+
+    const { stdout } = await execFileAsync('ffprobe', args, {
+      timeout: 20000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const parsed = JSON.parse(stdout || '{}') as {
+      streams?: Array<{
+        index?: number;
+        codec_type?: string;
+        codec_name?: string;
+        channels?: number;
+        channel_layout?: string;
+        disposition?: { attached_pic?: number };
+        tags?: { language?: string; title?: string; handler_name?: string };
+      }>;
+    };
+    const allStreams = Array.isArray(parsed.streams) ? parsed.streams : [];
+    const hasVideo = allStreams.some(
+      (s) => s.codec_type === 'video' && Number(s.disposition?.attached_pic || 0) !== 1
+    );
+    const rawAudio = allStreams.filter((s) => s.codec_type === 'audio');
+    const audioStreams: FfprobeAudioStreamInfo[] = rawAudio.map((s, idx) => {
+      const lang = (s.tags?.language || 'und').trim().toLowerCase() || 'und';
+      const rawTitle = (s.tags?.title || s.tags?.handler_name || '').trim();
+      const channels = Number(s.channels || 2) || 2;
+      const layout =
+        (s.channel_layout || '').trim() ||
+        (channels === 1 ? 'mono' : channels >= 6 ? '5.1' : 'stereo');
+      const label = formatAudioStreamLabel(lang, rawTitle, channels, idx);
+      return {
+        index: idx,
+        trackNumber: idx + 1,
+        streamIndex: typeof s.index === 'number' ? s.index : idx,
+        codec: (s.codec_name || 'aac').toLowerCase(),
+        channels,
+        channelLayout: layout,
+        language: lang,
+        title: rawTitle,
+        label,
+        isHindi: isHindiStreamMeta(lang, `${rawTitle} ${label}`),
+      };
+    });
+    return { hasVideo, audioStreams };
+  };
+
+  const selectTargetHindiAudioIndex = (
+    audioStreams: FfprobeAudioStreamInfo[],
+    requestedParam: string
+  ): number => {
+    if (audioStreams.length === 0) return 0;
+    const trimmed = requestedParam.trim().toLowerCase();
+    if (/^\d+$/.test(trimmed)) {
+      const n = parseInt(trimmed, 10);
+      if (n >= 0 && n < audioStreams.length) return n;
+    }
+    const hiIdx = audioStreams.findIndex((s) => s.isHindi);
+    if (hiIdx >= 0) return hiIdx;
+    if (audioStreams.length >= 2) {
+      const firstIsForeign =
+        /^(kor|ko|eng|en|jpn|ja|chi|zho|zh|tha|th)$/i.test(audioStreams[0].language) ||
+        /(korean|english|japanese|chinese|mandarin|thai|original)/i.test(audioStreams[0].title);
+      if (firstIsForeign) return 1;
+    }
+    return 0;
+  };
+
+  const streamIsolatedTrackViaFfmpeg = (
+    req: Request,
+    res: Response,
+    safeTargetUrl: string,
+    headerLines: string[],
+    audioStreams: FfprobeAudioStreamInfo[],
+    hasVideo: boolean,
+    targetTrackIdx: number,
+    mode: 'audio' | 'video'
+  ): void => {
+    const chosen = audioStreams[targetTrackIdx] || audioStreams[0];
+    const codec = (chosen?.codec || 'aac').toLowerCase();
+    const args: string[] = ['-hide_banner', '-loglevel', 'error'];
+    if (headerLines.length > 0 && /^https?:\/\//i.test(safeTargetUrl)) {
+      args.push('-headers', `${headerLines.join('\r\n')}\r\n`);
+    }
+    args.push('-i', safeTargetUrl);
+
+    let outContentType = 'audio/mp4';
+    if (mode === 'video' && hasVideo) {
+      const canCopyAudio = codec === 'aac' || codec === 'mp3' || codec === 'alac';
+      args.push(
+        '-map',
+        '0:v:0',
+        '-map',
+        `0:a:${targetTrackIdx}`,
+        '-c:v',
+        'copy',
+        ...(canCopyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']),
+        '-f',
+        'mp4',
+        '-movflags',
+        'frag_keyframe+empty_moov+default_base_moof',
+        'pipe:1'
+      );
+      outContentType = 'video/mp4';
+    } else {
+      args.push('-vn', '-map', `0:a:${targetTrackIdx}`);
+      if (codec === 'mp3') {
+        args.push('-c:a', 'copy', '-f', 'mp3', 'pipe:1');
+        outContentType = 'audio/mpeg';
+      } else if (codec === 'aac' || codec === 'alac') {
+        args.push(
+          '-c:a',
+          'copy',
+          '-f',
+          'mp4',
+          '-movflags',
+          'frag_keyframe+empty_moov+default_base_moof',
+          'pipe:1'
+        );
+        outContentType = 'audio/mp4';
+      } else {
+        args.push(
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-f',
+          'mp4',
+          '-movflags',
+          'frag_keyframe+empty_moov+default_base_moof',
+          'pipe:1'
+        );
+        outContentType = 'audio/mp4';
+      }
+    }
+
+    res.status(200);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
+    res.setHeader('Content-Type', outContentType);
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('Cache-Control', 'private, max-age=180');
+
+    const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    let stderrBuf = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrBuf.length < 2048) stderrBuf += chunk.toString('utf8');
+    });
+    child.on('error', () => {
+      if (!res.headersSent) res.status(500).send('FFmpeg process failed');
+      else res.end();
+    });
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (!res.writableEnded) res.write(chunk);
+    });
+    child.on('close', (code) => {
+      if (code !== 0 && !res.headersSent) {
+        res.status(502).send(stderrBuf || 'FFmpeg audio isolation failed');
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    req.on('close', () => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    });
+  };
+
+  // 2B-1. Automatic Server Stream Remuxer (/api/extract-audio-track?url=...&track=1)
+  app.get('/api/extract-audio-track', async (req: Request, res: Response) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      const tgFileId = typeof req.query.tg_file_id === 'string' ? req.query.tg_file_id.trim() : '';
+      const vcode = typeof req.query.vcode === 'string' ? req.query.vcode.trim() : '';
+      const trackParam = typeof req.query.track === 'string' ? req.query.track.trim() : 'auto';
+      const modeParam = typeof req.query.mode === 'string' && req.query.mode.trim().toLowerCase() === 'video' ? 'video' : 'audio';
+      const probeOnly = req.query.probe === '1' || req.query.probe_tracks === '1';
+      const ckToken = typeof req.query.ck === 'string' ? req.query.ck.trim() : '';
+      const refParam = typeof req.query.ref === 'string' && req.query.ref.trim() ? req.query.ref.trim() : '';
+
+      let resolvedMediaUrl = '';
+      const headerLines: string[] = [`User-Agent: ${OKRU_DESKTOP_UA}`];
+
+      if (vcode) {
+        const vr = await resolveVcodeToMediaUrlNode(vcode);
+        if (!vr.ok) {
+          res.status(vr.status).json({ ok: false, error: vr.error });
+          return;
+        }
+        resolvedMediaUrl = vr.fileUrl;
+      } else if (tgFileId) {
+        const tr = await resolveTelegramTokenAndPath(tgFileId);
+        if (!tr.ok) {
+          res.status(tr.status).json({ ok: false, error: tr.error });
+          return;
+        }
+        resolvedMediaUrl = tr.fileUrl;
+      } else if (rawUrl && rawUrl.length <= 2500) {
+        const fetchHdrs: Record<string, string> = { 'User-Agent': OKRU_DESKTOP_UA, Accept: '*/*' };
+        if (refParam) {
+          fetchHdrs.Referer = refParam;
+          headerLines.push(`Referer: ${refParam}`);
+        }
+        if (ckToken) {
+          try {
+            const ck = Buffer.from(ckToken, 'base64url').toString('utf8');
+            if (ck) {
+              fetchHdrs.Cookie = ck;
+              headerLines.push(`Cookie: ${ck}`);
+            }
+          } catch {
+            // ignore
+          }
+        }
+        resolvedMediaUrl = await resolveSafeRedirectTarget(rawUrl, fetchHdrs);
+      } else {
+        res.status(400).json({ ok: false, error: 'Provide url, tg_file_id, or vcode.' });
+        return;
+      }
+
+      const probed = await probeMediaWithFfprobe(resolvedMediaUrl, headerLines);
+      const targetIdx = selectTargetHindiAudioIndex(probed.audioStreams, trackParam);
+
+      if (probeOnly) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cache-Control', 'private, max-age=180');
+        res.json({
+          ok: true,
+          hasVideo: probed.hasVideo,
+          detectedAudioTracks: probed.audioStreams,
+          recommendedTrack: targetIdx,
+        });
+        return;
+      }
+
+      if (probed.audioStreams.length === 0) {
+        res.status(404).json({ ok: false, error: 'No audio streams found in source media.' });
+        return;
+      }
+
+      streamIsolatedTrackViaFfmpeg(
+        req,
+        res,
+        resolvedMediaUrl,
+        headerLines,
+        probed.audioStreams,
+        probed.hasVideo,
+        targetIdx,
+        modeParam
+      );
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Track extraction failed.' });
+      }
+    }
+  });
+
+  // 2B-2. Admin File Upload Hindi Track Remuxer (/api/remux-hindi-only)
+  app.post('/api/remux-hindi-only', async (req: Request, res: Response) => {
+    const tmpBase = path.resolve(os.tmpdir());
+    const jobId = `afp-remux-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    const rawExtMatch = (typeof req.query.fileName === 'string' ? req.query.fileName : '').match(/\.(mp4|mkv|webm|mov|m4a|mp3|aac|ogg|wav|ts)$/i);
+    const inExt = rawExtMatch ? `.${rawExtMatch[1].toLowerCase()}` : '.mkv';
+    const inPath = path.resolve(tmpBase, `${jobId}-in${inExt}`);
+    let outPath = '';
+
+    const cleanupFiles = () => {
+      for (const p of [inPath, outPath]) {
+        if (p && p.startsWith(tmpBase + path.sep) && fs.existsSync(p)) {
+          try {
+            fs.unlinkSync(p);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    };
+
+    try {
+      if (!inPath.startsWith(tmpBase + path.sep)) {
+        res.status(400).json({ ok: false, error: 'Invalid temp file path.' });
+        return;
+      }
+
+      const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+      let totalBytes = 0;
+      await new Promise<void>((resolve, reject) => {
+        const ws = fs.createWriteStream(inPath);
+        req.on('data', (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_UPLOAD_BYTES) {
+            req.destroy();
+            ws.destroy();
+            reject(new Error('Uploaded file exceeds 500 MB limit.'));
+            return;
+          }
+          if (!ws.write(chunk)) {
+            req.pause();
+            ws.once('drain', () => req.resume());
+          }
+        });
+        req.on('end', () => ws.end(() => resolve()));
+        req.on('error', (err) => {
+          ws.destroy();
+          reject(err);
+        });
+        ws.on('error', reject);
+      });
+
+      if (totalBytes === 0) {
+        res.status(400).json({ ok: false, error: 'Empty media upload.' });
+        return;
+      }
+
+      const action = typeof req.query.action === 'string' && req.query.action.trim().toLowerCase() === 'probe' ? 'probe' : 'extract';
+      const trackParam = typeof req.query.track === 'string' ? req.query.track.trim() : 'auto';
+      const uploadToBot = req.query.uploadToBot === '1' || req.query.uploadToBot === 'true';
+      const outFormat = typeof req.query.format === 'string' && req.query.format.trim().toLowerCase() === 'mp3' ? 'mp3' : 'm4a';
+      const baseFileName = (typeof req.query.fileName === 'string' && req.query.fileName.trim() ? req.query.fileName.trim() : 'hindi-dub')
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 64);
+      const title = typeof req.query.title === 'string' && req.query.title.trim() ? req.query.title.trim() : 'AsiaFlix Pure Hindi Track';
+      const performer = typeof req.query.performer === 'string' && req.query.performer.trim() ? req.query.performer.trim() : 'AsiaFlix Prime Studio';
+      const epNum = Math.max(1, parseInt(String(req.query.epNum || '1'), 10) || 1);
+      const requestedChatId = typeof req.query.chatId === 'string' ? req.query.chatId : '';
+
+      const probed = await probeMediaWithFfprobe(inPath);
+      const targetIdx = selectTargetHindiAudioIndex(probed.audioStreams, trackParam);
+
+      if (action === 'probe') {
+        res.json({
+          ok: true,
+          hasVideo: probed.hasVideo,
+          detectedAudioTracks: probed.audioStreams,
+          recommendedTrack: targetIdx,
+        });
+        return;
+      }
+
+      if (probed.audioStreams.length === 0) {
+        res.status(400).json({ ok: false, error: 'No audio tracks found in uploaded file.' });
+        return;
+      }
+
+      const chosen = probed.audioStreams[targetIdx] || probed.audioStreams[0];
+      const outExt = outFormat === 'mp3' ? '.mp3' : '.m4a';
+      outPath = path.resolve(tmpBase, `${jobId}-out${outExt}`);
+      if (!outPath.startsWith(tmpBase + path.sep)) {
+        res.status(400).json({ ok: false, error: 'Invalid output path.' });
+        return;
+      }
+
+      const canCopyToM4a = outFormat === 'm4a' && (chosen.codec === 'aac' || chosen.codec === 'alac');
+      const canCopyToMp3 = outFormat === 'mp3' && chosen.codec === 'mp3';
+      const encodeArgs = canCopyToM4a || canCopyToMp3
+        ? ['-c:a', 'copy']
+        : outFormat === 'mp3'
+        ? ['-c:a', 'libmp3lame', '-b:a', '128k']
+        : ['-c:a', 'aac', '-b:a', '128k'];
+
+      await execFileAsync(
+        'ffmpeg',
+        ['-y', '-hide_banner', '-loglevel', 'error', '-i', inPath, '-vn', '-map', `0:a:${targetIdx}`, ...encodeArgs, '-map_metadata', '-1', outPath],
+        { timeout: 120000 }
+      );
+
+      let outStat = fs.statSync(outPath);
+      // If larger than 19.2 MB (Telegram getFile 20MB limit), compact cleanly to 96k AAC so streaming never hits 20MB cap
+      if (outStat.size > 19.2 * 1024 * 1024) {
+        const compactPath = path.resolve(tmpBase, `${jobId}-compact${outExt}`);
+        if (compactPath.startsWith(tmpBase + path.sep)) {
+          await execFileAsync(
+            'ffmpeg',
+            [
+              '-y',
+              '-hide_banner',
+              '-loglevel',
+              'error',
+              '-i',
+              outPath,
+              '-vn',
+              ...(outFormat === 'mp3' ? ['-c:a', 'libmp3lame', '-b:a', '96k'] : ['-c:a', 'aac', '-b:a', '96k']),
+              compactPath,
+            ],
+            { timeout: 120000 }
+          );
+          try {
+            fs.unlinkSync(outPath);
+          } catch {}
+          outPath = compactPath;
+          outStat = fs.statSync(outPath);
+        }
+      }
+
+      const outBuffer = fs.readFileSync(outPath);
+      const outFileName = `${baseFileName}-HINDI-ONLY${outExt}`;
+      const mimeType = outFormat === 'mp3' ? 'audio/mpeg' : 'audio/mp4';
+
+      if (!uploadToBot) {
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Content-Disposition', `attachment; filename="${outFileName}"`);
+        res.setHeader('X-Extracted-Track-Index', String(targetIdx));
+        res.setHeader('X-Extracted-Track-Label', chosen.label.replace(/[^\x20-\x7E]/g, ''));
+        res.send(outBuffer);
+        return;
+      }
+
+      const tokens = collectTelegramTokens(undefined, false);
+      if (tokens.length === 0) {
+        res.status(500).json({
+          ok: false,
+          error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN in server environment variables.',
+          sizeMb: Number((outBuffer.length / (1024 * 1024)).toFixed(2)),
+          audioBase64: outBuffer.length <= 15 * 1024 * 1024 ? `data:${mimeType};base64,${outBuffer.toString('base64')}` : undefined,
+        });
+        return;
+      }
+
+      const rawChat = isValidChatIdFormat(requestedChatId.trim()) ? requestedChatId.trim() : '';
+      const envArchive = (process.env.TELEGRAM_AUDIO_CHAT_ID || '').trim();
+      const envStream = (process.env.TELEGRAM_STREAM_CHAT_ID || '')
+        .split(',')
+        .map((s) => s.trim())
+        .find((s) => isValidChatIdFormat(s) && s.toLowerCase() !== '@aisaflixprime');
+      const targetChatId = rawChat || (envArchive && isValidChatIdFormat(envArchive) ? envArchive : '') || envStream || '-1005623977250';
+      const caption = `🇮🇳 ${title} — Ep ${epNum} Pure Hindi Track (${(outBuffer.length / (1024 * 1024)).toFixed(2)} MB)`;
+      let lastError = 'Telegram upload failed.';
+
+      for (const token of tokens) {
+        for (const method of ['sendAudio', 'sendDocument'] as const) {
+          try {
+            const tgForm = new FormData();
+            tgForm.append('chat_id', targetChatId);
+            tgForm.append(
+              method === 'sendAudio' ? 'audio' : 'document',
+              new Blob([Uint8Array.from(outBuffer)], { type: mimeType }),
+              outFileName
+            );
+            if (method === 'sendAudio') {
+              tgForm.append('title', title.slice(0, 120));
+              tgForm.append('performer', performer.slice(0, 80));
+            }
+            tgForm.append('caption', caption.slice(0, 1024));
+            tgForm.append('disable_notification', 'true');
+
+            const tgResp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+              method: 'POST',
+              body: tgForm,
+            });
+            const data = (await tgResp.json().catch(() => ({}))) as {
+              ok?: boolean;
+              result?: {
+                audio?: { file_id?: string; file_size?: number };
+                document?: { file_id?: string; file_size?: number };
+                voice?: { file_id?: string; file_size?: number };
+              };
+              description?: string;
+            };
+            const mediaMeta = data.result?.audio || data.result?.document || data.result?.voice;
+            if (data.ok && mediaMeta?.file_id) {
+              const finalSize = Number(mediaMeta.file_size || outBuffer.length);
+              const streamUrl = `${SITE_BASE_URL}/api/okru-proxy?tg_file_id=${encodeURIComponent(mediaMeta.file_id)}`;
+              res.json({
+                ok: true,
+                fileId: mediaMeta.file_id,
+                fileName: outFileName,
+                fileSize: finalSize,
+                sizeMb: Number((finalSize / (1024 * 1024)).toFixed(2)),
+                exceedsGetFile20Mb: finalSize > 20 * 1024 * 1024,
+                streamUrl,
+                chatId: targetChatId,
+                selectedTrack: chosen,
+                detectedAudioTracks: probed.audioStreams,
+                audioBase64: outBuffer.length <= 15 * 1024 * 1024 ? `data:${mimeType};base64,${outBuffer.toString('base64')}` : undefined,
+              });
+              return;
+            }
+            if (data.description) lastError = data.description;
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : 'Telegram upload error.';
+          }
+        }
+      }
+
+      res.status(502).json({ ok: false, error: lastError });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Server remux error.' });
+    } finally {
+      cleanupFiles();
+    }
+  });
+
   // 2C. OK.ru / VK CORS + Byte-Range + HLS Video Proxy (/api/okru-proxy)
   app.options('/api/okru-proxy', (_req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -2033,46 +2732,134 @@ async function startServer(): Promise<void> {
   });
 
   const handleOkruProxy = async (req: Request, res: Response) => {
-    const tgFileId = typeof req.query.tg_file_id === 'string' ? req.query.tg_file_id.trim() : '';
-    if (tgFileId) {
-      if (!/^[A-Za-z0-9_-]{20,200}$/.test(tgFileId)) {
+    const audioTrackParam = typeof req.query.audio_track === 'string' ? req.query.audio_track.trim().toLowerCase() : '';
+    const probeTracks = req.query.probe_tracks === '1';
+    const vcodeParam = typeof req.query.vcode === 'string' ? req.query.vcode.trim() : '';
+
+    if (vcodeParam) {
+      const vr = await resolveVcodeToMediaUrlNode(vcodeParam);
+      if (!vr.ok) {
         res.setHeader('Access-Control-Allow-Origin', '*');
-        res.status(400).send('Invalid tg_file_id');
+        res.status(vr.status).send(vr.error);
         return;
       }
-      const tokens = collectTelegramTokens(undefined, false);
-      if (tokens.length === 0) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.status(500).send('Telegram bot token not configured on server');
-        return;
-      }
-      let resolvedToken = '';
-      let resolvedPath = '';
-      let errMsg = 'Telegram getFile failed';
-      for (const tk of tokens) {
+      if (probeTracks) {
         try {
-          const gf = await fetch(`https://api.telegram.org/bot${tk}/getFile?file_id=${encodeURIComponent(tgFileId)}`);
-          const gj = (await gf.json().catch(() => ({}))) as {
-            ok?: boolean;
-            result?: { file_path?: string };
-            description?: string;
-          };
-          if (gj.ok && gj.result?.file_path) {
-            resolvedToken = tk;
-            resolvedPath = gj.result.file_path;
-            break;
-          }
-          if (gj.description) errMsg = gj.description;
+          const probed = await probeMediaWithFfprobe(vr.fileUrl, [`User-Agent: ${OKRU_DESKTOP_UA}`]);
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.json({ ok: true, detectedAudioTracks: probed.audioStreams });
         } catch {
-          // try next token
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.json({ ok: true, detectedAudioTracks: [] });
+        }
+        return;
+      }
+      if (audioTrackParam && req.method !== 'HEAD') {
+        try {
+          const probed = await probeMediaWithFfprobe(vr.fileUrl, [`User-Agent: ${OKRU_DESKTOP_UA}`]);
+          if (probed.audioStreams.length >= 2) {
+            const targetIdx = selectTargetHindiAudioIndex(probed.audioStreams, audioTrackParam);
+            streamIsolatedTrackViaFfmpeg(
+              req,
+              res,
+              vr.fileUrl,
+              [`User-Agent: ${OKRU_DESKTOP_UA}`],
+              probed.audioStreams,
+              probed.hasVideo,
+              targetIdx,
+              probed.hasVideo ? 'video' : 'audio'
+            );
+            return;
+          }
+        } catch {
+          // fall through to normal proxy stream
         }
       }
-      if (!resolvedToken || !resolvedPath) {
+      const tgHeaders: Record<string, string> = { 'User-Agent': OKRU_DESKTOP_UA, Accept: '*/*' };
+      if (req.headers.range) tgHeaders.Range = req.headers.range;
+      try {
+        const upstream = await fetch(vr.fileUrl, {
+          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+          headers: tgHeaders,
+          redirect: 'follow',
+        });
+        if (!upstream.ok && upstream.status !== 206) {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.status(upstream.status).send(`Vault stream error (${upstream.status})`);
+          return;
+        }
+        const rawCt = upstream.headers.get('content-type') || 'video/mp4';
+        res.status(upstream.status);
         res.setHeader('Access-Control-Allow-Origin', '*');
-        res.status(404).send(errMsg);
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
+        res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+        res.setHeader('Content-Type', rawCt === 'application/octet-stream' ? 'video/mp4' : rawCt);
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) res.setHeader('Content-Range', contentRange);
+        const contentLength = upstream.headers.get('content-length');
+        if (contentLength) res.setHeader('Content-Length', contentLength);
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        res.flushHeaders?.();
+        if (upstream.body) {
+          const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+          req.on('close', () => nodeStream.destroy());
+          nodeStream.pipe(res);
+        } else {
+          res.end();
+        }
+      } catch {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.status(502).send('Vault stream proxy error');
+      }
+      return;
+    }
+
+    const tgFileId = typeof req.query.tg_file_id === 'string' ? req.query.tg_file_id.trim() : '';
+    if (tgFileId) {
+      const tr = await resolveTelegramTokenAndPath(tgFileId);
+      if (!tr.ok) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.status(tr.status).send(tr.error);
         return;
       }
-      const tgUrl = `https://api.telegram.org/file/bot${resolvedToken}/${resolvedPath.replace(/^\/+/, '')}`;
+      if (probeTracks) {
+        try {
+          const probed = await probeMediaWithFfprobe(tr.fileUrl, [`User-Agent: ${OKRU_DESKTOP_UA}`]);
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.json({ ok: true, detectedAudioTracks: probed.audioStreams });
+        } catch {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.json({ ok: true, detectedAudioTracks: [] });
+        }
+        return;
+      }
+      if (audioTrackParam && req.method !== 'HEAD') {
+        try {
+          const probed = await probeMediaWithFfprobe(tr.fileUrl, [`User-Agent: ${OKRU_DESKTOP_UA}`]);
+          if (probed.audioStreams.length >= 2) {
+            const targetIdx = selectTargetHindiAudioIndex(probed.audioStreams, audioTrackParam);
+            streamIsolatedTrackViaFfmpeg(
+              req,
+              res,
+              tr.fileUrl,
+              [`User-Agent: ${OKRU_DESKTOP_UA}`],
+              probed.audioStreams,
+              probed.hasVideo,
+              targetIdx,
+              probed.hasVideo ? 'video' : 'audio'
+            );
+            return;
+          }
+        } catch {
+          // fall through
+        }
+      }
+      const tgUrl = tr.fileUrl;
+      const resolvedPath = tr.filePath;
       const tgHeaders: Record<string, string> = { 'User-Agent': OKRU_DESKTOP_UA, Accept: '*/*' };
       if (req.headers.range) tgHeaders.Range = req.headers.range;
       try {
@@ -2159,16 +2946,59 @@ async function startServer(): Promise<void> {
           ? { Referer: refParam }
           : {}),
       };
-      const rangeHeader = req.headers.range;
-      if (rangeHeader) headers.Range = rangeHeader;
+      const headerLines: string[] = [`User-Agent: ${OKRU_DESKTOP_UA}`];
+      if (headers.Referer) headerLines.push(`Referer: ${headers.Referer}`);
       if (ckToken) {
         try {
           const decodedCk = Buffer.from(ckToken, 'base64url').toString('utf8');
-          if (decodedCk) headers.Cookie = decodedCk;
+          if (decodedCk) {
+            headers.Cookie = decodedCk;
+            headerLines.push(`Cookie: ${decodedCk}`);
+          }
         } catch {
           // ignore invalid cookie token
         }
       }
+
+      if (probeTracks) {
+        try {
+          const safeTarget = await resolveSafeRedirectTarget(parsed.toString(), headers);
+          const probed = await probeMediaWithFfprobe(safeTarget, headerLines);
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Cache-Control', 'private, max-age=180');
+          res.json({ ok: true, detectedAudioTracks: probed.audioStreams });
+        } catch {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.json({ ok: true, detectedAudioTracks: [] });
+        }
+        return;
+      }
+
+      if (audioTrackParam && req.method !== 'HEAD') {
+        try {
+          const safeTarget = await resolveSafeRedirectTarget(parsed.toString(), headers);
+          const probed = await probeMediaWithFfprobe(safeTarget, headerLines);
+          if (probed.audioStreams.length >= 2) {
+            const targetIdx = selectTargetHindiAudioIndex(probed.audioStreams, audioTrackParam);
+            streamIsolatedTrackViaFfmpeg(
+              req,
+              res,
+              safeTarget,
+              headerLines,
+              probed.audioStreams,
+              probed.hasVideo,
+              targetIdx,
+              probed.hasVideo ? 'video' : 'audio'
+            );
+            return;
+          }
+        } catch {
+          // fall through to standard stream proxy
+        }
+      }
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader) headers.Range = rangeHeader;
 
       const upstream = await fetch(parsed.toString(), {
         method: req.method === 'HEAD' ? 'HEAD' : 'GET',

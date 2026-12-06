@@ -4,7 +4,7 @@ export const OFFICIAL_WATERMARK_LOGO_URL = '/logo-watermark.png';
 export const FALLBACK_RAW_LOGO_URL =
   'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 
-export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v4';
+export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v6';
 
 const transparentLogoCache = new Map<string, string>();
 const transparentLogoInflight = new Map<string, Promise<string>>();
@@ -99,7 +99,7 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
             const b = data[idx4 + 2];
             const maxC = Math.max(r, g, b);
             const minC = Math.min(r, g, b);
-            return maxC <= 88 && maxC - minC <= 26;
+            return maxC <= 98 && maxC - minC <= 34;
           };
 
           const enqueueIfDark = (x: number, y: number) => {
@@ -141,11 +141,8 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
             const maxC = Math.max(r, g, b);
             const minC = Math.min(r, g, b);
             const sat = maxC - minC;
-            if (r < 34 && g < 34 && b < 42 && sat <= 18) {
+            if (maxC < 90 && sat < 32) {
               data[i + 3] = 0;
-            } else if (maxC < 70 && sat <= 18) {
-              const feather = Math.max(0, Math.min(1, (maxC - 34) / 36));
-              data[i + 3] = Math.round(a * feather);
             }
           }
           ctx.putImageData(imageData, 0, 0);
@@ -740,10 +737,10 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
   useEffect(() => {
     const exitTimer = window.setTimeout(() => {
       setPhase('exit');
-    }, 1350);
+    }, 2150);
     const doneTimer = window.setTimeout(() => {
       finishSplash();
-    }, 1820);
+    }, 2650);
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
@@ -754,9 +751,9 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
     <div
       onClick={finishSplash}
       role="presentation"
-      className={`fixed inset-0 z-[120] bg-gradient-to-br from-[#070914] via-[#120714] to-[#05060c] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[460ms] ease-out ${
+      className={`fixed inset-0 z-[100001] bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[500ms] ease-out ${
         phase === 'exit'
-          ? 'opacity-0 scale-[1.14] pointer-events-none'
+          ? 'opacity-0 scale-[1.12] pointer-events-none'
           : 'opacity-100 scale-100'
       }`}
     >
@@ -765,9 +762,14 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           0% { transform: rotate(0deg); }
           100% { transform: rotate(360deg); }
         }
+        @keyframes afpAppSplashRingCounter {
+          0% { transform: rotate(360deg) scale(0.96); }
+          50% { transform: rotate(180deg) scale(1.03); }
+          100% { transform: rotate(0deg) scale(0.96); }
+        }
         @keyframes afpAppSplashLogoPop {
-          0% { opacity: 0; transform: perspective(900px) scale(0.72) rotateY(-12deg); }
-          60% { opacity: 1; transform: perspective(900px) scale(1.04) rotateY(3deg); }
+          0% { opacity: 0; transform: perspective(900px) scale(0.68) rotateY(-14deg); }
+          55% { opacity: 1; transform: perspective(900px) scale(1.06) rotateY(4deg); }
           100% { opacity: 1; transform: perspective(900px) scale(1) rotateY(0deg); }
         }
         @keyframes afpAppSplashLightSweep {
@@ -776,41 +778,87 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           75% { transform: translateX(220%) skewX(-24deg); opacity: 0; }
           100% { transform: translateX(220%) skewX(-24deg); opacity: 0; }
         }
+        @keyframes afpAppSplashBadgeReveal {
+          0% { opacity: 0; transform: translateY(10px) scale(0.9); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes afpAppSplashParticleFloat {
+          0% { transform: translateY(10px) scale(0.65); opacity: 0; }
+          50% { opacity: 0.9; }
+          100% { transform: translateY(-26px) scale(1.2); opacity: 0; }
+        }
       `}</style>
 
+      {/* Ambient Crimson-Magenta-Gold Aura */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute w-[360px] h-[360px] sm:w-[460px] sm:h-[460px] rounded-full blur-3xl opacity-85"
+        className="pointer-events-none absolute w-[400px] h-[400px] sm:w-[540px] sm:h-[540px] rounded-full blur-3xl opacity-80"
         style={{
           background:
-            'radial-gradient(circle, rgba(229,9,20,0.46) 0%, rgba(255,30,86,0.24) 45%, rgba(255,122,0,0.12) 65%, rgba(0,0,0,0) 76%)',
+            'radial-gradient(circle, rgba(229,9,20,0.34) 0%, rgba(255,30,86,0.18) 42%, rgba(255,122,0,0.09) 64%, rgba(0,0,0,0) 76%)',
         }}
       />
+
+      {/* Pulsing Aura Particles */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        {INTRO_PARTICLES.map((pt, i) => (
+          <span
+            key={i}
+            style={{
+              left: pt.x,
+              top: pt.y,
+              width: `${pt.size + 1}px`,
+              height: `${pt.size + 1}px`,
+              background: pt.color,
+              boxShadow: `0 0 ${pt.size * 5}px ${pt.color}`,
+              animation: `afpAppSplashParticleFloat ${pt.dur} ease-in-out ${pt.delay} infinite`,
+            }}
+            className="absolute rounded-full"
+          />
+        ))}
+      </div>
+
+      {/* Diagonal Volumetric Light Sweep */}
       <div
         aria-hidden="true"
         style={{
           background:
-            'linear-gradient(112deg, transparent 32%, rgba(229,9,20,0.22) 48%, rgba(251,191,36,0.28) 52%, transparent 68%)',
+            'linear-gradient(112deg, transparent 32%, rgba(229,9,20,0.18) 48%, rgba(251,191,36,0.22) 52%, transparent 68%)',
           animation: 'afpAppSplashLightSweep 1.6s ease-in-out infinite',
         }}
         className="pointer-events-none fixed inset-y-0 -left-1/2 w-[90%] blur-xl"
       />
 
+      {/* Multi-Stage Transparent Logo & Concentric Spinning Orbital Rings */}
       <div
-        style={{ animation: 'afpAppSplashLogoPop 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
-        className="relative flex items-center justify-center"
+        style={{ animation: 'afpAppSplashLogoPop 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
+        className="relative flex flex-col items-center justify-center gap-4"
       >
-        <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center">
+        <div className="relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center bg-transparent border-0 shadow-none">
+          {/* Outer Crimson/Neon Pink/Gold Spinning Orbital Ring */}
           <div
             aria-hidden="true"
             style={{
               background:
-                'conic-gradient(from 0deg, transparent 0deg, #e50914 95deg, #ff0080 185deg, #f59e0b 255deg, transparent 360deg)',
+                'conic-gradient(from 0deg, transparent 0deg, #e50914 95deg, #ff1e56 185deg, #f59e0b 255deg, transparent 360deg)',
               WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
               mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
-              animation: 'afpAppSplashRingSpin 1.35s linear infinite',
+              animation: 'afpAppSplashRingSpin 1.4s linear infinite',
             }}
-            className="absolute inset-0 rounded-full opacity-95 drop-shadow-[0_0_20px_rgba(229,9,20,0.78)]"
+            className="absolute inset-0 rounded-full opacity-95 drop-shadow-[0_0_22px_rgba(229,9,20,0.8)]"
+          />
+
+          {/* Inner Counter-Rotating Halo Orbital Ring */}
+          <div
+            aria-hidden="true"
+            style={{
+              background:
+                'conic-gradient(from 180deg, transparent 0deg, rgba(255,122,0,0.85) 80deg, rgba(255,255,255,0.65) 140deg, transparent 240deg)',
+              WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+              mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+              animation: 'afpAppSplashRingCounter 2.2s linear infinite',
+            }}
+            className="absolute inset-3 rounded-full opacity-80"
           />
 
           <img
@@ -818,10 +866,10 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
             style={{
-              background: 'transparent',
-              mixBlendMode: transparentLogo.startsWith('data:image/png') ? 'normal' : 'screen',
+              backgroundColor: 'transparent',
+              mixBlendMode: 'screen',
             }}
-            className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 drop-shadow-[0_0_16px_rgba(255,42,133,0.65)]"
+            className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 border-0 shadow-none select-none"
           />
 
           {transparentLogo.startsWith('data:image/png') && (
@@ -842,13 +890,29 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
               <div
                 style={{
                   background:
-                    'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.85) 48%, rgba(255,184,0,0.45) 56%, transparent 85%)',
+                    'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.88) 48%, rgba(255,184,0,0.48) 56%, transparent 85%)',
                   animation: 'afpAppSplashLightSweep 1.5s ease-in-out infinite',
                 }}
                 className="absolute inset-y-0 -left-1/3 w-[65%]"
               />
             </div>
           )}
+        </div>
+
+        {/* PRIME Badge & Tagline Reveal */}
+        <div
+          style={{ animation: 'afpAppSplashBadgeReveal 0.8s ease-out 0.45s both' }}
+          className="flex flex-col items-center gap-1.5"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-lg sm:text-xl font-black tracking-[0.22em] text-white">ASIAFLIX</span>
+            <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-[10px] font-black uppercase tracking-widest text-white shadow-[0_0_16px_rgba(255,30,86,0.6)]">
+              PRIME
+            </span>
+          </div>
+          <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-zinc-400">
+            VIP ASIAN CINEMA
+          </span>
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@ import {
   Flame,
   RefreshCw,
   Dices,
+  Globe,
 } from 'lucide-react';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
@@ -325,6 +326,7 @@ interface AppHomeFeedProps {
   isUserBirthdayToday?: boolean;
   isMusicOpen?: boolean;
   isRouletteOpen?: boolean;
+  onOpenLanguage?: () => void;
 }
 
 export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
@@ -382,6 +384,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   isUserBirthdayToday = false,
   isMusicOpen = false,
   isRouletteOpen = false,
+  onOpenLanguage,
 }) => {
   const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
@@ -538,9 +541,20 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           <span className="hidden sm:inline">{t('appUpdate')}</span>
           <span
             className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
-              hasAppUpdate ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'
+              hasAppUpdate ? 'bg-amber-400' : 'bg-emerald-400'
             }`}
           />
+        </button>
+      )}
+      {onOpenLanguage && (
+        <button
+          type="button"
+          onClick={onOpenLanguage}
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          aria-label="App Language"
+          title="App Language"
+        >
+          <Globe className="w-4 h-4 text-sky-300" />
         </button>
       )}
       {onOpenNotifications && (
@@ -846,7 +860,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
 
                   {/* Compact Bottom-Left Overlay Content (Keeps 65%+ of 16:9 Artwork Unobstructed) */}
-                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[90%] sm:max-w-[54%] pb-10 md:pb-12">
+                  <div className="relative z-20 p-4 sm:p-7 flex flex-col justify-end h-full max-w-[90%] sm:max-w-[54%] pb-3 sm:pb-4 md:pb-6">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[10px] sm:text-xs font-black tracking-[0.18em] text-[#ff1e56] uppercase">
                         {activeSlide.badge && !activeSlide.badge.includes(',') && activeSlide.badge.length < 22

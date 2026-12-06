@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Film, Send } from 'lucide-react';
 import { TelegramBotSettings } from '../types/drama';
 import {
@@ -97,10 +98,10 @@ export const RequestDramaModal: React.FC<RequestDramaModalProps> = ({
     }, apiRes.success ? 2400 : 3400);
   };
 
-  return (
+  const modalContent = (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -245,5 +246,7 @@ export const RequestDramaModal: React.FC<RequestDramaModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : null;
 };
 

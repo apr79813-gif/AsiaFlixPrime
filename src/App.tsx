@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
 import { INITIAL_DRAMAS, INITIAL_NOTIFICATIONS, INITIAL_TICKETS, INITIAL_HERO_BANNERS } from './data/initialCatalog';
 import { SakuraCanvas, ParticleMode } from './components/SakuraCanvas';
@@ -6,7 +7,7 @@ import { MarqueeNotice } from './components/MarqueeNotice';
 import { AudienceNotificationBanner } from './components/AudienceNotificationBanner';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles, Lock } from 'lucide-react';
+import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles, Lock, Globe, Check } from 'lucide-react';
 import { HeroBanner } from './components/HeroBanner';
 import { SpotlightBar } from './components/SpotlightBar';
 import { LiveIssueBoard } from './components/LiveIssueBoard';
@@ -33,6 +34,7 @@ import { AppHomeFeed } from './components/AppHomeFeed';
 import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
 import { AsiaFlixMusicModal } from './components/AsiaFlixMusicModal';
 import { AppRequiredGate } from './components/AppRequiredGate';
+import { APP_LANGUAGES, useAppTranslation } from './services/i18nEngine';
 import {
   AppLaunchSplash,
   getTransparentLogoUrl,
@@ -272,7 +274,13 @@ export default function App() {
     return localStorage.getItem('asiaflix_custom_logo_url') || '';
   });
   const transparentAppLogo = useTransparentLogo(customLogoUrl);
-  const [showAppSplash, setShowAppSplash] = useState<boolean>(() => detectInstalledAppMode());
+  const [showAppSplash, setShowAppSplash] = useState<boolean>(true);
+  const { lang: appLang, setLang: setAppLang, t: tApp } = useAppTranslation();
+  const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false);
+  const lastCatalogSignatureRef = useRef<string>('');
+  const lastAdConfigJsonRef = useRef<string>('');
+  const lastHeroBannersSigRef = useRef<string>('');
+  const lastNotifsSignatureRef = useRef<string>('');
 
   useEffect(() => {
     if (customLogoUrl) {
@@ -2359,11 +2367,19 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [notifications, enqueueDeviceAlerts]);
 
-  // Background live sync: silently poll Google Sheet and Supabase ad/notifications every 45 seconds
+  // Background live sync: silently poll Google Sheet and Supabase ad config every 45 seconds without UI flashing
   useEffect(() => {
     const pollInterval = setInterval(() => {
-      fetchGoogleSheetData();
-      fetchAdConfigFromSupabase().then((cfg) => setAdConfig(cfg)).catch(() => {});
+      void fetchGoogleSheetData(undefined, true);
+      fetchAdConfigFromSupabase()
+        .then((cfg) => {
+          const sig = JSON.stringify(cfg);
+          if (sig !== lastAdConfigJsonRef.current) {
+            lastAdConfigJsonRef.current = sig;
+            setAdConfig(cfg);
+          }
+        })
+        .catch(() => {});
     }, 45000);
     return () => clearInterval(pollInterval);
   }, []);
@@ -2421,28 +2437,37 @@ export default function App() {
   // Merge external items (Google Sheets):
   // Fresh Google Sheet data always takes 1st priority and completely overwrites old cached items.
   const mergePreservingCuratedAndCustom = (incoming: DramaItem[]) => {
-    setDramas(() => {
-      // 1. Get custom dramas from storage (preserve user-created custom dramas)
-      const savedCustom = localStorage.getItem('asiaflix_custom_dramas');
-      let customDramas: DramaItem[] = [];
-      if (savedCustom) {
-        try {
-          const parsed = JSON.parse(savedCustom);
-          if (Array.isArray(parsed)) {
-            customDramas = parsed.filter((p) => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-'));
-          }
-        } catch (e) {
-          console.error('Error parsing custom dramas:', e);
+    // 1. Get custom dramas from storage (preserve user-created custom dramas)
+    const savedCustom = localStorage.getItem('asiaflix_custom_dramas');
+    let customDramas: DramaItem[] = [];
+    if (savedCustom) {
+      try {
+        const parsed = JSON.parse(savedCustom);
+        if (Array.isArray(parsed)) {
+          customDramas = parsed.filter((p) => p && p.id && typeof p.id === 'string' && p.id.startsWith('custom-'));
         }
+      } catch (e) {
+        console.error('Error parsing custom dramas:', e);
       }
+    }
 
-      const incomingIds = new Set(incoming.map((item) => item.id));
-      const filteredCustom = customDramas.filter((c) => !incomingIds.has(c.id));
-      const result = applyBuiltInAudioFallbacks(applyAdminSubtitleOverrides([...filteredCustom, ...incoming]));
+    const incomingIds = new Set(incoming.map((item) => item.id));
+    const filteredCustom = customDramas.filter((c) => !incomingIds.has(c.id));
+    const result = applyBuiltInAudioFallbacks(applyAdminSubtitleOverrides([...filteredCustom, ...incoming]));
 
-      localStorage.setItem('asiaflix_curated_dramas_v4', JSON.stringify(result));
-      return result;
-    });
+    const nextSig = result
+      .map(
+        (d) =>
+          `${d.id}:${d.episodes.length}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
+      )
+      .join('|');
+    if (nextSig === lastCatalogSignatureRef.current) {
+      return;
+    }
+    lastCatalogSignatureRef.current = nextSig;
+
+    localStorage.setItem('asiaflix_curated_dramas_v4', JSON.stringify(result));
+    setDramas(result);
   };
 
   const syncCatalogAndNotifs = async () => {
@@ -2806,8 +2831,13 @@ export default function App() {
     return { episodes, movieStreamUrl };
   };
 
-  const fetchGoogleSheetData = async (targetUrl?: string): Promise<{ success: boolean; count?: number; error?: string }> => {
-    setSheetSyncState((prev) => ({ ...prev, isSyncing: true }));
+  const fetchGoogleSheetData = async (
+    targetUrl?: string,
+    silentBackground = false
+  ): Promise<{ success: boolean; count?: number; error?: string }> => {
+    if (!silentBackground) {
+      setSheetSyncState((prev) => ({ ...prev, isSyncing: true }));
+    }
     const rawUrl = targetUrl || googleSheetUrl || SHEET_CSV_URL;
     const sheetIdMatch = rawUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
     const sheetId = sheetIdMatch ? sheetIdMatch[1] : '1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U';
@@ -4203,7 +4233,11 @@ export default function App() {
       // 100% strict control from Google Sheet: reverse parsedHeroBanners so newest added slide appears first
       if (parsedHeroBanners.length > 0) {
         parsedHeroBanners.reverse();
-        setHeroBanners(parsedHeroBanners);
+        const bannerSig = JSON.stringify(parsedHeroBanners.map((b) => `${b.id}:${b.backdropUrl}:${b.backdropUrl2 || ''}`));
+        if (bannerSig !== lastHeroBannersSigRef.current) {
+          lastHeroBannersSigRef.current = bannerSig;
+          setHeroBanners(parsedHeroBanners);
+        }
       }
 
       // Reverse catalog array so the bottom-most row of the Google Sheet appears FIRST (#1) everywhere
@@ -4750,20 +4784,36 @@ export default function App() {
           const mergedAllNotifs = applyReadStateToNotifs(Array.from(dedupedMap.values()));
 
           if (mergedAllNotifs.length > 0) {
-            setNotifications(mergedAllNotifs);
-            localStorage.setItem('asiaflix_notifications', JSON.stringify(mergedAllNotifs));
-            enqueueDeviceAlerts(mergedAllNotifs);
+            const notifSig = mergedAllNotifs.map((n) => `${n.id}:${n.isRead}`).join('|');
+            if (notifSig !== lastNotifsSignatureRef.current) {
+              lastNotifsSignatureRef.current = notifSig;
+              setNotifications(mergedAllNotifs);
+              localStorage.setItem('asiaflix_notifications', JSON.stringify(mergedAllNotifs));
+              enqueueDeviceAlerts(mergedAllNotifs);
+            }
           }
         } catch {
           // Silent cloud notification sync catch
         }
       }
 
-      setSheetSyncState({
-        isSyncing: false,
-        lastSyncedCount: uniqueParsed.length,
-        lastSyncedTime: new Date().toLocaleTimeString(),
-      });
+      if (!silentBackground) {
+        setSheetSyncState({
+          isSyncing: false,
+          lastSyncedCount: uniqueParsed.length,
+          lastSyncedTime: new Date().toLocaleTimeString(),
+        });
+      } else {
+        setSheetSyncState((prev) =>
+          prev.lastSyncedCount === uniqueParsed.length && !prev.isSyncing
+            ? prev
+            : {
+                isSyncing: false,
+                lastSyncedCount: uniqueParsed.length,
+                lastSyncedTime: new Date().toLocaleTimeString(),
+              }
+        );
+      }
 
       return { success: true, count: uniqueParsed.length };
     } catch (err: any) {
@@ -5443,6 +5493,7 @@ export default function App() {
       isAppDownloadModalOpen ||
       isAppUpdateModalOpen ||
       isAdminModeSwitcherOpen ||
+      isLanguageModalOpen ||
       rouletteState.isOpen ||
       isBirthdayModalOpen ||
       (appLockState.isLocked && !isAdminOpen)
@@ -5475,19 +5526,27 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* 5s Native OTT App Launch Splash Screen (Installed App Mode Only) */}
-      {isInstalledApp && showAppSplash && (
+      {/* Cinematic App Launch Splash Animation (Always plays on app open) */}
+      {showAppSplash && (
         <AppLaunchSplash
           logoUrl={customLogoUrl}
           onComplete={() => setShowAppSplash(false)}
         />
       )}
 
-      {/* Crisp Falling Particle Ambience Canvas (Paused automatically during player/clips for 60fps playback) */}
+      {/* Crisp Falling Particle Ambience Canvas (Paused automatically during modals/players for zero lag) */}
       <SakuraCanvas
         enabled={particleMode !== 'off'}
         mode={particleMode}
-        paused={Boolean((selectedDrama && !isMiniPlayer) || isClipsOpen)}
+        paused={Boolean(
+          (selectedDrama && !isMiniPlayer) ||
+            isClipsOpen ||
+            isMusicOpen ||
+            isAdminOpen ||
+            isAppDrawerOpen ||
+            isInstantSearchOpen ||
+            isLanguageModalOpen
+        )}
       />
 
       {!isInstalledApp && (
@@ -5526,8 +5585,7 @@ export default function App() {
       )}
 
       {isInstalledApp && selectedDrama && (
-        <div className={isMiniPlayer ? '' : 'w-full min-w-full min-h-screen bg-transparent relative z-50'}>
-          <DramaDetailModal
+        <DramaDetailModal
             drama={selectedDrama}
             allDramas={dramas}
             onSelectDrama={(nextDrama) => handleOpenDrama(nextDrama)}
@@ -5583,7 +5641,6 @@ export default function App() {
                 : undefined
             }
           />
-        </div>
       )}
 
       {isInstalledApp && (!selectedDrama || isMiniPlayer) && (
@@ -5632,6 +5689,7 @@ export default function App() {
               isUserBirthdayToday={isUserBirthdayToday}
               isMusicOpen={isMusicOpen}
               isRouletteOpen={rouletteState.isOpen}
+              onOpenLanguage={() => setIsLanguageModalOpen(true)}
             />
           )}
 
@@ -5713,6 +5771,7 @@ export default function App() {
                 isUserBirthdayToday={isUserBirthdayToday}
                 isMusicOpen={isMusicOpen}
                 isRouletteOpen={rouletteState.isOpen}
+                onOpenLanguage={() => setIsLanguageModalOpen(true)}
               />
 
               {/* App-Exclusive: "Resume Watching" Floating Mini-Bar */}
@@ -5829,6 +5888,7 @@ export default function App() {
                 onOpenAppUpdate={handleOpenAppUpdateModal}
                 hasAppUpdate={hasAppUpdate}
                 appVersion={installedAppVersion}
+                onOpenLanguage={() => setIsLanguageModalOpen(true)}
               />
             </>
           ) : (
@@ -5839,7 +5899,7 @@ export default function App() {
           <div className="grid grid-cols-2 md:flex md:items-center md:justify-center gap-2 md:gap-3.5">
             {/* Perk 1: 100% Free Access */}
             <div className="flex items-center justify-center gap-1.5 md:gap-2.5 px-2.5 py-1.5 md:px-5 md:py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/15 backdrop-blur-md shadow-md transition-all min-w-0">
-              <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] animate-pulse shrink-0" />
+              <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] shrink-0" />
               <span className="text-[11px] md:text-[14px] font-black text-white tracking-wide whitespace-nowrap truncate">100% Free Access</span>
             </div>
 
@@ -6339,11 +6399,11 @@ export default function App() {
       {/* 8. Instant Search Popup Modal */}
 
       {/* 9. INSTANT SEARCH POPUP MODAL (ALWAYS ACCESSIBLE ACROSS ALL DEVICES) */}
-      {isInstantSearchOpen && (
+      {isInstantSearchOpen && typeof document !== 'undefined' && createPortal(
         <div 
           onClick={() => setIsInstantSearchOpen(false)}
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-50 flex items-start justify-center p-4 sm:p-6 pt-16 sm:pt-20 bg-black/85 backdrop-blur-md overscroll-contain animate-fade-in"
+          className="fixed inset-0 z-[99999] flex items-start justify-center p-4 sm:p-6 pt-16 sm:pt-20 bg-black/85 backdrop-blur-md overscroll-contain animate-fade-in"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
@@ -6622,7 +6682,8 @@ export default function App() {
               );
             })()}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 10. PHONE-STYLE FLOATING LIVE PUSH NOTIFICATION TOAST POPUP */}
@@ -6651,8 +6712,8 @@ export default function App() {
       />
 
       {/* 12. DRAMA ROULETTE SLOT-MACHINE MODAL */}
-      {rouletteState.isOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 backdrop-blur-md p-6">
+      {rouletteState.isOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/85 backdrop-blur-md p-6">
           <div className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#161824] to-[#0a0b10] border-2 border-amber-400/60 shadow-[0_0_50px_rgba(245,158,11,0.4)] p-6 text-center space-y-4">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#e50914]/20 border border-[#e50914]/50 text-xs font-black text-red-300 uppercase tracking-wider">
               <span>🎲</span>
@@ -6667,7 +6728,8 @@ export default function App() {
               {rouletteState.chosenTitle ? '✨ Locked In! Launching HD Player...' : 'Spinning top-rated VIP series...'}
             </p>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 13. PWA INSTALL IN-APP GUIDE TOAST */}
@@ -6678,11 +6740,11 @@ export default function App() {
       )}
 
       {/* 14. OFFICIAL ASIAFLIX PRIME 14.8 MB LIVE APP DOWNLOAD PROGRESS INSTALLER MODAL (/install) */}
-      {appInstallEnabled && isAppDownloadModalOpen && (
+      {appInstallEnabled && isAppDownloadModalOpen && typeof document !== 'undefined' && createPortal(
         <div
           onClick={() => setIsAppDownloadModalOpen(false)}
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[85] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in overflow-y-auto overscroll-contain touch-pan-y"
+          className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in overflow-y-auto overscroll-contain touch-pan-y"
           role="dialog"
           aria-modal="true"
           aria-label="Download Official AsiaFlix Prime App"
@@ -6876,7 +6938,8 @@ export default function App() {
               Share <span className="text-[#ff7a00] font-semibold">{typeof window !== 'undefined' ? `${window.location.origin}/install` : 'https://asiaflixprime.pages.dev/install'}</span> on Telegram for direct 1-tap app download.
             </p>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 15. NETFLIX-STYLE VERTICAL SHORT CLIPS FEED (INSTALLED APP EXCLUSIVE) */}
@@ -7030,11 +7093,11 @@ export default function App() {
       )}
 
       {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}
-      {isAdminModeSwitcherOpen && isAdminAuthenticated && (
+      {isAdminModeSwitcherOpen && isAdminAuthenticated && typeof document !== 'undefined' && createPortal(
         <div
           onClick={() => setIsAdminModeSwitcherOpen(false)}
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[10010] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
+          className="fixed inset-0 z-[100000] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label="Select View Mode"
@@ -7133,17 +7196,18 @@ export default function App() {
               Open Admin Control Studio
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 19. MANDATORY "NEW UPDATE AVAILABLE!" POPUP CARD (NETWORK-ADAPTIVE MB + % UPDATER) */}
-      {isAppUpdateModalOpen && (
+      {isAppUpdateModalOpen && typeof document !== 'undefined' && createPortal(
         <div
           onClick={() => {
             if (!isAppUpdating) setIsAppUpdateModalOpen(false);
           }}
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[98] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
+          className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label="New Update Available!"
@@ -7249,13 +7313,14 @@ export default function App() {
               </>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
       {/* 20. EXACT 24-HOUR BIRTHDAY CELEBRATION POPUP MODAL */}
-      {isBirthdayModalOpen && isUserBirthdayToday && vipProfile && !appLockState.isLocked && (
+      {isBirthdayModalOpen && isUserBirthdayToday && vipProfile && !appLockState.isLocked && typeof document !== 'undefined' && createPortal(
         <div
           onClick={() => setIsBirthdayModalOpen(false)}
-          className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in"
+          className="fixed inset-0 z-[100000] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label="Birthday Celebration"
@@ -7308,13 +7373,14 @@ export default function App() {
               <span>🎬 Start Birthday Binge</span>
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 21. APP MASTER PIN LOCK SHIELD (BLURRED FULLSCREEN LOCK SCREEN + 3-TAP ADMIN RECOVERY) */}
-      {appLockState.isLocked && !isAdminOpen && (
+      {appLockState.isLocked && !isAdminOpen && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-[9999] backdrop-blur-2xl bg-[#07070c]/92 flex items-center justify-center p-4 animate-fade-in"
+          className="fixed inset-0 z-[100000] backdrop-blur-2xl bg-[#07070c]/92 flex items-center justify-center p-4 animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label="App Master PIN Lock Shield"
@@ -7324,7 +7390,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleLockLogoTap}
-                className="relative group focus:outline-none cursor-pointer"
+                className="relative group focus:outline-none cursor-pointer bg-[#000000] rounded-full p-2"
                 title="AsiaFlix Prime"
                 aria-label="AsiaFlix Prime Shield"
               >
@@ -7332,8 +7398,8 @@ export default function App() {
                   src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
                   alt="AsiaFlix Prime"
                   referrerPolicy="no-referrer"
-                  style={{ background: 'transparent' }}
-                  className="w-16 h-16 object-contain drop-shadow-[0_0_14px_rgba(229,9,20,0.55)]"
+                  style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
+                  className="w-16 h-16 object-contain border-0 shadow-none"
                 />
               </button>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#e50914]/40 text-[11px] font-black uppercase tracking-wider text-[#ff1e56]">
@@ -7447,7 +7513,68 @@ export default function App() {
               </button>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 22. CENTERED VIEWPORT APP LANGUAGE PICKER MODAL */}
+      {isLanguageModalOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          onClick={() => setIsLanguageModalOpen(false)}
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[100000] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="App Language"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-[#0e101c] border border-white/15 shadow-[0_25px_70px_rgba(0,0,0,0.95)] p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <Globe className="w-5 h-5 text-sky-400" />
+                <h2 className="text-base font-black text-white">{tApp('chooseLanguage')}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLanguageModalOpen(false)}
+                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                aria-label="Close Language Modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 max-h-[60vh] overflow-y-auto overscroll-contain pr-0.5">
+              {APP_LANGUAGES.map((item) => {
+                const isActive = appLang === item.code;
+                return (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => {
+                      setAppLang(item.code);
+                      setIsLanguageModalOpen(false);
+                    }}
+                    className={`p-3 rounded-2xl border text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#e50914]/20 border-[#e50914]/70 text-white shadow-[0_0_16px_rgba(229,9,20,0.28)]'
+                        : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-black truncate">{item.nativeLabel}</p>
+                      <p className="text-[11px] text-zinc-400 font-semibold truncate">{item.englishName}</p>
+                    </div>
+                    {isActive && <Check className="w-4 h-4 text-[#ff1e56] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

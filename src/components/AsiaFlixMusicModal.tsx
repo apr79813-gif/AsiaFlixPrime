@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import {
   Music,
@@ -793,13 +794,17 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
   const activeCast = (activeTrack?.cast?.length ? activeTrack.cast : activeDrama?.cast || []).slice(0, 4);
 
-  return (
+  const musicModalContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Music Studio"
       onWheel={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-[104] bg-[#070811]/75 backdrop-blur-2xl text-white overflow-y-auto overscroll-contain touch-pan-y flex flex-col"
+      className={`fixed inset-0 z-[99999] text-white flex flex-col overflow-y-auto overscroll-contain touch-pan-y ${
+        viewMode === 'watch' && activeTrack && allMusicVideos.length > 0
+          ? 'bg-[#070811]'
+          : 'bg-[#070811]/90 backdrop-blur-2xl'
+      }`}
     >
       {/* Clean 3-Part Glass Top Studio Header */}
       <header className="sticky top-0 z-40 h-13 px-3 sm:px-6 bg-white/[0.06] backdrop-blur-2xl border-b border-white/10 grid grid-cols-3 items-center gap-2 shrink-0">
@@ -862,20 +867,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
         </div>
       </header>
 
-      <div className="max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-4 space-y-5 flex-1">
-        {/* Mobile Search Bar */}
-        <div className="sm:hidden flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/[0.06] border border-white/10">
-          <Search className="w-4 h-4 text-zinc-400 shrink-0" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search songs, series, cast..."
-            className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
-          />
-        </div>
-
-        {allMusicVideos.length === 0 ? (
+      {allMusicVideos.length === 0 ? (
+        <div className="max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-4 flex-1">
           <div className="p-10 rounded-3xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-center space-y-3 my-8">
             <div className="w-16 h-16 mx-auto rounded-2xl bg-[#e50914]/15 border border-[#ff1e56]/40 flex items-center justify-center">
               <Disc3 className="w-8 h-8 text-[#ff1e56] animate-spin" style={{ animationDuration: '5s' }} />
@@ -887,8 +880,21 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                 : 'New official drama soundtracks & lyric videos will appear here shortly.'}
             </p>
           </div>
-        ) : viewMode === 'catalog' || !activeTrack ? (
-          /* ================= VIEW 1: 16:9 MUSIC CATALOG GRID (NO AUTO-PLAY ON OPEN) ================= */
+        </div>
+      ) : viewMode === 'catalog' || !activeTrack ? (
+        <div className="max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-4 space-y-5 flex-1">
+          {/* Mobile Search Bar */}
+          <div className="sm:hidden flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/[0.06] border border-white/10">
+            <Search className="w-4 h-4 text-zinc-400 shrink-0" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search songs, series, cast..."
+              className="bg-transparent outline-none text-xs text-white placeholder:text-zinc-500 w-full"
+            />
+          </div>
+          {/* ================= VIEW 1: 16:9 MUSIC CATALOG GRID (NO AUTO-PLAY ON OPEN) ================= */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -989,22 +995,24 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
               </div>
             )}
           </div>
-        ) : (
-          /* ================= VIEW 2: YOUTUBE-STYLE WATCH PAGE ================= */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* LEFT / MAIN COLUMN: 16:9 Player + Title + Engagement Bar + Comments */}
-            <div className="lg:col-span-8 space-y-4">
-                <div
-                  ref={playerShellRef}
-                  onMouseMove={revealPlayerControlsTemporarily}
-                  onPointerMove={revealPlayerControlsTemporarily}
-                  onTouchStart={revealPlayerControlsTemporarily}
-                  onClick={revealPlayerControlsTemporarily}
-                  className={`afp-keep-dark relative overflow-hidden bg-black border border-white/15 shadow-[0_20px_70px_rgba(0,0,0,0.9)] group select-none flex items-center justify-center ${
-                    isFullscreen ? 'w-screen h-screen rounded-none' : 'w-full aspect-video rounded-2xl'
-                  }`}
-                >
-                  <div className="relative w-full h-full aspect-video max-w-full max-h-full mx-auto my-auto overflow-hidden flex items-center justify-center bg-black">
+        </div>
+      ) : (
+        /* ================= VIEW 2: PINNED EDGE-TO-EDGE FULL-WIDTH RECTANGLE PLAYER + SCROLLABLE PLAYLIST BELOW ================= */
+        <>
+          <div className="shrink-0 max-md:sticky max-md:top-0 max-md:z-30 md:relative w-full bg-black border-b border-white/10 shadow-[0_14px_40px_rgba(0,0,0,0.92)]">
+            <div
+              ref={playerShellRef}
+              onMouseMove={revealPlayerControlsTemporarily}
+              onPointerMove={revealPlayerControlsTemporarily}
+              onTouchStart={revealPlayerControlsTemporarily}
+              onClick={revealPlayerControlsTemporarily}
+              className={`afp-keep-dark relative overflow-hidden bg-black group select-none flex items-center justify-center rounded-none ${
+                isFullscreen
+                  ? 'w-screen h-screen'
+                  : 'w-full aspect-video md:max-w-5xl md:mx-auto'
+              }`}
+            >
+              <div className="relative w-full h-full mx-auto my-auto overflow-hidden flex items-center justify-center bg-black rounded-none">
                     {isIframeMode ? (
                       <iframe
                         src={resolvedVideoSrc}
@@ -1180,7 +1188,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           playerControlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
                         }`}
                       >
-                        <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse" />
+                        <span className="w-1 h-1 rounded-full bg-emerald-400" />
                         <span>{(networkDownlinkMbps / 8).toFixed(1)} MB/s</span>
                         <span className="opacity-50">•</span>
                         <span>{sessionDataMb.toFixed(1)} MB</span>
@@ -1189,7 +1197,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
                     {drmShield.isTimerRunning && !canBypassCaptureProtection && (
                       <div className="pointer-events-none absolute top-12 right-3 z-40 px-2.5 py-1 rounded-full bg-red-950/90 border border-[#ff1e56]/70 text-white text-[10px] font-black flex items-center gap-1.5 tabular-nums">
-                        <span className="w-2 h-2 rounded-full bg-[#ff1e56] animate-ping" />
+                        <span className="w-2 h-2 rounded-full bg-[#ff1e56]" />
                         <span>🔴 REC Support Quota: {drmShield.formattedRemaining}</span>
                       </div>
                     )}
@@ -1426,9 +1434,15 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                     )}
                   </div>
                 </div>
+          </div>
 
-              {/* DIRECTLY BELOW VIDEO PLAYER (YOUTUBE LAYOUT): Song Title, Series Badge & Credits */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 space-y-3">
+          <div className="flex-1 w-full pb-24">
+            <div className="max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* LEFT / MAIN COLUMN: Title + Engagement Bar + Comments */}
+                <div className="lg:col-span-8 space-y-4">
+                  {/* DIRECTLY BELOW VIDEO PLAYER (YOUTUBE LAYOUT): Song Title, Series Badge & Credits */}
+                  <div className="p-4 sm:p-5 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0">
                     {isAdminAuthenticated && (
@@ -1657,8 +1671,12 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
               </div>
             </div>
           </div>
-        )}
-      </div>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(musicModalContent, document.body) : null;
 };

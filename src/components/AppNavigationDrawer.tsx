@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Home,
@@ -16,9 +17,11 @@ import {
   Download,
   BookOpen,
   RefreshCw,
+  Globe,
 } from 'lucide-react';
 import { useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppInstallEnabled } from '../services/videoEditsService';
+import { getLanguageNativeLabel, useAppTranslation } from '../services/i18nEngine';
 
 interface AppNavigationDrawerProps {
   isOpen: boolean;
@@ -50,6 +53,7 @@ interface AppNavigationDrawerProps {
   hasAppUpdate?: boolean;
   isAppInstalled?: boolean;
   appVersion?: string;
+  onOpenLanguage?: () => void;
 }
 
 export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
@@ -82,9 +86,11 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
   hasAppUpdate = false,
   isAppInstalled = false,
   appVersion = 'v2.6.0',
+  onOpenLanguage,
 }) => {
   const transparentLogoSrc = useTransparentLogo(logoUrl);
   const appInstallEnabled = useAppInstallEnabled();
+  const { lang, t } = useAppTranslation();
   if (!isOpen) return null;
 
   const runAction = (fn: () => void) => {
@@ -92,10 +98,10 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
     fn();
   };
 
-  return (
+  const drawerContent = (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex justify-end animate-fade-in"
+      className="fixed inset-0 z-[99998] bg-black/75 backdrop-blur-sm flex justify-end animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Prime App Menu"
@@ -306,6 +312,22 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <span>🎮 Arcade Hub</span>
           </button>
 
+          {onOpenLanguage && (
+            <button
+              type="button"
+              onClick={() => runAction(onOpenLanguage)}
+              className="w-full px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-100 hover:text-white text-sm font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Globe className="w-4 h-4 text-sky-400 shrink-0" />
+                <span className="truncate">🌐 App {t('language')}</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 text-[10px] font-black shrink-0">
+                {getLanguageNativeLabel(lang)}
+              </span>
+            </button>
+          )}
+
           {onOpenAsiaFlixUse && (
             <button
               type="button"
@@ -406,4 +428,6 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
       </aside>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(drawerContent, document.body) : null;
 };

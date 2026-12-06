@@ -19,6 +19,7 @@ import {
   Dices,
   BookOpen,
   RefreshCw,
+  Globe,
 } from 'lucide-react';
 import { ParticleMode } from './SakuraCanvas';
 import { VipProfile } from '../types/drama';
@@ -66,6 +67,7 @@ interface NavbarProps {
   isUserBirthdayToday?: boolean;
   isMusicOpen?: boolean;
   isRouletteOpen?: boolean;
+  onOpenLanguage?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -107,6 +109,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
   isUserBirthdayToday = false,
+  onOpenLanguage,
 }) => {
   const { t } = useAppTranslation();
   const appInstallEnabled = useAppInstallEnabled();
@@ -256,6 +259,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </button>
 
+            {onOpenLanguage && (
+              <button
+                type="button"
+                onClick={onOpenLanguage}
+                className="w-10 h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-sky-300 flex items-center justify-center transition-colors cursor-pointer"
+                aria-label="App Language"
+                title="App Language"
+              >
+                <Globe className="w-4 h-4" />
+              </button>
+            )}
+
             {onOpenAppMenu && (
               <button
                 type="button"
@@ -349,7 +364,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </p>
               {isAdminAuthenticated && (
                 <div className="flex items-center gap-1 mt-0.5 leading-none">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   <span className="text-[9px] text-emerald-400 font-bold tracking-tight">VIP Network Live</span>
                 </div>
               )}
@@ -483,7 +498,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs md:text-[13px] font-extrabold transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
               title="Click to live-sync dramas, links, and posters from catalog"
             >
-              <span className={`w-2 h-2 rounded-full ${isSheetSyncing ? 'bg-amber-400 animate-spin' : 'bg-emerald-400 animate-pulse'}`} />
+              <span className={`w-2 h-2 rounded-full ${isSheetSyncing ? 'bg-amber-400 animate-spin' : 'bg-emerald-400'}`} />
               <span>{isSheetSyncing ? 'Syncing...' : `Sheet: ${sheetSyncCount} Live`}</span>
               <span className={`text-xs ${isSheetSyncing ? 'animate-spin' : ''}`}>🔄</span>
             </button>
@@ -504,8 +519,20 @@ export const Navbar: React.FC<NavbarProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#ff1e56]' : 'text-zinc-300'}`} />
               <span>{t('appUpdate')}</span>
               {hasAppUpdate && (
-                <span className="w-2 h-2 rounded-full bg-[#ff1e56] animate-ping" />
+                <span className="w-2 h-2 rounded-full bg-[#ff1e56]" />
               )}
+            </button>
+          )}
+
+          {onOpenLanguage && (
+            <button
+              type="button"
+              onClick={onOpenLanguage}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 text-xs md:text-[13px] font-extrabold text-sky-300 hover:text-white transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              title="App Language"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">{t('language')}</span>
             </button>
           )}
 

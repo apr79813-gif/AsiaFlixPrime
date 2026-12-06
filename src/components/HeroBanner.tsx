@@ -165,12 +165,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
         <div className="absolute inset-0 bg-gradient-to-t from-[#07070c] via-[#07070c]/35 to-transparent" />
       </div>
 
-      <div className="relative z-20 max-w-[1600px] mx-auto px-4 pt-3.5 pb-10 sm:px-8 sm:pt-10 md:pb-12 w-full">
+      <div className="relative z-20 max-w-[1600px] mx-auto px-4 pt-3.5 pb-3 sm:px-8 sm:pt-10 sm:pb-4 md:pb-6 w-full">
         {/* Header Badges Row */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 mb-1.5 sm:mb-4">
           {/* Top 1 / VIP Pick Badge */}
           {isTopOne ? (
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-3.5 sm:py-1.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-black text-[10px] sm:text-xs font-black shadow-[0_0_20px_rgba(245,158,11,0.6)] uppercase tracking-wider animate-pulse">
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-3.5 sm:py-1.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-black text-[10px] sm:text-xs font-black shadow-[0_0_20px_rgba(245,158,11,0.6)] uppercase tracking-wider">
               <span>👑 TOP 1</span>
               <span className="hidden sm:inline">IN ASIAFLIX</span>
             </div>
@@ -182,7 +182,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
           {/* Network Notice (desktop/tablet) */}
           <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-md text-xs text-zinc-300 font-semibold shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
             <span>Weekend Mega Lineup is Active!</span>
             <span className="text-zinc-500">·</span>
             <span className="text-amber-400 font-bold flex items-center gap-1">

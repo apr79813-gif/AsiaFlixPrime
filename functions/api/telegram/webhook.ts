@@ -359,13 +359,12 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       extractedMedia.fileSize > 20 * 1024 * 1024 &&
       (!/^[A-Za-z0-9_]{3,64}$/.test(cleanChannelUser) || rawChannelMsgId <= 0)
     ) {
-      const publicVaultTarget = (
+      const rawVaultTarget = (
         context.env.TELEGRAM_PUBLIC_VAULT_CHANNEL ||
         context.env.TELEGRAM_VAULT_CHANNEL_ID ||
         ''
-      )
-        .replace(/^@/, '')
-        .trim();
+      ).trim();
+      const publicVaultTarget = rawVaultTarget.replace(/^@/, '').trim();
       if (/^[A-Za-z0-9_]{3,64}$/.test(publicVaultTarget)) {
         const publicMirrorMsgId = await sendMaskedTelegramCopy(
           tokens,
@@ -377,6 +376,13 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
           cleanChannelUser = publicVaultTarget;
           rawChannelMsgId = publicMirrorMsgId;
         }
+      } else if (/^-100\d{6,}$/.test(publicVaultTarget)) {
+        await sendMaskedTelegramCopy(
+          tokens,
+          publicVaultTarget,
+          extractedMedia,
+          vaultCode
+        );
       }
     }
 

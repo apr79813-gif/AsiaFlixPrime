@@ -59,7 +59,12 @@ export function getLikedClipsList(): StoredLikedClip[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.filter((item) => item && typeof item.id === 'string');
+      const seen = new Set<string>();
+      return parsed.filter((item) => {
+        if (!item || typeof item.id !== 'string' || seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
     }
     return [];
   } catch {
@@ -184,12 +189,19 @@ export function buildAllDramaClips(
 ): ClipItem[] {
   const sheetClips: ClipItem[] = [];
   const dramaBuckets: ClipItem[][] = [];
+  const seenClipIds = new Set<string>();
+  const seenDramaIds = new Set<string>();
 
   dramas.forEach((drama) => {
+    if (!drama?.id || seenDramaIds.has(drama.id)) return;
+    seenDramaIds.add(drama.id);
+
     const bucket: ClipItem[] = [];
 
     if (Array.isArray(drama.clips) && drama.clips.length > 0) {
       drama.clips.forEach((c) => {
+        if (!c?.id || seenClipIds.has(c.id)) return;
+        seenClipIds.add(c.id);
         sheetClips.push({
           ...c,
           thumbnailUrl: c.poster || drama.poster,
@@ -198,19 +210,47 @@ export function buildAllDramaClips(
     }
 
     const eps = Array.isArray(drama.episodes) ? drama.episodes : [];
+    const groupedEps = new Map<
+      string,
+      {
+        epNum: number;
+        epSeason: number;
+        candidates: Array<{ audio: AudioType; url?: string; extAudio?: string }>;
+        telegramUrl?: string;
+      }
+    >();
+
     eps.forEach((ep, epIdx) => {
-      if (epIdx > 5) return;
       const epNum =
         typeof ep.episodeNumber === 'number'
           ? ep.episodeNumber
-          : parseInt(String(ep.episodeNumber || epIdx + 1), 10) || epIdx + 1;
-
-      const candidates: Array<{ audio: AudioType; url?: string; extAudio?: string }> = [
+          : parseInt(String(ep.episodeNumber || epIdx + 1).match(/(\d+)/)?.[1] || String(epIdx + 1), 10) ||
+            epIdx + 1;
+      const epSeason = typeof ep.seasonNumber === 'number' && ep.seasonNumber > 1 ? ep.seasonNumber : 1;
+      const groupKey = `${epSeason}:${epNum}`;
+      const existingGroup = groupedEps.get(groupKey);
+      const nextCandidates: Array<{ audio: AudioType; url?: string; extAudio?: string }> = [
         { audio: 'Hindi Dubbed', url: ep.streamLink, extAudio: ep.hindiCustomAudioLink },
         { audio: 'Hindi Fan Dubbed', url: ep.hindiFanDubStreamLink, extAudio: ep.fanDubCustomAudioLink },
         { audio: 'Original / Eng Sub', url: ep.engSubStreamLink, extAudio: ep.origCustomAudioLink },
       ];
+      if (!existingGroup) {
+        if (groupedEps.size >= 6) return;
+        groupedEps.set(groupKey, {
+          epNum,
+          epSeason,
+          candidates: nextCandidates,
+          telegramUrl: ep.telegramUrl,
+        });
+      } else {
+        existingGroup.candidates.push(...nextCandidates);
+        if (!existingGroup.telegramUrl && ep.telegramUrl) {
+          existingGroup.telegramUrl = ep.telegramUrl;
+        }
+      }
+    });
 
+    groupedEps.forEach(({ epNum, epSeason, candidates, telegramUrl }) => {
       const sortedCandidates = [...candidates].sort((a, b) => {
         if (preferredAudio) {
           if (a.audio === preferredAudio && b.audio !== preferredAudio) return -1;
@@ -222,10 +262,14 @@ export function buildAllDramaClips(
       const chosen = sortedCandidates.find((c) => c.url && /^https?:\/\//i.test(c.url.trim()));
       if (!chosen || !chosen.url) return;
 
+      const seasonTag = epSeason > 1 ? `-sz${epSeason}` : '';
       CLIP_WINDOW_SEGMENTS.forEach((seg, segIdx) => {
-        const segDur = hashCountSeed(`${drama.id}-ep${epNum}-s${segIdx}-len`, 19, 30); // 19s..48s varied lengths
+        const clipId = `auto-${drama.id}${seasonTag}-ep${epNum}-s${segIdx}`;
+        if (seenClipIds.has(clipId)) return;
+        seenClipIds.add(clipId);
+        const segDur = hashCountSeed(`${drama.id}${seasonTag}-ep${epNum}-s${segIdx}-len`, 19, 30); // 19s..48s varied lengths
         bucket.push({
-          id: `auto-${drama.id}-ep${epNum}-s${segIdx}`,
+          id: clipId,
           dramaId: drama.id,
           title: drama.title,
           label: seg.label,
@@ -242,7 +286,7 @@ export function buildAllDramaClips(
           category: drama.category,
           tags: drama.tags || [],
           synopsis: drama.synopsis,
-          telegramUrl: ep.telegramUrl || drama.telegramUrl,
+          telegramUrl: telegramUrl || drama.telegramUrl,
         });
       });
     });
@@ -260,9 +304,12 @@ export function buildAllDramaClips(
         : 'Original / Eng Sub';
       if (/^https?:\/\//i.test(mUrl.trim())) {
         CLIP_WINDOW_SEGMENTS.forEach((seg, segIdx) => {
+          const clipId = `auto-${drama.id}-movie-s${segIdx}`;
+          if (seenClipIds.has(clipId)) return;
+          seenClipIds.add(clipId);
           const segDur = hashCountSeed(`${drama.id}-movie-s${segIdx}-len`, 20, 30);
           bucket.push({
-            id: `auto-${drama.id}-movie-s${segIdx}`,
+            id: clipId,
             dramaId: drama.id,
             title: drama.title,
             label: seg.label,
@@ -301,14 +348,18 @@ export function buildAllDramaClips(
 
   const remaining = pool.slice(0, 220);
   const ordered: ClipItem[] = [];
+  const emittedIds = new Set<string>();
   let lastDramaId = '';
 
   while (remaining.length > 0 && ordered.length < 180) {
     let pickIdx = remaining.findIndex((c) => c.dramaId !== lastDramaId);
     if (pickIdx === -1) pickIdx = 0;
     const [picked] = remaining.splice(pickIdx, 1);
-    ordered.push(picked);
-    lastDramaId = picked.dramaId;
+    if (!emittedIds.has(picked.id)) {
+      emittedIds.add(picked.id);
+      ordered.push(picked);
+      lastDramaId = picked.dramaId;
+    }
   }
 
   return ordered;

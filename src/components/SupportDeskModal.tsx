@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Headphones, Send } from 'lucide-react';
 import { SupportTicket, TelegramBotSettings } from '../types/drama';
 import {
@@ -96,10 +97,10 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
     }, apiRes.success ? 2400 : 3400);
   };
 
-  return (
+  const modalContent = (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -289,5 +290,7 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : null;
 };
 

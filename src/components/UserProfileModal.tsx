@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -1530,13 +1531,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       topRatedSeries[heroSlideIdx % Math.max(1, topRatedSeries.length)] || topRatedSeries[0];
     const tiltedDesktopPosters = topRatedSeries.slice(0, 5);
 
-    return (
+    const screenAContent = (
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Welcome Back - AsiaFlix Prime"
         onWheel={(e) => e.stopPropagation()}
-        className="fixed inset-0 z-[105] bg-[#050509] overflow-y-auto overscroll-contain touch-pan-y pb-28 lg:pb-0"
+        className="fixed inset-0 z-[99999] bg-[#050509] overflow-y-auto overscroll-contain touch-pan-y pb-28 lg:pb-0"
       >
         <input
           ref={photoInputRef}
@@ -2434,6 +2435,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         </div>
       </div>
     );
+    return typeof document !== 'undefined' ? createPortal(screenAContent, document.body) : null;
   }
 
   // ============================================================
@@ -2470,14 +2472,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         )
       : 32;
 
-  return (
+  const screenBContent = (
     <div
       ref={scrollContainerRef}
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Prime Profile Hub"
       onWheel={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-2xl overflow-y-auto overscroll-contain touch-pan-y pt-0 pb-32"
+      className="fixed inset-0 z-[99999] bg-black/55 backdrop-blur-2xl overflow-y-auto overscroll-contain touch-pan-y pt-0 pb-32"
     >
       <input
         ref={photoInputRef}
@@ -3946,9 +3948,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {likedClips.map((clip) => (
+                  {likedClips.map((clip, idx) => (
                     <button
-                      key={clip.id}
+                      key={`${clip.id}-${idx}`}
                       type="button"
                       onClick={() => {
                         onClose();
@@ -4560,4 +4562,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       )}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(screenBContent, document.body) : null;
 };

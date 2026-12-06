@@ -1128,14 +1128,14 @@ export function getTelegramVaultMeta(rawUrl: string): {
   if (payload) {
     const hasChannelFallback = Boolean(payload.c && payload.m && payload.m > 0);
     const embedFallbackUrl = hasChannelFallback
-      ? `https://t.me/${encodeURIComponent(payload.c!)}/${encodeURIComponent(String(payload.m!))}?embed=1&autoplay=1`
+      ? `https://t.me/${encodeURIComponent(payload.c!)}/${encodeURIComponent(String(payload.m!))}?embed=1&autoplay=1&dark=1`
       : null;
     const isOver20Mb = Boolean(payload.s && payload.s > 20 * 1024 * 1024);
     return { payload, embedFallbackUrl, isOver20Mb, hasChannelFallback };
   }
   const singlePost = extractSinglePostTelegramLink(trimmed);
   if (singlePost) {
-    const embedFallbackUrl = `https://t.me/${encodeURIComponent(singlePost.channel)}/${encodeURIComponent(String(singlePost.msgId))}?embed=1&autoplay=1`;
+    const embedFallbackUrl = `https://t.me/${encodeURIComponent(singlePost.channel)}/${encodeURIComponent(String(singlePost.msgId))}?embed=1&autoplay=1&dark=1`;
     return {
       payload: { c: singlePost.channel, m: singlePost.msgId },
       embedFallbackUrl,
@@ -1409,8 +1409,13 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     trimmed = `https://raw.githubusercontent.com/${ghBlobMatch[1]}/${ghBlobMatch[2]}/${ghBlobMatch[3]}`;
   }
 
-  // Already-proxied /api/okru-proxy streams -> native HTML5 <video> immediately
-  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed)) {
+  // Already-proxied /api/okru-proxy or /api/extract-audio-track streams -> native HTML5 <video> immediately
+  if (
+    trimmed.startsWith('/api/okru-proxy') ||
+    /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed) ||
+    trimmed.startsWith('/api/extract-audio-track') ||
+    /\/api\/extract-audio-track\?/i.test(trimmed)
+  ) {
     return { type: 'video', src: trimmed, mirrors: [] };
   }
 
@@ -1455,6 +1460,20 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
   }
 
   // 1. CLOUD HOST EMBED RULES ALWAYS RUN FIRST (before extension checks, e.g. streamtape slugs ending in .mp4)
+
+  // PlayDrive VIP (playdrive.vip/e/<id>, /v/<id>, /f/<id>, /d/<id>, /embed/<id>)
+  const playdriveMatch = trimmed.match(
+    /^https?:\/\/(?:[\w-]+\.)?playdrive\.vip\/(?:(?:embed|e|v|f|d)\/)?([a-zA-Z0-9_-]+)/i
+  );
+  if (playdriveMatch) {
+    const id = playdriveMatch[1];
+    const src = /\/(?:e|embed)\//i.test(trimmed) ? trimmed : `https://playdrive.vip/e/${id}`;
+    return {
+      type: 'iframe',
+      src,
+      mirrors: [{ label: '🇮🇳 Server 1 (PlayDrive HD)', url: src }],
+    };
+  }
 
   // Streamwish (streamwish.*, wishfast.*, awish.*, flaswish.*, embedwish.*)
   const streamwishMatch = trimmed.match(
@@ -4940,4 +4959,730 @@ export function setAppTheme(_theme: AppThemeMode): void {
     applyAppThemeToDom('dark');
     window.dispatchEvent(new CustomEvent(APP_THEME_UPDATED_EVENT, { detail: 'dark' }));
   }
+}
+
+export interface DetectedAudioTrackInfo {
+  index: number;
+  trackNumber: number;
+  language: string;
+  label: string;
+  isHindi: boolean;
+  enabled: boolean;
+}
+
+const FRIENDLY_AUDIO_LANG_MAP: Record<string, string> = {
+  hi: 'Hindi',
+  hin: 'Hindi',
+  ind: 'Hindi',
+  hindi: 'Hindi',
+  ko: 'Korean',
+  kor: 'Korean',
+  ja: 'Japanese',
+  jpn: 'Japanese',
+  zh: 'Chinese',
+  chi: 'Chinese',
+  zho: 'Chinese',
+  cmn: 'Chinese',
+  en: 'English',
+  eng: 'English',
+  ta: 'Tamil',
+  tam: 'Tamil',
+  te: 'Telugu',
+  tel: 'Telugu',
+  th: 'Thai',
+  tha: 'Thai',
+  ml: 'Malayalam',
+  mal: 'Malayalam',
+  kn: 'Kannada',
+  kan: 'Kannada',
+  mr: 'Marathi',
+  mar: 'Marathi',
+  bn: 'Bengali',
+  ben: 'Bengali',
+  es: 'Spanish',
+  spa: 'Spanish',
+};
+
+const PACKED_MP4_LANG_OVERRIDES: Record<number, string> = {
+  0x1109: 'hin',
+  0x212e: 'hin',
+  0x25c4: 'ind',
+  0x158e: 'jpn',
+  0x2a0e: 'jpn',
+  0x0c09: 'chi',
+  0x0d09: 'chi',
+  0x6d0f: 'zho',
+  0x15c7: 'eng',
+  0x050e: 'eng',
+  0x2df2: 'kor',
+  0x1404: 'und',
+  0x55c4: 'und',
+};
+
+export function isHindiAudioTrack(language?: string, label?: string): boolean {
+  const l = (language || '').trim();
+  const n = (label || '').trim();
+  return (
+    /^(hi|hin|hindi|ind)$/i.test(l) ||
+    /(hindi|hin|हिंदी|हिन्दी|hinglish)/i.test(n)
+  );
+}
+
+export function formatAudioTrackDisplayLabel(
+  language?: string,
+  rawLabel?: string,
+  index = 0
+): string {
+  const cleanLang = (language || '').trim().toLowerCase();
+  const friendlyLang = FRIENDLY_AUDIO_LANG_MAP[cleanLang] || '';
+  const cleanedRaw = (rawLabel || '')
+    .replace(/\0/g, '')
+    .replace(/^(SoundHandler|AudioHandler|VideoHandler|ISO Media.*|GPAC.*|Bento4.*)$/i, '')
+    .trim();
+
+  if (cleanedRaw && !/^track\s*\d+$/i.test(cleanedRaw) && !/^audio track\s*\d+$/i.test(cleanedRaw)) {
+    if (friendlyLang && !cleanedRaw.toLowerCase().includes(friendlyLang.toLowerCase())) {
+      return `${friendlyLang} (${cleanedRaw})`;
+    }
+    return cleanedRaw;
+  }
+  if (friendlyLang) return friendlyLang;
+  if (cleanLang && cleanLang !== 'und') return cleanLang.toUpperCase();
+  return `Audio Track ${index + 1}`;
+}
+
+function readU32BE(buf: Uint8Array, offset: number): number {
+  return (
+    ((buf[offset] << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3]) >>>
+    0
+  );
+}
+
+function readClientMp4BoxHeader(
+  buf: Uint8Array,
+  offset: number,
+  end: number
+): { type: string; size: number; headerSize: number } | null {
+  if (offset + 8 > end) return null;
+  let size = readU32BE(buf, offset);
+  const type = String.fromCharCode(buf[offset + 4], buf[offset + 5], buf[offset + 6], buf[offset + 7]);
+  let headerSize = 8;
+  if (size === 1) {
+    if (offset + 16 > end) return null;
+    size = readU32BE(buf, offset + 8) * 4294967296 + readU32BE(buf, offset + 12);
+    headerSize = 16;
+  } else if (size === 0) {
+    size = end - offset;
+  }
+  if (size < headerSize || offset + size > end) return null;
+  return { type, size, headerSize };
+}
+
+function parseClientMp4MoovAudioTracks(moovBuf: Uint8Array): DetectedAudioTrackInfo[] {
+  const moovHdr = readClientMp4BoxHeader(moovBuf, 0, moovBuf.length);
+  if (!moovHdr || moovHdr.type !== 'moov') return [];
+  const results: DetectedAudioTrackInfo[] = [];
+  let pos = moovHdr.headerSize;
+  const moovEnd = Math.min(moovBuf.length, moovHdr.size);
+
+  while (pos + 8 <= moovEnd) {
+    const child = readClientMp4BoxHeader(moovBuf, pos, moovEnd);
+    if (!child) break;
+    if (child.type === 'trak') {
+      let trackId = 0;
+      let handlerType = '';
+      let handlerName = '';
+      let lang = '';
+      let tPos = pos + child.headerSize;
+      const trakEnd = pos + child.size;
+
+      while (tPos + 8 <= trakEnd) {
+        const tChild = readClientMp4BoxHeader(moovBuf, tPos, trakEnd);
+        if (!tChild) break;
+        if (tChild.type === 'tkhd' && tChild.size >= 24) {
+          const ver = moovBuf[tPos + tChild.headerSize];
+          const idOff = tPos + tChild.headerSize + (ver === 1 ? 20 : 12);
+          if (idOff + 4 <= tPos + tChild.size) trackId = readU32BE(moovBuf, idOff);
+        } else if (tChild.type === 'mdia') {
+          let mPos = tPos + tChild.headerSize;
+          const mdiaEnd = tPos + tChild.size;
+          while (mPos + 8 <= mdiaEnd) {
+            const mChild = readClientMp4BoxHeader(moovBuf, mPos, mdiaEnd);
+            if (!mChild) break;
+            if (mChild.type === 'hdlr' && mChild.size >= 24) {
+              handlerType = String.fromCharCode(
+                moovBuf[mPos + 16],
+                moovBuf[mPos + 17],
+                moovBuf[mPos + 18],
+                moovBuf[mPos + 19]
+              );
+              if (mChild.size > 32) {
+                handlerName = new TextDecoder()
+                  .decode(moovBuf.subarray(mPos + 32, mPos + mChild.size))
+                  .replace(/\0+$/g, '')
+                  .trim();
+              }
+            } else if (mChild.type === 'mdhd' && mChild.size >= 30) {
+              const ver = moovBuf[mPos + 8];
+              const lPos = ver === 1 ? mPos + 40 : mPos + 28;
+              if (lPos + 2 <= mPos + mChild.size) {
+                const rawCode = (moovBuf[lPos] << 8) | moovBuf[lPos + 1];
+                if (PACKED_MP4_LANG_OVERRIDES[rawCode]) {
+                  lang = PACKED_MP4_LANG_OVERRIDES[rawCode];
+                } else {
+                  const c1 = ((rawCode >> 10) & 0x1f) + 0x60;
+                  const c2 = ((rawCode >> 5) & 0x1f) + 0x60;
+                  const c3 = (rawCode & 0x1f) + 0x60;
+                  if (c1 >= 0x61 && c1 <= 0x7a && c2 >= 0x61 && c2 <= 0x7a && c3 >= 0x61 && c3 <= 0x7a) {
+                    lang = String.fromCharCode(c1, c2, c3).toLowerCase();
+                  }
+                }
+              }
+            }
+            mPos += mChild.size;
+          }
+        }
+        tPos += tChild.size;
+      }
+
+      if (handlerType === 'soun') {
+        const idx = results.length;
+        const label = formatAudioTrackDisplayLabel(lang, handlerName, idx);
+        results.push({
+          index: idx,
+          trackNumber: trackId > 0 ? trackId : idx + 1,
+          language: lang || 'und',
+          label,
+          isHindi: isHindiAudioTrack(lang, `${handlerName} ${label}`),
+          enabled: idx === 0,
+        });
+      }
+    }
+    pos += child.size;
+  }
+  return results;
+}
+
+function readClientEbmlVint(
+  buf: Uint8Array,
+  offset: number,
+  maskWidthBit: boolean
+): { value: number; length: number } | null {
+  if (offset >= buf.length) return null;
+  const first = buf[offset];
+  if (first === 0) return null;
+  let length = 1;
+  let mask = 0x80;
+  while (length <= 8 && (first & mask) === 0) {
+    mask >>= 1;
+    length += 1;
+  }
+  if (length > 8 || offset + length > buf.length) return null;
+  let value = maskWidthBit ? first & (mask - 1) : first;
+  for (let i = 1; i < length; i++) {
+    value = value * 256 + buf[offset + i];
+  }
+  if (maskWidthBit && value === Math.pow(2, 7 * length) - 1) value = -1;
+  return { value, length };
+}
+
+function parseClientMkvAudioTracks(buf: Uint8Array): DetectedAudioTrackInfo[] {
+  let tracksStart = -1;
+  let tracksEnd = buf.length;
+  for (let i = 0; i + 8 <= buf.length; i++) {
+    if (buf[i] === 0x16 && buf[i + 1] === 0x54 && buf[i + 2] === 0xae && buf[i + 3] === 0x6b) {
+      const sv = readClientEbmlVint(buf, i + 4, true);
+      if (sv && (sv.value > 2 || sv.value === -1)) {
+        tracksStart = i + 4 + sv.length;
+        tracksEnd = sv.value > 0 ? Math.min(buf.length, tracksStart + sv.value) : buf.length;
+        break;
+      }
+    }
+  }
+  if (tracksStart < 0) return [];
+  const results: DetectedAudioTrackInfo[] = [];
+  let pos = tracksStart;
+  while (pos + 2 < tracksEnd) {
+    const idV = readClientEbmlVint(buf, pos, false);
+    if (!idV) break;
+    const szV = readClientEbmlVint(buf, pos + idV.length, true);
+    if (!szV) break;
+    const cStart = pos + idV.length + szV.length;
+    const cEnd = szV.value >= 0 ? Math.min(tracksEnd, cStart + szV.value) : tracksEnd;
+    if (idV.value === 0xae) {
+      let trackType = 0;
+      let trackNum = 0;
+      let lang = '';
+      let name = '';
+      let ep = cStart;
+      while (ep + 2 < cEnd) {
+        const sId = readClientEbmlVint(buf, ep, false);
+        if (!sId) break;
+        const sSz = readClientEbmlVint(buf, ep + sId.length, true);
+        if (!sSz || sSz.value < 0) break;
+        const st = ep + sId.length + sSz.length;
+        const en = Math.min(cEnd, st + sSz.value);
+        if (sId.value === 0x83) {
+          let v = 0;
+          for (let k = st; k < en; k++) v = (v << 8) | buf[k];
+          trackType = v;
+        } else if (sId.value === 0xd7) {
+          let v = 0;
+          for (let k = st; k < en; k++) v = v * 256 + buf[k];
+          trackNum = v;
+        } else if (sId.value === 0x22b59c || sId.value === 0x22b59d) {
+          const ls = new TextDecoder().decode(buf.subarray(st, en)).replace(/\0+$/g, '').trim();
+          if (ls) lang = ls;
+        } else if (sId.value === 0x536e) {
+          name = new TextDecoder().decode(buf.subarray(st, en)).replace(/\0+$/g, '').trim();
+        }
+        ep = en;
+      }
+      if (trackType === 2) {
+        const idx = results.length;
+        const label = formatAudioTrackDisplayLabel(lang, name, idx);
+        results.push({
+          index: idx,
+          trackNumber: trackNum > 0 ? trackNum : idx + 1,
+          language: lang || 'und',
+          label,
+          isHindi: isHindiAudioTrack(lang, `${name} ${label}`),
+          enabled: idx === 0,
+        });
+      }
+    }
+    if (cEnd <= pos) break;
+    pos = cEnd;
+  }
+  return results;
+}
+
+const audioTrackProbeCache = new Map<string, DetectedAudioTrackInfo[]>();
+
+export function normalizeMediaUrlForProbe(rawUrl: string): string {
+  return (rawUrl || '').trim().replace(/[&?]audio_track=[^&]*/gi, '').replace(/\?&/, '?').replace(/[?&]$/, '');
+}
+
+function buildProbeProxyEndpointUrl(cleanUrl: string): string | null {
+  if (!cleanUrl || cleanUrl.startsWith('blob:') || cleanUrl.startsWith('data:')) return null;
+  if (/\.m3u8(\?|$)/i.test(cleanUrl) || /[?&]url=[^&]*\.m3u8/i.test(cleanUrl)) return null;
+  if (cleanUrl.includes('/api/extract-audio-track')) {
+    return `${cleanUrl}${cleanUrl.includes('?') ? '&' : '?'}probe=1`;
+  }
+  if (cleanUrl.includes('/api/okru-proxy')) {
+    return `${cleanUrl}${cleanUrl.includes('?') ? '&' : '?'}probe_tracks=1`;
+  }
+  if (/^https?:\/\//i.test(cleanUrl)) {
+    return `/api/okru-proxy?url=${encodeURIComponent(cleanUrl)}&probe_tracks=1`;
+  }
+  return null;
+}
+
+async function probeDirectCorsContainerHeaders(
+  url: string,
+  signal?: AbortSignal
+): Promise<DetectedAudioTrackInfo[]> {
+  if (!/^https?:\/\//i.test(url)) return [];
+  try {
+    const resp = await fetch(url, {
+      headers: { Range: 'bytes=0-524287' },
+      signal,
+    });
+    if (!resp.ok && resp.status !== 206) return [];
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    if (buf.length < 16) return [];
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+      return parseClientMkvAudioTracks(buf);
+    }
+    let pos = 0;
+    while (pos + 8 <= buf.length) {
+      const box = readClientMp4BoxHeader(buf, pos, buf.length);
+      if (!box) break;
+      if (box.type === 'moov') {
+        return parseClientMp4MoovAudioTracks(buf.subarray(pos, pos + box.size));
+      }
+      if (box.type === 'mdat') break;
+      pos += box.size;
+    }
+  } catch {
+    // Ignore CORS or abort failures
+  }
+  return [];
+}
+
+export async function probeMediaAudioTracks(
+  mediaUrl: string,
+  signal?: AbortSignal
+): Promise<DetectedAudioTrackInfo[]> {
+  const cleanUrl = normalizeMediaUrlForProbe(mediaUrl);
+  if (!cleanUrl || cleanUrl.startsWith('blob:') || cleanUrl.startsWith('data:')) return [];
+
+  const cached = audioTrackProbeCache.get(cleanUrl);
+  if (cached) {
+    return cached.map((t) => ({ ...t }));
+  }
+
+  let probed: DetectedAudioTrackInfo[] = [];
+  const proxyProbeUrl = buildProbeProxyEndpointUrl(cleanUrl);
+
+  if (proxyProbeUrl) {
+    try {
+      const resp = await fetch(proxyProbeUrl, { signal });
+      if (resp.ok) {
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('json')) {
+          const json = (await resp.json()) as {
+            ok?: boolean;
+            detectedAudioTracks?: Array<{
+              index?: number;
+              trackNumber?: number;
+              language?: string;
+              label?: string;
+              isHindi?: boolean;
+            }>;
+          };
+          if (json?.ok && Array.isArray(json.detectedAudioTracks)) {
+            probed = json.detectedAudioTracks.map((tr, idx) => {
+              const lang = (tr.language || 'und').trim();
+              const label = formatAudioTrackDisplayLabel(lang, tr.label, idx);
+              return {
+                index: typeof tr.index === 'number' ? tr.index : idx,
+                trackNumber: typeof tr.trackNumber === 'number' ? tr.trackNumber : idx + 1,
+                language: lang,
+                label,
+                isHindi: typeof tr.isHindi === 'boolean' ? tr.isHindi : isHindiAudioTrack(lang, label),
+                enabled: idx === 0,
+              };
+            });
+          }
+        }
+      }
+    } catch {
+      // Proxy probe failed or aborted; fall back to direct CORS range probe if applicable
+    }
+  }
+
+  if (probed.length === 0 && !signal?.aborted && /^https?:\/\//i.test(cleanUrl)) {
+    probed = await probeDirectCorsContainerHeaders(cleanUrl, signal);
+  }
+
+  if (probed.length > 0) {
+    audioTrackProbeCache.set(cleanUrl, probed);
+  }
+  return probed.map((t) => ({ ...t }));
+}
+
+export function mergeDetectedAudioTracks(
+  probedTracks: DetectedAudioTrackInfo[],
+  mediaEl: HTMLVideoElement | null,
+  hlsTracks?: Array<{ lang?: string; name?: string }>,
+  activeTrackIdx: number | null = null
+): DetectedAudioTrackInfo[] {
+  const nativeTracks: DetectedAudioTrackInfo[] = [];
+  if (mediaEl) {
+    const rawTracks = (
+      mediaEl as unknown as {
+        audioTracks?: {
+          length: number;
+          [idx: number]: { enabled: boolean; language?: string; label?: string };
+        };
+      }
+    ).audioTracks;
+    if (rawTracks && rawTracks.length > 0) {
+      for (let i = 0; i < rawTracks.length; i++) {
+        const t = rawTracks[i];
+        if (!t) continue;
+        const lang = (t.language || '').trim() || 'und';
+        const label = formatAudioTrackDisplayLabel(lang, t.label, i);
+        nativeTracks.push({
+          index: i,
+          trackNumber: i + 1,
+          language: lang,
+          label,
+          isHindi: isHindiAudioTrack(lang, `${t.label || ''} ${label}`),
+          enabled: Boolean(t.enabled),
+        });
+      }
+    }
+  }
+
+  const hlsNormalized: DetectedAudioTrackInfo[] =
+    hlsTracks && hlsTracks.length > 0
+      ? hlsTracks.map((t, idx) => {
+          const lang = (t.lang || '').trim() || 'und';
+          const label = formatAudioTrackDisplayLabel(lang, t.name, idx);
+          return {
+            index: idx,
+            trackNumber: idx + 1,
+            language: lang,
+            label,
+            isHindi: isHindiAudioTrack(lang, `${t.name || ''} ${label}`),
+            enabled: idx === 0,
+          };
+        })
+      : [];
+
+  // Choose base list with highest discovered track count (container probe > HLS > native)
+  let base: DetectedAudioTrackInfo[] = [];
+  if (probedTracks.length >= nativeTracks.length && probedTracks.length >= hlsNormalized.length) {
+    base = probedTracks;
+  } else if (hlsNormalized.length >= nativeTracks.length) {
+    base = hlsNormalized;
+  } else {
+    base = nativeTracks;
+  }
+
+  if (base.length === 0) return [];
+
+  return base.map((item, idx) => {
+    const nativeMatch = nativeTracks[idx];
+    const hlsMatch = hlsNormalized[idx];
+    const lang =
+      item.language && item.language !== 'und'
+        ? item.language
+        : hlsMatch?.language && hlsMatch.language !== 'und'
+        ? hlsMatch.language
+        : nativeMatch?.language && nativeMatch.language !== 'und'
+        ? nativeMatch.language
+        : 'und';
+    const rawBestLabel =
+      item.label && !/^Audio Track \d+$/i.test(item.label)
+        ? item.label
+        : hlsMatch?.label && !/^Audio Track \d+$/i.test(hlsMatch.label)
+        ? hlsMatch.label
+        : nativeMatch?.label && !/^Audio Track \d+$/i.test(nativeMatch.label)
+        ? nativeMatch.label
+        : item.label;
+    const label = formatAudioTrackDisplayLabel(lang, rawBestLabel, idx);
+    const isHindi = item.isHindi || Boolean(hlsMatch?.isHindi) || Boolean(nativeMatch?.isHindi) || isHindiAudioTrack(lang, label);
+    const enabled =
+      activeTrackIdx !== null
+        ? idx === activeTrackIdx
+        : nativeMatch
+        ? nativeMatch.enabled
+        : item.enabled;
+
+    return {
+      index: idx,
+      trackNumber: item.trackNumber || idx + 1,
+      language: lang,
+      label,
+      isHindi,
+      enabled,
+    };
+  });
+}
+
+export function lockHindiAudioTrackOnly(
+  mediaEl: HTMLVideoElement | null,
+  preferredTrackIdx: number | null = null,
+  preferHindi = true
+): DetectedAudioTrackInfo[] {
+  if (!mediaEl) return [];
+  const tracks = (
+    mediaEl as unknown as {
+      audioTracks?: {
+        length: number;
+        [idx: number]: { enabled: boolean; language?: string; label?: string };
+      };
+    }
+  ).audioTracks;
+
+  if (!tracks || tracks.length === 0) return [];
+
+  const list: DetectedAudioTrackInfo[] = [];
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i];
+    if (!t) continue;
+    const lang = (t.language || '').trim() || 'und';
+    const label = formatAudioTrackDisplayLabel(lang, t.label, i);
+    list.push({
+      index: i,
+      trackNumber: i + 1,
+      language: lang,
+      label,
+      isHindi: isHindiAudioTrack(lang, `${t.label || ''} ${label}`),
+      enabled: Boolean(t.enabled),
+    });
+  }
+
+  if (list.length >= 2) {
+    let chosenIdx =
+      preferredTrackIdx !== null && preferredTrackIdx >= 0 && preferredTrackIdx < list.length
+        ? preferredTrackIdx
+        : -1;
+
+    if (chosenIdx < 0) {
+      if (preferHindi) {
+        // Step 1: Check for an explicit Hindi track label/language
+        const hiMatch = list.find((t) => t.isHindi);
+        if (hiMatch) {
+          chosenIdx = hiMatch.index;
+        } else {
+          // Step 2: Only switch to Track 2 if Track 1 is EXPLICITLY labeled foreign
+          const firstIsExplicitForeign =
+            /^(ko|kor|zh|chi|cmn|zho|ja|jpn|en|eng|th|tha)$/i.test(list[0].language) ||
+            /(korean|chinese|mandarin|japanese|thai|english|original)/i.test(list[0].label);
+          // Step 3: Otherwise preserve Track 0 (default Hindi mux on unlabeled streams)
+          chosenIdx = firstIsExplicitForeign ? 1 : 0;
+        }
+      } else {
+        const origMatch = list.find(
+          (t) =>
+            /^(ko|kor|zh|chi|cmn|zho|ja|jpn|th|tha|en|eng)$/i.test(t.language) ||
+            /(original|korean|chinese|english|sub)/i.test(t.label)
+        );
+        chosenIdx = origMatch ? origMatch.index : 0;
+      }
+    }
+
+    if (chosenIdx >= 0 && chosenIdx < list.length) {
+      let changedState = false;
+      for (let i = 0; i < tracks.length; i++) {
+        const t = tracks[i];
+        if (t) {
+          const shouldEnable = i === chosenIdx;
+          if (Boolean(t.enabled) !== shouldEnable) {
+            changedState = true;
+          }
+          t.enabled = shouldEnable;
+          list[i].enabled = shouldEnable;
+        }
+      }
+      if ((preferredTrackIdx !== null || (changedState && chosenIdx > 0)) && Number.isFinite(mediaEl.currentTime)) {
+        try {
+          const dur = Number.isFinite(mediaEl.duration) && mediaEl.duration > 0 ? mediaEl.duration : 0;
+          const nudged = mediaEl.currentTime + 0.01;
+          mediaEl.currentTime = dur > 0 ? Math.min(dur, nudged) : Math.max(0, nudged);
+        } catch {}
+      }
+    }
+  }
+
+  return list;
+}
+
+export const selectHindiAudioTrack = lockHindiAudioTrackOnly;
+
+export function isPlaydriveOrCleanEmbedUrl(rawUrl?: string): boolean {
+  const val = (rawUrl || '').trim();
+  if (!val) return false;
+  return /playdrive\.vip/i.test(val);
+}
+
+const TRACK_ISO_3_CODE_MAP: Record<string, string> = {
+  hi: 'HIN',
+  hin: 'HIN',
+  hindi: 'HIN',
+  ind: 'HIN',
+  en: 'ENG',
+  eng: 'ENG',
+  english: 'ENG',
+  ko: 'KOR',
+  kor: 'KOR',
+  korean: 'KOR',
+  ja: 'JPN',
+  jpn: 'JPN',
+  japanese: 'JPN',
+  zh: 'CHI',
+  chi: 'CHI',
+  zho: 'CHI',
+  cmn: 'CHI',
+  chinese: 'CHI',
+  ta: 'TAM',
+  tam: 'TAM',
+  tamil: 'TAM',
+  te: 'TEL',
+  tel: 'TEL',
+  telugu: 'TEL',
+  th: 'THA',
+  tha: 'THA',
+  thai: 'THA',
+  ml: 'MAL',
+  mal: 'MAL',
+  kn: 'KAN',
+  kan: 'KAN',
+  mr: 'MAR',
+  mar: 'MAR',
+  bn: 'BEN',
+  ben: 'BEN',
+  es: 'SPA',
+  spa: 'SPA',
+};
+
+export function getAudioTrackLangBadge(language?: string, label?: string): string {
+  const cleanLang = (language || '').trim().toLowerCase();
+  if (TRACK_ISO_3_CODE_MAP[cleanLang]) {
+    return TRACK_ISO_3_CODE_MAP[cleanLang];
+  }
+  const cleanLabel = (label || '').trim().toLowerCase();
+  if (isHindiAudioTrack(cleanLang, cleanLabel)) return 'HIN';
+  if (/(english|\beng\b)/i.test(cleanLabel)) return 'ENG';
+  if (/(korean|\bkor\b)/i.test(cleanLabel)) return 'KOR';
+  if (/(japanese|\bjpn\b)/i.test(cleanLabel)) return 'JPN';
+  if (/(chinese|mandarin|\bchi\b|\bzho\b)/i.test(cleanLabel)) return 'CHI';
+  if (/(tamil|\btam\b)/i.test(cleanLabel)) return 'TAM';
+  if (/(telugu|\btel\b)/i.test(cleanLabel)) return 'TEL';
+  if (/(thai|\btha\b)/i.test(cleanLabel)) return 'THA';
+  if (cleanLang && cleanLang !== 'und') {
+    return cleanLang.slice(0, 3).toUpperCase();
+  }
+  return 'AUD';
+}
+
+export function formatVegamoviesTrackDisplay(tr: DetectedAudioTrackInfo): { name: string; code: string } {
+  const code = getAudioTrackLangBadge(tr.language, tr.label);
+  const baseLabel = (tr.label || '').trim() || formatAudioTrackDisplayLabel(tr.language, '', tr.index);
+  const alreadyHasChannel = /\((?:stereo|mono|5\.1|7\.1|2\.0|aac|ac3|eac3|dts|opus|mp3)\b/i.test(baseLabel);
+  const name = alreadyHasChannel ? baseLabel : `${baseLabel} (Stereo)`;
+  return { name, code };
+}
+
+export async function probeClientLocalMediaFileTracks(file: File): Promise<DetectedAudioTrackInfo[]> {
+  if (!file || file.size < 32) return [];
+  const sliceLen = Math.min(file.size, 2 * 1024 * 1024);
+  try {
+    const headBuf = new Uint8Array(await file.slice(0, sliceLen).arrayBuffer());
+    if (headBuf[0] === 0x1a && headBuf[1] === 0x45 && headBuf[2] === 0xdf && headBuf[3] === 0xa3) {
+      const mkvTracks = parseClientMkvAudioTracks(headBuf);
+      if (mkvTracks.length > 0) return mkvTracks;
+    }
+
+    const scanMp4BufferForMoov = (buf: Uint8Array): DetectedAudioTrackInfo[] => {
+      let pos = 0;
+      while (pos + 8 <= buf.length) {
+        const box = readClientMp4BoxHeader(buf, pos, buf.length);
+        if (!box) break;
+        if (box.type === 'moov') {
+          return parseClientMp4MoovAudioTracks(buf.subarray(pos, pos + box.size));
+        }
+        pos += box.size;
+      }
+      // Fallback: scan for 'moov' FourCC if offset misaligned in tail slice
+      for (let i = 4; i + 16 <= buf.length; i++) {
+        if (buf[i] === 0x6d && buf[i + 1] === 0x6f && buf[i + 2] === 0x6f && buf[i + 3] === 0x76) {
+          const candStart = i - 4;
+          const candBox = readClientMp4BoxHeader(buf, candStart, buf.length);
+          if (candBox && candBox.type === 'moov') {
+            const parsed = parseClientMp4MoovAudioTracks(buf.subarray(candStart, candStart + candBox.size));
+            if (parsed.length > 0) return parsed;
+          }
+        }
+      }
+      return [];
+    };
+
+    const headTracks = scanMp4BufferForMoov(headBuf);
+    if (headTracks.length > 0) return headTracks;
+
+    if (file.size > sliceLen) {
+      const tailStart = Math.max(0, file.size - sliceLen);
+      const tailBuf = new Uint8Array(await file.slice(tailStart, file.size).arrayBuffer());
+      const tailTracks = scanMp4BufferForMoov(tailBuf);
+      if (tailTracks.length > 0) return tailTracks;
+    }
+  } catch {
+    // Ignore local slice parse errors; server ffprobe handles full container parsing
+  }
+  return [];
 }

@@ -3,6 +3,8 @@ import Hls from 'hls.js';
 import {
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   Flame,
   Heart,
@@ -182,6 +184,13 @@ const CLIP_WINDOW_SEGMENTS = [
   { start: 1340, label: 'Climax Scene' },
 ];
 
+const isUsableClipUrl = (u?: string | null): boolean => {
+  if (!u) return false;
+  const trimmed = u.trim();
+  if (trimmed.length <= 4) return false;
+  return !/^(#|none|n\/a|na|null|undefined)$/i.test(trimmed);
+};
+
 export function buildAllDramaClips(
   dramas: DramaItem[],
   preferredAudio?: AudioType
@@ -258,7 +267,7 @@ export function buildAllDramaClips(
         return 0;
       });
 
-      const chosen = sortedCandidates.find((c) => c.url && /^https?:\/\//i.test(c.url.trim()));
+      const chosen = sortedCandidates.find((c) => isUsableClipUrl(c.url));
       if (!chosen || !chosen.url) return;
 
       const seasonTag = epSeason > 1 ? `-sz${epSeason}` : '';
@@ -290,6 +299,45 @@ export function buildAllDramaClips(
       });
     });
 
+    if (bucket.length === 0 && Array.isArray(drama.seasons) && drama.seasons.length > 0) {
+      drama.seasons.forEach((sz) => {
+        (sz.episodes || []).slice(0, 6).forEach((ep, idx) => {
+          const rawLink = ep.streamLink || ep.hindiFanDubStreamLink || ep.engSubStreamLink;
+          if (!isUsableClipUrl(rawLink)) return;
+          const epNum =
+            typeof ep.episodeNumber === 'number'
+              ? ep.episodeNumber
+              : parseInt(String(ep.episodeNumber || idx + 1).match(/(\d+)/)?.[1] || String(idx + 1), 10) ||
+                idx + 1;
+          CLIP_WINDOW_SEGMENTS.forEach((seg, segIdx) => {
+            const clipId = `auto-${drama.id}-sz${sz.seasonNumber}-ep${epNum}-s${segIdx}`;
+            if (seenClipIds.has(clipId)) return;
+            seenClipIds.add(clipId);
+            const segDur = hashCountSeed(`${drama.id}-sz${sz.seasonNumber}-ep${epNum}-s${segIdx}-len`, 19, 30);
+            bucket.push({
+              id: clipId,
+              dramaId: drama.id,
+              title: drama.title,
+              label: seg.label,
+              episodeNumber: epNum,
+              streamUrl: rawLink!.trim(),
+              poster: drama.poster,
+              backdrop: drama.backdrop || drama.poster,
+              thumbnailUrl: drama.poster,
+              startTime: seg.start,
+              endTime: seg.start + segDur,
+              audio: drama.defaultAudio || 'Hindi Dubbed',
+              sourceType: 'auto',
+              category: drama.category,
+              tags: drama.tags || [],
+              synopsis: drama.synopsis,
+              telegramUrl: ep.telegramUrl || drama.telegramUrl,
+            });
+          });
+        });
+      });
+    }
+
     if (
       bucket.length === 0 &&
       (drama.movieStreamLink || drama.movieFanDubStreamLink || drama.movieEngSubStreamLink)
@@ -301,7 +349,7 @@ export function buildAllDramaClips(
         : drama.movieFanDubStreamLink
         ? 'Hindi Fan Dubbed'
         : 'Original / Eng Sub';
-      if (/^https?:\/\//i.test(mUrl.trim())) {
+      if (isUsableClipUrl(mUrl)) {
         CLIP_WINDOW_SEGMENTS.forEach((seg, segIdx) => {
           const clipId = `auto-${drama.id}-movie-s${segIdx}`;
           if (seenClipIds.has(clipId)) return;
@@ -345,12 +393,12 @@ export function buildAllDramaClips(
     pool[j] = tmp;
   }
 
-  const remaining = pool.slice(0, 220);
+  const remaining = pool.slice(0, 420);
   const ordered: ClipItem[] = [];
   const emittedIds = new Set<string>();
   let lastDramaId = '';
 
-  while (remaining.length > 0 && ordered.length < 180) {
+  while (remaining.length > 0 && ordered.length < 360) {
     let pickIdx = remaining.findIndex((c) => c.dramaId !== lastDramaId);
     if (pickIdx === -1) pickIdx = 0;
     const [picked] = remaining.splice(pickIdx, 1);
@@ -987,7 +1035,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     (typeof window !== 'undefined' && resolvedSrc.startsWith(window.location.origin));
 
   return (
-    <section className="relative w-full h-full snap-start shrink-0 flex items-center justify-center bg-black overflow-hidden select-none">
+    <section className="relative w-full h-[100dvh] snap-start snap-always shrink-0 flex items-center justify-center bg-black overflow-hidden select-none">
       {/* Ambient Blurred Glow Backdrop */}
       <img
         src={clip.backdrop || clip.poster}
@@ -1001,7 +1049,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       {/* Full-Frame Mobile Video Stage */}
       <div
         ref={stageBoxRef}
-        className="w-full h-full sm:max-w-[430px] sm:h-[92vh] sm:my-auto sm:rounded-3xl mx-auto relative overflow-hidden bg-black sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center"
+        className="w-full h-full sm:max-w-[430px] sm:h-[92vh] sm:my-auto sm:rounded-3xl mx-auto relative overflow-hidden bg-black sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center touch-pan-y"
       >
         {isNearActive && resolvedType === 'video' ? (
           <>
@@ -1072,13 +1120,13 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
             )}
           </>
         ) : isNearActive && resolvedType === 'iframe' && resolvedSrc ? (
-          <div className="w-full h-full overflow-hidden flex items-center justify-center bg-black">
+          <div className="w-full h-full overflow-hidden flex items-center justify-center bg-black touch-pan-y">
             <iframe
               src={resolvedSrc}
               title={clip.title}
               allow="autoplay; fullscreen; encrypted-media"
               style={{ transform: 'scale(1.24)', transformOrigin: 'center center' }}
-              className="w-full h-full border-0"
+              className="w-full h-full border-0 pointer-events-none"
             />
           </div>
         ) : (
@@ -1494,10 +1542,11 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   const scrollToClipIndex = useCallback(
     (idx: number) => {
       const container = scrollContainerRef.current;
-      if (!container) return;
+      if (!container || visibleClips.length === 0) return;
       const clamped = Math.max(0, Math.min(visibleClips.length - 1, idx));
+      const slideHeight = container.clientHeight || window.innerHeight || 1;
       container.scrollTo({
-        top: clamped * container.clientHeight,
+        top: clamped * slideHeight,
         behavior: 'smooth',
       });
       setActiveIndex(clamped);
@@ -1556,7 +1605,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           e.preventDefault();
         }
       }}
-      className="afp-keep-dark fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden"
+      className="afp-keep-dark fixed inset-0 z-[95] h-[100dvh] w-full bg-black overflow-hidden"
     >
       <style>{`
         @keyframes afpClipLogoGlide {
@@ -1631,7 +1680,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
 
       {/* Vertical Snap-Scroll Feed */}
       {visibleClips.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-3">
+        <div className="h-[100dvh] w-full flex flex-col items-center justify-center text-center p-6 space-y-3">
           <Sparkles className="w-10 h-10 text-[#ff1e56]" />
           <h3 className="text-lg font-black text-white">No Playable Clips Ready Yet</h3>
           <p className="text-xs text-zinc-400 max-w-sm">
@@ -1646,51 +1695,82 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           </button>
         </div>
       ) : (
-        <div
-          ref={scrollContainerRef}
-          onScroll={handleScroll}
-          onWheel={(e) => e.stopPropagation()}
-          className="flex-1 w-full h-full snap-y snap-mandatory overflow-y-scroll overscroll-contain touch-pan-y no-scrollbar"
-        >
-          {visibleClips.map((clip, idx) => {
-            const drama = dramaById.get(clip.dramaId);
-            const isNear = idx >= activeIndex - 1 && idx <= activeIndex + 2;
-            return (
-              <ClipSlide
-                key={clip.id}
-                clip={clip}
-                drama={drama}
-                isActive={idx === activeIndex}
-                isNearActive={isNear}
-                isFirstClip={idx === 0}
-                showFirstClipLogoReveal={showFirstClipLogoReveal}
-                isMuted={isMuted}
-                onToggleMute={() => setIsMuted((m) => !m)}
-                onUnmuteFromAutoplayNotice={() => setIsMuted(false)}
-                isLiked={likedIds.has(clip.id)}
-                onToggleLike={handleToggleLike}
-                isWatchlisted={isWatchlisted(clip.dramaId)}
-                onToggleWatchlist={(d) => {
-                  if (d) onToggleWatchlist(d);
-                }}
-                onWatchFullEpisode={(targetClip) => {
-                  const d = dramaById.get(targetClip.dramaId);
-                  if (d) {
-                    onClose();
-                    onOpenDramaEpisode(
-                      d,
-                      targetClip.episodeNumber || 1,
-                      targetClip.audio || 'Hindi Dubbed',
-                      targetClip.startTime
-                    );
-                  }
-                }}
-                transparentLogoSrc={transparentLogoSrc}
-                isPausedExternally={false}
-              />
-            );
-          })}
-        </div>
+        <>
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleScroll}
+            onWheel={(e) => e.stopPropagation()}
+            className="h-[100dvh] w-full overflow-y-scroll snap-y snap-mandatory scroll-smooth touch-pan-y overscroll-contain no-scrollbar"
+          >
+            {visibleClips.map((clip, idx) => {
+              const drama = dramaById.get(clip.dramaId);
+              const isNear = idx >= activeIndex - 1 && idx <= activeIndex + 2;
+              return (
+                <ClipSlide
+                  key={clip.id}
+                  clip={clip}
+                  drama={drama}
+                  isActive={idx === activeIndex}
+                  isNearActive={isNear}
+                  isFirstClip={idx === 0}
+                  showFirstClipLogoReveal={showFirstClipLogoReveal}
+                  isMuted={isMuted}
+                  onToggleMute={() => setIsMuted((m) => !m)}
+                  onUnmuteFromAutoplayNotice={() => setIsMuted(false)}
+                  isLiked={likedIds.has(clip.id)}
+                  onToggleLike={handleToggleLike}
+                  isWatchlisted={isWatchlisted(clip.dramaId)}
+                  onToggleWatchlist={(d) => {
+                    if (d) onToggleWatchlist(d);
+                  }}
+                  onWatchFullEpisode={(targetClip) => {
+                    const d = dramaById.get(targetClip.dramaId);
+                    if (d) {
+                      onClose();
+                      onOpenDramaEpisode(
+                        d,
+                        targetClip.episodeNumber || 1,
+                        targetClip.audio || 'Hindi Dubbed',
+                        targetClip.startTime
+                      );
+                    }
+                  }}
+                  transparentLogoSrc={transparentLogoSrc}
+                  isPausedExternally={false}
+                />
+              );
+            })}
+          </div>
+
+          {/* Floating Up / Down Clip Switcher Controls */}
+          {visibleClips.length > 1 && (
+            <div className="fixed left-3 sm:left-6 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => scrollToClipIndex(activeIndex - 1)}
+                disabled={activeIndex <= 0}
+                aria-label="Previous Clip"
+                className="flex flex-col items-center justify-center w-11 py-2 rounded-2xl bg-black/65 hover:bg-black/85 border border-white/20 text-white backdrop-blur-md shadow-lg transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+              >
+                <ChevronUp className="w-4 h-4" />
+                <span className="text-[9px] font-black uppercase tracking-wider mt-0.5">Prev</span>
+              </button>
+              <div className="px-2 py-0.5 rounded-full bg-black/70 border border-white/15 text-[10px] font-bold text-zinc-200 tabular-nums backdrop-blur-md">
+                {activeIndex + 1}/{visibleClips.length}
+              </div>
+              <button
+                type="button"
+                onClick={() => scrollToClipIndex(activeIndex + 1)}
+                disabled={activeIndex >= visibleClips.length - 1}
+                aria-label="Next Clip"
+                className="flex flex-col items-center justify-center w-11 py-2 rounded-2xl bg-black/65 hover:bg-black/85 border border-white/20 text-white backdrop-blur-md shadow-lg transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+              >
+                <span className="text-[9px] font-black uppercase tracking-wider mb-0.5">Next</span>
+                <ChevronDown className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

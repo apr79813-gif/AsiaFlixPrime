@@ -740,7 +740,9 @@ export default function App() {
   const isAppInstalled = isInstalledApp;
   const [installGuideToast, setInstallGuideToast] = useState<string | null>(null);
   const [isAppDrawerOpen, setIsAppDrawerOpen] = useState<boolean>(false);
-  const [activeAppTab, setActiveAppTab] = useState<'home' | 'clips' | 'search' | 'watchlist' | 'profile'>('home');
+  const [activeAppTab, setActiveAppTab] = useState<'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile'>('home');
+  const [isStreamDirectoryOpen, setIsStreamDirectoryOpen] = useState<boolean>(false);
+  const [streamDirSearch, setStreamDirSearch] = useState<string>('');
   const [vipProfile, setVipProfile] = useState<VipProfile | null>(() => loadVipProfile());
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
@@ -1129,10 +1131,9 @@ export default function App() {
   // --- EXACT 24-HOUR LOCAL BIRTHDAY CELEBRATION ENGINE (00:00:00 -> 23:59:59) ---
   useEffect(() => {
     const tick = () => setBirthdayClockTick(Date.now());
-    const interval = window.setInterval(tick, 30000);
+    tick();
     window.addEventListener('focus', tick);
     return () => {
-      window.clearInterval(interval);
       window.removeEventListener('focus', tick);
     };
   }, []);
@@ -1350,8 +1351,14 @@ export default function App() {
 
   // --- MODAL, MINI-PLAYER & DEEP-LINK ROUTING STATES ---
   const urlDeepLink = parseDeepLinkFromLocation();
-  const storedPendingDeepLink = !urlDeepLink ? readPendingDeepLinkFromStorage() : null;
-  if (urlDeepLink?.slug) {
+  const urlParamsOnBoot = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const hasExplicitLaunchWatch = Boolean(
+    urlParamsOnBoot?.get('watch')?.trim() || urlParamsOnBoot?.get('vcode')?.trim()
+  );
+  if (!hasExplicitLaunchWatch) {
+    clearPendingDeepLinkFromStorage();
+  }
+  if (hasExplicitLaunchWatch && urlDeepLink?.slug) {
     savePendingDeepLinkToStorage({
       seriesSlug: urlDeepLink.slug,
       episode: urlDeepLink.epNum ?? (urlDeepLink.isFullMovie ? 1 : null),
@@ -1360,34 +1367,8 @@ export default function App() {
       t: urlDeepLink.t ?? null,
     });
   }
-  const initialDeepLink =
-    urlDeepLink ||
-    (isInstalledApp && storedPendingDeepLink
-      ? {
-          slug: storedPendingDeepLink.seriesSlug,
-          epNum: storedPendingDeepLink.episode,
-          isFullMovie: storedPendingDeepLink.isFullMovie,
-          t: storedPendingDeepLink.t ?? null,
-          party: null,
-          track: storedPendingDeepLink.track ?? null,
-          musicId: null,
-          clipId: null,
-        }
-      : null);
-  const gateDeepLink =
-    urlDeepLink ||
-    (storedPendingDeepLink
-      ? {
-          slug: storedPendingDeepLink.seriesSlug,
-          epNum: storedPendingDeepLink.episode,
-          isFullMovie: storedPendingDeepLink.isFullMovie,
-          t: storedPendingDeepLink.t ?? null,
-          party: null,
-          track: storedPendingDeepLink.track ?? null,
-          musicId: null,
-          clipId: null,
-        }
-      : null);
+  const initialDeepLink = hasExplicitLaunchWatch ? urlDeepLink : null;
+  const gateDeepLink = hasExplicitLaunchWatch ? urlDeepLink : null;
 
   const [selectedDrama, setSelectedDrama] = useState<DramaItem | null>(null);
   const [isMiniPlayer, setIsMiniPlayer] = useState<boolean>(false);
@@ -1956,10 +1937,16 @@ export default function App() {
       }
     };
 
-    const timer = window.setInterval(pollVaultUpdates, 12000);
+    const handleVisibilityPoll = () => {
+      if (document.visibilityState === 'visible') {
+        void pollVaultUpdates();
+      }
+    };
+    void pollVaultUpdates();
+    document.addEventListener('visibilitychange', handleVisibilityPoll);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityPoll);
     };
   }, [telegramBotSettings.botToken, telegramBotSettings.streamBotToken]);
 
@@ -1967,29 +1954,14 @@ export default function App() {
     localStorage.setItem('asiaflix_catalog_layout_mode_v1', catalogLayoutMode);
   }, [catalogLayoutMode]);
 
-  // Auto-resolve /watch/:slug[/ep-:epNum] & ?app_mode=1&series=... & pending localStorage deep links inside Installed App
+  // Auto-resolve ONLY explicit ?watch= or ?vcode= deep links inside Installed App (never auto-open on normal boot)
   useEffect(() => {
     dramasRef.current = dramas;
 
     // Strictly block auto-opening player or home streams on regular web browsers
     if (!isInstalledApp) return;
 
-    const pending =
-      pendingDeepLinkRef.current ||
-      (() => {
-        const queued = readPendingDeepLinkFromStorage();
-        if (!queued?.seriesSlug) return null;
-        return {
-          slug: queued.seriesSlug,
-          epNum: queued.episode,
-          isFullMovie: queued.isFullMovie,
-          t: queued.t ?? null,
-          party: null,
-          track: queued.track ?? null,
-          musicId: null,
-          clipId: null,
-        };
-      })();
+    const pending = pendingDeepLinkRef.current;
 
     if (pending && dramas.length > 0) {
       if (pending.clipId) {
@@ -2047,6 +2019,7 @@ export default function App() {
       isAdminOpen ||
       isMusicOpen ||
       isClipsOpen ||
+      isStreamDirectoryOpen ||
       isProfileModalOpen ||
       isWatchlistOpen ||
       isInstantSearchOpen ||
@@ -5385,6 +5358,13 @@ export default function App() {
     setIsFirstTimeProfileGateOpen(false);
     setIsAppDownloadModalOpen(false);
     setIsBirthdayModalOpen(false);
+    setIsStreamDirectoryOpen(false);
+  };
+
+  const handleOpenStreamDirectory = () => {
+    closeAllOverlaysAndDramas();
+    setActiveAppTab('stream');
+    setIsStreamDirectoryOpen(true);
   };
 
   const handleGoHome = () => {
@@ -5486,6 +5466,7 @@ export default function App() {
       isInstantSearchOpen ||
       isAppDrawerOpen ||
       isClipsOpen ||
+      isStreamDirectoryOpen ||
       isMusicOpen ||
       isAsiaFlixUseOpen ||
       isProfileModalOpen ||
@@ -5541,6 +5522,7 @@ export default function App() {
         paused={Boolean(
           (selectedDrama && !isMiniPlayer) ||
             isClipsOpen ||
+            isStreamDirectoryOpen ||
             isMusicOpen ||
             isAdminOpen ||
             isAppDrawerOpen ||
@@ -5690,6 +5672,8 @@ export default function App() {
               isMusicOpen={isMusicOpen}
               isRouletteOpen={rouletteState.isOpen}
               onOpenLanguage={() => setIsLanguageModalOpen(true)}
+              onOpenStream={handleOpenStreamDirectory}
+              isStreamTabActive={activeAppTab === 'stream' || isStreamDirectoryOpen}
             />
           )}
 
@@ -6299,11 +6283,13 @@ export default function App() {
         onOpenAdmin={handleAdminEntryTrigger}
       />
 
-      {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE MODE: Home, Guide, Search ONLY) */}
+      {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE MODE) */}
       <MobileBottomNav
         isInstalledApp={false}
+        activeAppTab={activeAppTab}
         isUserBirthdayToday={isUserBirthdayToday}
         onGoHome={handleGoHome}
+        onOpenStream={handleOpenStreamDirectory}
         onFocusSearch={() => setIsInstantSearchOpen(true)}
         onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
       />
@@ -7060,7 +7046,7 @@ export default function App() {
         }}
       />
 
-      {/* 17C. GLOBAL 5-TAB NATIVE BOTTOM NAV FOR INSTALLED APP (1-Tap Switching Across Every Screen & Modal) */}
+      {/* 17C. GLOBAL 6-TAB NATIVE BOTTOM NAV FOR INSTALLED APP (1-Tap Switching Across Every Screen & Modal) */}
       {isInstalledApp && !isAdminOpen && (
         <MobileBottomNav
           isInstalledApp={true}
@@ -7069,6 +7055,7 @@ export default function App() {
           vipAvatar={vipProfile?.avatar}
           isUserBirthdayToday={isUserBirthdayToday}
           onGoHome={handleGoHome}
+          onOpenStream={handleOpenStreamDirectory}
           onOpenClips={() => {
             closeAllOverlaysAndDramas();
             setActiveAppTab('clips');
@@ -7090,6 +7077,200 @@ export default function App() {
             setIsProfileModalOpen(true);
           }}
         />
+      )}
+
+      {/* 17D. DEDICATED "📡 STREAM" TAB — ALL STREAMABLE SERIES & LINE-BY-LINE EPISODE DIRECTORY */}
+      {isStreamDirectoryOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[90] bg-[#07070c] text-white flex flex-col overflow-hidden animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Stream Directory"
+        >
+          <div className="shrink-0 px-4 sm:px-6 py-3 bg-[#0e101c]/95 backdrop-blur-2xl border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e50914] to-[#ff1e56] flex items-center justify-center text-white shadow-[0_0_18px_rgba(229,9,20,0.45)] shrink-0">
+                <span className="text-base">📡</span>
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-black tracking-tight text-white truncate">
+                  Stream Directory
+                </h2>
+                <p className="text-[11px] text-zinc-400 font-semibold truncate">
+                  All streamable series &amp; episodes line-by-line top to bottom
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-1 sm:flex-initial sm:w-72">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={streamDirSearch}
+                  onChange={(e) => setStreamDirSearch(e.target.value)}
+                  placeholder="Filter series..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 focus:border-[#e50914] text-xs font-semibold text-white outline-none placeholder:text-zinc-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsStreamDirectoryOpen(false);
+                  if (activeAppTab === 'stream') setActiveAppTab('home');
+                }}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                aria-label="Close Stream Directory"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 pb-28 space-y-4 max-w-4xl w-full mx-auto">
+            {(() => {
+              const q = streamDirSearch.trim().toLowerCase();
+              const isValidLink = (u?: string) => Boolean(u && /^(https?:\/\/|\/\/|\/api\/|blob:)/i.test(u.trim()));
+              const entries = dramas
+                .filter((d) => {
+                  if (q && !d.title.toLowerCase().includes(q) && !d.category.toLowerCase().includes(q)) {
+                    return false;
+                  }
+                  const hasMovie =
+                    isValidLink(d.movieStreamLink) ||
+                    isValidLink(d.movieFanDubStreamLink) ||
+                    isValidLink(d.movieEngSubStreamLink);
+                  const hasEp = (d.episodes || []).some(
+                    (ep) =>
+                      isValidLink(ep.streamLink) ||
+                      isValidLink(ep.hindiFanDubStreamLink) ||
+                      isValidLink(ep.engSubStreamLink)
+                  );
+                  const hasSeasonEp = (d.seasons || []).some((sz) =>
+                    (sz.episodes || []).some(
+                      (ep) =>
+                        isValidLink(ep.streamLink) ||
+                        isValidLink(ep.hindiFanDubStreamLink) ||
+                        isValidLink(ep.engSubStreamLink)
+                    )
+                  );
+                  return hasMovie || hasEp || hasSeasonEp;
+                });
+
+              if (entries.length === 0) {
+                return (
+                  <div className="py-16 text-center rounded-2xl bg-white/[0.03] border border-white/10 p-6">
+                    <p className="text-sm font-bold text-zinc-300">No matching streamable series found.</p>
+                  </div>
+                );
+              }
+
+              return entries.map((d) => {
+                const isFilm = isMovieContent(d);
+                const epMap = new Map<number, { epNum: number; label: string; duration?: string }>();
+                const allEps = [
+                  ...(d.episodes || []),
+                  ...(d.seasons || []).flatMap((sz) => sz.episodes || []),
+                ];
+                allEps.forEach((ep) => {
+                  const playable =
+                    isValidLink(ep.streamLink) ||
+                    isValidLink(ep.hindiFanDubStreamLink) ||
+                    isValidLink(ep.engSubStreamLink);
+                  if (!playable) return;
+                  const num = Number(String(ep.episodeNumber).replace(/\D/g, '')) || 1;
+                  if (!epMap.has(num)) {
+                    epMap.set(num, {
+                      epNum: num,
+                      label: `Ep ${num}`,
+                      duration: ep.duration || d.details,
+                    });
+                  }
+                });
+                const epList = Array.from(epMap.values()).sort((a, b) => a.epNum - b.epNum);
+
+                return (
+                  <div
+                    key={`stream-dir-${d.id}`}
+                    className="rounded-2xl bg-[#10121e] border border-white/10 p-3.5 sm:p-4 space-y-3 shadow-lg"
+                  >
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={d.poster || d.thumbnailUrl}
+                        alt={d.title}
+                        referrerPolicy="no-referrer"
+                        className="w-14 h-20 rounded-xl object-cover border border-white/10 shrink-0 bg-zinc-900"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="text-sm sm:text-base font-black text-white truncate">{d.title}</h3>
+                          <span className="px-2 py-0.5 rounded bg-[#e50914]/20 border border-[#e50914]/40 text-[10px] font-black text-red-200 uppercase">
+                            {d.category}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400 font-semibold">
+                          <span>🔊 {d.defaultAudio || 'Hindi Dubbed'}</span>
+                          <span>•</span>
+                          <span>⏱ {d.details || (isFilm ? '2h 05m' : '55 min/ep')}</span>
+                          {!isFilm && epList.length > 0 && (
+                            <>
+                              <span>•</span>
+                              <span className="text-emerald-300 font-bold">{epList.length} Episodes Ready</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Vertical Top-to-Bottom Line-by-Line Episode Stack */}
+                    <div className="flex flex-col gap-1.5 pt-1 border-t border-white/[0.07]">
+                      {isFilm || epList.length === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsStreamDirectoryOpen(false);
+                            setActiveAppTab('home');
+                            handleOpenDrama(d, 1);
+                          }}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914]/20 to-[#ff1e56]/15 hover:from-[#e50914] hover:to-[#ff1e56] border border-[#e50914]/40 text-left text-xs font-black text-white flex items-center justify-between transition-all cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>Watch Full Movie (HD)</span>
+                          </span>
+                          <span className="text-[10px] text-zinc-300 font-bold">{d.details || 'HD Stream'}</span>
+                        </button>
+                      ) : (
+                        epList.map((epItem) => (
+                          <button
+                            key={`stream-dir-${d.id}-ep-${epItem.epNum}`}
+                            type="button"
+                            onClick={() => {
+                              setIsStreamDirectoryOpen(false);
+                              setActiveAppTab('home');
+                              handleOpenDrama(d, epItem.epNum);
+                            }}
+                            className="w-full px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-[#e50914] border border-white/10 hover:border-[#ff1e56] text-left text-xs font-bold text-zinc-100 hover:text-white flex items-center justify-between transition-all cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Play className="w-3 h-3 fill-current text-[#ff1e56]" />
+                              <span>Episode {String(epItem.epNum).padStart(2, '0')}</span>
+                            </span>
+                            <span className="text-[10px] text-zinc-400 font-semibold">
+                              {epItem.duration || 'Stream HD'}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              });
+            })()}
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}

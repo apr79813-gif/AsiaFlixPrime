@@ -68,6 +68,8 @@ interface NavbarProps {
   isMusicOpen?: boolean;
   isRouletteOpen?: boolean;
   onOpenLanguage?: () => void;
+  onOpenStream?: () => void;
+  isStreamTabActive?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -110,6 +112,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectAppQuickChip,
   isUserBirthdayToday = false,
   onOpenLanguage,
+  onOpenStream,
+  isStreamTabActive = false,
 }) => {
   const { t } = useAppTranslation();
   const appInstallEnabled = useAppInstallEnabled();
@@ -306,6 +310,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
               );
             })}
+            {onOpenStream && (
+              <button
+                type="button"
+                onClick={onOpenStream}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                  isStreamTabActive
+                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff4d6d] shadow-[0_0_12px_rgba(229,9,20,0.45)]'
+                    : 'bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border-white/10'
+                }`}
+              >
+                📡 Stream
+              </button>
+            )}
             {onSurpriseMe && (
               <button
                 type="button"
@@ -686,6 +703,20 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             );
           })}
+          {onOpenStream && (
+            <button
+              type="button"
+              onClick={onOpenStream}
+              className={`px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                isStreamTabActive
+                  ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-200 hover:bg-white/[0.12] hover:text-white'
+              }`}
+              title="Browse All Streamable Dramas & Episodes"
+            >
+              📡 Stream
+            </button>
+          )}
           {onOpenMusic && (
             <button
               type="button"

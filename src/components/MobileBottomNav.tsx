@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Search, Clapperboard, Bookmark, User, BookOpen } from 'lucide-react';
+import { Home, Search, Clapperboard, Bookmark, User, BookOpen, Radio } from 'lucide-react';
 import { useAppTranslation } from '../services/i18nEngine';
 
 interface MobileBottomNavProps {
@@ -11,7 +11,8 @@ interface MobileBottomNavProps {
   onOpenAsiaFlixUse?: () => void;
   watchlistCount?: number;
   isInstalledApp?: boolean;
-  activeAppTab?: 'home' | 'clips' | 'search' | 'watchlist' | 'profile';
+  activeAppTab?: 'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile';
+  onOpenStream?: () => void;
   onOpenClips?: () => void;
   onOpenProfile?: () => void;
   vipAvatar?: string;
@@ -26,6 +27,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   watchlistCount = 0,
   isInstalledApp = false,
   activeAppTab = 'home',
+  onOpenStream,
   onOpenClips,
   onOpenProfile,
   vipAvatar,
@@ -37,7 +39,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     return (
       <nav
         aria-label="App Navigation Bar"
-        className="fixed bottom-0 left-0 right-0 z-[250] bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-t border-[var(--glass-border)] px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),8px)] grid grid-cols-5 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.3)]"
+        className="fixed bottom-0 left-0 right-0 z-[250] bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-t border-[var(--glass-border)] px-1.5 pt-1.5 pb-[max(env(safe-area-inset-bottom),8px)] grid grid-cols-6 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.3)]"
       >
         <button
           type="button"
@@ -53,6 +55,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             )}
           </div>
           <span className="text-[10px] font-bold tracking-tight">{t('home')}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenStream || onGoHome}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-xl transition-colors cursor-pointer ${
+            activeAppTab === 'stream' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Radio className={`w-5 h-5 ${activeAppTab === 'stream' ? 'text-[#e50914]' : ''}`} />
+          <span className="text-[10px] font-bold tracking-tight">Stream</span>
         </button>
 
         <button
@@ -139,6 +152,22 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span>{t('home')}</span>
       </button>
 
+      {onOpenStream && (
+        <button
+          type="button"
+          onClick={onOpenStream}
+          className={`px-3 py-2.5 rounded-2xl text-[13px] font-black flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer border ${
+            activeAppTab === 'stream'
+              ? 'bg-[#e50914] text-white border-[#ff1e56] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+              : 'bg-white/[0.08] hover:bg-[#e50914] text-white border-white/10'
+          }`}
+          title="Open Stream Directory (All Series & Episodes)"
+        >
+          <Radio className="w-4 h-4" />
+          <span className="hidden sm:inline">Stream</span>
+        </button>
+      )}
+
       {onOpenAsiaFlixUse && (
         <button
           onClick={onOpenAsiaFlixUse}
@@ -152,7 +181,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
       <button
         onClick={onFocusSearch}
-        className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-[13px] font-black flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.45)] transition-all hover:scale-105 active:scale-95 cursor-pointer"
+        className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-[13px] font-extrabold flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.45)] transition-all hover:scale-105 active:scale-95 cursor-pointer"
         title="Instant Search Dramas, Movies, and Cast"
       >
         <Search className="w-4 h-4" />

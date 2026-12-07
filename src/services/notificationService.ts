@@ -673,118 +673,157 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
   return null;
 }
 
-let cachedCleanOfficialLogoCanvas: HTMLCanvasElement | null = null;
+function drawLeafBoxRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tl: number,
+  tr: number,
+  br: number,
+  bl: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + tl, y);
+  ctx.lineTo(x + w - tr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
+  ctx.lineTo(x + w, y + h - br);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+  ctx.lineTo(x + bl, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
+  ctx.lineTo(x, y + tl);
+  ctx.quadraticCurveTo(x, y, x + tl, y);
+  ctx.closePath();
+}
 
-async function loadTransparentOfficialLogoCanvas(customUrl?: string): Promise<HTMLCanvasElement | null> {
-  if (typeof document === 'undefined') return null;
-  if (!customUrl && cachedCleanOfficialLogoCanvas) {
-    return cachedCleanOfficialLogoCanvas;
-  }
+function drawVertical3DAsiaFlixLogoOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  topY: number,
+  sphereRadius: number
+) {
+  ctx.save();
+  const cx = centerX;
+  const cy = topY + sphereRadius;
+  const r = sphereRadius;
 
-  const localOriginLogoUrl =
-    typeof window !== 'undefined' && window.location?.origin
-      ? `${window.location.origin}/logo-watermark.png`
-      : '/logo-watermark.png';
-  const targetUrl = (customUrl || '').trim() || localOriginLogoUrl;
-  let img = await loadImageForCanvas(targetUrl);
-  if (!img && targetUrl !== '/logo-watermark.png') {
-    img = await loadImageForCanvas('/logo-watermark.png');
-  }
-  if (!img && targetUrl !== localOriginLogoUrl) {
-    img = await loadImageForCanvas(localOriginLogoUrl);
-  }
-  if (!img) {
-    img = await loadImageForCanvas(DEFAULT_LOGO_URL);
-  }
-  if (!img || img.width === 0 || img.height === 0) return null;
+  // Ambient shadow under 3D sphere
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 4;
 
-  const offscreen = document.createElement('canvas');
-  offscreen.width = img.naturalWidth || img.width;
-  offscreen.height = img.naturalHeight || img.height;
-  const octx = offscreen.getContext('2d', { willReadFrequently: true });
-  if (!octx) return null;
+  // Base 3D sphere gradient
+  const coreGrad = ctx.createRadialGradient(cx - r * 0.28, cy - r * 0.34, r * 0.12, cx, cy, r);
+  coreGrad.addColorStop(0, '#ffb347');
+  coreGrad.addColorStop(0.34, '#ff3b6b');
+  coreGrad.addColorStop(0.75, '#e50914');
+  coreGrad.addColorStop(1, '#5c0211');
+  ctx.fillStyle = coreGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
 
-  octx.drawImage(img, 0, 0, offscreen.width, offscreen.height);
+  // Clip swirling ribbons inside sphere
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
 
-  try {
-    const imageData = octx.getImageData(0, 0, offscreen.width, offscreen.height);
-    const data = imageData.data;
-    const w = offscreen.width;
-    const h = offscreen.height;
-    const totalPx = w * h;
-    const visited = new Uint8Array(totalPx);
-    const queue = new Int32Array(totalPx);
-    let qHead = 0;
-    let qTail = 0;
+  // Upper 3D swirling ribbon wave
+  const ribA = ctx.createLinearGradient(cx - r, cy - r * 0.5, cx + r, cy + r * 0.4);
+  ribA.addColorStop(0, 'rgba(255, 209, 102, 0.92)');
+  ribA.addColorStop(0.45, 'rgba(255, 94, 58, 0.88)');
+  ribA.addColorStop(1, 'rgba(184, 4, 40, 0.92)');
+  ctx.fillStyle = ribA;
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.95, cy - r * 0.05);
+  ctx.bezierCurveTo(cx - r * 0.72, cy - r * 0.88, cx + r * 0.55, cy - r * 1.05, cx + r * 1.0, cy - r * 0.15);
+  ctx.bezierCurveTo(cx + r * 0.58, cy - r * 0.55, cx - r * 0.25, cy - r * 0.62, cx - r * 0.95, cy - r * 0.05);
+  ctx.closePath();
+  ctx.fill();
 
-    const isEdgeDarkBox = (idx4: number): boolean => {
-      const a = data[idx4 + 3];
-      if (a === 0) return false;
-      const r = data[idx4];
-      const g = data[idx4 + 1];
-      const b = data[idx4 + 2];
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      return maxC <= 88 && maxC - minC <= 26;
-    };
+  // Lower 3D swirling ribbon wave
+  const ribB = ctx.createLinearGradient(cx + r, cy - r * 0.2, cx - r, cy + r);
+  ribB.addColorStop(0, 'rgba(255, 138, 0, 0.9)');
+  ribB.addColorStop(0.5, 'rgba(255, 30, 122, 0.92)');
+  ribB.addColorStop(1, 'rgba(130, 3, 28, 0.95)');
+  ctx.fillStyle = ribB;
+  ctx.beginPath();
+  ctx.moveTo(cx + r * 0.95, cy + r * 0.08);
+  ctx.bezierCurveTo(cx + r * 0.72, cy + r * 0.92, cx - r * 0.55, cy + r * 1.05, cx - r * 1.0, cy + r * 0.15);
+  ctx.bezierCurveTo(cx - r * 0.55, cy + r * 0.58, cx + r * 0.28, cy + r * 0.62, cx + r * 0.95, cy + r * 0.08);
+  ctx.closePath();
+  ctx.fill();
 
-    const enqueueDark = (x: number, y: number) => {
-      if (x < 0 || y < 0 || x >= w || y >= h) return;
-      const pIdx = y * w + x;
-      if (visited[pIdx]) return;
-      if (isEdgeDarkBox(pIdx * 4)) {
-        visited[pIdx] = 1;
-        queue[qTail++] = pIdx;
-      }
-    };
+  // Specular highlight crest
+  ctx.save();
+  ctx.translate(cx - r * 0.24, cy - r * 0.54);
+  ctx.rotate(-0.36);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.30)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 0.42, r * 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
 
-    for (let x = 0; x < w; x++) {
-      enqueueDark(x, 0);
-      enqueueDark(x, h - 1);
-    }
-    for (let y = 1; y < h - 1; y++) {
-      enqueueDark(0, y);
-      enqueueDark(w - 1, y);
-    }
+  // Rim highlight
+  const rimGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+  rimGrad.addColorStop(0, 'rgba(255, 224, 138, 0.92)');
+  rimGrad.addColorStop(0.5, 'rgba(255, 42, 133, 0.85)');
+  rimGrad.addColorStop(1, 'rgba(255, 107, 53, 0.88)');
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
+  ctx.stroke();
 
-    while (qHead < qTail) {
-      const pIdx = queue[qHead++];
-      data[pIdx * 4 + 3] = 0;
-      const px = pIdx % w;
-      const py = (pIdx - px) / w;
-      enqueueDark(px - 1, py);
-      enqueueDark(px + 1, py);
-      enqueueDark(px, py - 1);
-      enqueueDark(px, py + 1);
-    }
+  // Sculpted white play triangle
+  ctx.shadowColor = 'rgba(43, 0, 9, 0.58)';
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = '#ffffff';
+  const triL = cx - r * 0.23;
+  const triR = cx + r * 0.38;
+  const triHalfH = r * 0.38;
+  ctx.beginPath();
+  ctx.moveTo(triL, cy - triHalfH);
+  ctx.lineTo(triR, cy);
+  ctx.lineTo(triL, cy + triHalfH);
+  ctx.closePath();
+  ctx.fill();
 
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i + 3];
-      if (a === 0) continue;
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      const sat = maxC - minC;
+  // Wordmark: bold white "AsiaFlix" below sphere
+  const wordY = cy + r + 20;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 22px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('AsiaFlix', cx, wordY);
 
-      if (r < 34 && g < 34 && b < 42 && sat <= 18) {
-        data[i + 3] = 0;
-      } else if (maxC < 70 && sat <= 18) {
-        const factor = Math.max(0, Math.min(1, (maxC - 34) / 36));
-        data[i + 3] = Math.round(a * factor);
-      }
-    }
+  // Crimson "— P R I M E —" flanked by horizontal lines
+  const primeY = wordY + 19;
+  ctx.font = '900 10.5px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  ctx.fillStyle = '#ff2a5f';
+  ctx.fillText('P  R  I  M  E', cx, primeY);
 
-    octx.putImageData(imageData, 0, 0);
-  } catch {
-    // Keep drawn image if pixel read is restricted
-  }
+  const lineW = 16;
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#ff2a5f';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx - 46 - lineW, primeY);
+  ctx.lineTo(cx - 46, primeY);
+  ctx.moveTo(cx + 46, primeY);
+  ctx.lineTo(cx + 46 + lineW, primeY);
+  ctx.stroke();
 
-  if (!customUrl) {
-    cachedCleanOfficialLogoCanvas = offscreen;
-  }
-  return offscreen;
+  ctx.restore();
 }
 
 function drawRoundedRectPath(
@@ -1089,69 +1128,70 @@ export async function renderBrandedEpisodeBannerBlob(
     ctx.drawImage(bgImg, (1280 - cw) / 2, (720 - ch) / 2, cw, ch);
   }
 
-  // 3. Smooth bottom dark gradient scrim + subtle top edge scrim
-  const bottomScrim = ctx.createLinearGradient(0, 320, 0, 720);
+  // 3. Smooth bottom dark gradient scrim + subtle top edge scrim for crisp white typography
+  const bottomScrim = ctx.createLinearGradient(0, 310, 0, 720);
   bottomScrim.addColorStop(0, 'rgba(5,5,9,0)');
-  bottomScrim.addColorStop(0.45, 'rgba(5,5,9,0.58)');
-  bottomScrim.addColorStop(0.8, 'rgba(5,5,9,0.88)');
+  bottomScrim.addColorStop(0.42, 'rgba(5,5,9,0.52)');
+  bottomScrim.addColorStop(0.76, 'rgba(5,5,9,0.86)');
   bottomScrim.addColorStop(1, 'rgba(4,4,8,0.97)');
   ctx.fillStyle = bottomScrim;
-  ctx.fillRect(0, 320, 1280, 400);
+  ctx.fillRect(0, 310, 1280, 410);
 
-  const topScrim = ctx.createLinearGradient(0, 0, 0, 145);
+  const topScrim = ctx.createLinearGradient(0, 0, 0, 160);
   topScrim.addColorStop(0, 'rgba(5,5,9,0.68)');
   topScrim.addColorStop(1, 'rgba(5,5,9,0)');
   ctx.fillStyle = topScrim;
-  ctx.fillRect(0, 0, 1280, 145);
+  ctx.fillRect(0, 0, 1280, 160);
 
-  // 4. Top-Left: Real pixel-transparent official AsiaFlix Prime logo (/logo-watermark.png) at 170x120 (x = 32, y = 20)
-  const logoCanvas = await loadTransparentOfficialLogoCanvas(payload.logoUrl);
-  if (logoCanvas && logoCanvas.width > 0 && logoCanvas.height > 0) {
+  // 4. Top-Left: Crystal-Clear Vertical 3D Swirling AsiaFlix Prime Logo (Zero Black Box)
+  drawVertical3DAsiaFlixLogoOnCanvas(ctx, 88, 22, 34);
+
+  // Helper to paint sleek frosted glassmorphic pill buttons
+  const paintFrostedGlassPill = (
+    gx: number,
+    gy: number,
+    gw: number,
+    gh: number,
+    radius: number,
+    accentHex = 'rgba(244, 63, 94, 0.28)'
+  ) => {
     ctx.save();
-    let srcX = 0;
-    let srcY = 0;
-    let srcW = logoCanvas.width;
-    let srcH = logoCanvas.height;
-    try {
-      const lctx = logoCanvas.getContext('2d', { willReadFrequently: true });
-      if (lctx) {
-        const px = lctx.getImageData(0, 0, logoCanvas.width, logoCanvas.height).data;
-        let minX = logoCanvas.width;
-        let minY = logoCanvas.height;
-        let maxX = -1;
-        let maxY = -1;
-        for (let y = 0; y < logoCanvas.height; y++) {
-          for (let x = 0; x < logoCanvas.width; x++) {
-            const alpha = px[(y * logoCanvas.width + x) * 4 + 3];
-            if (alpha > 14) {
-              if (x < minX) minX = x;
-              if (y < minY) minY = y;
-              if (x > maxX) maxX = x;
-              if (y > maxY) maxY = y;
-            }
-          }
-        }
-        if (maxX > minX && maxY > minY) {
-          srcX = minX;
-          srcY = minY;
-          srcW = maxX - minX + 1;
-          srcH = maxY - minY + 1;
-        }
-      }
-    } catch {}
-    const boxW = 170;
-    const boxH = 120;
-    const fitScale = Math.min(boxW / srcW, boxH / srcH);
-    const drawW = Math.round(srcW * fitScale);
-    const drawH = Math.round(srcH * fitScale);
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 3;
-    ctx.drawImage(logoCanvas, srcX, srcY, srcW, srcH, 32, 20, drawW, drawH);
-    ctx.restore();
-  }
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 6;
 
-  // 5. Top-Right: Glowing crimson-red Audio Badge
+    ctx.fillStyle = 'rgba(16, 17, 28, 0.58)';
+    drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
+    ctx.fill();
+
+    // Subtle frosted inner glow
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    const innerGlow = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
+    innerGlow.addColorStop(0, accentHex);
+    innerGlow.addColorStop(0.55, 'rgba(255, 255, 255, 0.08)');
+    innerGlow.addColorStop(1, 'rgba(255, 122, 0, 0.16)');
+    ctx.fillStyle = innerGlow;
+    drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
+    ctx.fill();
+
+    // Top specular glass highlight
+    const topGloss = ctx.createLinearGradient(gx, gy, gx, gy + gh * 0.5);
+    topGloss.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    topGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = topGloss;
+    drawRoundedRectPath(ctx, gx + 1.5, gy + 1.5, gw - 3, gh * 0.5, Math.max(4, radius - 2));
+    ctx.fill();
+
+    // Crisp glass border
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 1.5;
+    drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // 5. Top-Right: Frosted Glassmorphic Audio Badge + Exact Red/White 18+ Leaf-Box Logo
   const rawAudioLow = (payload.audioLabel || 'Hindi Dubbed').toLowerCase();
   const audioPillText = rawAudioLow.includes('fan')
     ? 'HINDI FAN DUBBED'
@@ -1160,41 +1200,82 @@ export async function renderBrandedEpisodeBannerBlob(
     : 'IN HINDI DUBBED';
 
   ctx.save();
-  ctx.font = '800 18px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.font = '800 17px "Plus Jakarta Sans", system-ui, sans-serif';
   const metrics = ctx.measureText(audioPillText);
   const pillW = Math.min(360, metrics.width + 44);
-  const pillX = 1280 - 36 - pillW;
+  const pillH = 42;
+  const pillX = 1280 - 38 - pillW;
   const pillY = 30;
 
-  ctx.shadowColor = 'rgba(229, 9, 20, 0.85)';
-  ctx.shadowBlur = 20;
-  const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + 42);
-  if (rawAudioLow.includes('orig') || rawAudioLow.includes('sub')) {
-    pillGrad.addColorStop(0, '#0061ff');
-    pillGrad.addColorStop(1, '#00b4d8');
-  } else if (rawAudioLow.includes('fan')) {
-    pillGrad.addColorStop(0, '#ff1e56');
-    pillGrad.addColorStop(1, '#ff7a00');
-  } else {
-    pillGrad.addColorStop(0, '#c80812');
-    pillGrad.addColorStop(1, '#ff1e56');
-  }
-  ctx.fillStyle = pillGrad;
-  drawRoundedRectPath(ctx, pillX, pillY, pillW, 42, 21);
-  ctx.fill();
-
-  ctx.shadowBlur = 0;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
+  paintFrostedGlassPill(
+    pillX,
+    pillY,
+    pillW,
+    pillH,
+    21,
+    rawAudioLow.includes('orig') || rawAudioLow.includes('sub')
+      ? 'rgba(56, 189, 248, 0.28)'
+      : 'rgba(244, 63, 94, 0.28)'
+  );
 
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(audioPillText, pillX + 22, pillY + 22);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+  ctx.shadowBlur = 8;
+  ctx.fillText(audioPillText, pillX + 22, pillY + pillH / 2 + 1);
   ctx.restore();
 
-  // 6. Bottom-Left: Sleek 3D Crimson-Gold Release Badge ONLY (zero title/meta text over pre-titled thumbnail) + Optional Red 18+ Square
-  const leftMargin = 42;
+  // Exact Red & White "18+" Leaf-Box Logo with external matching red "+"
+  const rawAgeStr = String(payload.ageRating || '').trim();
+  const is18PlusContent =
+    rawAgeStr.includes('18') ||
+    /adult/i.test(rawAgeStr) ||
+    /\bA\s*\(/i.test(rawAgeStr) ||
+    rawAgeStr.toUpperCase() === 'A';
+  if (is18PlusContent) {
+    ctx.save();
+    const boxSize = 48;
+    const bx = pillX - boxSize - 24;
+    const by = 27;
+
+    ctx.shadowColor = 'rgba(229, 9, 20, 0.72)';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#E50914';
+    // Leaf-squircle: rounded Top-Left/Bottom-Right/Bottom-Left, sharp Top-Right
+    drawLeafBoxRectPath(ctx, bx, by, boxSize, boxSize, 14, 3, 14, 14);
+    ctx.fill();
+
+    // Subtle crisp glass sheen inside red box
+    ctx.shadowBlur = 0;
+    const boxSheen = ctx.createLinearGradient(bx, by, bx, by + boxSize);
+    boxSheen.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
+    boxSheen.addColorStop(1, 'rgba(0, 0, 0, 0.12)');
+    ctx.fillStyle = boxSheen;
+    drawLeafBoxRectPath(ctx, bx, by, boxSize, boxSize, 14, 3, 14, 14);
+    ctx.fill();
+
+    // Bold pure white "18" centered inside the box
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 26px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('18', bx + boxSize / 2, by + boxSize / 2 + 2);
+
+    // Matching crimson-red "+" positioned right outside the top-right corner
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = '#E50914';
+    ctx.font = '900 24px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('+', bx + boxSize + 2, by + 6);
+    ctx.restore();
+  }
+
+  // 6. Bottom-Left Exact Typography Layout (No Orange Box):
+  //    (a) Small frosted-glass eyebrow tag
+  //    (b) Bold pure white headline: "FULL MOVIE" / "EPISODE 01" / "COMPLETE SERIES"
+  //    (c) Clean metadata line directly underneath headline
+  const leftMargin = 44;
   const rawRangeLow = (payload.episodeRangeLabel || '').toLowerCase();
   const isMoviePostBadge = Boolean(payload.isMovie || rawRangeLow.includes('movie'));
   const isCompleteBadge = Boolean(
@@ -1206,7 +1287,7 @@ export async function renderBrandedEpisodeBannerBlob(
         Number(payload.episodeNumber) >= Number(payload.totalEpisodesCount) &&
         Number(payload.totalEpisodesCount) > 1)
   );
-  const badgeText = isMoviePostBadge
+  const headlineText = isMoviePostBadge
     ? 'FULL MOVIE'
     : isCompleteBadge
     ? 'COMPLETE SERIES'
@@ -1221,135 +1302,78 @@ export async function renderBrandedEpisodeBannerBlob(
         return `EPISODE ${String(singleNum).padStart(2, '0')}`;
       })();
 
+  // Small frosted eyebrow tag ("🎬 NEW RELEASE")
+  const tagText = '🎬 NEW RELEASE';
   ctx.save();
-  ctx.font = '900 32px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
-  const badgeMetrics = ctx.measureText(badgeText);
-  const relBadgeW = Math.min(480, badgeMetrics.width + 58);
-  const relBadgeH = 64;
-  const relBadgeX = leftMargin;
-  const relBadgeY = 615;
-
-  // 3D drop shadow
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = 22;
-  ctx.shadowOffsetY = 8;
-  const relGrad = ctx.createLinearGradient(relBadgeX, relBadgeY, relBadgeX + relBadgeW, relBadgeY + relBadgeH);
-  relGrad.addColorStop(0, '#9e050d');
-  relGrad.addColorStop(0.5, '#e50914');
-  relGrad.addColorStop(1, '#f59e0b');
-  ctx.fillStyle = relGrad;
-  drawRoundedRectPath(ctx, relBadgeX, relBadgeY, relBadgeW, relBadgeH, 16);
-  ctx.fill();
-
-  // Metallic gold bevel outline
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(255, 215, 102, 0.85)';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  // Top gloss sheen
-  const relGloss = ctx.createLinearGradient(relBadgeX, relBadgeY, relBadgeX, relBadgeY + relBadgeH / 2);
-  relGloss.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
-  relGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = relGloss;
-  drawRoundedRectPath(ctx, relBadgeX + 2, relBadgeY + 2, relBadgeW - 4, relBadgeH / 2, 14);
-  ctx.fill();
-
+  ctx.font = '800 13px "Plus Jakarta Sans", system-ui, sans-serif';
+  const tagW = ctx.measureText(tagText).width + 26;
+  const tagY = 552;
+  paintFrostedGlassPill(leftMargin, tagY, tagW, 28, 14, 'rgba(244, 63, 94, 0.24)');
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-  ctx.shadowBlur = 6;
-  ctx.fillText(badgeText, relBadgeX + 29, relBadgeY + relBadgeH / 2 + 2);
+  ctx.fillText(tagText, leftMargin + 13, tagY + 15);
   ctx.restore();
 
-  // Red 18+ Square Badge when adult-rated
-  const rawAgeStr = String(payload.ageRating || '').trim();
-  const is18PlusContent =
-    rawAgeStr.includes('18') ||
-    /adult/i.test(rawAgeStr) ||
-    /\bA\s*\(/i.test(rawAgeStr) ||
-    rawAgeStr.toUpperCase() === 'A';
-  if (is18PlusContent) {
-    ctx.save();
-    const boxSize = 56;
-    const bx = pillX - boxSize - 16;
-    const by = 24;
-    ctx.shadowColor = 'rgba(229, 9, 20, 0.8)';
-    ctx.shadowBlur = 16;
-    ctx.fillStyle = '#d90429';
-    drawRoundedRectPath(ctx, bx, by, boxSize, boxSize, 12);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 24px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('18', bx + 9, by + boxSize / 2 + 2);
-    ctx.font = '900 18px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText('+', bx + 38, by + 19);
-    ctx.restore();
-  }
-
-  // 7. Bottom-Right: Sleek Glowing "▶ WATCH NOW" Pill Button
+  // Bold white headline directly on gradient scrim (zero orange box)
   ctx.save();
-  const watchBtnX = 960;
-  const watchBtnY = 615;
-  const watchBtnW = 275;
-  const watchBtnH = 64;
-  const watchBtnR = 32;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 50px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 4;
+  ctx.fillText(headlineText, leftMargin, 636);
+  ctx.restore();
 
-  ctx.shadowColor = 'rgba(229, 9, 20, 0.78)';
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 6;
+  // Clean subtitle metadata line directly underneath headline
+  const titleHashBase =
+    (stripRawMediaUrls(payload.title) || payload.title || 'AsiaFlix')
+      .replace(/[^a-zA-Z0-9]+/g, '')
+      .slice(0, 22) || 'AsiaFlix';
+  const seriesHashtag =
+    Array.isArray(payload.hashtags) && payload.hashtags[0]?.trim()
+      ? `#${payload.hashtags[0].replace(/^#+/, '').replace(/\s+/g, '')}`
+      : `#${titleHashBase}`;
+  const castLine = formatTopTwoCastNames(payload.cast);
+  const ageMeta = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
+  const yearMeta = String(payload.releaseYear || '2026').trim();
+  const fullMetaLine = `${seriesHashtag}, ${castLine} • ${ageMeta} • ${yearMeta} • asiaflixprime.pages.dev`;
 
-  const watchBtnGrad = ctx.createLinearGradient(
-    watchBtnX,
-    watchBtnY,
-    watchBtnX + watchBtnW,
-    watchBtnY + watchBtnH
-  );
-  watchBtnGrad.addColorStop(0, '#ff1e56');
-  watchBtnGrad.addColorStop(0.55, '#e50914');
-  watchBtnGrad.addColorStop(1, '#ff6b35');
-  ctx.fillStyle = watchBtnGrad;
-  drawRoundedRectPath(ctx, watchBtnX, watchBtnY, watchBtnW, watchBtnH, watchBtnR);
-  ctx.fill();
+  ctx.save();
+  ctx.fillStyle = 'rgba(235, 238, 248, 0.92)';
+  ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+  ctx.shadowBlur = 10;
+  ctx.fillText(fullMetaLine, leftMargin, 672, 870);
+  ctx.restore();
 
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  // 7. Bottom-Right: Sleek Frosted Glassmorphic "▶ WATCH NOW" Button
+  ctx.save();
+  const watchBtnW = 266;
+  const watchBtnH = 60;
+  const watchBtnX = 1280 - 42 - watchBtnW;
+  const watchBtnY = 620;
+  const watchBtnR = 30;
 
-  // Subtle top glossy highlight inside pill
-  const watchGloss = ctx.createLinearGradient(watchBtnX, watchBtnY, watchBtnX, watchBtnY + watchBtnH / 2);
-  watchGloss.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
-  watchGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = watchGloss;
-  drawRoundedRectPath(ctx, watchBtnX + 2, watchBtnY + 2, watchBtnW - 4, watchBtnH / 2, watchBtnR - 2);
-  ctx.fill();
+  paintFrostedGlassPill(watchBtnX, watchBtnY, watchBtnW, watchBtnH, watchBtnR, 'rgba(244, 63, 94, 0.28)');
 
-  // Play triangle + "WATCH NOW" text centered inside pill
   const labelText = 'WATCH NOW';
-  ctx.font = '900 22px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  ctx.font = '900 20px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
   const labelW = ctx.measureText(labelText).width;
-  const iconSize = 18;
-  const iconTextGap = 12;
+  const iconSize = 16;
+  const iconTextGap = 11;
   const totalInnerW = iconSize + iconTextGap + labelW;
   const innerStartX = watchBtnX + (watchBtnW - totalInnerW) / 2;
   const centerY = watchBtnY + watchBtnH / 2;
 
   ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = 6;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = 8;
   ctx.beginPath();
-  ctx.moveTo(innerStartX, centerY - 10);
+  ctx.moveTo(innerStartX, centerY - 9);
   ctx.lineTo(innerStartX + iconSize, centerY);
-  ctx.lineTo(innerStartX, centerY + 10);
+  ctx.lineTo(innerStartX, centerY + 9);
   ctx.closePath();
   ctx.fill();
 

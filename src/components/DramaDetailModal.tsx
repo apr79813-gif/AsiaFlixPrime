@@ -688,6 +688,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [hudToast, setHudToast] = useState<string | null>(null);
   const [iframeControlNotice, setIframeControlNotice] = useState<boolean>(false);
   const [isVideoPlaying, setIsVideoPlaying] = useState<boolean>(false);
+  const [isEmbedPaused, setIsEmbedPaused] = useState<boolean>(false);
   const [isVideoLoading, setIsVideoLoading] = useState<boolean>(true);
   const [isVideoFrameReady, setIsVideoFrameReady] = useState<boolean>(false);
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState<boolean>(false);
@@ -722,7 +723,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setDetectedAudioTracks([]);
     setSelectedEmbeddedTrackIdx(null);
     setProxyAudioTrackParam(null);
-  }, [drama?.id, activeStreamEp, activeAudio]);
+    setIsEmbedPaused(false);
+  }, [drama?.id, activeStreamEp, activeAudio, streamReloadNonce]);
 
   const clearMidBufferTimer = () => {
     if (midBufferTimerRef.current !== null) {
@@ -4682,7 +4684,36 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }, 520);
   };
 
+  const handleToggleEmbedPlayPause = () => {
+    bumpPlayerControlsActivity();
+    const nextPaused = !isEmbedPaused;
+    setIsEmbedPaused(nextPaused);
+    triggerCenterTapFlash(nextPaused ? 'pause' : 'play');
+    const win = iframeRef.current?.contentWindow;
+    if (win) {
+      const simpleCmd = nextPaused ? 'pause' : 'play';
+      const ytFunc = nextPaused ? 'pauseVideo' : 'playVideo';
+      try {
+        win.postMessage(simpleCmd, '*');
+        win.postMessage(JSON.stringify({ method: simpleCmd }), '*');
+        win.postMessage(JSON.stringify({ event: 'command', func: ytFunc, args: [] }), '*');
+        win.postMessage({ type: simpleCmd, action: simpleCmd }, '*');
+      } catch {
+        // Ignore cross-origin postMessage restrictions
+      }
+    }
+    try {
+      iframeRef.current?.focus();
+    } catch {
+      // Ignore focus errors
+    }
+  };
+
   const handleTogglePlayPause = () => {
+    if (isExternalEmbed || isEmbedStream) {
+      handleToggleEmbedPlayPause();
+      return;
+    }
     const vid = videoRef.current;
     videoAudioNodeRef.current?.ctx.resume().catch(() => {});
     bumpPlayerControlsActivity();
@@ -6151,9 +6182,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         position: 'absolute',
                         top: 0,
                         left: 0,
-                        width: '1000%',
-                        height: '1000%',
-                        transform: 'scale(0.1)',
+                        width: '3000%',
+                        height: '3000%',
+                        transform: 'scale(0.033333)',
                         transformOrigin: 'top left',
                         border: 'none',
                       }
@@ -6172,6 +6203,44 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 allowFullScreen
                 referrerPolicy="no-referrer-when-downgrade"
               />
+
+              {/* Sleek Frosted-Glassmorphic Play / Pause Toggle Overlay on External Embeds */}
+              {!isCinematicIntroPlaying && !isMiniPlayer && (
+                isEmbedPaused ? (
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleEmbedPlayPause();
+                    }}
+                    className="absolute inset-0 z-[27] flex items-center justify-center bg-black/35 backdrop-blur-[2px] cursor-pointer animate-fade-in"
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleEmbedPlayPause();
+                      }}
+                      aria-label="Play embedded video"
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-xl border border-white/35 text-white flex items-center justify-center shadow-[0_8px_32px_rgba(0,0,0,0.65)] transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                    >
+                      <Play className="w-7 h-7 sm:w-9 sm:h-9 fill-white ml-1 drop-shadow" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleEmbedPlayPause();
+                    }}
+                    aria-label="Pause embedded video"
+                    className="absolute bottom-3 right-3 z-[27] px-3 py-1.5 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-[0_4px_16px_rgba(0,0,0,0.5)] transition-all cursor-pointer"
+                  >
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                    <span>Pause</span>
+                  </button>
+                )
+              )}
             </div>
           )}
 
@@ -6436,7 +6505,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Neatly Grouped 2-Row Scrollable Secondary Control Pills & Inline Popovers (Scrolls with Episodes & Comments)
   const renderPlayerControlDeck = () => {
-    if (!currentPlayingStream || isCinematicIntroPlaying || isStreamLockMode || isTouchLocked || isMiniPlayer) {
+    if (!currentPlayingStream || isCinematicIntroPlaying || isStreamLockMode || isTouchLocked || isMiniPlayer || isExternalEmbed) {
       return null;
     }
     return (
@@ -9439,10 +9508,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             {/* Mobile-Only Sticky 16:9 Video Box (Secondary controls below scroll smoothly with Episodes & Comments) */}
             <div className="shrink-0 w-full bg-black border-b border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.9)]">
               {renderVideoViewport()}
-              {isExternalEmbed && !isMiniPlayer && (
-                <div className="px-3 py-1.5 bg-[#0b0d17]/95 border-t border-white/10 flex items-center justify-center">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-bold text-amber-200 tracking-wide">
-                    🤝 Stream Credit: VegaMovies / PlayDrive Official Partner Stream
+              {isExternalEmbed && !isMiniPlayer && !isAdmin && (
+                <div className="px-3 py-0.5 bg-black flex items-center justify-end">
+                  <span className="text-[9px] text-zinc-500 opacity-45 tracking-wide select-none">
+                    Stream source: playdrive.vip
                   </span>
                 </div>
               )}
@@ -10012,10 +10081,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     )}
                     <div className="max-md:shrink-0 md:relative w-full bg-black">
                       {renderVideoViewport()}
-                      {isExternalEmbed && !isMiniPlayer && (
-                        <div className="px-3 py-1.5 bg-[#0b0d17]/95 border-t border-white/10 flex items-center justify-center">
-                          <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10.5px] font-bold text-amber-200 tracking-wide">
-                            🤝 Stream Credit: VegaMovies / PlayDrive Official Partner Stream
+                      {isExternalEmbed && !isMiniPlayer && !isAdmin && (
+                        <div className="px-3 py-0.5 bg-black flex items-center justify-end">
+                          <span className="text-[9px] text-zinc-500 opacity-45 tracking-wide select-none">
+                            Stream source: playdrive.vip
                           </span>
                         </div>
                       )}

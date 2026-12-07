@@ -93,7 +93,11 @@ import {
   StoredLikedClip,
   getLikedClipsList,
 } from './ClipsFeedModal';
-import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
+import {
+  AsiaFlixVectorLogo,
+  OFFICIAL_WATERMARK_LOGO_URL,
+  useTransparentLogo,
+} from './AnimatedChannelLogo';
 import {
   APP_LANGUAGES,
   AppLanguageCode,
@@ -572,6 +576,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [isGoogleSheetOpen, setIsGoogleSheetOpen] = useState(false);
   const [googleNameInput, setGoogleNameInput] = useState('');
   const [googleEmailInput, setGoogleEmailInput] = useState('');
+  const [googleDobInput, setGoogleDobInput] = useState('');
   const [googleSheetError, setGoogleSheetError] = useState<string | null>(null);
   const [savedGoogleAccounts, setSavedGoogleAccounts] = useState<StoredGoogleAccount[]>(() =>
     loadSavedGoogleAccounts()
@@ -1190,7 +1195,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     if (forceGate) onClose();
   };
 
-  const completeGoogleSignIn = (name: string, email: string, avatar?: string) => {
+  const completeGoogleSignIn = (name: string, email: string, avatar?: string, dobOverride?: string) => {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
     const cleanHandle =
@@ -1210,6 +1215,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       existing = undefined;
     }
 
+    const resolvedDob = (dobOverride || matchedRegistered?.dob || existing?.dob || '').trim();
+    if (!resolvedDob) {
+      setGoogleNameInput(cleanName);
+      setGoogleEmailInput(cleanEmail);
+      setGoogleSheetError('Please enter your Date of Birth to complete sign-in.');
+      return;
+    }
+
     const now = Date.now();
     const resolvedId = matchedRegistered?.id || existing?.id || `AFP-${Math.floor(100000 + Math.random() * 900000)}`;
     const resolvedName = matchedRegistered?.name || existing?.name || cleanName;
@@ -1225,13 +1238,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         lastName: parts.slice(1).join(' ') || 'Member',
         name: resolvedName,
         username: resolvedUsername,
-        dob: '',
+        dob: resolvedDob,
         email: cleanEmail,
         passwordSalt: '',
         passwordHash: '',
         avatar: resolvedAvatar,
         coverBannerUrl: resolvedCover,
         createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      });
+    } else if (!matchedRegistered.dob && resolvedDob) {
+      upsertRegisteredUser({
+        ...matchedRegistered,
+        dob: resolvedDob,
         updatedAt: now,
       });
     }
@@ -1241,7 +1260,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       id: resolvedId,
       name: resolvedName,
       username: resolvedUsername,
-      dob: matchedRegistered?.dob || existing?.dob || '',
+      dob: resolvedDob,
       contact: cleanEmail,
       pinOrPassword: '',
       avatar: resolvedAvatar,
@@ -1275,6 +1294,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
     setGoogleNameInput(nameInput.trim() || '');
     setGoogleEmailInput(contactInput.trim().includes('@') ? contactInput.trim() : '');
+    setGoogleDobInput(dobInput.trim() || '');
     setIsGoogleSheetOpen(true);
   };
 
@@ -1283,6 +1303,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setGoogleSheetError(null);
     const cleanName = googleNameInput.trim();
     const cleanEmail = googleEmailInput.trim();
+    const cleanDob = googleDobInput.trim();
     if (cleanName.length < 2) {
       setGoogleSheetError('Please enter your real full name.');
       return;
@@ -1291,7 +1312,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setGoogleSheetError('Please enter a valid Google / Gmail email address.');
       return;
     }
-    completeGoogleSignIn(cleanName, cleanEmail, avatarPhotoInput);
+    const gAge = computeAgeFromDob(cleanDob);
+    if (!cleanDob || gAge === null) {
+      setGoogleSheetError('Please select your Date of Birth.');
+      return;
+    }
+    if (gAge < 15) {
+      setGoogleSheetError('🔞 Age Restriction: You must be at least 15 years old to join AsiaFlix Prime.');
+      return;
+    }
+    completeGoogleSignIn(cleanName, cleanEmail, avatarPhotoInput, cleanDob);
   };
 
   const handleSaveHubSettings = async (e?: React.FormEvent) => {
@@ -1648,6 +1678,28 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
                   />
                 </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-bold text-zinc-400">
+                      Date of Birth (Required for Age Rating)
+                    </span>
+                    {(() => {
+                      const gAge = computeAgeFromDob(googleDobInput);
+                      return gAge !== null ? (
+                        <span className="text-[10px] font-black text-[#ff4d6d]">{gAge} yrs</span>
+                      ) : null;
+                    })()}
+                  </div>
+                  <input
+                    type="date"
+                    required
+                    max={new Date().toISOString().split('T')[0]}
+                    value={googleDobInput}
+                    onChange={(e) => setGoogleDobInput(e.target.value)}
+                    aria-label="Date of Birth"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white [color-scheme:dark]"
+                  />
+                </div>
                 {googleSheetError && (
                   <p className="text-xs font-bold text-[#ff4d6d]">{googleSheetError}</p>
                 )}
@@ -1667,17 +1719,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           {/* Desktop Top Navigation Bar */}
           <header className="relative z-30 h-16 px-8 border-b border-white/10 bg-[#050509]/85 backdrop-blur-xl flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
-              <img
-                src={transparentLogoSrc}
-                alt="AsiaFlix Prime"
-                referrerPolicy="no-referrer"
-                style={{
-                  filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 14px rgba(255,42,133,0.75))',
-                  mixBlendMode: 'screen',
-                  background: 'transparent',
-                }}
-                className="w-10 h-10 object-contain"
-              />
+              <AsiaFlixVectorLogo size={38} animated />
               <div className="flex items-baseline gap-1 text-xl font-black tracking-tight">
                 <span className="text-white">AsiaFlix</span>
                 <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
@@ -1687,7 +1729,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
 
             <div className="flex items-center gap-3">
-              {onOpenSearch && (
+              {!forceGate && onOpenSearch && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1700,19 +1742,21 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <Search className="w-4 h-4" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenSupport) {
-                    onClose();
-                    onOpenSupport();
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0b0c14] border border-white/12 hover:border-[#ff1e56]/50 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
-              >
-                <HelpCircle className="w-3.5 h-3.5 text-[#ff7a00]" />
-                <span>Help</span>
-              </button>
+              {!forceGate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenSupport) {
+                      onClose();
+                      onOpenSupport();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0b0c14] border border-white/12 hover:border-[#ff1e56]/50 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5 text-[#ff7a00]" />
+                  <span>Help</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleSelectAppLanguage(appLang === 'hi' ? 'en' : 'hi')}
@@ -1854,19 +1898,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <span>Continue with Google</span>
                     </button>
 
-                    <div className="pt-2 flex items-center justify-between">
+                    <div className="pt-2 flex items-center justify-center">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500">
                         <ShieldCheck className="w-3.5 h-3.5 text-[#ff1e56]" />
                         <span>Your data is safe with us</span>
                       </span>
-                      <button
-                        type="button"
-                        onClick={onClose}
-                        className="text-xs font-bold text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>Skip for Now</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
                     </div>
                   </div>
                 ) : (
@@ -1924,7 +1960,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-2 gap-2.5 items-end">
                           <div className="relative">
                             <AtSign className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
@@ -1938,6 +1974,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                             />
                           </div>
                           <div>
+                            <div className="flex items-center justify-between px-1 mb-0.5">
+                              <span className="text-[10px] font-bold text-zinc-400">Date of Birth / Age</span>
+                              {(() => {
+                                const calcAge = computeAgeFromDob(dobInput);
+                                return calcAge !== null ? (
+                                  <span className="text-[10px] font-black text-[#ff4d6d]">{calcAge} yrs</span>
+                                ) : null;
+                              })()}
+                            </div>
                             <input
                               type="date"
                               required
@@ -1945,7 +1990,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                               value={dobInput}
                               onChange={(e) => setDobInput(e.target.value)}
                               aria-label="Date of Birth"
-                              className="w-full px-3 py-3 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white [color-scheme:dark]"
+                              className="w-full px-3 py-2.5 rounded-2xl bg-[#0b0c14] border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white [color-scheme:dark]"
                             />
                           </div>
                         </div>
@@ -2053,7 +2098,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <span>Continue with Google</span>
                     </button>
 
-                    <div className="flex items-center justify-between pt-1 text-xs text-zinc-400">
+                    <div className="flex items-center justify-center pt-1 text-xs text-zinc-400">
                       <button
                         type="button"
                         onClick={() => {
@@ -2065,13 +2110,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         className="font-bold text-[#ff1e56] hover:underline cursor-pointer"
                       >
                         {authMode === 'signin' ? '+ Create Account' : 'Already have an account? Sign In'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onClose}
-                        className="font-bold text-zinc-400 hover:text-white cursor-pointer"
-                      >
-                        Skip for Now &gt;
                       </button>
                     </div>
                   </form>
@@ -2104,15 +2142,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
             <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-[#050509]/80 to-[#050509] pointer-events-none" />
 
-            <div className="relative z-20 max-w-md mx-auto w-full px-4 pt-4 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white text-xs font-bold cursor-pointer"
-              >
-                {appLang === 'hi' ? 'बाद में' : 'Skip for Now'}
-              </button>
-
+            <div className="relative z-20 max-w-md mx-auto w-full px-4 pt-4 flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => handleSelectAppLanguage(appLang === 'hi' ? 'en' : 'hi')}
@@ -2150,17 +2180,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           <div className="relative z-20 w-full max-w-md px-5 pb-10 -mt-6 space-y-5">
             <div className="flex flex-col items-center text-center space-y-1.5">
               <div className="flex items-center gap-2">
-                <img
-                  src={transparentLogoSrc}
-                  alt="AsiaFlix Prime"
-                  referrerPolicy="no-referrer"
-                  style={{
-                    filter: 'url(#asiaflix-remove-black) drop-shadow(0 0 16px rgba(255,42,133,0.75))',
-                    mixBlendMode: 'screen',
-                    background: 'transparent',
-                  }}
-                  className="w-11 h-11 object-contain"
-                />
+                <AsiaFlixVectorLogo size={42} animated />
                 <div className="flex items-baseline gap-1 text-2xl font-black tracking-tight">
                   <span className="text-white">AsiaFlix</span>
                   <span className="bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] bg-clip-text text-transparent">
@@ -2246,7 +2266,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5 items-end">
                     <div className="relative">
                       <AtSign className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
@@ -2260,6 +2280,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       />
                     </div>
                     <div>
+                      <div className="flex items-center justify-between px-1 mb-0.5">
+                        <span className="text-[10px] font-bold text-zinc-400">Date of Birth / Age</span>
+                        {(() => {
+                          const calcAge = computeAgeFromDob(dobInput);
+                          return calcAge !== null ? (
+                            <span className="text-[10px] font-black text-[#ff4d6d]">{calcAge} yrs</span>
+                          ) : null;
+                        })()}
+                      </div>
                       <input
                         type="date"
                         required
@@ -2267,7 +2296,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         value={dobInput}
                         onChange={(e) => setDobInput(e.target.value)}
                         aria-label="Date of Birth"
-                        className="w-full px-3 py-3 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white [color-scheme:dark] transition-colors"
+                        className="w-full px-3 py-2.5 rounded-2xl bg-[#0b0c14]/90 border border-white/12 focus:border-[#ff1e56] outline-none text-xs sm:text-sm font-semibold text-white [color-scheme:dark] transition-colors"
                       />
                     </div>
                   </div>

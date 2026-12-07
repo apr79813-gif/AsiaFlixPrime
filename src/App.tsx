@@ -792,7 +792,7 @@ export default function App() {
     );
   };
   const [isInstallRoute, setIsInstallRoute] = useState<boolean>(() => checkIsInstallRoute());
-  const [userAge, setUserAge] = useState<number | null>(() => {
+  const [, setUserAge] = useState<number | null>(() => {
     const stored = getStoredUserAge();
     if (stored !== null) return stored;
     const fromProf = computeAgeFromDob(loadVipProfile()?.dob);
@@ -802,8 +802,6 @@ export default function App() {
     }
     return null;
   });
-  const [isAgePromptOpen, setIsAgePromptOpen] = useState<boolean>(false);
-  const [ageInputDraft, setAgeInputDraft] = useState<string>('18');
 
   const [isAppDownloadModalOpen, setIsAppDownloadModalOpen] = useState<boolean>(false);
 
@@ -2148,6 +2146,10 @@ export default function App() {
         return;
       }
       if (isProfileModalOpen || isFirstTimeProfileGateOpen) {
+        if (!vipProfile && !isInstallRoute) {
+          finishTick();
+          return;
+        }
         setIsProfileModalOpen(false);
         setIsFirstTimeProfileGateOpen(false);
         setActiveAppTab('home');
@@ -2375,14 +2377,7 @@ export default function App() {
     return () => clearInterval(pollInterval);
   }, []);
 
-  // Show 1-time clean Age Selection prompt if userAge is unset & not on /install
-  useEffect(() => {
-    if (isInstallRoute || showAppSplash || appLockState.isLocked) return;
-    if (userAge === null) {
-      const t = window.setTimeout(() => setIsAgePromptOpen(true), 450);
-      return () => window.clearTimeout(t);
-    }
-  }, [userAge, isInstallRoute, showAppSplash, appLockState.isLocked]);
+  // Age compliance is collected cleanly via Date of Birth inside Sign Up / Profile.
 
   // 4-Minute Automated Telegram Channel Release Poller (compares all episode/movie links against postedEpisodeHashes)
   useEffect(() => {
@@ -5646,6 +5641,7 @@ export default function App() {
       isMusicOpen ||
       isAsiaFlixUseOpen ||
       isProfileModalOpen ||
+      (!vipProfile && !isInstallRoute) ||
       isFirstTimeProfileGateOpen ||
       isAppDownloadModalOpen ||
       isAppUpdateModalOpen ||
@@ -5653,7 +5649,6 @@ export default function App() {
       isLanguageModalOpen ||
       rouletteState.isOpen ||
       isBirthdayModalOpen ||
-      isAgePromptOpen ||
       (appLockState.isLocked && !isAdminOpen)
   );
 
@@ -7124,10 +7119,11 @@ export default function App() {
         showAdminClipCount={effectiveAdminUi}
       />
 
-      {/* 16. VIP USER PROFILE HUB & FIRST-TIME PROFILE GATE */}
+      {/* 16. MANDATORY LOGIN GATE & VIP USER PROFILE HUB */}
       <UserProfileModal
-        isOpen={isProfileModalOpen || (isInstalledApp && isFirstTimeProfileGateOpen)}
+        isOpen={isProfileModalOpen || (!vipProfile && !isInstallRoute && !showAppSplash)}
         onClose={() => {
+          if (!vipProfile && !isInstallRoute) return;
           setIsProfileModalOpen(false);
           if (isFirstTimeProfileGateOpen) {
             setIsFirstTimeProfileGateOpen(false);
@@ -7139,7 +7135,7 @@ export default function App() {
           }
           if (activeAppTab === 'profile') setActiveAppTab('home');
         }}
-        forceGate={isInstalledApp && isFirstTimeProfileGateOpen && !vipProfile}
+        forceGate={!vipProfile && !isInstallRoute}
         profile={vipProfile}
         onSaveProfile={(next) => {
           setVipProfile(next);
@@ -7930,73 +7926,6 @@ export default function App() {
         document.body
       )}
 
-      {/* 23. ONE-TIME STRICT AGE SELECTION GATE FOR 18+ CONTENT COMPLIANCE */}
-      {isAgePromptOpen && !isInstallRoute && typeof document !== 'undefined' && createPortal(
-        <div
-          className="fixed inset-0 z-[100001] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Select Your Age"
-        >
-          <div className="w-full max-w-sm rounded-3xl bg-[#0e101c] border border-white/15 shadow-[0_25px_75px_rgba(0,0,0,0.95)] p-6 space-y-4 text-center">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#ff1e56]/40 text-[#ff4d6d] text-[11px] font-black uppercase tracking-wider">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Viewer Safety Verification</span>
-            </div>
-            <h2 className="text-xl font-black text-white tracking-tight">Select Your Age</h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Enter your current age so AsiaFlix Prime can enforce 18+ content protection accurately on your device.
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { label: 'Under 18', val: '15' },
-                { label: '18 – 24', val: '20' },
-                { label: '25+', val: '26' },
-              ].map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => setAgeInputDraft(preset.val)}
-                  className={`py-2 px-2 rounded-xl border text-xs font-extrabold cursor-pointer transition-all ${
-                    ageInputDraft === preset.val
-                      ? 'bg-[#e50914]/25 border-[#ff1e56] text-white'
-                      : 'bg-white/[0.05] border-white/10 text-zinc-300 hover:bg-white/[0.1]'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const n = Math.max(5, Math.min(110, parseInt(ageInputDraft, 10) || 18));
-                setStoredUserAge(n);
-                setUserAge(n);
-                setIsAgePromptOpen(false);
-              }}
-              className="space-y-3"
-            >
-              <input
-                type="number"
-                min={5}
-                max={110}
-                value={ageInputDraft}
-                onChange={(e) => setAgeInputDraft(e.target.value)}
-                className="w-full px-4 py-3 rounded-2xl bg-black/60 border border-white/15 focus:border-[#ff1e56] text-center text-lg font-black text-white outline-none"
-                aria-label="Your age in years"
-              />
-              <button
-                type="submit"
-                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] hover:brightness-110 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] cursor-pointer transition-all"
-              >
-                Continue to AsiaFlix Prime
-              </button>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
     </div>
   );
 }

@@ -697,6 +697,39 @@ function drawLeafBoxRectPath(
   ctx.closePath();
 }
 
+async function loadTransparentOfficialLogoCanvas(logoUrl?: string): Promise<HTMLCanvasElement | null> {
+  if (typeof document === 'undefined') return null;
+  const candidates = Array.from(
+    new Set([logoUrl?.trim() || '', '/logo-watermark.png', '/pwa-512x512.png'].filter(Boolean))
+  );
+  for (const cand of candidates) {
+    const img = await loadImageForCanvas(cand);
+    if (!img || img.width <= 0 || img.height <= 0) continue;
+    try {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth || img.width;
+      c.height = img.naturalHeight || img.height;
+      const cctx = c.getContext('2d', { willReadFrequently: true });
+      if (!cctx) continue;
+      cctx.drawImage(img, 0, 0, c.width, c.height);
+      const id = cctx.getImageData(0, 0, c.width, c.height);
+      const d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        const maxC = Math.max(d[i], d[i + 1], d[i + 2]);
+        if (maxC < 85) {
+          d[i + 3] = 0;
+        }
+      }
+      cctx.putImageData(id, 0, 0);
+      return c;
+    } catch {
+      // Fallback cleanly if image is tainted
+    }
+  }
+  return null;
+}
+
 function drawVertical3DAsiaFlixLogoOnCanvas(
   ctx: CanvasRenderingContext2D,
   centerX: number,
@@ -708,92 +741,82 @@ function drawVertical3DAsiaFlixLogoOnCanvas(
   const cy = topY + sphereRadius;
   const r = sphereRadius;
 
-  // Ambient shadow under 3D sphere
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = 22;
-  ctx.shadowOffsetY = 4;
+  // Draw 3D swirling sphere with TRUE transparent rounded-triangle center cutout on temp canvas
+  const pad = 12;
+  const size = Math.ceil((r + pad) * 2);
+  const sCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (sCanvas) {
+    sCanvas.width = size;
+    sCanvas.height = size;
+    const sc = sCanvas.getContext('2d');
+    if (sc) {
+      const scx = size / 2;
+      const scy = size / 2;
 
-  // Base 3D sphere gradient
-  const coreGrad = ctx.createRadialGradient(cx - r * 0.28, cy - r * 0.34, r * 0.12, cx, cy, r);
-  coreGrad.addColorStop(0, '#ffb347');
-  coreGrad.addColorStop(0.34, '#ff3b6b');
-  coreGrad.addColorStop(0.75, '#e50914');
-  coreGrad.addColorStop(1, '#5c0211');
-  ctx.fillStyle = coreGrad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
+      sc.save();
+      sc.beginPath();
+      sc.arc(scx, scy, r, 0, Math.PI * 2);
+      sc.clip();
 
-  // Clip swirling ribbons inside sphere
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
+      // Ribbon 1: Crimson core swirl
+      const coreG = sc.createLinearGradient(scx - r, scy - r, scx + r, scy + r);
+      coreG.addColorStop(0, '#FF5500');
+      coreG.addColorStop(0.5, '#F43F5E');
+      coreG.addColorStop(1, '#9D0B3C');
+      sc.fillStyle = coreG;
+      sc.fillRect(scx - r, scy - r, r * 2, r * 2);
 
-  // Upper 3D swirling ribbon wave
-  const ribA = ctx.createLinearGradient(cx - r, cy - r * 0.5, cx + r, cy + r * 0.4);
-  ribA.addColorStop(0, 'rgba(255, 209, 102, 0.92)');
-  ribA.addColorStop(0.45, 'rgba(255, 94, 58, 0.88)');
-  ribA.addColorStop(1, 'rgba(184, 4, 40, 0.92)');
-  ctx.fillStyle = ribA;
-  ctx.beginPath();
-  ctx.moveTo(cx - r * 0.95, cy - r * 0.05);
-  ctx.bezierCurveTo(cx - r * 0.72, cy - r * 0.88, cx + r * 0.55, cy - r * 1.05, cx + r * 1.0, cy - r * 0.15);
-  ctx.bezierCurveTo(cx + r * 0.58, cy - r * 0.55, cx - r * 0.25, cy - r * 0.62, cx - r * 0.95, cy - r * 0.05);
-  ctx.closePath();
-  ctx.fill();
+      // Ribbon 2: Orange top sweeping arc
+      const orbOrange = sc.createLinearGradient(scx - r * 0.5, scy - r, scx + r, scy);
+      orbOrange.addColorStop(0, '#FF7A00');
+      orbOrange.addColorStop(0.55, '#FF5500');
+      orbOrange.addColorStop(1, '#F43F5E');
+      sc.fillStyle = orbOrange;
+      sc.beginPath();
+      sc.moveTo(scx - r * 0.1, scy - r * 1.02);
+      sc.bezierCurveTo(scx + r * 0.68, scy - r * 1.02, scx + r * 1.05, scy - r * 0.45, scx + r * 1.02, scy + r * 0.08);
+      sc.bezierCurveTo(scx + r * 0.55, scy - r * 0.28, scx + r * 0.15, scy - r * 0.45, scx - r * 0.1, scy - r * 1.02);
+      sc.closePath();
+      sc.fill();
 
-  // Lower 3D swirling ribbon wave
-  const ribB = ctx.createLinearGradient(cx + r, cy - r * 0.2, cx - r, cy + r);
-  ribB.addColorStop(0, 'rgba(255, 138, 0, 0.9)');
-  ribB.addColorStop(0.5, 'rgba(255, 30, 122, 0.92)');
-  ribB.addColorStop(1, 'rgba(130, 3, 28, 0.95)');
-  ctx.fillStyle = ribB;
-  ctx.beginPath();
-  ctx.moveTo(cx + r * 0.95, cy + r * 0.08);
-  ctx.bezierCurveTo(cx + r * 0.72, cy + r * 0.92, cx - r * 0.55, cy + r * 1.05, cx - r * 1.0, cy + r * 0.15);
-  ctx.bezierCurveTo(cx - r * 0.55, cy + r * 0.58, cx + r * 0.28, cy + r * 0.62, cx + r * 0.95, cy + r * 0.08);
-  ctx.closePath();
-  ctx.fill();
+      // Ribbon 3: Magenta lower swirling fold
+      const orbMagenta = sc.createLinearGradient(scx + r, scy - r * 0.2, scx - r, scy + r);
+      orbMagenta.addColorStop(0, '#F43F5E');
+      orbMagenta.addColorStop(0.55, '#D946EF');
+      orbMagenta.addColorStop(1, '#A21CAF');
+      sc.fillStyle = orbMagenta;
+      sc.beginPath();
+      sc.moveTo(scx + r * 0.98, scy - r * 0.12);
+      sc.bezierCurveTo(scx + r * 1.05, scy + r * 0.68, scx + r * 0.45, scy + r * 1.08, scx - r * 0.82, scy + r * 0.55);
+      sc.bezierCurveTo(scx - r * 0.35, scy + r * 0.65, scx + r * 0.35, scy + r * 0.45, scx + r * 0.98, scy - r * 0.12);
+      sc.closePath();
+      sc.fill();
+      sc.restore();
 
-  // Specular highlight crest
-  ctx.save();
-  ctx.translate(cx - r * 0.24, cy - r * 0.54);
-  ctx.rotate(-0.36);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.30)';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.42, r * 0.15, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-  ctx.restore();
+      // Cut out transparent rounded-triangle center (zero white triangle)
+      sc.save();
+      sc.globalCompositeOperation = 'destination-out';
+      sc.fillStyle = '#000';
+      const triL = scx - r * 0.24;
+      const triR = scx + r * 0.38;
+      const triH = r * 0.36;
+      sc.beginPath();
+      sc.moveTo(triL, scy - triH + 3);
+      sc.quadraticCurveTo(triL, scy - triH, triL + 4, scy - triH + 2);
+      sc.lineTo(triR - 2, scy - 3);
+      sc.quadraticCurveTo(triR + 2, scy, triR - 2, scy + 3);
+      sc.lineTo(triL + 4, scy + triH - 2);
+      sc.quadraticCurveTo(triL, scy + triH, triL, scy + triH - 3);
+      sc.closePath();
+      sc.fill();
+      sc.restore();
 
-  // Rim highlight
-  const rimGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-  rimGrad.addColorStop(0, 'rgba(255, 224, 138, 0.92)');
-  rimGrad.addColorStop(0.5, 'rgba(255, 42, 133, 0.85)');
-  rimGrad.addColorStop(1, 'rgba(255, 107, 53, 0.88)');
-  ctx.strokeStyle = rimGrad;
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Sculpted white play triangle
-  ctx.shadowColor = 'rgba(43, 0, 9, 0.58)';
-  ctx.shadowBlur = 7;
-  ctx.shadowOffsetY = 2;
-  ctx.fillStyle = '#ffffff';
-  const triL = cx - r * 0.23;
-  const triR = cx + r * 0.38;
-  const triHalfH = r * 0.38;
-  ctx.beginPath();
-  ctx.moveTo(triL, cy - triHalfH);
-  ctx.lineTo(triR, cy);
-  ctx.lineTo(triL, cy + triHalfH);
-  ctx.closePath();
-  ctx.fill();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.82)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 4;
+      ctx.drawImage(sCanvas, cx - scx, cy - scy);
+    }
+  }
 
   // Wordmark: bold white "AsiaFlix" below sphere
   const wordY = cy + r + 20;
@@ -1143,55 +1166,64 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillStyle = topScrim;
   ctx.fillRect(0, 0, 1280, 160);
 
-  // 4. Top-Left: Crystal-Clear Vertical 3D Swirling AsiaFlix Prime Logo (Zero Black Box)
-  drawVertical3DAsiaFlixLogoOnCanvas(ctx, 88, 22, 34);
+  // 4. Top-Left: Exact 3D Swirling Ribbon Sphere Logo (Transparent Center Cutout, Zero Black Box)
+  const cleanOfficialLogo = await loadTransparentOfficialLogoCanvas(payload.logoUrl);
+  if (cleanOfficialLogo && cleanOfficialLogo.width > 0 && cleanOfficialLogo.height > 0) {
+    ctx.save();
+    const logoDrawW = 128;
+    const logoDrawH = Math.round((cleanOfficialLogo.height / cleanOfficialLogo.width) * logoDrawW);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.82)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 4;
+    ctx.drawImage(cleanOfficialLogo, 34, 20, logoDrawW, logoDrawH);
+    ctx.restore();
+  } else {
+    drawVertical3DAsiaFlixLogoOnCanvas(ctx, 88, 22, 34);
+  }
 
-  // Helper to paint sleek frosted glassmorphic pill buttons
+  // Helper to paint Whitish-Reddish Mixed Flame Frosted Glass pills ("NEW RELEASE", "IN HINDI DUBBED", "WATCH NOW")
   const paintFrostedGlassPill = (
     gx: number,
     gy: number,
     gw: number,
     gh: number,
     radius: number,
-    accentHex = 'rgba(244, 63, 94, 0.28)'
+    _accentHex = 'rgba(244, 63, 94, 0.52)'
   ) => {
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
-    ctx.shadowBlur = 22;
-    ctx.shadowOffsetY = 6;
+    // Warm crimson-flame outer glow
+    ctx.shadowColor = 'rgba(244, 63, 94, 0.65)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 4;
 
-    ctx.fillStyle = 'rgba(16, 17, 28, 0.58)';
+    // Multi-stop Whitish-Reddish Mixed Flame Frosted Glass gradient
+    const flameGlassGrad = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
+    flameGlassGrad.addColorStop(0.0, 'rgba(255, 240, 245, 0.34)');
+    flameGlassGrad.addColorStop(0.45, 'rgba(244, 63, 94, 0.52)');
+    flameGlassGrad.addColorStop(1.0, 'rgba(255, 100, 50, 0.48)');
+    ctx.fillStyle = flameGlassGrad;
     drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
     ctx.fill();
 
-    // Subtle frosted inner glow
+    // Top-half specular white glass reflection overlay
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
-    const innerGlow = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
-    innerGlow.addColorStop(0, accentHex);
-    innerGlow.addColorStop(0.55, 'rgba(255, 255, 255, 0.08)');
-    innerGlow.addColorStop(1, 'rgba(255, 122, 0, 0.16)');
-    ctx.fillStyle = innerGlow;
-    drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
-    ctx.fill();
-
-    // Top specular glass highlight
-    const topGloss = ctx.createLinearGradient(gx, gy, gx, gy + gh * 0.5);
-    topGloss.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    const topGloss = ctx.createLinearGradient(gx, gy, gx, gy + gh * 0.52);
+    topGloss.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
     topGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = topGloss;
     drawRoundedRectPath(ctx, gx + 1.5, gy + 1.5, gw - 3, gh * 0.5, Math.max(4, radius - 2));
     ctx.fill();
 
-    // Crisp glass border
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    // Bright 1.5px whitish-rose glass border
+    ctx.strokeStyle = 'rgba(255, 225, 232, 0.78)';
     ctx.lineWidth = 1.5;
     drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
     ctx.stroke();
     ctx.restore();
   };
 
-  // 5. Top-Right: Frosted Glassmorphic Audio Badge + Exact Red/White 18+ Leaf-Box Logo
+  // 5. Top-Right: Whitish-Reddish Flame Glass Audio Badge + Exact Red/White 18+ Leaf-Box Logo
   const rawAudioLow = (payload.audioLabel || 'Hindi Dubbed').toLowerCase();
   const audioPillText = rawAudioLow.includes('fan')
     ? 'HINDI FAN DUBBED'
@@ -1207,16 +1239,7 @@ export async function renderBrandedEpisodeBannerBlob(
   const pillX = 1280 - 38 - pillW;
   const pillY = 30;
 
-  paintFrostedGlassPill(
-    pillX,
-    pillY,
-    pillW,
-    pillH,
-    21,
-    rawAudioLow.includes('orig') || rawAudioLow.includes('sub')
-      ? 'rgba(56, 189, 248, 0.28)'
-      : 'rgba(244, 63, 94, 0.28)'
-  );
+  paintFrostedGlassPill(pillX, pillY, pillW, pillH, 21);
 
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';

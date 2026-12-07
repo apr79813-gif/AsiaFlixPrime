@@ -750,6 +750,7 @@ export default function App() {
   const [activeAppTab, setActiveAppTab] = useState<'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile'>('home');
   const [isStreamDirectoryOpen, setIsStreamDirectoryOpen] = useState<boolean>(false);
   const [streamDirSearch, setStreamDirSearch] = useState<string>('');
+  const [streamDirYear, setStreamDirYear] = useState<string>('all');
   const [vipProfile, setVipProfile] = useState<VipProfile | null>(() => loadVipProfile());
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
@@ -7300,41 +7301,84 @@ export default function App() {
             {(() => {
               const q = streamDirSearch.trim().toLowerCase();
               const isValidLink = (u?: string) => Boolean(u && /^(https?:\/\/|\/\/|\/api\/|blob:)/i.test(u.trim()));
-              const entries = dramas
-                .filter((d) => {
-                  if (q && !d.title.toLowerCase().includes(q) && !d.category.toLowerCase().includes(q)) {
-                    return false;
-                  }
-                  const hasMovie =
-                    isValidLink(d.movieStreamLink) ||
-                    isValidLink(d.movieFanDubStreamLink) ||
-                    isValidLink(d.movieEngSubStreamLink);
-                  const hasEp = (d.episodes || []).some(
+              const streamableDramas = dramas.filter((d) => {
+                const hasMovie =
+                  isValidLink(d.movieStreamLink) ||
+                  isValidLink(d.movieFanDubStreamLink) ||
+                  isValidLink(d.movieEngSubStreamLink);
+                const hasEp = (d.episodes || []).some(
+                  (ep) =>
+                    isValidLink(ep.streamLink) ||
+                    isValidLink(ep.hindiFanDubStreamLink) ||
+                    isValidLink(ep.engSubStreamLink)
+                );
+                const hasSeasonEp = (d.seasons || []).some((sz) =>
+                  (sz.episodes || []).some(
                     (ep) =>
                       isValidLink(ep.streamLink) ||
                       isValidLink(ep.hindiFanDubStreamLink) ||
                       isValidLink(ep.engSubStreamLink)
-                  );
-                  const hasSeasonEp = (d.seasons || []).some((sz) =>
-                    (sz.episodes || []).some(
-                      (ep) =>
-                        isValidLink(ep.streamLink) ||
-                        isValidLink(ep.hindiFanDubStreamLink) ||
-                        isValidLink(ep.engSubStreamLink)
-                    )
-                  );
-                  return hasMovie || hasEp || hasSeasonEp;
-                });
-
-              if (entries.length === 0) {
-                return (
-                  <div className="py-16 text-center rounded-2xl bg-white/[0.03] border border-white/10 p-6">
-                    <p className="text-sm font-bold text-zinc-300">No matching streamable series found.</p>
-                  </div>
+                  )
                 );
-              }
+                return hasMovie || hasEp || hasSeasonEp;
+              });
 
-              return entries.map((d) => {
+              const yearBuckets = [
+                { id: 'all', label: 'All Years', count: streamableDramas.length },
+                { id: '2026', label: '2026', count: streamableDramas.filter((d) => Number(d.releaseYear) === 2026).length },
+                { id: '2025', label: '2025', count: streamableDramas.filter((d) => Number(d.releaseYear) === 2025).length },
+                { id: '2024', label: '2024', count: streamableDramas.filter((d) => Number(d.releaseYear) === 2024).length },
+                { id: '2023', label: '2023', count: streamableDramas.filter((d) => Number(d.releaseYear) === 2023).length },
+                { id: '2022', label: '2022', count: streamableDramas.filter((d) => Number(d.releaseYear) === 2022).length },
+                { id: 'older', label: 'Older', count: streamableDramas.filter((d) => Number(d.releaseYear || 0) > 0 && Number(d.releaseYear) < 2022).length },
+              ];
+
+              const entries = streamableDramas.filter((d) => {
+                if (q && !d.title.toLowerCase().includes(q) && !d.category.toLowerCase().includes(q)) {
+                  return false;
+                }
+                const yr = Number(d.releaseYear || 0);
+                if (streamDirYear === 'older') {
+                  return yr > 0 && yr < 2022;
+                }
+                if (streamDirYear !== 'all') {
+                  return String(yr) === streamDirYear;
+                }
+                return true;
+              });
+
+              return (
+                <>
+                  {/* Release Year Filter Bar */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400 shrink-0 pr-1">
+                      Release Year:
+                    </span>
+                    {yearBuckets.map((yb) => {
+                      const active = streamDirYear === yb.id;
+                      return (
+                        <button
+                          key={`stream-yr-${yb.id}`}
+                          type="button"
+                          onClick={() => setStreamDirYear(yb.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap border transition-all cursor-pointer shrink-0 ${
+                            active
+                              ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] border-[#ff4d6d] text-white shadow-[0_0_12px_rgba(229,9,20,0.45)]'
+                              : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/10 text-zinc-300'
+                          }`}
+                        >
+                          {yb.label} <span className="opacity-70 tabular-nums">({yb.count})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {entries.length === 0 ? (
+                    <div className="py-16 text-center rounded-2xl bg-white/[0.03] border border-white/10 p-6">
+                      <p className="text-sm font-bold text-zinc-300">No matching streamable series found.</p>
+                    </div>
+                  ) : (
+                    entries.map((d) => {
                 const isFilm = isMovieContent(d);
                 const epMap = new Map<number, { epNum: number; label: string; duration?: string }>();
                 const allEps = [
@@ -7373,6 +7417,11 @@ export default function App() {
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h3 className="text-sm sm:text-base font-black text-white truncate">{d.title}</h3>
+                          {d.releaseYear && (
+                            <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-black text-amber-300 tabular-nums">
+                              {d.releaseYear}
+                            </span>
+                          )}
                           <span className="px-2 py-0.5 rounded bg-[#e50914]/20 border border-[#e50914]/40 text-[10px] font-black text-red-200 uppercase">
                             {d.category}
                           </span>
@@ -7433,8 +7482,11 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                );
-              });
+                    );
+                  })
+                  )}
+                </>
+              );
             })()}
           </div>
         </div>,

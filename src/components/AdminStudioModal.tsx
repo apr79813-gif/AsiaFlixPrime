@@ -327,6 +327,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [tgControllerFeedback, setTgControllerFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [editingTgMessageId, setEditingTgMessageId] = useState<number | null>(null);
   const [editingTgText, setEditingTgText] = useState('');
+  const [tgPosterSeriesFilter, setTgPosterSeriesFilter] = useState<'stream' | 'non-stream'>('stream');
   const [selectedControllerSeriesId, setSelectedControllerSeriesId] = useState<string>(() => dramas[0]?.id || '');
   const [tgControllerEpInput, setTgControllerEpInput] = useState<string>(() =>
     dramas[0]?.isMovie ? 'Full Movie' : '1'
@@ -5446,14 +5447,93 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </select>
                   </div>
 
-                  {/* Simple 3-Field Branded Series Release Poster With Live Episode Verification */}
+                  {/* Simple 3-Field Branded Series Release Poster With Stream/Non-Stream Tabs & Live Verification */}
+                  {(() => {
+                    const isValidPosterLink = (u?: string) =>
+                      Boolean(u && /^(https?:\/\/|\/\/|\/api\/|blob:)/i.test(u.trim()));
+                    const isPosterDramaStreamable = (d: DramaItem): boolean => {
+                      const hasMovie =
+                        isValidPosterLink(d.movieStreamLink) ||
+                        isValidPosterLink(d.movieFanDubStreamLink) ||
+                        isValidPosterLink(d.movieEngSubStreamLink);
+                      const hasEp = (d.episodes || []).some(
+                        (ep) =>
+                          isValidPosterLink(ep.streamLink) ||
+                          isValidPosterLink(ep.hindiFanDubStreamLink) ||
+                          isValidPosterLink(ep.engSubStreamLink)
+                      );
+                      const hasSeasonEp = (d.seasons || []).some((sz) =>
+                        (sz.episodes || []).some(
+                          (ep) =>
+                            isValidPosterLink(ep.streamLink) ||
+                            isValidPosterLink(ep.hindiFanDubStreamLink) ||
+                            isValidPosterLink(ep.engSubStreamLink)
+                        )
+                      );
+                      return hasMovie || hasEp || hasSeasonEp;
+                    };
+                    const streamPosterDramas = localDramas.filter(isPosterDramaStreamable);
+                    const nonStreamPosterDramas = localDramas.filter((d) => !isPosterDramaStreamable(d));
+                    const filteredPosterDramas =
+                      tgPosterSeriesFilter === 'stream' ? streamPosterDramas : nonStreamPosterDramas;
+                    const activeSelectId = filteredPosterDramas.some((d) => d.id === selectedControllerSeriesId)
+                      ? selectedControllerSeriesId
+                      : filteredPosterDramas[0]?.id || '';
+
+                    return (
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
-                    <span className="text-[11px] font-black text-amber-300 block">
-                      🎬 Drop 16:9 Release Poster Card to {tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Groups/Channels' : tgTargetScope}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-black text-amber-300">
+                        🎬 Drop 16:9 Release Poster Card to {tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Groups/Channels' : tgTargetScope}
+                      </span>
+                      <div className="inline-flex items-center p-0.5 rounded-lg bg-black/45 border border-white/10 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTgPosterSeriesFilter('stream');
+                            if (streamPosterDramas[0]) {
+                              setSelectedControllerSeriesId(streamPosterDramas[0].id);
+                              setTgControllerEpInput(
+                                streamPosterDramas[0].isMovie
+                                  ? 'Full Movie'
+                                  : String(streamPosterDramas[0].episodes?.length || 1)
+                              );
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer ${
+                            tgPosterSeriesFilter === 'stream'
+                              ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white shadow'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          📡 Stream Series ({streamPosterDramas.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTgPosterSeriesFilter('non-stream');
+                            if (nonStreamPosterDramas[0]) {
+                              setSelectedControllerSeriesId(nonStreamPosterDramas[0].id);
+                              setTgControllerEpInput(
+                                nonStreamPosterDramas[0].isMovie
+                                  ? 'Full Movie'
+                                  : String(nonStreamPosterDramas[0].episodes?.length || 1)
+                              );
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer ${
+                            tgPosterSeriesFilter === 'non-stream'
+                              ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          🎬 Non-Stream Series ({nonStreamPosterDramas.length})
+                        </button>
+                      </div>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                       <select
-                        value={selectedControllerSeriesId}
+                        value={activeSelectId}
                         onChange={(e) => {
                           const nextId = e.target.value;
                           setSelectedControllerSeriesId(nextId);
@@ -5467,11 +5547,17 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         aria-label="Select Series"
                         className="sm:col-span-2 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs font-bold text-white outline-none"
                       >
-                        {localDramas.map((d) => (
-                          <option key={`tg-ctrl-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
-                            {d.title} ({d.defaultAudio})
+                        {filteredPosterDramas.length === 0 ? (
+                          <option value="" className="bg-[#0b0d17] text-zinc-400">
+                            No series in this category
                           </option>
-                        ))}
+                        ) : (
+                          filteredPosterDramas.map((d) => (
+                            <option key={`tg-ctrl-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
+                              [{isPosterDramaStreamable(d) ? '📡 STREAM' : '🎬 NON-STREAM'}] {d.title} ({d.releaseYear || 'N/A'}) • {d.defaultAudio}
+                            </option>
+                          ))
+                        )}
                       </select>
 
                       <input
@@ -5504,9 +5590,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <div className="flex justify-end">
                       <button
                         type="button"
-                        disabled={isSendingSeriesCard || !selectedControllerSeriesId}
+                        disabled={isSendingSeriesCard || !activeSelectId}
                         onClick={async () => {
-                          const target = localDramas.find((d) => d.id === selectedControllerSeriesId);
+                          const target = localDramas.find((d) => d.id === activeSelectId);
                           if (!target) return;
                           setTgControllerFeedback(null);
 
@@ -5591,7 +5677,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             resolvedDeepLinkEp = targetEpNum;
                           }
 
-                          if (!isVerifiedAvailable) {
+                          const requiresStreamVerification =
+                            tgPosterSeriesFilter === 'stream' && isPosterDramaStreamable(target);
+                          if (requiresStreamVerification && !isVerifiedAvailable) {
                             setTgControllerFeedback({
                               type: 'error',
                               message:
@@ -5697,6 +5785,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </button>
                     </div>
                   </div>
+                    );
+                  })()}
 
                   {/* Custom Group Post Composer */}
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">

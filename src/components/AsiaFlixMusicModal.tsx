@@ -30,13 +30,14 @@ import { DramaItem, MusicVideoItem } from '../types/drama';
 import {
   SubtitleCue,
   DramaWikiDetails,
+  ExtractedQualityStream,
   fetchSubtitleTextWithFallback,
   parseSrtOrVttContent,
   resolveUniversalVideoSource,
   resolveExternalAudioStream,
   normalizeSubtitleUrl,
   formatTimeSeconds,
-  resolveArchiveOrgDirectStream,
+  resolveArchiveOrgMultiQualityStreams,
   resolveOkRuOrVkNativeStream,
   getDynamicVideoEngagement,
   formatCompactMetric,
@@ -104,6 +105,15 @@ function classifyKineticCues(rawCues: SubtitleCue[], totalDurationSec: number, i
       text: txt,
     }));
   }
+  const placeholderMusicCueRe =
+    /^(?:\[?\s*(?:music|instrumental|singing|applause|cheering|intro|outro|audio)\s*\]?|\(?\s*(?:music|instrumental|singing|applause|cheering)\s*\)?|[♪♫\s._-]+)$/i;
+
+  baseCues = baseCues
+    .map((c) => ({
+      ...c,
+      text: c.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+    }))
+    .filter((c) => c.text.length > 0 && !placeholderMusicCueRe.test(c.text));
 
   const freqMap = new Map<string, number>();
   baseCues.forEach((c) => {
@@ -331,7 +341,11 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   const [duration, setDuration] = useState<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [rawSrtCues, setRawSrtCues] = useState<SubtitleCue[]>([]);
-  const [lyricsEnabled, setLyricsEnabled] = useState<boolean>(true);
+  type MusicQualityOption = '1080p HD' | '720p' | '480p' | 'Auto';
+  const [selectedQuality, setSelectedQuality] = useState<MusicQualityOption>('1080p HD');
+  const [isQualityMenuOpen, setIsQualityMenuOpen] = useState<boolean>(false);
+  const availableQualitiesRef = useRef<ExtractedQualityStream[]>([]);
+  const pendingQualitySeekTimeRef = useRef<number | null>(null);
   const [playerControlsVisible, setPlayerControlsVisible] = useState<boolean>(true);
   const [wikiDetails, setWikiDetails] = useState<DramaWikiDetails | null>(null);
   const [wikiLoading, setWikiLoading] = useState<boolean>(false);
@@ -491,6 +505,31 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     setIsPlaying(false);
     setRawSrtCues([]);
     setResolvedAudioSrc('');
+    setIsQualityMenuOpen(false);
+    availableQualitiesRef.current = [];
+    pendingQualitySeekTimeRef.current = null;
+
+    const pickStreamForQuality = (
+      streams: ExtractedQualityStream[],
+      pref: MusicQualityOption
+    ): string => {
+      if (!streams || streams.length === 0) return '';
+      const sorted = [...streams].sort((a, b) => (b.height || 0) - (a.height || 0));
+      if (pref === 'Auto' || pref === '1080p HD') {
+        return sorted[0]?.proxiedUrl || sorted[0]?.url || '';
+      }
+      if (pref === '720p') {
+        const hit =
+          sorted.find((s) => (s.height || 0) <= 720 && (s.height || 0) >= 540) ||
+          sorted.find((s) => (s.height || 0) <= 720) ||
+          sorted[0];
+        return hit?.proxiedUrl || hit?.url || '';
+      }
+      const low =
+        sorted.find((s) => (s.height || 0) <= 480 && (s.height || 0) >= 360) ||
+        sorted[sorted.length - 1];
+      return low?.proxiedUrl || low?.url || '';
+    };
 
     const loadVideoFirst = async () => {
       const meta = resolveUniversalVideoSource(activeTrack.streamUrl, 0);
@@ -498,14 +537,18 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       let useIframe = meta.type === 'iframe';
 
       if (meta.asyncProvider?.provider === 'archive') {
-        const direct = await resolveArchiveOrgDirectStream(meta.asyncProvider.id);
-        if (direct) {
-          finalVid = direct;
+        const streams = await resolveArchiveOrgMultiQualityStreams(meta.asyncProvider.id);
+        availableQualitiesRef.current = streams;
+        const picked = pickStreamForQuality(streams, selectedQuality);
+        if (picked) {
+          finalVid = picked;
           useIframe = false;
         }
       } else if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
         const res = await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
-        const best = res.streams[0]?.proxiedUrl || res.proxiedHlsUrl || '';
+        availableQualitiesRef.current = res.streams || [];
+        const picked = pickStreamForQuality(res.streams || [], selectedQuality);
+        const best = picked || res.proxiedHlsUrl || '';
         if (best) {
           finalVid = best;
           useIframe = false;
@@ -647,62 +690,65 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
   );
 
   const activeKineticCue = useMemo(() => {
-    if (!lyricsEnabled || currentTime <= 0.05) return null;
+    if (currentTime <= 0.05) return null;
     return kineticCues.find((c) => currentTime >= c.start && currentTime <= c.end) || null;
-  }, [kineticCues, currentTime, lyricsEnabled]);
+  }, [kineticCues, currentTime]);
 
   const nextKineticCue = useMemo(() => {
-    if (!lyricsEnabled || kineticCues.length === 0) return null;
+    if (kineticCues.length === 0) return null;
     if (activeKineticCue) {
       const idx = kineticCues.findIndex((c) => c.id === activeKineticCue.id);
       return idx >= 0 && idx + 1 < kineticCues.length ? kineticCues[idx + 1] : null;
     }
     return kineticCues.find((c) => c.start > currentTime && c.start - currentTime <= 5) || null;
-  }, [kineticCues, activeKineticCue, currentTime, lyricsEnabled]);
-
-  const cueFillProgressPct = useMemo(() => {
-    if (!activeKineticCue) return 0;
-    const span = Math.max(0.25, activeKineticCue.end - activeKineticCue.start);
-    return Math.min(100, Math.max(0, ((currentTime - activeKineticCue.start) / span) * 100));
-  }, [activeKineticCue, currentTime]);
-
-  const showBrandTagForKineticCue = useMemo(() => {
-    if (!activeKineticCue || kineticCues.length === 0) return false;
-    const idx = kineticCues.findIndex((c) => c.id === activeKineticCue.id);
-    if (idx < 0) return false;
-    const len = kineticCues.length;
-    if (len < 4) return idx === 0 || idx === len - 1;
-    const p35 = Math.floor(len * 0.35);
-    const p70 = Math.floor(len * 0.7);
-    const pEnd = Math.max(0, len - 2);
-    return idx === 2 || idx === p35 || idx === p70 || idx === pEnd;
-  }, [activeKineticCue, kineticCues]);
+  }, [kineticCues, activeKineticCue, currentTime]);
 
   const showOpeningTitleCard = Boolean(activeTrack && !isPlaying && !hasPlaybackStarted && currentTime <= 0.05);
 
-  const trackLyricFont = useMemo(() => {
-    const fonts = [
-      '"Montserrat", "Plus Jakarta Sans", sans-serif',
-      '"Cormorant Garamond", Georgia, serif',
-      '"Playfair Display", Georgia, serif',
-      '"Plus Jakarta Sans", sans-serif',
-      '"Cinzel", Georgia, serif',
-      '"Outfit", sans-serif',
-    ];
-    const seed = (activeTrack?.index || 0) + (activeTrack?.id?.charCodeAt(0) || 0);
-    return fonts[Math.abs(seed) % fonts.length];
-  }, [activeTrack?.id, activeTrack?.index]);
+  const handleMusicQualityChange = (nextQ: MusicQualityOption) => {
+    setSelectedQuality(nextQ);
+    setIsQualityMenuOpen(false);
+    revealPlayerControlsTemporarily();
 
-  const activeLyricPlacement = useMemo(() => {
-    if (!activeKineticCue) return null;
-    const len = activeKineticCue.text.length;
-    const sizeClass =
-      len <= 22 ? 'text-xl sm:text-3xl' : len <= 42 ? 'text-base sm:text-2xl' : 'text-sm sm:text-lg';
-    return {
-      zoneClass: 'bottom-[13%] left-1/2 -translate-x-1/2 text-center items-center w-[92%] max-w-2xl',
-      sizeClass,
-    };
-  }, [activeKineticCue]);
+    const hls = hlsRef.current;
+    if (hls && hls.levels && hls.levels.length > 0) {
+      if (nextQ === 'Auto') {
+        hls.currentLevel = -1;
+      } else {
+        const targetHeight = nextQ === '1080p HD' ? 1080 : nextQ === '720p' ? 720 : 480;
+        let bestIdx = 0;
+        let bestScore = Infinity;
+        hls.levels.forEach((lvl, idx) => {
+          const h = lvl.height || 0;
+          const diff = nextQ === '1080p HD' ? Math.abs(h - 1080) : h <= targetHeight ? targetHeight - h : 10000 + (h - targetHeight);
+          if (diff < bestScore) {
+            bestScore = diff;
+            bestIdx = idx;
+          }
+        });
+        hls.currentLevel = bestIdx;
+      }
+      return;
+    }
+
+    const streams = availableQualitiesRef.current;
+    if (streams && streams.length > 0 && !isIframeMode) {
+      const sorted = [...streams].sort((a, b) => (b.height || 0) - (a.height || 0));
+      let chosen = sorted[0];
+      if (nextQ === '720p') {
+        chosen = sorted.find((s) => (s.height || 0) <= 720 && (s.height || 0) >= 540) || sorted.find((s) => (s.height || 0) <= 720) || sorted[0];
+      } else if (nextQ === '480p') {
+        chosen = sorted.find((s) => (s.height || 0) <= 480 && (s.height || 0) >= 360) || sorted[sorted.length - 1];
+      }
+      const nextUrl = chosen?.proxiedUrl || chosen?.url || '';
+      if (nextUrl && nextUrl !== resolvedVideoSrc) {
+        if (videoRef.current) {
+          pendingQualitySeekTimeRef.current = videoRef.current.currentTime || 0;
+        }
+        setResolvedVideoSrc(nextUrl);
+      }
+    }
+  };
 
   const syncAudioWithVideo = () => {
     const vid = videoRef.current;
@@ -1052,7 +1098,12 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         preload="auto"
                         autoPlay
                         style={{
-                          filter: buildVideoEditCssFilter(activeEditProfile) || undefined,
+                          filter: [
+                            buildVideoEditCssFilter(activeEditProfile),
+                            selectedQuality === '1080p HD' ? 'contrast(1.05) saturate(1.08)' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ') || undefined,
                           transform: buildVideoTransformStyle(activeEditProfile).transform,
                           clipPath: buildVideoTransformStyle(activeEditProfile).clipPath,
                           opacity: buildVideoTransformStyle(activeEditProfile).opacity,
@@ -1067,7 +1118,12 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         onLoadedMetadata={(e) => {
                           const vid = e.currentTarget;
                           setDuration(vid.duration || 0);
-                          if (activeEditProfile?.trimStartSec && vid.currentTime < activeEditProfile.trimStartSec) {
+                          if (pendingQualitySeekTimeRef.current !== null && pendingQualitySeekTimeRef.current > 0) {
+                            try {
+                              vid.currentTime = pendingQualitySeekTimeRef.current;
+                            } catch {}
+                            pendingQualitySeekTimeRef.current = null;
+                          } else if (activeEditProfile?.trimStartSec && vid.currentTime < activeEditProfile.trimStartSec) {
                             try {
                               vid.currentTime = activeEditProfile.trimStartSec;
                             } catch {}
@@ -1269,59 +1325,23 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       </div>
                     )}
 
-                    {activeKineticCue && activeLyricPlacement && !isIframeMode && (
-                      <div
-                        className={`pointer-events-none absolute z-25 flex flex-col gap-1 transition-all duration-300 bg-transparent ${activeLyricPlacement.zoneClass}`}
-                      >
-                        {showBrandTagForKineticCue && (
-                          <span className="text-[9px] leading-none opacity-75 font-black uppercase tracking-[0.22em] text-amber-200/95 drop-shadow">
-                            AsiaFlix Prime • Music
-                          </span>
-                        )}
-                        <div
+                    {activeKineticCue && !isIframeMode && (
+                      <div className="pointer-events-none absolute bottom-12 inset-x-4 z-25 text-center flex flex-col items-center gap-0.5 transition-opacity duration-200">
+                        <p
                           key={`lyric-${activeKineticCue.id}`}
-                          className="relative inline-block transition-transform duration-300 scale-100 animate-fade-in"
+                          style={{
+                            textShadow: '0 2px 10px rgba(0,0,0,0.95), 0 0 18px rgba(255,30,86,0.45)',
+                          }}
+                          className="inline-block px-3 py-1 rounded-lg bg-black/45 backdrop-blur-xs text-sm sm:text-base font-bold text-white tracking-wide leading-snug max-w-2xl"
                         >
-                          <p
-                            style={{
-                              fontFamily: activeKineticCue.cueFont || trackLyricFont,
-                              fontWeight: 900,
-                              letterSpacing: '0.025em',
-                              lineHeight: 1.2,
-                              textShadow:
-                                '0 3px 0 rgba(0,0,0,0.92), 0 6px 18px rgba(0,0,0,0.95), 0 0 24px rgba(229,9,20,0.55)',
-                              color: 'rgba(255,255,255,0.42)',
-                            }}
-                            className={`${activeLyricPlacement.sizeClass} uppercase sm:normal-case tracking-wide select-none`}
-                          >
-                            {activeKineticCue.text}
-                          </p>
-                          <p
-                            aria-hidden="true"
-                            style={{
-                              fontFamily: activeKineticCue.cueFont || trackLyricFont,
-                              fontWeight: 900,
-                              letterSpacing: '0.025em',
-                              lineHeight: 1.2,
-                              clipPath: `inset(0 ${Math.max(0, 100 - cueFillProgressPct).toFixed(1)}% 0 0)`,
-                              backgroundImage: 'linear-gradient(90deg, #ff2a6d 0%, #fbbf24 55%, #ffffff 100%)',
-                              WebkitBackgroundClip: 'text',
-                              backgroundClip: 'text',
-                              color: 'transparent',
-                              filter: 'drop-shadow(0 0 14px rgba(251,191,36,0.55))',
-                            }}
-                            className={`${activeLyricPlacement.sizeClass} absolute inset-0 uppercase sm:normal-case tracking-wide select-none pointer-events-none`}
-                          >
-                            {activeKineticCue.text}
-                          </p>
-                        </div>
+                          {activeKineticCue.text}
+                        </p>
                         {nextKineticCue && (
                           <p
                             style={{
-                              fontFamily: trackLyricFont,
-                              textShadow: '0 2px 10px rgba(0,0,0,0.92)',
+                              textShadow: '0 1px 6px rgba(0,0,0,0.92)',
                             }}
-                            className="text-[11px] sm:text-xs font-semibold text-white/55 tracking-wide line-clamp-1 transition-opacity duration-300"
+                            className="text-[11px] sm:text-xs font-medium text-white/60 line-clamp-1 max-w-xl"
                           >
                             {nextKineticCue.text}
                           </p>
@@ -1453,7 +1473,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0 relative">
                             {isAdminAuthenticated && !canBypassCaptureProtection && (
                               <button
                                 type="button"
@@ -1464,19 +1484,50 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                                 {drmShield.isTimerRunning ? `REC ${drmShield.formattedRemaining}` : '🎥 Record'}
                               </button>
                             )}
-                            {isAdminAuthenticated && (
+                            {/* Video Quality Selector (1080p HD / 720p / 480p / Auto) */}
+                            <div className="relative">
                               <button
                                 type="button"
-                                onClick={() => setLyricsEnabled((v) => !v)}
-                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
-                                  lyricsEnabled
-                                    ? 'bg-[#ff1e56]/25 border-[#ff1e56]/60 text-white'
-                                    : 'bg-white/10 border-white/15 text-zinc-400'
-                                }`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setIsQualityMenuOpen((v) => !v);
+                                  revealPlayerControlsTemporarily();
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-white/12 hover:bg-white/22 border border-white/20 text-[10px] font-black text-white cursor-pointer whitespace-nowrap flex items-center gap-1 transition-colors"
+                                aria-label="Select Video Quality"
                               >
-                                {lyricsEnabled ? '✨ Lyrics ON' : 'Lyrics OFF'}
+                                <span>💎</span>
+                                <span>{selectedQuality === '1080p HD' ? '1080p' : selectedQuality}</span>
                               </button>
-                            )}
+                              {isQualityMenuOpen && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute right-0 bottom-9 z-40 w-32 rounded-xl bg-[#0b0d18]/95 backdrop-blur-2xl border border-white/20 p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.85)] space-y-0.5"
+                                >
+                                  <div className="px-2 py-1 text-[9px] font-black uppercase tracking-wider text-zinc-400">
+                                    Video Quality
+                                  </div>
+                                  {(['1080p HD', '720p', '480p', 'Auto'] as MusicQualityOption[]).map((qOpt) => {
+                                    const isActiveQ = selectedQuality === qOpt;
+                                    return (
+                                      <button
+                                        key={`music-q-${qOpt}`}
+                                        type="button"
+                                        onClick={() => handleMusicQualityChange(qOpt)}
+                                        className={`w-full px-2 py-1.5 rounded-lg text-left text-[11px] font-bold flex items-center justify-between cursor-pointer transition-colors ${
+                                          isActiveQ
+                                            ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white'
+                                            : 'text-zinc-200 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        <span>{qOpt}</span>
+                                        {isActiveQ && <span className="text-[10px]">✓</span>}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
                             <button
                               type="button"
                               onClick={handleFullscreen}

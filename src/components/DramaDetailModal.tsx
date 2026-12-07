@@ -689,6 +689,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [iframeControlNotice, setIframeControlNotice] = useState<boolean>(false);
   const [isVideoPlaying, setIsVideoPlaying] = useState<boolean>(false);
   const [isEmbedPaused, setIsEmbedPaused] = useState<boolean>(false);
+  const [isEmbedLoading, setIsEmbedLoading] = useState<boolean>(true);
+  const [isEmbedBuffering, setIsEmbedBuffering] = useState<boolean>(false);
+  const [embedResumeEmblemVisible, setEmbedResumeEmblemVisible] = useState<boolean>(false);
+  const embedResumeFadeTimerRef = useRef<number | null>(null);
   const [isVideoLoading, setIsVideoLoading] = useState<boolean>(true);
   const [isVideoFrameReady, setIsVideoFrameReady] = useState<boolean>(false);
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState<boolean>(false);
@@ -724,7 +728,99 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setSelectedEmbeddedTrackIdx(null);
     setProxyAudioTrackParam(null);
     setIsEmbedPaused(false);
+    setIsEmbedLoading(true);
+    setIsEmbedBuffering(false);
+    setEmbedResumeEmblemVisible(false);
+    if (embedResumeFadeTimerRef.current !== null) {
+      window.clearTimeout(embedResumeFadeTimerRef.current);
+      embedResumeFadeTimerRef.current = null;
+    }
+    const loadSafetyTimer = window.setTimeout(() => {
+      setIsEmbedLoading(false);
+      setIsEmbedBuffering(false);
+    }, 4500);
+    return () => window.clearTimeout(loadSafetyTimer);
   }, [drama?.id, activeStreamEp, activeAudio, streamReloadNonce]);
+
+  useEffect(() => {
+    const triggerEmbedResumeAutoFade = () => {
+      setEmbedResumeEmblemVisible(true);
+      if (embedResumeFadeTimerRef.current !== null) {
+        window.clearTimeout(embedResumeFadeTimerRef.current);
+      }
+      embedResumeFadeTimerRef.current = window.setTimeout(() => {
+        setEmbedResumeEmblemVisible(false);
+      }, 1200);
+    };
+
+    const onEmbedPostMessage = (ev: MessageEvent) => {
+      if (!ev.data) return;
+      let parsed: Record<string, unknown> | null = null;
+      let rawStr = '';
+      if (typeof ev.data === 'string') {
+        rawStr = ev.data.toLowerCase();
+        try {
+          const obj = JSON.parse(ev.data);
+          if (obj && typeof obj === 'object') parsed = obj as Record<string, unknown>;
+        } catch {
+          // plain string message
+        }
+      } else if (typeof ev.data === 'object') {
+        parsed = ev.data as Record<string, unknown>;
+      }
+
+      const evtName = String(
+        parsed?.event || parsed?.type || parsed?.method || parsed?.state || parsed?.action || rawStr || ''
+      ).toLowerCase();
+      const playerState =
+        typeof parsed?.playerState === 'number'
+          ? parsed.playerState
+          : typeof (parsed?.info as Record<string, unknown> | undefined)?.playerState === 'number'
+          ? ((parsed?.info as Record<string, unknown>).playerState as number)
+          : null;
+
+      if (
+        playerState === 3 ||
+        /\b(buffering|waiting|stalled|loading)\b/.test(evtName)
+      ) {
+        setIsEmbedBuffering(true);
+        return;
+      }
+      if (
+        playerState === 1 ||
+        /\b(playing|play|started|resumed)\b/.test(evtName)
+      ) {
+        setIsEmbedLoading(false);
+        setIsEmbedBuffering(false);
+        setIsEmbedPaused(false);
+        triggerEmbedResumeAutoFade();
+        return;
+      }
+      if (
+        playerState === 2 ||
+        playerState === 0 ||
+        /\b(pause|paused|ended|stop|stopped)\b/.test(evtName)
+      ) {
+        setIsEmbedLoading(false);
+        setIsEmbedBuffering(false);
+        setIsEmbedPaused(true);
+        setEmbedResumeEmblemVisible(false);
+        if (embedResumeFadeTimerRef.current !== null) {
+          window.clearTimeout(embedResumeFadeTimerRef.current);
+          embedResumeFadeTimerRef.current = null;
+        }
+      }
+    };
+
+    window.addEventListener('message', onEmbedPostMessage);
+    return () => {
+      window.removeEventListener('message', onEmbedPostMessage);
+      if (embedResumeFadeTimerRef.current !== null) {
+        window.clearTimeout(embedResumeFadeTimerRef.current);
+        embedResumeFadeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const clearMidBufferTimer = () => {
     if (midBufferTimerRef.current !== null) {
@@ -4025,9 +4121,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   }, [isStreamUnlocked, activeStreamEp]);
 
   const handleSeek = (deltaSeconds: number, feedbackLabel: string) => {
-    if (resolvedPlayerSource?.type === 'iframe') {
+    if (resolvedPlayerSource?.type === 'iframe' || isIframeFallbackActive || isExternalEmbed) {
+      const win = iframeRef.current?.contentWindow;
+      if (win) {
+        try {
+          win.postMessage(JSON.stringify({ method: 'seekBy', value: deltaSeconds }), '*');
+          win.postMessage({ type: 'seek', delta: deltaSeconds }, '*');
+        } catch {
+          // Ignore cross-origin postMessage restrictions
+        }
+      }
+      if (deltaSeconds === -10 || deltaSeconds === 10) {
+        triggerSeekRipple(deltaSeconds < 0 ? 'left' : 'right');
+      } else {
+        showHudFeedback(feedbackLabel);
+      }
       iframeRef.current?.focus();
-      setIframeControlNotice(true);
       return;
     }
 
@@ -4688,6 +4797,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     bumpPlayerControlsActivity();
     const nextPaused = !isEmbedPaused;
     setIsEmbedPaused(nextPaused);
+    if (embedResumeFadeTimerRef.current !== null) {
+      window.clearTimeout(embedResumeFadeTimerRef.current);
+      embedResumeFadeTimerRef.current = null;
+    }
+    if (!nextPaused) {
+      setEmbedResumeEmblemVisible(true);
+      embedResumeFadeTimerRef.current = window.setTimeout(() => {
+        setEmbedResumeEmblemVisible(false);
+      }, 1200);
+    } else {
+      setEmbedResumeEmblemVisible(false);
+    }
     triggerCenterTapFlash(nextPaused ? 'pause' : 'play');
     const win = iframeRef.current?.contentWindow;
     if (win) {
@@ -4815,9 +4936,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         onMouseEnter={bumpPlayerControlsActivity}
         onMouseMove={bumpPlayerControlsActivity}
         onMouseLeave={() => setIsPlayerControlsActive(false)}
+        onDoubleClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         onContextMenu={(e) => {
           if (!effectiveCaptureBypass) e.preventDefault();
         }}
+        style={{ touchAction: 'manipulation' }}
         className={`drm-protected-stage afp-keep-dark bg-black relative overflow-hidden flex items-center justify-center select-none ${
           isFullscreenActive
             ? 'w-full h-full aspect-video'
@@ -4839,6 +4965,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
         {/* Strict 16:9 Inner Stage Wrapper — locks subtitles & watermark strictly inside the 16:9 frame even in mobile portrait fullscreen */}
         <div
+          onDoubleClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           className={`relative aspect-video overflow-hidden bg-black flex items-center justify-center ${
             isFullscreenActive ? 'w-full h-full max-w-full max-h-full' : 'w-full h-full max-w-full max-h-full my-auto mx-auto'
           }`}
@@ -5300,6 +5430,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               {!isTouchLocked && !isStreamLockMode && !isMiniPlayer && (
                 <>
                   <div
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
                     onClick={() => {
                       const now = Date.now();
                       if (now - lastTapLeftRef.current <= 300) {
@@ -5322,11 +5456,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     aria-label="Tap to play or pause, double tap left to rewind 10 seconds"
                   />
                   <div
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
                     onClick={handleTogglePlayPause}
                     className="absolute top-0 bottom-0 left-[35%] right-[35%] z-20 cursor-pointer"
                     aria-label="Tap center to play or pause video"
                   />
                   <div
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
                     onPointerDown={() => {
                       if (hold2xTimerRef.current) window.clearTimeout(hold2xTimerRef.current);
                       hold2xActivatedRef.current = false;
@@ -6082,21 +6224,38 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
               {/* External Audio moved just below video/iframe branch so both native <video> and OK.ru/VK iframe fallback share it cleanly */}
 
-              {/* Network-Adaptive Center Neon Loading Counter Ring (1%..100%) */}
+              {/* Network-Adaptive Center Dual-Ring Loading Spinner + Logo Pulse (1%..100%) */}
               {(isVideoLoading || isMidStreamBuffering) && !isCinematicIntroPlaying && (
-                <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center gap-2 bg-black/25">
-                  <div className="w-12 h-12 bg-transparent relative flex items-center justify-center">
+                <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/30">
+                  <div className="w-16 h-16 bg-transparent relative flex items-center justify-center">
                     <div
                       style={{
                         borderRadius: '9999px',
                         background:
-                          'conic-gradient(from 0deg, transparent 0%, #00f2fe 45%, #ff2a85 80%, transparent 100%)',
+                          'conic-gradient(from 0deg, transparent 0%, #f43f5e 45%, #ff5500 80%, transparent 100%)',
                         mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
                         WebkitMask:
                           'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
                         animation: 'spin 1s linear infinite',
                       }}
                       className="absolute inset-0"
+                    />
+                    <div
+                      style={{
+                        borderRadius: '9999px',
+                        background:
+                          'conic-gradient(from 180deg, transparent 0%, #d946ef 50%, #ff7a00 85%, transparent 100%)',
+                        mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+                        WebkitMask:
+                          'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+                        animation: 'spin 1.6s linear infinite reverse',
+                      }}
+                      className="absolute inset-1.5"
+                    />
+                    <img
+                      src={transparentLogoUrl}
+                      alt="Loading"
+                      className="w-7 h-7 object-contain animate-pulse drop-shadow-[0_0_10px_rgba(244,63,94,0.85)]"
                     />
                   </div>
                   <span className="px-2.5 py-0.5 rounded-full bg-black/70 border border-white/15 text-[11px] font-black text-white tabular-nums tracking-wide">
@@ -6113,7 +6272,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 !isVideoLoading &&
                 !isMidStreamBuffering &&
                 (!isVideoPlaying || centerTapFlash !== null) && (
-                  <div className="pointer-events-none absolute inset-0 z-[26] flex items-center justify-center bg-transparent">
+                  <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-transparent">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -6153,7 +6312,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 )}
             </div>
           ) : (
-            <div className="relative w-full h-full overflow-hidden bg-black">
+            <div
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              className="relative w-full h-full overflow-hidden bg-black"
+            >
               <iframe
                 ref={iframeRef}
                 key={`${isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src}-${activeMirrorIndex}-${streamReloadNonce}-${isExternalAudioActive ? 'muted' : 'audio'}`}
@@ -6164,6 +6329,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   return `${baseIframeSrc}${sep}muted=1&volume=0`;
                 })()}
                 onLoad={(e) => {
+                  setIsEmbedLoading(false);
+                  setIsEmbedBuffering(false);
                   if (isExternalAudioActive) {
                     try {
                       e.currentTarget.contentWindow?.postMessage(
@@ -6182,9 +6349,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         position: 'absolute',
                         top: 0,
                         left: 0,
-                        width: '3000%',
-                        height: '3000%',
-                        transform: 'scale(0.033333)',
+                        width: '6000%',
+                        height: '6000%',
+                        transform: 'scale(0.0166667)',
                         transformOrigin: 'top left',
                         border: 'none',
                       }
@@ -6204,42 +6371,164 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 referrerPolicy="no-referrer-when-downgrade"
               />
 
-              {/* Sleek Frosted-Glassmorphic Play / Pause Toggle Overlay on External Embeds */}
-              {!isCinematicIntroPlaying && !isMiniPlayer && (
-                isEmbedPaused ? (
+              {/* Left 35%, Center 30%, & Right 35% Anti-Fullscreen Touch Zones (blocks double-tap fullscreen; single-tap Play/Pause; double-tap seek) */}
+              {!isCinematicIntroPlaying && !isTouchLocked && !isStreamLockMode && !isMiniPlayer && (
+                <>
                   <div
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const now = Date.now();
+                      if (now - lastTapLeftRef.current <= 300) {
+                        if (stageSingleTapTimerRef.current) {
+                          window.clearTimeout(stageSingleTapTimerRef.current);
+                          stageSingleTapTimerRef.current = null;
+                        }
+                        handleSeek(-10, '-10s');
+                        lastTapLeftRef.current = 0;
+                        bumpPlayerControlsActivity();
+                      } else {
+                        lastTapLeftRef.current = now;
+                        if (stageSingleTapTimerRef.current) window.clearTimeout(stageSingleTapTimerRef.current);
+                        stageSingleTapTimerRef.current = window.setTimeout(() => {
+                          handleToggleEmbedPlayPause();
+                        }, 220);
+                      }
+                    }}
+                    className="absolute top-0 bottom-0 left-0 w-[35%] z-20 cursor-pointer"
+                    aria-label="Rewind or toggle playback"
+                  />
+                  <div
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleToggleEmbedPlayPause();
                     }}
-                    className="absolute inset-0 z-[27] flex items-center justify-center bg-black/35 backdrop-blur-[2px] cursor-pointer animate-fade-in"
-                  >
+                    className="absolute top-0 bottom-0 left-[35%] right-[35%] z-20 cursor-pointer"
+                    aria-label="Toggle playback"
+                  />
+                  <div
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const now = Date.now();
+                      if (now - lastTapRightRef.current <= 300) {
+                        if (stageSingleTapTimerRef.current) {
+                          window.clearTimeout(stageSingleTapTimerRef.current);
+                          stageSingleTapTimerRef.current = null;
+                        }
+                        handleSeek(10, '+10s');
+                        lastTapRightRef.current = 0;
+                        bumpPlayerControlsActivity();
+                      } else {
+                        lastTapRightRef.current = now;
+                        if (stageSingleTapTimerRef.current) window.clearTimeout(stageSingleTapTimerRef.current);
+                        stageSingleTapTimerRef.current = window.setTimeout(() => {
+                          handleToggleEmbedPlayPause();
+                        }, 220);
+                      }
+                    }}
+                    className="absolute top-0 bottom-0 right-0 w-[35%] z-20 cursor-pointer"
+                    aria-label="Forward or toggle playback"
+                  />
+                </>
+              )}
+
+              {/* Dead-Center Synchronized Loading Dual-Ring Spinner + Circular Crimson-Glass Play/Pause Indicator */}
+              {!isCinematicIntroPlaying && !isMiniPlayer && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
+                  {isEmbedLoading || isEmbedBuffering ? (
+                    <div className="flex flex-col items-center justify-center gap-2 bg-black/35 px-4 py-3 rounded-2xl backdrop-blur-sm">
+                      <div className="w-16 h-16 relative flex items-center justify-center">
+                        <div
+                          style={{
+                            borderRadius: '9999px',
+                            background:
+                              'conic-gradient(from 0deg, transparent 0%, #f43f5e 45%, #ff5500 80%, transparent 100%)',
+                            mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
+                            WebkitMask:
+                              'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
+                            animation: 'spin 1s linear infinite',
+                          }}
+                          className="absolute inset-0"
+                        />
+                        <div
+                          style={{
+                            borderRadius: '9999px',
+                            background:
+                              'conic-gradient(from 180deg, transparent 0%, #d946ef 50%, #ff7a00 85%, transparent 100%)',
+                            mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+                            WebkitMask:
+                              'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
+                            animation: 'spin 1.6s linear infinite reverse',
+                          }}
+                          className="absolute inset-1.5"
+                        />
+                        <img
+                          src={transparentLogoUrl}
+                          alt="Loading stream"
+                          className="w-7 h-7 object-contain animate-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.85)]"
+                        />
+                      </div>
+                      <span className="text-[10.5px] font-black tracking-wide text-white/95">
+                        Loading Stream...
+                      </span>
+                    </div>
+                  ) : (isEmbedPaused || embedResumeEmblemVisible) ? (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleToggleEmbedPlayPause();
                       }}
-                      aria-label="Play embedded video"
-                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-xl border border-white/35 text-white flex items-center justify-center shadow-[0_8px_32px_rgba(0,0,0,0.65)] transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                      aria-label={isEmbedPaused ? 'Play embedded video' : 'Pause embedded video'}
+                      className={`pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center relative cursor-pointer transition-all duration-300 ${
+                        isEmbedPaused
+                          ? 'opacity-100 scale-100 hover:scale-105 active:scale-95'
+                          : 'opacity-80 scale-95'
+                      }`}
+                      style={{
+                        background:
+                          'radial-gradient(circle at 35% 30%, rgba(255,240,245,0.28), rgba(244,63,94,0.52) 55%, rgba(229,9,20,0.72) 100%)',
+                        backdropFilter: 'blur(14px)',
+                        border: '1.5px solid rgba(255, 225, 232, 0.72)',
+                        boxShadow: '0 0 28px rgba(244, 63, 94, 0.65), 0 8px 24px rgba(0, 0, 0, 0.65)',
+                      }}
                     >
-                      <Play className="w-7 h-7 sm:w-9 sm:h-9 fill-white ml-1 drop-shadow" />
+                      {isEmbedPaused ? (
+                        <Play className="w-7 h-7 sm:w-9 sm:h-9 text-white fill-white ml-1 drop-shadow" />
+                      ) : (
+                        <Pause className="w-7 h-7 sm:w-9 sm:h-9 text-white fill-white drop-shadow" />
+                      )}
                     </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleEmbedPlayPause();
-                    }}
-                    aria-label="Pause embedded video"
-                    className="absolute bottom-3 right-3 z-[27] px-3 py-1.5 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-[0_4px_16px_rgba(0,0,0,0.5)] transition-all cursor-pointer"
-                  >
-                    <Pause className="w-3.5 h-3.5 fill-current" />
-                    <span>Pause</span>
-                  </button>
-                )
+                  ) : null}
+                </div>
+              )}
+
+              {/* Dedicated Fullscreen Button for Embeds (only way to toggle fullscreen) */}
+              {!isCinematicIntroPlaying && !isMiniPlayer && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleFullscreen();
+                  }}
+                  aria-label="Toggle Fullscreen"
+                  className={`absolute bottom-2.5 right-2.5 z-[31] w-8 h-8 rounded-lg bg-black/55 hover:bg-[#e50914] backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow transition-opacity duration-300 cursor-pointer ${
+                    isPlayerControlsActive || isEmbedPaused ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <Maximize className="w-4 h-4" />
+                </button>
               )}
             </div>
           )}

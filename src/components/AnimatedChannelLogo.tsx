@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 export const OFFICIAL_WATERMARK_LOGO_URL = '/logo-watermark.png';
+export const FALLBACK_PWA_LOGO_URL = '/pwa-512x512.png';
 export const FALLBACK_RAW_LOGO_URL =
   'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 
-export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v7';
+export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v8';
 
 const transparentLogoCache = new Map<string, string>();
 const transparentLogoInflight = new Map<string, Promise<string>>();
@@ -139,9 +140,8 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
             const g = data[i + 1];
             const b = data[i + 2];
             const maxC = Math.max(r, g, b);
-            const minC = Math.min(r, g, b);
-            const sat = maxC - minC;
-            if (maxC < 95 && sat < 35) {
+            // Strip ALL black/dark pixels (max(r,g,b) < 85) both outside sphere & inside center triangle cutout
+            if (maxC < 85) {
               data[i + 3] = 0;
             }
           }
@@ -161,6 +161,8 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
         } catch {
           if (allowProxy) {
             attemptLoad(`/api/image-proxy?url=${encodeURIComponent(candidate)}`, false, allowFallbackUrl);
+          } else if (allowFallbackUrl && candidate !== FALLBACK_PWA_LOGO_URL && candidate !== FALLBACK_RAW_LOGO_URL) {
+            attemptLoad(FALLBACK_PWA_LOGO_URL, false, true);
           } else if (allowFallbackUrl && candidate !== FALLBACK_RAW_LOGO_URL) {
             attemptLoad(FALLBACK_RAW_LOGO_URL, true, false);
           } else {
@@ -171,6 +173,8 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
       img.onerror = () => {
         if (allowProxy) {
           attemptLoad(`/api/image-proxy?url=${encodeURIComponent(candidate)}`, false, allowFallbackUrl);
+        } else if (allowFallbackUrl && candidate !== FALLBACK_PWA_LOGO_URL && candidate !== FALLBACK_RAW_LOGO_URL) {
+          attemptLoad(FALLBACK_PWA_LOGO_URL, false, true);
         } else if (allowFallbackUrl && candidate !== FALLBACK_RAW_LOGO_URL) {
           attemptLoad(FALLBACK_RAW_LOGO_URL, true, false);
         } else {
@@ -248,7 +252,10 @@ export const AsiaFlixVectorLogo: React.FC<AsiaFlixVectorLogoProps> = ({
 }) => {
   const uid = React.useId().replace(/[^a-zA-Z0-9]/g, '');
   const dim = compact ? 28 : size;
+  const transparentLogoUrl = useTransparentLogo(OFFICIAL_WATERMARK_LOGO_URL);
+  const [imgFailed, setImgFailed] = useState(false);
 
+  // Exact 3D Swirling Ribbon Sphere SVG (3 overlapping 3D ribbons around a TRUE transparent rounded-triangle center cutout)
   const sphereSvg = (
     <svg
       width={dim}
@@ -258,100 +265,87 @@ export const AsiaFlixVectorLogo: React.FC<AsiaFlixVectorLogoProps> = ({
       xmlns="http://www.w3.org/2000/svg"
       style={{
         background: 'transparent',
-        filter: 'drop-shadow(0 6px 14px rgba(244, 63, 94, 0.45))',
+        filter: 'drop-shadow(0 5px 14px rgba(244, 63, 94, 0.45))',
       }}
       className={`select-none shrink-0 overflow-visible ${animated ? 'afp-sphere-spin-sheen' : ''}`}
       aria-hidden="true"
     >
       <defs>
-        <radialGradient id={`afp-core-${uid}`} cx="36%" cy="28%" r="74%">
-          <stop offset="0%" stopColor="#ffb347" />
-          <stop offset="32%" stopColor="#ff3b6b" />
-          <stop offset="72%" stopColor="#e50914" />
-          <stop offset="100%" stopColor="#5c0211" />
-        </radialGradient>
-        <linearGradient id={`afp-ribbon-a-${uid}`} x1="10" y1="18" x2="108" y2="96" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffd166" />
-          <stop offset="38%" stopColor="#ff5e3a" />
-          <stop offset="78%" stopColor="#ff1e56" />
-          <stop offset="100%" stopColor="#9e041e" />
+        <mask id={`afp-tri-cutout-${uid}`}>
+          <rect width="120" height="120" fill="black" />
+          <circle cx="60" cy="60" r="52" fill="white" />
+          {/* Rounded-triangle center cutout — black in mask makes center 100% transparent */}
+          <path
+            d="M45.5 38.5C45.5 34.4 50.0 31.8 53.5 34.0L83.2 52.8C86.6 54.9 86.6 59.9 83.2 62.0L53.5 80.8C50.0 83.0 45.5 80.4 45.5 76.3V38.5Z"
+            fill="black"
+          />
+        </mask>
+        <linearGradient id={`afp-rib-orange-${uid}`} x1="22" y1="8" x2="104" y2="70" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FF7A00" />
+          <stop offset="48%" stopColor="#FF5500" />
+          <stop offset="100%" stopColor="#F43F5E" />
         </linearGradient>
-        <linearGradient id={`afp-ribbon-b-${uid}`} x1="105" y1="22" x2="14" y2="102" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ff8a00" />
-          <stop offset="48%" stopColor="#ff1e7a" />
-          <stop offset="100%" stopColor="#b80428" />
+        <linearGradient id={`afp-rib-crimson-${uid}`} x1="8" y1="24" x2="86" y2="108" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FF5500" />
+          <stop offset="52%" stopColor="#F43F5E" />
+          <stop offset="100%" stopColor="#9D0B3C" />
         </linearGradient>
-        <linearGradient id={`afp-rim-${uid}`} x1="12" y1="10" x2="108" y2="110" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffe08a" stopOpacity="0.95" />
-          <stop offset="50%" stopColor="#ff2a85" stopOpacity="0.85" />
-          <stop offset="100%" stopColor="#ff6b35" stopOpacity="0.9" />
+        <linearGradient id={`afp-rib-magenta-${uid}`} x1="112" y1="36" x2="26" y2="112" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F43F5E" />
+          <stop offset="55%" stopColor="#D946EF" />
+          <stop offset="100%" stopColor="#A21CAF" />
         </linearGradient>
-        <linearGradient id={`afp-play-${uid}`} x1="46" y1="36" x2="86" y2="84" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="70%" stopColor="#fff0f3" />
-          <stop offset="100%" stopColor="#ffc2d1" />
+        <linearGradient id={`afp-rib-shadow-${uid}`} x1="18" y1="86" x2="72" y2="56" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#3B0419" stopOpacity="0.72" />
+          <stop offset="100%" stopColor="#3B0419" stopOpacity="0" />
         </linearGradient>
-        <filter id={`afp-inner-shadow-${uid}`} x="-20%" y="-20%" width="140%" height="140%">
-          <feDropShadow dx="0" dy="3" stdDeviation="3" floodColor="#2b0009" floodOpacity="0.55" />
-        </filter>
       </defs>
 
-      {/* Outer subtle glow rim */}
-      <circle
-        cx="60"
-        cy="60"
-        r="52"
-        fill={`url(#afp-core-${uid})`}
-        stroke={`url(#afp-rim-${uid})`}
-        strokeWidth="2.4"
-      />
+      <g mask={`url(#afp-tri-cutout-${uid})`}>
+        {/* Ribbon 1 (Crimson left/core base swirl) */}
+        <circle cx="60" cy="60" r="53" fill={`url(#afp-rib-crimson-${uid})`} />
 
-      {/* 3D Swirling Orbital Ribbon Wave 1 (upper sweeping arc) */}
-      <path
-        d="M15 56C20 26 48 10 78 18C97 23 108 38 110 53C96 34 74 26 49 34C32 39 21 48 15 56Z"
-        fill={`url(#afp-ribbon-a-${uid})`}
-        opacity="0.92"
-      />
+        {/* Ribbon 2 (Orange top-right 3D overlapping arc) */}
+        <path
+          d="M52 4C86 4 114 28 116 62C102 44 82 36 58 34C44 33 38 18 52 4Z"
+          fill={`url(#afp-rib-orange-${uid})`}
+        />
+        <path
+          d="M12 46C18 18 42 5 64 8C48 22 44 46 47 78C31 82 14 68 12 46Z"
+          fill={`url(#afp-rib-orange-${uid})`}
+          opacity="0.88"
+        />
 
-      {/* 3D Swirling Orbital Ribbon Wave 2 (lower crimson-magenta curl) */}
-      <path
-        d="M105 64C100 94 72 110 42 102C23 97 12 82 10 67C24 86 46 94 71 86C88 81 99 72 105 64Z"
-        fill={`url(#afp-ribbon-b-${uid})`}
-        opacity="0.95"
-      />
+        {/* Ribbon 3 (Magenta bottom-right sweeping curl) */}
+        <path
+          d="M114 48C118 82 94 114 56 115C32 115 15 98 11 76C29 90 54 88 76 74C96 61 106 54 114 48Z"
+          fill={`url(#afp-rib-magenta-${uid})`}
+        />
 
-      {/* Translucent glossy vortex highlight crest */}
-      <ellipse
-        cx="46"
-        cy="28"
-        rx="24"
-        ry="9.5"
-        fill="white"
-        fillOpacity="0.28"
-        transform="rotate(-22 46 28)"
-      />
-      <ellipse
-        cx="78"
-        cy="93"
-        rx="18"
-        ry="5.5"
-        fill="#ffd166"
-        fillOpacity="0.22"
-        transform="rotate(-22 78 93)"
-      />
+        {/* 3D ribbon crease fold shadow */}
+        <path
+          d="M16 74C24 92 48 96 72 80C54 85 34 80 20 64Z"
+          fill={`url(#afp-rib-shadow-${uid})`}
+        />
 
-      {/* Sculpted 3D Play Triangle */}
-      <path
-        d="M46.5 39.2C46.5 36.8 49.15 35.35 51.18 36.65L83.4 57.45C85.26 58.65 85.26 61.35 83.4 62.55L51.18 83.35C49.15 84.65 46.5 83.2 46.5 80.8V39.2Z"
-        fill={`url(#afp-play-${uid})`}
-        filter={`url(#afp-inner-shadow-${uid})`}
-      />
+        {/* Subtle glossy highlight along top curve */}
+        <ellipse
+          cx="46"
+          cy="22"
+          rx="20"
+          ry="7"
+          fill="white"
+          fillOpacity="0.22"
+          transform="rotate(-24 46 22)"
+        />
+      </g>
     </svg>
   );
 
   if (variant === 'vertical') {
     const titleSize = Math.max(10, Math.round(dim * 0.34));
     const primeSize = Math.max(6.5, Math.round(dim * 0.165));
+    const verticalWidth = Math.max(46, Math.round(dim * 1.45));
     return (
       <div
         className={`inline-flex flex-col items-center justify-center bg-transparent select-none ${
@@ -367,44 +361,56 @@ export const AsiaFlixVectorLogo: React.FC<AsiaFlixVectorLogoProps> = ({
             }
             50% {
               transform: translateY(2.5px) scale(1.03);
-              filter: drop-shadow(0 6px 20px rgba(255, 122, 0, 0.62));
+              filter: drop-shadow(0 6px 20px rgba(255, 85, 0, 0.62));
             }
           }
           .afp-logo-float-glow {
             animation: afpFloatGlow 3.6s ease-in-out infinite;
           }
         `}</style>
-        {sphereSvg}
-        <span
-          style={{
-            fontSize: `${titleSize}px`,
-            lineHeight: 1.04,
-            textShadow: '0 2px 8px rgba(0, 0, 0, 0.92), 0 0 12px rgba(0, 0, 0, 0.65)',
-          }}
-          className="mt-0.5 font-black tracking-tight text-white whitespace-nowrap"
-        >
-          AsiaFlix
-        </span>
-        <div className="mt-0.5 flex items-center justify-center gap-1 whitespace-nowrap">
-          <span
-            style={{ width: `${Math.max(8, Math.round(dim * 0.24))}px` }}
-            className="h-[1.5px] rounded-full bg-gradient-to-r from-transparent to-[#ff1e56]"
+        {!imgFailed && transparentLogoUrl ? (
+          <img
+            src={transparentLogoUrl}
+            alt="AsiaFlix Prime"
+            onError={() => setImgFailed(true)}
+            style={{ width: `${verticalWidth}px`, height: 'auto', background: 'transparent' }}
+            className="object-contain select-none pointer-events-none"
           />
-          <span
-            style={{
-              fontSize: `${primeSize}px`,
-              letterSpacing: '0.24em',
-              textShadow: '0 1px 6px rgba(0, 0, 0, 0.95)',
-            }}
-            className="font-black text-[#ff2a5f] uppercase leading-none"
-          >
-            PRIME
-          </span>
-          <span
-            style={{ width: `${Math.max(8, Math.round(dim * 0.24))}px` }}
-            className="h-[1.5px] rounded-full bg-gradient-to-l from-transparent to-[#ff1e56]"
-          />
-        </div>
+        ) : (
+          <>
+            {sphereSvg}
+            <span
+              style={{
+                fontSize: `${titleSize}px`,
+                lineHeight: 1.04,
+                textShadow: '0 2px 8px rgba(0, 0, 0, 0.92), 0 0 12px rgba(0, 0, 0, 0.65)',
+              }}
+              className="mt-0.5 font-black tracking-tight text-white whitespace-nowrap"
+            >
+              AsiaFlix
+            </span>
+            <div className="mt-0.5 flex items-center justify-center gap-1 whitespace-nowrap">
+              <span
+                style={{ width: `${Math.max(8, Math.round(dim * 0.24))}px` }}
+                className="h-[1.5px] rounded-full bg-gradient-to-r from-transparent to-[#ff1e56]"
+              />
+              <span
+                style={{
+                  fontSize: `${primeSize}px`,
+                  letterSpacing: '0.24em',
+                  textShadow: '0 1px 6px rgba(0, 0, 0, 0.95)',
+                }}
+                className="font-black text-[#ff2a5f] uppercase leading-none"
+              >
+                PRIME
+              </span>
+              <span
+                style={{ width: `${Math.max(8, Math.round(dim * 0.24))}px` }}
+                className="h-[1.5px] rounded-full bg-gradient-to-l from-transparent to-[#ff1e56]"
+              />
+            </div>
+          </>
+        )}
       </div>
     );
   }
@@ -424,7 +430,7 @@ export const AsiaFlixVectorLogo: React.FC<AsiaFlixVectorLogoProps> = ({
           }
           50% {
             transform: translateY(2px) scale(1.03);
-            filter: drop-shadow(0 6px 18px rgba(255, 122, 0, 0.58));
+            filter: drop-shadow(0 6px 18px rgba(255, 85, 0, 0.58));
           }
         }
         .afp-logo-float-glow {
@@ -442,15 +448,44 @@ interface AnimatedChannelLogoProps {
 }
 
 export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
+  src,
   alt = 'AsiaFlix Prime',
 }) => {
+  const cleanLogo = useTransparentLogo(src || OFFICIAL_WATERMARK_LOGO_URL);
+  const [imgErr, setImgErr] = useState(false);
+
   return (
     <div
       className="pointer-events-none select-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 bg-transparent border-0 shadow-none"
       style={{ background: 'transparent' }}
       aria-label={alt}
     >
-      <AsiaFlixVectorLogo variant="vertical" size={34} animated />
+      <style>{`
+        @keyframes afpCornerFloatGlow {
+          0%, 100% {
+            transform: translateY(-2px) scale(1);
+            filter: drop-shadow(0 3px 10px rgba(244, 63, 94, 0.45));
+          }
+          50% {
+            transform: translateY(2px) scale(1.03);
+            filter: drop-shadow(0 5px 16px rgba(255, 85, 0, 0.62));
+          }
+        }
+        .afp-corner-float-glow {
+          animation: afpCornerFloatGlow 3.6s ease-in-out infinite;
+        }
+      `}</style>
+      {!imgErr && cleanLogo ? (
+        <img
+          src={cleanLogo}
+          alt={alt}
+          onError={() => setImgErr(true)}
+          style={{ background: 'transparent' }}
+          className="w-12 sm:w-14 h-auto object-contain select-none afp-corner-float-glow"
+        />
+      ) : (
+        <AsiaFlixVectorLogo variant="vertical" size={34} animated />
+      )}
     </div>
   );
 };
@@ -749,11 +784,13 @@ const INTRO_PARTICLES = [
 const FLAME_BRAND_CHARS = ['A', 'S', 'I', 'A', 'F', 'L', 'I', 'X', ' ', 'P', 'R', 'I', 'M', 'E'];
 
 export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
+  logoSrc,
   title = 'AsiaFlix Prime',
   episodeTitle = 'HD Stream',
   onComplete,
   onSkip,
 }) => {
+  const resolvedIntroLogo = useTransparentLogo(logoSrc || OFFICIAL_WATERMARK_LOGO_URL);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -935,19 +972,19 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
         }}
       />
 
-      {/* Skip button top-right */}
+      {/* Skip button bottom-right */}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
           onSkip();
         }}
-        className="absolute top-3 right-3 z-30 px-3 py-1 rounded-full bg-black/65 hover:bg-[#e50914] border border-white/20 text-[11px] font-black text-white transition-colors cursor-pointer backdrop-blur-md"
+        className="absolute bottom-5 right-5 z-50 px-3.5 py-1.5 rounded-full bg-black/65 hover:bg-[#e50914] border border-white/25 text-[11px] font-black text-white transition-colors cursor-pointer backdrop-blur-md shadow-lg"
       >
         Skip Intro
       </button>
 
-      {/* Center Stage: Phase 1 Flame Igniting Wordmark -> Phase 2 3D SVG Burst */}
+      {/* Center Stage: Phase 1 Flame Igniting Wordmark -> Phase 2 3D Swirling Ribbon Sphere Burst */}
       <div className="relative z-20 flex flex-col items-center justify-center px-4 text-center max-w-xl">
         {!isVortexReveal ? (
           <div className="flex flex-col items-center gap-2">
@@ -997,7 +1034,16 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
                   className="absolute inset-0 flex items-center justify-center bg-transparent"
                 >
                   <div className="relative overflow-visible bg-transparent">
-                    <AsiaFlixVectorLogo variant="vertical" size={84} animated />
+                    {resolvedIntroLogo ? (
+                      <img
+                        src={resolvedIntroLogo}
+                        alt="AsiaFlix Prime"
+                        style={{ background: 'transparent' }}
+                        className="w-28 sm:w-36 h-auto object-contain select-none drop-shadow-[0_0_24px_rgba(244,63,94,0.65)]"
+                      />
+                    ) : (
+                      <AsiaFlixVectorLogo variant="vertical" size={84} animated />
+                    )}
                     <div
                       aria-hidden="true"
                       style={{ animation: 'afpIntroLightSweep 1.35s ease-in-out 0.15s 1' }}
@@ -1017,7 +1063,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       </div>
 
       {/* Bottom 11-second progress bar */}
-      <div className="absolute bottom-3 inset-x-6 sm:inset-x-12 z-20 space-y-1">
+      <div className="absolute bottom-1.5 inset-x-6 sm:inset-x-12 z-20 space-y-1">
         <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden">
           <div
             style={{ width: `${progressPct.toFixed(1)}%` }}
@@ -1035,8 +1081,10 @@ interface AppLaunchSplashProps {
 }
 
 export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
+  logoUrl,
   onComplete,
 }) => {
+  const splashLogo = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const [phase, setPhase] = useState<'enter' | 'exit'>('enter');
   const [elapsedMs, setElapsedMs] = useState<number>(0);
   const completedRef = useRef(false);
@@ -1193,7 +1241,16 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           />
 
           <div className="relative z-10 flex items-center justify-center bg-transparent">
-            <AsiaFlixVectorLogo variant="vertical" size={98} animated />
+            {splashLogo ? (
+              <img
+                src={splashLogo}
+                alt="AsiaFlix Prime"
+                style={{ background: 'transparent' }}
+                className="w-28 sm:w-32 h-auto object-contain select-none drop-shadow-[0_0_24px_rgba(244,63,94,0.6)]"
+              />
+            ) : (
+              <AsiaFlixVectorLogo variant="vertical" size={98} animated />
+            )}
           </div>
         </div>
 

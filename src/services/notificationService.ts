@@ -1,7 +1,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
 
 // Browser Push & Telegram Bot Notification Service for AsiaFlix Prime
-const DEFAULT_LOGO_URL = 'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
+const DEFAULT_LOGO_URL = '/pwa-192x192.png';
 const SOUND_MUTE_STORAGE_KEY = 'asiaflix_notif_sound_muted_v1';
 
 let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
@@ -1193,64 +1193,106 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillText(audioPillText, pillX + 22, pillY + 22);
   ctx.restore();
 
-  // 6. Bottom-Left Stack (constrained maxWidth = 885px so it never collides with bottom-right WATCH NOW button)
-  const leftMargin = 46;
-  const maxLeftContentWidth = 885;
-  const epPillLabel = `📺 ${buildBannerEpisodePillText(payload)}`;
-  const titledWithYear = formatTitleWithUniqueYear(payload.title, payload.releaseYear);
-  const metaLine = `${buildTopGenresLine(payload)} • ${stripRawMediaUrls(payload.ageRating) || 'UA 16+'} • ${
-    payload.releaseYear || '2026'
-  } • asiaflixprime.pages.dev`;
+  // 6. Bottom-Left: Sleek 3D Crimson-Gold Release Badge ONLY (zero title/meta text over pre-titled thumbnail) + Optional Red 18+ Square
+  const leftMargin = 42;
+  const rawRangeLow = (payload.episodeRangeLabel || '').toLowerCase();
+  const isMoviePostBadge = Boolean(payload.isMovie || rawRangeLow.includes('movie'));
+  const isCompleteBadge = Boolean(
+    payload.isCompleteSeries ||
+      rawRangeLow.includes('complete') ||
+      (!isMoviePostBadge &&
+        !payload.episodeRangeLabel &&
+        payload.totalEpisodesCount &&
+        Number(payload.episodeNumber) >= Number(payload.totalEpisodesCount) &&
+        Number(payload.totalEpisodesCount) > 1)
+  );
+  const badgeText = isMoviePostBadge
+    ? 'FULL MOVIE'
+    : isCompleteBadge
+    ? 'COMPLETE SERIES'
+    : payload.isFinalEpisode
+    ? 'FINAL EPISODE'
+    : (() => {
+        const rangeM = (payload.episodeRangeLabel || '').match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+        if (rangeM) {
+          return `EPISODE ${String(parseInt(rangeM[1], 10)).padStart(2, '0')} - ${String(parseInt(rangeM[2], 10)).padStart(2, '0')}`;
+        }
+        const singleNum = parseInt(String(payload.episodeNumber || '1').replace(/\D/g, ''), 10) || 1;
+        return `EPISODE ${String(singleNum).padStart(2, '0')}`;
+      })();
 
-  // 6c. Bottom Metadata Line (Top 2 Genres, no hashtags, rating, year, domain)
   ctx.save();
-  let metaSize = 20;
-  ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-  while (ctx.measureText(metaLine).width > maxLeftContentWidth && metaSize > 14) {
-    metaSize -= 1;
-    ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-  }
-  ctx.fillStyle = 'rgba(228, 228, 231, 0.92)';
-  ctx.textBaseline = 'alphabetic';
-  ctx.shadowColor = 'rgba(0,0,0,0.85)';
-  ctx.shadowBlur = 8;
-  ctx.fillText(metaLine, leftMargin, 680);
-  ctx.restore();
+  ctx.font = '900 32px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  const badgeMetrics = ctx.measureText(badgeText);
+  const relBadgeW = Math.min(480, badgeMetrics.width + 58);
+  const relBadgeH = 64;
+  const relBadgeX = leftMargin;
+  const relBadgeY = 615;
 
-  // 6b. Bold White Series Title & Year
-  ctx.save();
-  let titleSize = 50;
-  ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
-  while (ctx.measureText(titledWithYear).width > maxLeftContentWidth && titleSize > 26) {
-    titleSize -= 2;
-    ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
-  }
-  ctx.fillStyle = '#ffffff';
-  ctx.textBaseline = 'alphabetic';
-  ctx.shadowColor = 'rgba(0,0,0,0.92)';
-  ctx.shadowBlur = 16;
-  ctx.fillText(titledWithYear, leftMargin, 640);
-  ctx.restore();
-
-  // 6a. Small Dark-Crimson Rounded Pill with TV icon above title
-  ctx.save();
-  ctx.font = '800 17px "Plus Jakarta Sans", system-ui, sans-serif';
-  const epTextWidth = ctx.measureText(epPillLabel).width;
-  const epPillW = Math.min(440, epTextWidth + 32);
-  const epPillH = 34;
-  const epPillY = 640 - titleSize - 32;
-
-  ctx.fillStyle = 'rgba(136, 14, 34, 0.92)';
-  drawRoundedRectPath(ctx, leftMargin, epPillY, epPillW, epPillH, 10);
+  // 3D drop shadow
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 8;
+  const relGrad = ctx.createLinearGradient(relBadgeX, relBadgeY, relBadgeX + relBadgeW, relBadgeY + relBadgeH);
+  relGrad.addColorStop(0, '#9e050d');
+  relGrad.addColorStop(0.5, '#e50914');
+  relGrad.addColorStop(1, '#f59e0b');
+  ctx.fillStyle = relGrad;
+  drawRoundedRectPath(ctx, relBadgeX, relBadgeY, relBadgeW, relBadgeH, 16);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 86, 117, 0.55)';
-  ctx.lineWidth = 1.2;
+
+  // Metallic gold bevel outline
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = 'rgba(255, 215, 102, 0.85)';
+  ctx.lineWidth = 2.5;
   ctx.stroke();
+
+  // Top gloss sheen
+  const relGloss = ctx.createLinearGradient(relBadgeX, relBadgeY, relBadgeX, relBadgeY + relBadgeH / 2);
+  relGloss.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+  relGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = relGloss;
+  drawRoundedRectPath(ctx, relBadgeX + 2, relBadgeY + 2, relBadgeW - 4, relBadgeH / 2, 14);
+  ctx.fill();
 
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(epPillLabel, leftMargin + 16, epPillY + epPillH / 2 + 1);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
+  ctx.shadowBlur = 6;
+  ctx.fillText(badgeText, relBadgeX + 29, relBadgeY + relBadgeH / 2 + 2);
   ctx.restore();
+
+  // Red 18+ Square Badge when adult-rated
+  const rawAgeStr = String(payload.ageRating || '').trim();
+  const is18PlusContent =
+    rawAgeStr.includes('18') ||
+    /adult/i.test(rawAgeStr) ||
+    /\bA\s*\(/i.test(rawAgeStr) ||
+    rawAgeStr.toUpperCase() === 'A';
+  if (is18PlusContent) {
+    ctx.save();
+    const boxSize = 56;
+    const bx = pillX - boxSize - 16;
+    const by = 24;
+    ctx.shadowColor = 'rgba(229, 9, 20, 0.8)';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#d90429';
+    drawRoundedRectPath(ctx, bx, by, boxSize, boxSize, 12);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 24px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('18', bx + 9, by + boxSize / 2 + 2);
+    ctx.font = '900 18px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('+', bx + 38, by + 19);
+    ctx.restore();
+  }
 
   // 7. Bottom-Right: Sleek Glowing "▶ WATCH NOW" Pill Button
   ctx.save();
@@ -1506,6 +1548,7 @@ export function detectUnannouncedSheetStreams(
     groupPostImage?: string;
     heroBanner2?: string;
     thumbnailUrl?: string;
+    episodeThumbnails?: Record<number, string>;
     heroBanner?: string;
     backdrop?: string;
     poster?: string;
@@ -1516,6 +1559,7 @@ export function detectUnannouncedSheetStreams(
     episodes?: Array<{
       episodeNumber: number | string;
       audio: string;
+      thumbnailUrl?: string;
       streamLink?: string;
       hindiFanDubStreamLink?: string;
       engSubStreamLink?: string;
@@ -1534,7 +1578,7 @@ export function detectUnannouncedSheetStreams(
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || d.id;
     const poster16x9 =
-      d.groupPostImage || d.groupPostUrl || d.heroBanner2 || d.thumbnailUrl || d.heroBanner || d.backdrop || d.poster || DEFAULT_LOGO_URL;
+      d.thumbnailUrl || d.heroBanner2 || d.heroBanner || d.backdrop || d.poster || DEFAULT_LOGO_URL;
     const cleanTagsForGenres = (d.tags || []).filter(
       (t) =>
         t &&
@@ -1548,6 +1592,8 @@ export function detectUnannouncedSheetStreams(
     for (const ep of eps) {
       const epMatch = String(ep.episodeNumber).match(/(\d+)/);
       const epNum = epMatch ? parseInt(epMatch[1], 10) : 1;
+      const epImageUrl =
+        ep.thumbnailUrl || d.episodeThumbnails?.[epNum] || poster16x9;
       const tracks: Array<{ url?: string; label: string }> = [
         { url: ep.streamLink, label: 'Hindi Dubbed' },
         { url: ep.hindiFanDubStreamLink, label: 'Hindi Fan Dubbed' },
@@ -1570,7 +1616,7 @@ export function detectUnannouncedSheetStreams(
             rating: d.rating || 9.0,
             statusText: d.statusText || 'Now Streaming',
             storyline: d.synopsis || '',
-            imageUrl: poster16x9,
+            imageUrl: epImageUrl,
             watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum}`,
             cast: d.cast,
             hashtags: d.tags,
@@ -1784,13 +1830,14 @@ export function sendNativeBrowserNotification(
 
   const tag = tagId || `asiaflix-alert-${Date.now()}`;
   const messageBody = body || 'New 1080p episode ready to stream on AsiaFlix Prime!';
-  const icon = iconUrl || DEFAULT_LOGO_URL;
+  const appIcon = '/pwa-192x192.png';
+  const bannerImage = iconUrl && iconUrl !== DEFAULT_LOGO_URL ? iconUrl : undefined;
 
   const showFallbackNotification = () => {
     try {
       const notif = new Notification(title, {
         body: messageBody,
-        icon,
+        icon: appIcon,
         tag,
         silent: false,
       });
@@ -1813,9 +1860,9 @@ export function sendNativeBrowserNotification(
         }
         const options: NotificationOptions & { image?: string; renotify?: boolean; vibrate?: number[] } = {
           body: messageBody,
-          icon,
-          image: iconUrl || undefined,
-          badge: DEFAULT_LOGO_URL,
+          icon: appIcon,
+          image: bannerImage,
+          badge: appIcon,
           tag,
           renotify: true,
           silent: false,

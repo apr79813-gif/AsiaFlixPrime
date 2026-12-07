@@ -231,37 +231,79 @@ export function useTransparentLogo(rawUrl?: string): string {
   return resolved;
 }
 
+interface AsiaFlixVectorLogoProps {
+  size?: number;
+  compact?: boolean;
+  className?: string;
+}
+
+export const AsiaFlixVectorLogo: React.FC<AsiaFlixVectorLogoProps> = ({
+  size = 36,
+  compact = false,
+  className = '',
+}) => {
+  const uid = React.useId().replace(/[^a-zA-Z0-9]/g, '');
+  const dim = compact ? 28 : size;
+  return (
+    <svg
+      width={dim}
+      height={dim}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={`select-none shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id={`afp-sphere-${uid}`} cx="35%" cy="28%" r="72%">
+          <stop offset="0%" stopColor="#ff7a00" />
+          <stop offset="42%" stopColor="#ff1e56" />
+          <stop offset="82%" stopColor="#e50914" />
+          <stop offset="100%" stopColor="#7a040d" />
+        </radialGradient>
+        <linearGradient id={`afp-ring-${uid}`} x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffd166" />
+          <stop offset="50%" stopColor="#ff1e56" />
+          <stop offset="100%" stopColor="#ff7a00" />
+        </linearGradient>
+        <linearGradient id={`afp-play-${uid}`} x1="25" y1="18" x2="47" y2="46" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#ffe4e6" />
+        </linearGradient>
+      </defs>
+      <circle
+        cx="32"
+        cy="32"
+        r="28.5"
+        fill={`url(#afp-sphere-${uid})`}
+        stroke={`url(#afp-ring-${uid})`}
+        strokeWidth="2.5"
+      />
+      <ellipse cx="24" cy="17" rx="12" ry="5.5" fill="white" fillOpacity="0.24" transform="rotate(-18 24 17)" />
+      <path
+        d="M25.5 20.5C25.5 19.35 26.78 18.66 27.74 19.3L45.2 30.8C46.06 31.37 46.06 32.63 45.2 33.2L27.74 44.7C26.78 45.34 25.5 44.65 25.5 43.5V20.5Z"
+        fill={`url(#afp-play-${uid})`}
+      />
+    </svg>
+  );
+};
+
 interface AnimatedChannelLogoProps {
   src?: string;
   alt?: string;
 }
 
 export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
-  src,
   alt = 'AsiaFlix Prime',
 }) => {
-  const transparentLogo = useTransparentLogo(src || OFFICIAL_WATERMARK_LOGO_URL);
-  const isCleanPng = transparentLogo.startsWith('data:image/png');
-
   return (
     <div
-      className="pointer-events-none select-none absolute top-2 right-2 z-20 bg-black/85 backdrop-blur-md px-2.5 py-1 rounded-lg shadow-[0_4px_14px_rgba(0,0,0,0.8)] border border-white/10"
-      aria-hidden="true"
+      className="pointer-events-none select-none absolute top-2 right-2 z-20 px-2 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_4px_14px_rgba(0,0,0,0.65)]"
+      aria-label={alt}
     >
-      <div className="relative z-30 flex items-center gap-1.5">
-        <div
-          className="w-7 h-7 sm:w-8 sm:h-8 rounded-full overflow-hidden flex items-center justify-center shrink-0"
-          style={{ clipPath: 'circle(46% at 50% 38%)' }}
-        >
-          <img
-            src={transparentLogo}
-            alt={alt}
-            referrerPolicy="no-referrer"
-            style={{ background: 'transparent', mixBlendMode: isCleanPng ? 'normal' : 'screen' }}
-            className="w-full h-full object-contain opacity-95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] select-none"
-          />
-        </div>
-        <span className="text-[9px] sm:text-[10px] font-black tracking-wider text-white/95 uppercase whitespace-nowrap">
+      <div className="flex items-center gap-1.5">
+        <AsiaFlixVectorLogo compact />
+        <span className="text-[9px] sm:text-[10px] font-black tracking-wider text-white uppercase whitespace-nowrap">
           AsiaFlix <span className="text-[#ff1e56]">Prime</span>
         </span>
       </div>
@@ -274,8 +316,9 @@ export interface IntroAudioHandle {
 }
 
 /**
- * Synthesizes a 9-second Dolby-style cinema sub-bass thump & warm evolving crystal harmonic chord
- * using WebAudio API. Synced tightly to the 9-second AsiaFlix Prime intro sequence.
+ * Synthesizes an 11-second crimson-fire & Dolby cinema WebAudio SFX score
+ * (deep sub-bass boom, filtered pink-noise fire crackle/whoosh, metallic riser,
+ * and harmonic Maj9 resolution chord — zero speech/TTS).
  */
 export function startAsiaFlixIntroAudio(): IntroAudioHandle {
   if (typeof window === 'undefined') {
@@ -301,48 +344,47 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     }
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -15;
+    compressor.threshold.value = -14;
     compressor.knee.value = 18;
     compressor.ratio.value = 4.5;
-    compressor.attack.value = 0.006;
-    compressor.release.value = 0.3;
+    compressor.attack.value = 0.008;
+    compressor.release.value = 0.35;
 
     masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(0.86, ctx.currentTime);
+    masterGain.gain.setValueAtTime(0.84, ctx.currentTime);
     masterGain.connect(compressor);
     compressor.connect(ctx.destination);
 
     const t0 = ctx.currentTime;
 
-    // 0.06s: Dolby-style sub-bass thump (56 Hz -> 34 Hz)
+    // 1. Sub-bass thump boom (55 Hz -> 28 Hz) at start & mid vortex impact
     const subFilter = ctx.createBiquadFilter();
     subFilter.type = 'lowpass';
-    subFilter.frequency.setValueAtTime(175, t0);
+    subFilter.frequency.setValueAtTime(170, t0);
     subFilter.connect(masterGain);
 
     const triggerSubThump = (startOffset: number, peakGain: number, decaySec: number) => {
       if (!ctx) return;
       const start = t0 + startOffset;
-
       const oscSub = ctx.createOscillator();
       oscSub.type = 'sine';
-      oscSub.frequency.setValueAtTime(56, start);
-      oscSub.frequency.exponentialRampToValueAtTime(34, start + Math.min(0.48, decaySec));
+      oscSub.frequency.setValueAtTime(55, start);
+      oscSub.frequency.exponentialRampToValueAtTime(28, start + Math.min(0.85, decaySec));
 
       const oscWarm = ctx.createOscillator();
       oscWarm.type = 'triangle';
-      oscWarm.frequency.setValueAtTime(84, start);
-      oscWarm.frequency.exponentialRampToValueAtTime(42, start + 0.3);
+      oscWarm.frequency.setValueAtTime(82, start);
+      oscWarm.frequency.exponentialRampToValueAtTime(36, start + 0.45);
 
       const gMain = ctx.createGain();
       gMain.gain.setValueAtTime(0.0001, start);
-      gMain.gain.linearRampToValueAtTime(peakGain, start + 0.02);
+      gMain.gain.linearRampToValueAtTime(peakGain, start + 0.025);
       gMain.gain.exponentialRampToValueAtTime(0.0001, start + decaySec);
 
       const gWarm = ctx.createGain();
       gWarm.gain.setValueAtTime(0.0001, start);
-      gWarm.gain.linearRampToValueAtTime(peakGain * 0.25, start + 0.018);
-      gWarm.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
+      gWarm.gain.linearRampToValueAtTime(peakGain * 0.25, start + 0.02);
+      gWarm.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
 
       oscSub.connect(gMain);
       oscWarm.connect(gWarm);
@@ -351,38 +393,100 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
 
       oscSub.start(start);
       oscWarm.start(start);
-      oscSub.stop(start + decaySec + 0.05);
-      oscWarm.stop(start + 0.34);
+      oscSub.stop(start + decaySec + 0.06);
+      oscWarm.stop(start + 0.5);
     };
 
-    triggerSubThump(0.04, 0.85, 0.7);
+    triggerSubThump(0.05, 0.85, 1.1);
+    triggerSubThump(5.55, 0.72, 1.0);
 
-    // 0.12s - 1.95s: Compact 2-Second Crystal Swell
-    const chordStart = t0 + 0.12;
-    const chordEnd = t0 + 1.95;
+    // 2. Filtered pink-noise fire crackle & rising whoosh sweep (0.4s - 8.5s)
+    const bufferSec = 8.4;
+    const sampleRate = ctx.sampleRate || 44100;
+    const frameCount = Math.floor(sampleRate * bufferSec);
+    const noiseBuffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const channelData = noiseBuffer.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < frameCount; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      const crackleBoost = Math.random() > 0.9965 ? (Math.random() - 0.5) * 1.4 : 0;
+      channelData[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.045 + crackleBoost));
+      b6 = white * 0.115926;
+    }
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = noiseBuffer;
+    const fireFilter = ctx.createBiquadFilter();
+    fireFilter.type = 'bandpass';
+    fireFilter.Q.value = 1.6;
+    fireFilter.frequency.setValueAtTime(320, t0 + 0.4);
+    fireFilter.frequency.exponentialRampToValueAtTime(1450, t0 + 5.5);
+    fireFilter.frequency.exponentialRampToValueAtTime(2800, t0 + 7.8);
+    fireFilter.frequency.exponentialRampToValueAtTime(650, t0 + 8.7);
+
+    const fireGain = ctx.createGain();
+    fireGain.gain.setValueAtTime(0.0001, t0 + 0.4);
+    fireGain.gain.linearRampToValueAtTime(0.24, t0 + 1.8);
+    fireGain.gain.linearRampToValueAtTime(0.3, t0 + 5.6);
+    fireGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 8.75);
+
+    noiseSrc.connect(fireFilter);
+    fireFilter.connect(fireGain);
+    fireGain.connect(masterGain);
+    noiseSrc.start(t0 + 0.4);
+    noiseSrc.stop(t0 + 8.85);
+
+    // 3. Metallic riser shimmer (4.8s -> 8.2s)
+    const riserOsc = ctx.createOscillator();
+    riserOsc.type = 'sawtooth';
+    riserOsc.frequency.setValueAtTime(130.81, t0 + 4.8);
+    riserOsc.frequency.exponentialRampToValueAtTime(523.25, t0 + 8.1);
+    const riserFilter = ctx.createBiquadFilter();
+    riserFilter.type = 'lowpass';
+    riserFilter.frequency.setValueAtTime(420, t0 + 4.8);
+    riserFilter.frequency.exponentialRampToValueAtTime(2200, t0 + 8.1);
+    const riserGain = ctx.createGain();
+    riserGain.gain.setValueAtTime(0.0001, t0 + 4.8);
+    riserGain.gain.linearRampToValueAtTime(0.11, t0 + 7.7);
+    riserGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 8.35);
+    riserOsc.connect(riserFilter);
+    riserFilter.connect(riserGain);
+    riserGain.connect(masterGain);
+    riserOsc.start(t0 + 4.8);
+    riserOsc.stop(t0 + 8.4);
+
+    // 4. Warm Maj9 Crystal Chord Finale (5.6s -> 10.95s)
+    const chordStart = t0 + 5.6;
+    const chordEnd = t0 + 10.95;
 
     const padBus = ctx.createGain();
     padBus.gain.setValueAtTime(0.0001, chordStart);
-    padBus.gain.linearRampToValueAtTime(0.22, chordStart + 0.35);
-    padBus.gain.linearRampToValueAtTime(0.24, t0 + 1.1);
+    padBus.gain.linearRampToValueAtTime(0.24, chordStart + 0.85);
+    padBus.gain.linearRampToValueAtTime(0.26, t0 + 8.6);
     padBus.gain.exponentialRampToValueAtTime(0.0001, chordEnd);
 
     const padLowPass = ctx.createBiquadFilter();
     padLowPass.type = 'lowpass';
-    padLowPass.Q.value = 1.05;
-    padLowPass.frequency.setValueAtTime(620, chordStart);
-    padLowPass.frequency.exponentialRampToValueAtTime(1550, t0 + 1.05);
-    padLowPass.frequency.linearRampToValueAtTime(920, chordEnd);
+    padLowPass.Q.value = 1.1;
+    padLowPass.frequency.setValueAtTime(680, chordStart);
+    padLowPass.frequency.exponentialRampToValueAtTime(1950, t0 + 8.5);
+    padLowPass.frequency.linearRampToValueAtTime(980, chordEnd);
 
     const wetGain = ctx.createGain();
-    wetGain.gain.value = 0.2;
+    wetGain.gain.value = 0.22;
     const delayL = ctx.createDelay(1.0);
-    delayL.delayTime.value = 0.18;
+    delayL.delayTime.value = 0.19;
     const delayR = ctx.createDelay(1.0);
-    delayR.delayTime.value = 0.28;
+    delayR.delayTime.value = 0.29;
     const verbDamp = ctx.createBiquadFilter();
     verbDamp.type = 'lowpass';
-    verbDamp.frequency.value = 1500;
+    verbDamp.frequency.value = 1600;
 
     padBus.connect(padLowPass);
     padLowPass.connect(masterGain);
@@ -393,16 +497,15 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     verbDamp.connect(wetGain);
     wetGain.connect(masterGain);
 
-    // C4–E4–G4–B4–D5 warm cinema chord
     const maj9Freqs = [261.63, 329.63, 392.0, 493.88, 587.33];
     maj9Freqs.forEach((freq, idx) => {
       if (!ctx) return;
       const voiceGain = ctx.createGain();
-      voiceGain.gain.value = idx === 0 ? 0.24 : idx === 4 ? 0.08 : 0.14;
+      voiceGain.gain.value = idx === 0 ? 0.24 : idx === 4 ? 0.09 : 0.15;
 
       if (typeof ctx.createStereoPanner === 'function') {
         const pan = ctx.createStereoPanner();
-        pan.pan.value = (idx - 2) * 0.2;
+        pan.pan.value = (idx - 2) * 0.22;
         voiceGain.connect(pan);
         pan.connect(padBus);
       } else {
@@ -431,27 +534,28 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       strTri.stop(chordEnd + 0.05);
     });
 
-    [523.25, 783.99, 1046.5].forEach((freq, i) => {
+    // Sparkle crystal chimes on logo reveal burst (8.1s)
+    [523.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
       if (!ctx) return;
-      const start = t0 + 0.35 + i * 0.1;
+      const start = t0 + 8.1 + i * 0.14;
       const bell = ctx.createOscillator();
       bell.type = 'sine';
       bell.frequency.setValueAtTime(freq, start);
       const bellGain = ctx.createGain();
       bellGain.gain.setValueAtTime(0.0001, start);
-      bellGain.gain.linearRampToValueAtTime(0.05 - i * 0.011, start + 0.04);
-      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.9);
+      bellGain.gain.linearRampToValueAtTime(0.06 - i * 0.01, start + 0.04);
+      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.5);
       bell.connect(bellGain);
       bellGain.connect(padLowPass);
       bell.start(start);
-      bell.stop(start + 0.95);
+      bell.stop(start + 1.55);
     });
 
     const autoCloseId = window.setTimeout(() => {
       if (!stopped && ctx && ctx.state !== 'closed') {
         ctx.close().catch(() => {});
       }
-    }, 2350);
+    }, 11350);
     activeTimers.push(autoCloseId);
   } catch {
     // WebAudio blocked or unsupported — fail silently
@@ -467,10 +571,10 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
           const now = ctx.currentTime;
           masterGain.gain.cancelScheduledValues(now);
           masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), now);
-          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
           window.setTimeout(() => {
             ctx?.close().catch(() => {});
-          }, 130);
+          }, 110);
         } catch {
           ctx.close().catch(() => {});
         }
@@ -498,23 +602,23 @@ const INTRO_PARTICLES = [
   { x: '81%', y: '62%', size: 2, delay: '0.35s', dur: '2.5s', color: 'rgba(255,255,255,0.6)' },
 ];
 
+const FLAME_BRAND_CHARS = ['A', 'S', 'I', 'A', 'F', 'L', 'I', 'X', ' ', 'P', 'R', 'I', 'M', 'E'];
+
 export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
-  logoSrc,
   title = 'AsiaFlix Prime',
   episodeTitle = 'HD Stream',
-  durationLabel = '55 min',
   onComplete,
   onSkip,
 }) => {
-  const transparentLogo = useTransparentLogo(logoSrc || OFFICIAL_WATERMARK_LOGO_URL);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  const flameCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [elapsedMs, setElapsedMs] = useState<number>(0);
 
   useEffect(() => {
-    const TOTAL_INTRO_MS = 2000;
+    const TOTAL_INTRO_MS = 11000;
     const startMs = performance.now();
     let rafId = 0;
 
@@ -524,7 +628,7 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       onCompleteRef.current();
     };
 
-    const hardTimeoutId = window.setTimeout(finish, TOTAL_INTRO_MS + 40);
+    const hardTimeoutId = window.setTimeout(finish, TOTAL_INTRO_MS + 60);
 
     const tick = (now: number) => {
       const elapsed = Math.min(TOTAL_INTRO_MS, now - startMs);
@@ -544,75 +648,241 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
     };
   }, []);
 
-  const progressPct = Math.min(100, Math.max(0, (elapsedMs / 2000) * 100));
-  const isFadingOut = elapsedMs >= 1720;
-  const isCleanPng = transparentLogo.startsWith('data:image/png');
+  // Netflix-style crimson/orange/gold flame + vortex canvas simulation across 11s
+  useEffect(() => {
+    const canvas = flameCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    const startAt = performance.now();
+    const resize = () => {
+      const rect = canvas.parentElement?.getBoundingClientRect();
+      const w = Math.max(320, Math.floor(rect?.width || 640));
+      const h = Math.max(180, Math.floor(rect?.height || 360));
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+
+    const particles = Array.from({ length: 72 }).map((_, i) => ({
+      x: Math.random(),
+      y: 0.72 + Math.random() * 0.32,
+      vx: (Math.random() - 0.5) * 0.0022,
+      vy: 0.0025 + Math.random() * 0.0045,
+      size: 1.8 + Math.random() * 4.2,
+      angle: (i / 72) * Math.PI * 2,
+      radius: 0.28 + Math.random() * 0.25,
+      hue: i % 3 === 0 ? '#ff1e56' : i % 3 === 1 ? '#ff7a00' : '#ffd166',
+      alpha: 0.45 + Math.random() * 0.55,
+    }));
+
+    const draw = (now: number) => {
+      const elapsed = now - startAt;
+      const w = canvas.clientWidth || 640;
+      const h = canvas.clientHeight || 360;
+      const cx = w / 2;
+      const cy = h / 2;
+
+      ctx.fillStyle = 'rgba(4, 4, 8, 0.24)';
+      ctx.fillRect(0, 0, w, h);
+
+      const isVortexPhase = elapsed >= 5500;
+      const burstProgress = elapsed >= 7600 ? Math.min(1, (elapsed - 7600) / 1400) : 0;
+
+      for (const p of particles) {
+        if (!isVortexPhase) {
+          // Phase 1 (0–5.5s): Rising crimson/orange flame embers
+          p.y -= p.vy;
+          p.x += p.vx + Math.sin(elapsed * 0.004 + p.angle) * 0.0012;
+          if (p.y < -0.05) {
+            p.y = 1.05;
+            p.x = 0.12 + Math.random() * 0.76;
+          }
+          const px = p.x * w;
+          const py = p.y * h;
+          ctx.save();
+          ctx.globalAlpha = p.alpha * (0.65 + 0.35 * Math.sin(elapsed * 0.006 + p.angle));
+          ctx.shadowColor = p.hue;
+          ctx.shadowBlur = 12;
+          ctx.fillStyle = p.hue;
+          ctx.beginPath();
+          ctx.arc(px, py, p.size, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          // Phase 2 (5.5s–11s): Swirling vortex converging & bursting into AsiaFlix emblem
+          p.angle += 0.065;
+          const targetR = burstProgress > 0.35 ? 0.04 + burstProgress * 0.52 : Math.max(0.03, p.radius * (1 - (elapsed - 5500) / 2600));
+          const rx = cx + Math.cos(p.angle) * targetR * Math.min(w, h);
+          const ry = cy + Math.sin(p.angle) * targetR * Math.min(w, h) * 0.68;
+          ctx.save();
+          ctx.globalAlpha = p.alpha * (1 - burstProgress * 0.55);
+          ctx.shadowColor = p.hue;
+          ctx.shadowBlur = 16;
+          ctx.fillStyle = p.hue;
+          ctx.beginPath();
+          ctx.arc(rx, ry, p.size * (1 + burstProgress * 0.4), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      if (elapsed < 11000) {
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+    window.addEventListener('resize', resize);
+    return () => {
+      window.removeEventListener('resize', resize);
+      window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const progressPct = Math.min(100, Math.max(0, (elapsedMs / 11000) * 100));
+  const isVortexReveal = elapsedMs >= 5500;
+  const isEmblemBurst = elapsedMs >= 7400;
+  const isFadingOut = elapsedMs >= 10500;
+  const ignitedCharsCount = Math.min(
+    FLAME_BRAND_CHARS.length,
+    Math.floor((elapsedMs / 4600) * FLAME_BRAND_CHARS.length) + 1
+  );
 
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute inset-0 z-40 bg-[#05050a]/95 backdrop-blur-md flex items-center justify-center px-4 select-none transition-opacity duration-300 ${
+      className={`absolute inset-0 z-40 bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-opacity duration-500 ${
         isFadingOut ? 'opacity-0' : 'opacity-100'
       }`}
     >
-      {/* Sleek Compact Horizontal 2-Second Cinema Bumper */}
-      <div className="relative w-full max-w-lg rounded-2xl bg-gradient-to-r from-[#0e101c] via-[#13111c] to-[#0b0d17] border border-white/15 shadow-[0_18px_45px_rgba(0,0,0,0.85)] px-3.5 py-3 sm:px-4 sm:py-3.5 overflow-hidden">
-        <div className="flex items-center justify-between gap-3">
-          {/* Left: Compact 36px circular emblem + horizontal cinema info */}
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className="w-9 h-9 rounded-full overflow-hidden bg-black/80 border border-[#ff1e56]/50 flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(229,9,20,0.45)]"
-              style={{ clipPath: 'circle(46% at 50% 38%)' }}
-            >
-              <img
-                src={transparentLogo}
-                alt="AsiaFlix Prime"
-                referrerPolicy="no-referrer"
-                style={{
-                  background: 'transparent',
-                  mixBlendMode: isCleanPng ? 'normal' : 'screen',
-                }}
-                className="w-full h-full object-contain select-none"
-              />
-            </div>
+      <style>{`
+        @keyframes afpVortexRingSpin {
+          0% { transform: rotate(0deg) scale(0.95); }
+          100% { transform: rotate(360deg) scale(1.04); }
+        }
+        @keyframes afpLogoBurstPop {
+          0% { opacity: 0; transform: scale(0.45); filter: brightness(2); }
+          65% { opacity: 1; transform: scale(1.1); filter: brightness(1.3); }
+          100% { opacity: 1; transform: scale(1); filter: brightness(1); }
+        }
+        @keyframes afpIntroLightSweep {
+          0% { transform: translateX(-160%) skewX(-24deg); opacity: 0; }
+          35% { opacity: 0.9; }
+          100% { transform: translateX(240%) skewX(-24deg); opacity: 0; }
+        }
+      `}</style>
 
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[9.5px] font-black uppercase tracking-[0.2em] text-[#ff1e56] truncate">
-                  ASIAFLIX PRIME • STUDIO STREAM
-                </span>
-              </div>
-              <div className="flex items-center gap-2 min-w-0">
-                <p className="text-xs sm:text-sm font-black text-white truncate">
-                  {title} • {episodeTitle}
-                </p>
-                {durationLabel && (
-                  <span className="px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-[9.5px] font-bold text-amber-300 whitespace-nowrap shrink-0">
-                    ⏱ {durationLabel}
+      {/* Canvas crimson/orange/gold flame particle & vortex engine */}
+      <canvas ref={flameCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+
+      {/* Radial crimson-gold studio backlight */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: isVortexReveal
+            ? 'radial-gradient(circle at center, rgba(229,9,20,0.34) 0%, rgba(255,122,0,0.12) 38%, rgba(4,4,9,0.85) 75%)'
+            : 'radial-gradient(circle at 50% 65%, rgba(229,9,20,0.28) 0%, rgba(255,30,86,0.12) 35%, rgba(4,4,9,0.88) 72%)',
+        }}
+      />
+
+      {/* Skip button top-right */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSkip();
+        }}
+        className="absolute top-3 right-3 z-30 px-3 py-1 rounded-full bg-black/65 hover:bg-[#e50914] border border-white/20 text-[11px] font-black text-white transition-colors cursor-pointer backdrop-blur-md"
+      >
+        Skip Intro
+      </button>
+
+      {/* Center Stage: Phase 1 Flame Igniting Wordmark -> Phase 2 3D SVG Burst */}
+      <div className="relative z-20 flex flex-col items-center justify-center px-4 text-center max-w-xl">
+        {!isVortexReveal ? (
+          <div className="flex flex-col items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-x-1 sm:gap-x-1.5">
+              {FLAME_BRAND_CHARS.map((ch, idx) => {
+                const isLit = idx < ignitedCharsCount;
+                const isPrimeWord = idx >= 9;
+                if (ch === ' ') {
+                  return <span key={idx} className="w-2 sm:w-3" />;
+                }
+                return (
+                  <span
+                    key={idx}
+                    className={`text-xl sm:text-3xl md:text-4xl font-black tracking-widest transition-all duration-300 ${
+                      isLit
+                        ? isPrimeWord
+                          ? 'text-amber-300 opacity-100 scale-100 drop-shadow-[0_0_16px_rgba(255,122,0,0.9)]'
+                          : 'text-white opacity-100 scale-100 drop-shadow-[0_0_18px_rgba(229,9,20,0.95)]'
+                        : 'text-white/10 opacity-20 scale-75'
+                    }`}
+                  >
+                    {ch}
                   </span>
-                )}
-              </div>
+                );
+              })}
             </div>
+            <p className="text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.26em] text-[#ff4d6d] animate-pulse">
+              VIP ASIAN CINEMA
+            </p>
           </div>
+        ) : (
+          <div className="flex flex-col items-center gap-2.5">
+            <div className="relative w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                style={{
+                  background: 'conic-gradient(from 0deg, transparent 0deg, #e50914 95deg, #ff7a00 210deg, #ffd166 290deg, transparent 360deg)',
+                  WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
+                  mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
+                  animation: 'afpVortexRingSpin 1.4s linear infinite',
+                }}
+                className="absolute inset-0 rounded-full drop-shadow-[0_0_20px_rgba(229,9,20,0.85)]"
+              />
+              {isEmblemBurst ? (
+                <div
+                  style={{ animation: 'afpLogoBurstPop 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
+                  className="relative overflow-hidden rounded-full drop-shadow-[0_0_24px_rgba(255,30,86,0.85)]"
+                >
+                  <AsiaFlixVectorLogo size={76} />
+                  <div
+                    aria-hidden="true"
+                    style={{ animation: 'afpIntroLightSweep 1.3s ease-in-out 0.2s 1' }}
+                    className="pointer-events-none absolute inset-y-0 w-10 bg-gradient-to-r from-transparent via-white/75 to-transparent"
+                  />
+                </div>
+              ) : (
+                <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] animate-ping opacity-75" />
+              )}
+            </div>
 
-          {/* Right: Instant Skip button */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSkip();
-            }}
-            className="px-3 py-1 rounded-full bg-white/10 hover:bg-[#e50914] border border-white/20 text-[11px] font-black text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            Skip
-          </button>
-        </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-base sm:text-xl font-black tracking-[0.2em] text-white">ASIAFLIX</span>
+              <span className="px-2 py-0.5 rounded bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-[10px] font-black text-white shadow-[0_0_12px_rgba(229,9,20,0.7)]">
+                PRIME
+              </span>
+            </div>
+            <p className="text-[11px] sm:text-xs font-bold text-zinc-300 truncate max-w-xs sm:max-w-md">
+              {title} • {episodeTitle}
+            </p>
+          </div>
+        )}
+      </div>
 
-        {/* Crisp 2-second bottom progress line */}
-        <div className="mt-2.5 w-full h-1 rounded-full bg-white/10 overflow-hidden">
+      {/* Bottom 11-second progress bar */}
+      <div className="absolute bottom-3 inset-x-6 sm:inset-x-12 z-20 space-y-1">
+        <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden">
           <div
             style={{ width: `${progressPct.toFixed(1)}%` }}
-            className="h-full rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] transition-[width] duration-75 ease-linear"
+            className="h-full rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ffd166] transition-[width] duration-75 ease-linear"
           />
         </div>
       </div>

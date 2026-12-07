@@ -26,7 +26,10 @@ import {
   resolveOkRuOrVkNativeStream,
   resolveUniversalVideoSource,
   trackStreamNetworkUsageMB,
+  TURBO_HLS_CONFIG,
+  prewarmMediaRange256KB,
 } from '../services/vipPlayerHelper';
+import { getAgeRatingMeta, isUserUnder18, USER_AGE_UPDATED_EVENT } from '../services/ageRatingHelper';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
   VideoEditProfile,
@@ -188,7 +191,9 @@ const isUsableClipUrl = (u?: string | null): boolean => {
   if (!u) return false;
   const trimmed = u.trim();
   if (trimmed.length <= 4) return false;
-  return !/^(#|none|n\/a|na|null|undefined)$/i.test(trimmed);
+  if (/^(#|none|n\/a|na|null|undefined)$/i.test(trimmed)) return false;
+  if (/playdrive\.vip|\/(?:e|embed)\//i.test(trimmed)) return false;
+  return true;
 };
 
 export function buildAllDramaClips(
@@ -199,16 +204,18 @@ export function buildAllDramaClips(
   const dramaBuckets: ClipItem[][] = [];
   const seenClipIds = new Set<string>();
   const seenDramaIds = new Set<string>();
+  const under18Locked = isUserUnder18();
 
   dramas.forEach((drama) => {
     if (!drama?.id || seenDramaIds.has(drama.id)) return;
+    if (under18Locked && getAgeRatingMeta(drama.ageRating).is18Plus) return;
     seenDramaIds.add(drama.id);
 
     const bucket: ClipItem[] = [];
 
     if (Array.isArray(drama.clips) && drama.clips.length > 0) {
       drama.clips.forEach((c) => {
-        if (!c?.id || seenClipIds.has(c.id)) return;
+        if (!c?.id || seenClipIds.has(c.id) || !isUsableClipUrl(c.streamUrl)) return;
         seenClipIds.add(c.id);
         sheetClips.push({
           ...c,
@@ -714,7 +721,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     }
 
     if (isHlsStream && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, maxBufferLength: 20 });
+      const hls = new Hls({ ...TURBO_HLS_CONFIG, maxBufferLength: 20 });
       hlsRef.current = hls;
       hls.loadSource(resolvedSrc);
       hls.attachMedia(vid);
@@ -747,7 +754,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     }
 
     if (/\.m3u8(\?|$)/i.test(extAudioSrc) && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
+      const hls = new Hls(TURBO_HLS_CONFIG);
       audioHlsRef.current = hls;
       hls.loadSource(extAudioSrc);
       hls.attachMedia(aud);
@@ -1058,6 +1065,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               playsInline
               loop={!(endOffset > startOffset)}
               preload="auto"
+              controlsList="nodownload noplaybackrate"
               crossOrigin={isSameOriginStream ? 'anonymous' : undefined}
               onLoadedMetadata={handleVideoLoadedMetadata}
               onProgress={(e) => {
@@ -1477,7 +1485,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   customLogoUrl,
   isAdminAuthenticated = false,
   canBypassCaptureProtection = isAdminAuthenticated,
-  showAdminClipCount = isAdminAuthenticated,
+  showAdminClipCount: _showAdminClipCount = isAdminAuthenticated,
   isInstalledApp: _isInstalledApp,
   onRequestInstallApp: _onRequestInstallApp,
 }) => {
@@ -1486,12 +1494,23 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
+  const [isUnder18, setIsUnder18] = useState<boolean>(() => isUserUnder18());
   const [likedIds, setLikedIds] = useState<Set<string>>(() => {
     return new Set(getLikedClipsList().map((c) => c.id));
   });
   const [showFirstClipLogoReveal, setShowFirstClipLogoReveal] = useState(true);
   const [reelSessionMb, setReelSessionMb] = useState(0.4);
   const [reelSpeedMbps, setReelSpeedMbps] = useState(14.2);
+
+  useEffect(() => {
+    const syncAge = () => setIsUnder18(isUserUnder18());
+    window.addEventListener(USER_AGE_UPDATED_EVENT, syncAge);
+    window.addEventListener('storage', syncAge);
+    return () => {
+      window.removeEventListener(USER_AGE_UPDATED_EVENT, syncAge);
+      window.removeEventListener('storage', syncAge);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1514,7 +1533,11 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   }, [dramas]);
 
   const visibleClips = useMemo(() => {
-    const built = buildAllDramaClips(dramas, preferredAudio);
+    const built = buildAllDramaClips(dramas, preferredAudio).filter((c) => {
+      if (!isUnder18) return true;
+      const d = dramaById.get(c.dramaId);
+      return !(d && getAgeRatingMeta(d.ageRating).is18Plus);
+    });
     if (initialClipId) {
       const idx = built.findIndex((c) => c.id === initialClipId);
       if (idx > 0) {
@@ -1523,7 +1546,15 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
       }
     }
     return built;
-  }, [dramas, preferredAudio, initialClipId]);
+  }, [dramas, preferredAudio, initialClipId, isUnder18, dramaById]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const nextClip = visibleClips[activeIndex + 1];
+    if (nextClip?.streamUrl) prewarmMediaRange256KB(nextClip.streamUrl);
+    const next2 = visibleClips[activeIndex + 2];
+    if (next2?.streamUrl) prewarmMediaRange256KB(next2.streamUrl);
+  }, [isOpen, activeIndex, visibleClips]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1652,11 +1683,6 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/55 backdrop-blur-xl border border-[#ff1e56]/40 text-white">
             <Clapperboard className="w-3.5 h-3.5 text-[#ff1e56]" />
             <span className="text-xs sm:text-sm font-black tracking-tight">🎬 Clips</span>
-            {showAdminClipCount && (
-              <span className="text-[10px] font-bold text-amber-300 ml-1">
-                [Admin: {visibleClips.length} Clips]
-              </span>
-            )}
           </div>
           {isAdminAuthenticated && (
             <div className="bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/80 font-medium tabular-nums">
@@ -1755,9 +1781,6 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
                 <ChevronUp className="w-4 h-4" />
                 <span className="text-[9px] font-black uppercase tracking-wider mt-0.5">Prev</span>
               </button>
-              <div className="px-2 py-0.5 rounded-full bg-black/70 border border-white/15 text-[10px] font-bold text-zinc-200 tabular-nums backdrop-blur-md">
-                {activeIndex + 1}/{visibleClips.length}
-              </div>
               <button
                 type="button"
                 onClick={() => scrollToClipIndex(activeIndex + 1)}

@@ -24,7 +24,7 @@ import {
 import { ParticleMode } from './SakuraCanvas';
 import { VipProfile } from '../types/drama';
 import { VipStats, getVipRankMeta } from '../services/vipPlayerHelper';
-import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
+import { AsiaFlixVectorLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
 import { useAppInstallEnabled } from '../services/videoEditsService';
 
@@ -117,7 +117,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { t } = useAppTranslation();
   const appInstallEnabled = useAppInstallEnabled();
-  const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -199,16 +198,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="flex items-center gap-2.5 min-w-0 cursor-pointer select-none group"
           >
             <div className="relative shrink-0 bg-transparent border-none shadow-none">
-              <img
-                src={transparentLogoSrc}
-                alt="AsiaFlix Prime"
-                referrerPolicy="no-referrer"
-                style={{
-                  background: 'transparent',
-                  mixBlendMode: transparentLogoSrc.startsWith('data:image/png') ? 'normal' : 'screen',
-                }}
-                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
-              />
+              <AsiaFlixVectorLogo size={38} className="drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)]" />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
                   🎈
@@ -351,13 +341,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center gap-2 shrink-0 min-w-0">
           <div onClick={handleLogoClick} className="flex items-center gap-2 group cursor-pointer select-none shrink-0">
             <div className="relative shrink-0 flex items-center justify-center bg-transparent border-none shadow-none">
-              <img
-                src={transparentLogoSrc}
-                alt="AsiaFlix Prime"
-                referrerPolicy="no-referrer"
-                style={{ background: 'transparent' }}
-                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-transform shrink-0"
-              />
+              <AsiaFlixVectorLogo size={40} className="drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-transform" />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">
                   🎈

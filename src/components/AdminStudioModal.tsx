@@ -1632,7 +1632,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         storyline: targetDrama.synopsis,
         rating: targetDrama.rating,
         releaseYear: targetDrama.releaseYear,
-        imageUrl: (targetDrama as { groupPostImage?: string }).groupPostImage || targetDrama.groupPostUrl || targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.heroBanner2 || targetDrama.thumbnailUrl || targetDrama.heroBanner || targetDrama.poster,
+        imageUrl: targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.thumbnailUrl || targetDrama.heroBanner2 || targetDrama.heroBanner || targetDrama.poster,
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${streamDest.chatId})!` : ` (Telegram: ${tgRes.error})`;
@@ -2422,7 +2422,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         storyline: newDrama.synopsis,
         rating: newDrama.rating,
         releaseYear: newDrama.releaseYear,
-        imageUrl: (newDrama as { groupPostImage?: string }).groupPostImage || newDrama.groupPostUrl || newDrama.heroBanner2 || newDrama.thumbnailUrl || newDrama.heroBanner || newDrama.poster,
+        imageUrl: newDrama.thumbnailUrl || newDrama.heroBanner2 || newDrama.heroBanner || newDrama.poster,
         watchUrl,
       });
       if (tgRes.success) tgPosted = true;
@@ -2534,7 +2534,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         storyline: updatedDrama.synopsis,
         rating: updatedDrama.rating,
         releaseYear: updatedDrama.releaseYear,
-        imageUrl: updatedDrama.episodeThumbnails?.[epNum] || (updatedDrama as { groupPostImage?: string }).groupPostImage || updatedDrama.groupPostUrl || updatedDrama.heroBanner2 || updatedDrama.thumbnailUrl || updatedDrama.heroBanner || updatedDrama.poster,
+        imageUrl: updatedDrama.episodeThumbnails?.[epNum] || updatedDrama.thumbnailUrl || updatedDrama.heroBanner2 || updatedDrama.heroBanner || updatedDrama.poster,
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${quickStreamDest.chatId})! 📣` : ` (Telegram: ${tgRes.error})`;

@@ -5379,3 +5379,104 @@ export async function probeClientLocalMediaFileTracks(file: File): Promise<Detec
   }
   return [];
 }
+
+export const TURBO_HLS_CONFIG = {
+  startLevel: 0,
+  enableWorker: true,
+  lowLatencyMode: true,
+  maxBufferLength: 30,
+  maxMaxBufferLength: 60,
+  backBufferLength: 15,
+} as const;
+
+const preconnectedOriginSet = new Set<string>();
+const prewarmedRangeUrlSet = new Set<string>();
+
+export function preconnectStreamHosts(
+  dramas: Array<{
+    movieStreamLink?: string;
+    movieFanDubStreamLink?: string;
+    movieEngSubStreamLink?: string;
+    episodes?: Array<{
+      streamLink?: string;
+      hindiFanDubStreamLink?: string;
+      engSubStreamLink?: string;
+    }>;
+  }>
+): void {
+  if (typeof document === 'undefined' || !Array.isArray(dramas)) return;
+  const candidateOrigins = new Set<string>();
+
+  const collectOrigin = (rawUrl?: string) => {
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) return;
+    try {
+      const origin = new URL(trimmed).origin;
+      if (origin && origin !== window.location.origin) {
+        candidateOrigins.add(origin);
+      }
+    } catch {
+      // ignore invalid url
+    }
+  };
+
+  for (const d of dramas) {
+    collectOrigin(d.movieStreamLink);
+    collectOrigin(d.movieFanDubStreamLink);
+    collectOrigin(d.movieEngSubStreamLink);
+    if (Array.isArray(d.episodes)) {
+      for (const ep of d.episodes) {
+        collectOrigin(ep.streamLink);
+        collectOrigin(ep.hindiFanDubStreamLink);
+        collectOrigin(ep.engSubStreamLink);
+      }
+    }
+    if (candidateOrigins.size >= 18) break;
+  }
+
+  candidateOrigins.forEach((origin) => {
+    if (preconnectedOriginSet.has(origin)) return;
+    preconnectedOriginSet.add(origin);
+    try {
+      const preconnect = document.createElement('link');
+      preconnect.rel = 'preconnect';
+      preconnect.href = origin;
+      preconnect.crossOrigin = 'anonymous';
+      document.head.appendChild(preconnect);
+
+      const dns = document.createElement('link');
+      dns.rel = 'dns-prefetch';
+      dns.href = origin;
+      document.head.appendChild(dns);
+    } catch {
+      // ignore DOM errors
+    }
+  });
+}
+
+export function prewarmMediaRange256KB(rawUrl?: string): void {
+  if (typeof window === 'undefined') return;
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return;
+  if (/playdrive\.vip|\/(?:e|embed)\//i.test(trimmed)) return;
+  const normalized = normalizeUniversalAssetUrl(trimmed);
+  if (!normalized || (!/^https?:\/\//i.test(normalized) && !normalized.startsWith('/api/'))) return;
+  if (prewarmedRangeUrlSet.has(normalized)) return;
+  if (prewarmedRangeUrlSet.size > 80) prewarmedRangeUrlSet.clear();
+  prewarmedRangeUrlSet.add(normalized);
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+    fetch(normalized, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-262143' },
+      signal: controller.signal,
+    })
+      .catch(() => {})
+      .finally(() => window.clearTimeout(timeoutId));
+  } catch {
+    // ignore prewarm network errors
+  }
+}
+

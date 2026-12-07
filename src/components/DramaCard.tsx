@@ -9,6 +9,7 @@ import {
   formatTimeSeconds,
   TIMESTAMPS_UPDATED_EVENT,
   WatchTimestampEntry,
+  prewarmMediaRange256KB,
 } from '../services/vipPlayerHelper';
 
 const detectPhoneOrPortrait = (): boolean => {
@@ -294,6 +295,12 @@ export const DramaCard: React.FC<DramaCardProps> = ({
 
   return (
     <article
+      onMouseEnter={() => {
+        if (previewStreamUrl) prewarmMediaRange256KB(previewStreamUrl);
+      }}
+      onTouchStart={() => {
+        if (previewStreamUrl) prewarmMediaRange256KB(previewStreamUrl);
+      }}
       style={
         effectiveIsPhone
           ? !isGrid

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { computeAgeFromDob, setStoredUserAge } from '../services/ageRatingHelper';
 import {
   ArrowLeft,
   ArrowRight,
@@ -698,6 +699,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setNameInput(profile.name);
       setUsernameInput(profile.username || '');
       setDobInput(profile.dob || '');
+      const profAge = computeAgeFromDob(profile.dob);
+      if (profAge !== null) {
+        setStoredUserAge(profAge);
+      }
       setContactInput(profile.contact);
       setPinInput('');
       setAvatarPhotoInput(profile.avatar || '');
@@ -1180,6 +1185,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       updatedAt: now,
     };
     saveVipProfile(nextProfile);
+    setStoredUserAge(ageYears);
     onSaveProfile(nextProfile);
     if (forceGate) onClose();
   };
@@ -1250,6 +1256,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     };
     saveGoogleAccountToDevice({ email: cleanEmail, name: resolvedName, avatar: nextProfile.avatar });
     saveVipProfile(nextProfile);
+    const gAge = computeAgeFromDob(nextProfile.dob);
+    if (gAge !== null) setStoredUserAge(gAge);
     onSaveProfile(nextProfile);
     setIsGoogleSheetOpen(false);
     if (forceGate) onClose();
@@ -1296,11 +1304,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') ||
       'member';
     const cleanEmail = contactInput.trim().toLowerCase();
+    const resolvedDob = dobInput.trim() || profile.dob || '';
     const nextProfile: VipProfile = {
       ...profile,
       name: cleanName,
       username: cleanHandle,
-      dob: profile.dob || dobInput.trim() || '',
+      dob: resolvedDob,
       contact: cleanEmail,
       pinOrPassword: '',
       avatar: avatarPhotoInput,
@@ -1312,6 +1321,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       dataSaverDefault: dataSaverInput,
       updatedAt: Date.now(),
     };
+    const nextComputedAge = computeAgeFromDob(resolvedDob);
+    if (nextComputedAge !== null) {
+      setStoredUserAge(nextComputedAge);
+    }
 
     // Sync edits & optional new password hash into asiaflix_registered_users
     const registered = loadRegisteredUsers();
@@ -1333,7 +1346,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       lastName: nameParts.slice(1).join(' ') || existingRec?.lastName || 'Member',
       name: cleanName,
       username: cleanHandle,
-      dob: existingRec?.dob || '',
+      dob: resolvedDob || existingRec?.dob || '',
       email: cleanEmail || existingRec?.email || `${cleanHandle}@asiaflix.local`,
       passwordSalt: nextSalt,
       passwordHash: nextHash,
@@ -3805,17 +3818,35 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
-                    Email Address / Gmail
-                  </label>
-                  <input
-                    type="email"
-                    maxLength={64}
-                    value={contactInput}
-                    onChange={(e) => setContactInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] text-sm font-bold text-white outline-none"
-                  />
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                      Email Address / Gmail
+                    </label>
+                    <input
+                      type="email"
+                      maxLength={64}
+                      value={contactInput}
+                      onChange={(e) => setContactInput(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] text-sm font-bold text-white outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                      Date of Birth {(() => {
+                        const ageVal = computeAgeFromDob(dobInput);
+                        if (ageVal === null) return '';
+                        return ageVal < 18 ? `(${ageVal} yrs • 18+ Locked)` : `(${ageVal} yrs • 18+ Verified)`;
+                      })()}
+                    </label>
+                    <input
+                      type="date"
+                      value={dobInput}
+                      max={new Date().toISOString().split('T')[0]}
+                      onChange={(e) => setDobInput(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] text-sm font-bold text-white outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3 pt-1">

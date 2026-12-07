@@ -81,7 +81,14 @@ import {
   encodeTelegramVaultCode,
   extractEpisodeNumberFromMediaText,
   maskFilenameToVaultCode,
+  preconnectStreamHosts,
 } from './services/vipPlayerHelper';
+import {
+  computeAgeFromDob,
+  getStoredUserAge,
+  setStoredUserAge,
+  USER_AGE_UPDATED_EVENT,
+} from './services/ageRatingHelper';
 import { 
   fetchDramasFromSupabase, 
   fetchNotificationsFromSupabase, 
@@ -776,15 +783,29 @@ export default function App() {
   const [birthdayClockTick, setBirthdayClockTick] = useState<number>(() => Date.now());
   const [isBirthdayModalOpen, setIsBirthdayModalOpen] = useState<boolean>(false);
 
-  const [isAppDownloadModalOpen, setIsAppDownloadModalOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || !isAppInstallEnabled()) return false;
+  const checkIsInstallRoute = (): boolean => {
+    if (typeof window === 'undefined') return false;
     return (
       window.location.pathname.toLowerCase().startsWith('/install') ||
-      window.location.search.includes('install=app') ||
-      window.location.search.includes('install=true') ||
+      /[?&]install=(?:1|true|app)\b/i.test(window.location.search) ||
       window.location.hash.toLowerCase() === '#install-app'
     );
+  };
+  const [isInstallRoute, setIsInstallRoute] = useState<boolean>(() => checkIsInstallRoute());
+  const [userAge, setUserAge] = useState<number | null>(() => {
+    const stored = getStoredUserAge();
+    if (stored !== null) return stored;
+    const fromProf = computeAgeFromDob(loadVipProfile()?.dob);
+    if (fromProf !== null) {
+      setStoredUserAge(fromProf);
+      return fromProf;
+    }
+    return null;
   });
+  const [isAgePromptOpen, setIsAgePromptOpen] = useState<boolean>(false);
+  const [ageInputDraft, setAgeInputDraft] = useState<string>('18');
+
+  const [isAppDownloadModalOpen, setIsAppDownloadModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (!appInstallEnabled && isAppDownloadModalOpen) {
@@ -1251,26 +1272,20 @@ export default function App() {
     const syncTimestamps = () => setWatchTimestampsVersion((v) => v + 1);
     const syncDisplayMode = () => setIsInstalledApp(detectInstalledAppMode());
     syncDisplayMode();
-    const handleHashInstall = () => {
-      if (!isAppInstallEnabled()) return;
-      if (
-        window.location.pathname.toLowerCase().startsWith('/install') ||
-        window.location.search.includes('install=app') ||
-        window.location.search.includes('install=true') ||
-        window.location.hash.toLowerCase() === '#install-app'
-      ) {
-        setIsAppDownloadModalOpen(true);
-      }
+    const handleRouteInstallCheck = () => {
+      setIsInstallRoute(checkIsInstallRoute());
     };
+    const syncAge = () => setUserAge(getStoredUserAge());
 
     window.addEventListener(VIP_STATS_UPDATED_EVENT, syncStats);
     window.addEventListener(VIP_PROFILE_UPDATED_EVENT, syncProfile);
     window.addEventListener(TIMESTAMPS_UPDATED_EVENT, syncTimestamps);
+    window.addEventListener(USER_AGE_UPDATED_EVENT, syncAge);
     window.addEventListener('storage', syncStats);
     window.addEventListener('storage', syncProfile);
     window.addEventListener('storage', syncTimestamps);
-    window.addEventListener('hashchange', handleHashInstall);
-    window.addEventListener('popstate', handleHashInstall);
+    window.addEventListener('hashchange', handleRouteInstallCheck);
+    window.addEventListener('popstate', handleRouteInstallCheck);
 
     const standaloneMq = window.matchMedia?.('(display-mode: standalone)');
     const fullscreenMq = window.matchMedia?.('(display-mode: fullscreen)');
@@ -1293,6 +1308,7 @@ export default function App() {
       winWithPrompt.__deferredInstallPrompt = null;
       setIsInstalledApp(true);
       setIsAppDownloadModalOpen(false);
+      setIsInstallRoute(false);
       setInstallGuideToast('✅ AsiaFlix Prime App installed successfully!');
       window.setTimeout(() => setInstallGuideToast(null), 3500);
     };
@@ -1303,11 +1319,12 @@ export default function App() {
       window.removeEventListener(VIP_STATS_UPDATED_EVENT, syncStats);
       window.removeEventListener(VIP_PROFILE_UPDATED_EVENT, syncProfile);
       window.removeEventListener(TIMESTAMPS_UPDATED_EVENT, syncTimestamps);
+      window.removeEventListener(USER_AGE_UPDATED_EVENT, syncAge);
       window.removeEventListener('storage', syncStats);
       window.removeEventListener('storage', syncProfile);
       window.removeEventListener('storage', syncTimestamps);
-      window.removeEventListener('hashchange', handleHashInstall);
-      window.removeEventListener('popstate', handleHashInstall);
+      window.removeEventListener('hashchange', handleRouteInstallCheck);
+      window.removeEventListener('popstate', handleRouteInstallCheck);
       standaloneMq?.removeEventListener?.('change', syncDisplayMode);
       fullscreenMq?.removeEventListener?.('change', syncDisplayMode);
       overlayMq?.removeEventListener?.('change', syncDisplayMode);
@@ -1380,26 +1397,27 @@ export default function App() {
   const isHandlingPopStateRef = useRef<boolean>(false);
   const savedScrollYRef = useRef<number>(0);
 
-  // Attempt 1-time native Android app handoff when a Telegram deep-link opens in regular Android browser
+  // Keep /watch/... links directly playable in both website & installed app (never block)
   useEffect(() => {
-    if (isInstalledApp || !urlDeepLink?.slug || typeof window === 'undefined') return;
-    if (!/Android/i.test(navigator.userAgent || '')) return;
-    const guardKey = `asiaflix_intent_attempted_${urlDeepLink.slug}_${urlDeepLink.epNum ?? 'main'}`;
-    try {
-      if (sessionStorage.getItem(guardKey) === '1') return;
-      sessionStorage.setItem(guardKey, '1');
-    } catch {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      try {
-        window.location.href = buildAndroidInstalledAppIntentUrl(urlDeepLink.slug, urlDeepLink.epNum);
-      } catch {
-        // user stays on AppRequiredGate cleanly
+    if (isInstalledApp && typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        const timer = window.setTimeout(() => {
+          void requestBrowserNotificationPermission();
+        }, 1800);
+        return () => window.clearTimeout(timer);
       }
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [isInstalledApp, urlDeepLink?.slug, urlDeepLink?.epNum]);
+      if ('serviceWorker' in navigator) {
+        void navigator.serviceWorker.ready
+          .then((reg) => {
+            const pSync = (reg as unknown as { periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> } }).periodicSync;
+            if (pSync?.register) {
+              return pSync.register('asiaflix-bg-notifs', { minInterval: 15 * 60 * 1000 });
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }, [isInstalledApp]);
 
   const findDramaBySlug = (list: DramaItem[], slug: string): DramaItem | undefined => {
     const cleanSlug = (slug || '').toLowerCase().trim();
@@ -1954,12 +1972,12 @@ export default function App() {
     localStorage.setItem('asiaflix_catalog_layout_mode_v1', catalogLayoutMode);
   }, [catalogLayoutMode]);
 
-  // Auto-resolve ONLY explicit ?watch= or ?vcode= deep links inside Installed App (never auto-open on normal boot)
+  // Auto-resolve ONLY explicit ?watch= or ?vcode= deep links across website & installed app
   useEffect(() => {
     dramasRef.current = dramas;
-
-    // Strictly block auto-opening player or home streams on regular web browsers
-    if (!isInstalledApp) return;
+    if (dramas.length > 0) {
+      preconnectStreamHosts(dramas);
+    }
 
     const pending = pendingDeepLinkRef.current;
 
@@ -2356,6 +2374,166 @@ export default function App() {
     }, 45000);
     return () => clearInterval(pollInterval);
   }, []);
+
+  // Show 1-time clean Age Selection prompt if userAge is unset & not on /install
+  useEffect(() => {
+    if (isInstallRoute || showAppSplash || appLockState.isLocked) return;
+    if (userAge === null) {
+      const t = window.setTimeout(() => setIsAgePromptOpen(true), 450);
+      return () => window.clearTimeout(t);
+    }
+  }, [userAge, isInstallRoute, showAppSplash, appLockState.isLocked]);
+
+  // 4-Minute Automated Telegram Channel Release Poller (compares all episode/movie links against postedEpisodeHashes)
+  useEffect(() => {
+    const HASH_KEY = 'asiaflix_posted_episode_hashes_v1';
+    const buildCatalogHashes = (catalog: DramaItem[]) => {
+      const entries: Array<{
+        hash: string;
+        drama: DramaItem;
+        epNum?: number;
+        audioLabel: string;
+        isFilm: boolean;
+      }> = [];
+      for (const d of catalog) {
+        if (!d?.id || !d?.title) continue;
+        const isFilm = isMovieContent(d);
+        if (isFilm) {
+          const movieLinks: Array<{ url?: string; track: string }> = [
+            { url: d.movieStreamLink, track: 'Hindi Dubbed' },
+            { url: d.movieFanDubStreamLink, track: 'Hindi Fan Dubbed' },
+            { url: d.movieEngSubStreamLink, track: 'Original / Eng Sub' },
+          ];
+          for (const ml of movieLinks) {
+            if (ml.url && /^https?:\/\//i.test(ml.url.trim())) {
+              entries.push({
+                hash: `${d.id}::movie::${ml.track}::${ml.url.trim()}`,
+                drama: d,
+                audioLabel: ml.track,
+                isFilm: true,
+              });
+            }
+          }
+        }
+        for (const ep of d.episodes || []) {
+          const epMatch = String(ep.episodeNumber).match(/(\d+)/);
+          const epNum = epMatch ? parseInt(epMatch[1], 10) : 1;
+          const epLinks: Array<{ url?: string; track: string }> = [
+            { url: ep.streamLink, track: 'Hindi Dubbed' },
+            { url: ep.hindiFanDubStreamLink, track: 'Hindi Fan Dubbed' },
+            { url: ep.engSubStreamLink, track: 'Original / Eng Sub' },
+          ];
+          for (const el of epLinks) {
+            if (el.url && /^https?:\/\//i.test(el.url.trim())) {
+              entries.push({
+                hash: `${d.id}::ep${epNum}::${el.track}::${el.url.trim()}`,
+                drama: d,
+                epNum,
+                audioLabel: el.track,
+                isFilm: false,
+              });
+            }
+          }
+        }
+      }
+      return entries;
+    };
+
+    const seedInitialHashesIfEmpty = () => {
+      try {
+        if (!localStorage.getItem(HASH_KEY) && dramasRef.current.length > 0) {
+          const initial = buildCatalogHashes(dramasRef.current).map((e) => e.hash);
+          localStorage.setItem(HASH_KEY, JSON.stringify(initial.slice(-1500)));
+        }
+      } catch {}
+    };
+    const seedTimer = window.setTimeout(seedInitialHashesIfEmpty, 4000);
+
+    const checkAndPostNewLinks = async () => {
+      const streamDest = getResolvedStreamReleaseDestination(telegramBotSettings);
+      if (!(isAutoBroadcastTelegramEnabled() || telegramBotSettings.isEnabled) || !streamDest.chatId) {
+        return;
+      }
+      let storedHashes = new Set<string>();
+      try {
+        const raw = localStorage.getItem(HASH_KEY);
+        if (!raw) {
+          seedInitialHashesIfEmpty();
+          return;
+        }
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) storedHashes = new Set(arr.map(String));
+      } catch {
+        return;
+      }
+
+      const currentEntries = buildCatalogHashes(dramasRef.current);
+      const unposted = currentEntries.filter((e) => !storedHashes.has(e.hash));
+      if (unposted.length === 0) return;
+
+      for (const item of unposted.slice(0, 3)) {
+        const d = item.drama;
+        const totalEpsCount = d.totalEpisodes || d.episodes.length || 1;
+        const watchPath = getDramaWatchPath(d, item.isFilm ? null : item.epNum ?? null);
+        const watchUrl = `${OFFICIAL_SITE_URL}${watchPath}`;
+        const thumbUrl =
+          (item.epNum && d.episodeThumbnails?.[item.epNum]) ||
+          d.thumbnailUrl ||
+          d.heroBanner2 ||
+          d.heroBanner ||
+          d.backdrop ||
+          d.poster;
+        const cleanAutoGenres = (d.tags || []).filter(
+          (t) => t && !/dubbed|eng sub|other series|asiaflix/i.test(t.trim())
+        );
+        const res = await sendVegaStyleTelegramReleasePost(
+          streamDest.token,
+          streamDest.chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE,
+          {
+            title: d.title,
+            episodeNumber: item.isFilm ? undefined : item.epNum,
+            totalEpisodesCount: totalEpsCount,
+            isMovie: item.isFilm,
+            isFinalEpisode: !item.isFilm && Boolean(item.epNum && totalEpsCount > 1 && item.epNum >= totalEpsCount),
+            audioLabel: item.audioLabel || d.defaultAudio || 'Hindi Dubbed',
+            totalEpisodesText: d.details || (item.isFilm ? 'Full Movie' : `${totalEpsCount} Episodes`),
+            genres: (cleanAutoGenres.length > 0 ? cleanAutoGenres.slice(0, 3).join(', ') : d.subCategory || d.category) || 'Asian Drama',
+            hashtags: d.hashtags || cleanAutoGenres,
+            cast: d.cast && d.cast.length > 0 ? d.cast : d.leadCast,
+            slug: createDramaSlug(d),
+            ageRating: d.ageRating || 'UA 13+',
+            statusText: item.isFilm ? 'Full Movie Now Streaming' : item.epNum ? `Now Streaming Ep ${item.epNum}` : 'Now Streaming',
+            storyline: d.synopsis,
+            rating: d.rating,
+            releaseYear: d.releaseYear,
+            imageUrl: thumbUrl,
+            watchUrl,
+          }
+        );
+        if (res.success) {
+          storedHashes.add(item.hash);
+          markStreamAnnounced(
+            item.isFilm
+              ? `${d.id}::movie::${item.audioLabel}`
+              : `${d.id}::ep${item.epNum || 1}::${item.audioLabel}`
+          );
+        }
+      }
+
+      try {
+        localStorage.setItem(HASH_KEY, JSON.stringify(Array.from(storedHashes).slice(-1500)));
+      } catch {}
+    };
+
+    const intervalId = window.setInterval(() => {
+      void checkAndPostNewLinks();
+    }, 240000);
+
+    return () => {
+      window.clearTimeout(seedTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [telegramBotSettings]);
 
   // --- GOOGLE SHEET SYNC STATE ---
   const [sheetSyncState, setSheetSyncState] = useState<{
@@ -4538,13 +4716,11 @@ export default function App() {
                     const watchPath = getDramaWatchPath(matchedDrama, isFilmPost ? null : epNum ?? null);
                     const watchUrl = `${OFFICIAL_SITE_URL}${watchPath}`;
                     const bestPosterImg =
-                      (matchedDrama as { groupPostImage?: string }).groupPostImage ||
-                      matchedDrama.groupPostUrl ||
                       (epNum && matchedDrama.episodeThumbnails?.[epNum]) ||
+                      matchedDrama.thumbnailUrl ||
                       matchedDrama.heroBanner2 ||
                       matchedDrama.heroBanner ||
                       matchedDrama.backdrop ||
-                      matchedDrama.thumbnailUrl ||
                       matchedDrama.poster;
                     const audioLabelStr = epNotif.audioType || matchedDrama.defaultAudio || 'Hindi Dubbed';
                     const cleanAutoGenres = (matchedDrama.tags || []).filter(
@@ -5441,7 +5617,7 @@ export default function App() {
     setSelectedCategory(chip);
   };
 
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const unreadCount = useMemo(() => notifications.filter((n) => !n.isRead).length, [notifications]);
   const [isPhoneDevice, setIsPhoneDevice] = useState<boolean>(() => detectPhoneOrPortrait());
 
   useEffect(() => {
@@ -5477,6 +5653,7 @@ export default function App() {
       isLanguageModalOpen ||
       rouletteState.isOpen ||
       isBirthdayModalOpen ||
+      isAgePromptOpen ||
       (appLockState.isLocked && !isAdminOpen)
   );
 
@@ -5531,34 +5708,25 @@ export default function App() {
         )}
       />
 
-      {!isInstalledApp && (
+      {isInstallRoute && (
         <AppRequiredGate
           logoUrl={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
           clickedDrama={gateDeepLink?.slug ? findDramaBySlug(dramas, gateDeepLink.slug) || null : null}
           deepLinkSlug={gateDeepLink?.slug ?? null}
           deepLinkEp={gateDeepLink?.epNum ?? null}
           isFullMovie={Boolean(gateDeepLink?.isFullMovie)}
+          deferredPrompt={deferredInstallPromptRef.current}
           onLaunchInstalledApp={() => {
-            if (gateDeepLink?.slug) {
-              savePendingDeepLinkToStorage({
-                seriesSlug: gateDeepLink.slug,
-                episode: gateDeepLink.epNum ?? 1,
-                isFullMovie: gateDeepLink.isFullMovie,
-                track: gateDeepLink.track ?? null,
-                t: gateDeepLink.t ?? null,
-              });
-            }
-            if (/Android/i.test(navigator.userAgent || '')) {
-              window.location.href = buildAndroidInstalledAppIntentUrl(
-                gateDeepLink?.slug,
-                gateDeepLink?.epNum
-              );
-            } else {
-              setInstallGuideToast(
-                '📲 Open AsiaFlix Prime from your device Home Screen — your clicked episode will open automatically!'
-              );
-              window.setTimeout(() => setInstallGuideToast(null), 4500);
-            }
+            setIsInstallRoute(false);
+            try {
+              window.history.replaceState({}, '', '/');
+            } catch {}
+          }}
+          onGoToWebsite={() => {
+            setIsInstallRoute(false);
+            try {
+              window.history.replaceState({}, '', '/');
+            } catch {}
           }}
           onInstallOfficialApp={() => void handleInstallApp()}
           onSecretAdminTap={handleAdminEntryTrigger}
@@ -5566,7 +5734,7 @@ export default function App() {
         />
       )}
 
-      {isInstalledApp && selectedDrama && (
+      {!isInstallRoute && selectedDrama && (
         <DramaDetailModal
             drama={selectedDrama}
             allDramas={dramas}
@@ -5625,7 +5793,7 @@ export default function App() {
           />
       )}
 
-      {isInstalledApp && (!selectedDrama || isMiniPlayer) && (
+      {!isInstallRoute && (!selectedDrama || isMiniPlayer) && (
         <>
           {/* Header / Navbar (Website Mode Only — fixed top-0 with blurred dark glass & quick category strip) */}
           {!isInstalledApp && (
@@ -6956,9 +7124,9 @@ export default function App() {
         showAdminClipCount={effectiveAdminUi}
       />
 
-      {/* 16. APP-ONLY VIP USER PROFILE HUB & FIRST-TIME PROFILE GATE */}
+      {/* 16. VIP USER PROFILE HUB & FIRST-TIME PROFILE GATE */}
       <UserProfileModal
-        isOpen={isInstalledApp && (isProfileModalOpen || isFirstTimeProfileGateOpen)}
+        isOpen={isProfileModalOpen || (isInstalledApp && isFirstTimeProfileGateOpen)}
         onClose={() => {
           setIsProfileModalOpen(false);
           if (isFirstTimeProfileGateOpen) {
@@ -6976,6 +7144,11 @@ export default function App() {
         onSaveProfile={(next) => {
           setVipProfile(next);
           setIsFirstTimeProfileGateOpen(false);
+          const nextAge = computeAgeFromDob(next.dob);
+          if (nextAge !== null) {
+            setStoredUserAge(nextAge);
+            setUserAge(nextAge);
+          }
         }}
         onSignOut={() => {
           clearVipProfile();
@@ -6990,7 +7163,6 @@ export default function App() {
           if (track) setDeepLinkTrack(track);
         }}
         onOpenClipById={(clipId) => {
-          if (!isInstalledApp) return;
           setInitialClipId(clipId);
           setIsClipsOpen(true);
         }}
@@ -7753,6 +7925,74 @@ export default function App() {
                 );
               })}
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 23. ONE-TIME STRICT AGE SELECTION GATE FOR 18+ CONTENT COMPLIANCE */}
+      {isAgePromptOpen && !isInstallRoute && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[100001] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Select Your Age"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-[#0e101c] border border-white/15 shadow-[0_25px_75px_rgba(0,0,0,0.95)] p-6 space-y-4 text-center">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#ff1e56]/40 text-[#ff4d6d] text-[11px] font-black uppercase tracking-wider">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Viewer Safety Verification</span>
+            </div>
+            <h2 className="text-xl font-black text-white tracking-tight">Select Your Age</h2>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Enter your current age so AsiaFlix Prime can enforce 18+ content protection accurately on your device.
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { label: 'Under 18', val: '15' },
+                { label: '18 – 24', val: '20' },
+                { label: '25+', val: '26' },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setAgeInputDraft(preset.val)}
+                  className={`py-2 px-2 rounded-xl border text-xs font-extrabold cursor-pointer transition-all ${
+                    ageInputDraft === preset.val
+                      ? 'bg-[#e50914]/25 border-[#ff1e56] text-white'
+                      : 'bg-white/[0.05] border-white/10 text-zinc-300 hover:bg-white/[0.1]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = Math.max(5, Math.min(110, parseInt(ageInputDraft, 10) || 18));
+                setStoredUserAge(n);
+                setUserAge(n);
+                setIsAgePromptOpen(false);
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="number"
+                min={5}
+                max={110}
+                value={ageInputDraft}
+                onChange={(e) => setAgeInputDraft(e.target.value)}
+                className="w-full px-4 py-3 rounded-2xl bg-black/60 border border-white/15 focus:border-[#ff1e56] text-center text-lg font-black text-white outline-none"
+                aria-label="Your age in years"
+              />
+              <button
+                type="submit"
+                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] hover:brightness-110 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] cursor-pointer transition-all"
+              >
+                Continue to AsiaFlix Prime
+              </button>
+            </form>
           </div>
         </div>,
         document.body

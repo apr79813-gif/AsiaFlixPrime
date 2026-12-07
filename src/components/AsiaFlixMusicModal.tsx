@@ -43,6 +43,8 @@ import {
   trackStreamNetworkUsageMB,
   fetchDramaWikiDetails,
   resolveSeriesCastAndDirector,
+  TURBO_HLS_CONFIG,
+  prewarmMediaRange256KB,
 } from '../services/vipPlayerHelper';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
@@ -547,6 +549,19 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     };
   }, [isOpen, viewMode, activeTrack?.id]);
 
+  // Prewarm next & previous playlist tracks with 256KB Range fetches
+  useEffect(() => {
+    if (!isOpen || viewMode !== 'watch' || !activeTrack || allMusicVideos.length === 0) return;
+    const idx = allMusicVideos.findIndex((e) => e.track.id === activeTrack.id);
+    if (idx < 0) return;
+    const nextEntry = allMusicVideos[(idx + 1) % allMusicVideos.length];
+    const prevEntry = allMusicVideos[(idx - 1 + allMusicVideos.length) % allMusicVideos.length];
+    if (nextEntry?.track.streamUrl) prewarmMediaRange256KB(nextEntry.track.streamUrl);
+    if (prevEntry?.track.streamUrl && prevEntry.track.id !== nextEntry?.track.id) {
+      prewarmMediaRange256KB(prevEntry.track.streamUrl);
+    }
+  }, [isOpen, viewMode, activeTrack?.id, allMusicVideos]);
+
   // Attach HLS / MP4 src to <video> and start immediately
   useEffect(() => {
     const vid = videoRef.current;
@@ -558,7 +573,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     }
 
     if (/\.m3u8(\?|$)/i.test(resolvedVideoSrc) && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
+      const hls = new Hls(TURBO_HLS_CONFIG);
       hls.loadSource(resolvedVideoSrc);
       hls.attachMedia(vid);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -636,6 +651,21 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     return kineticCues.find((c) => currentTime >= c.start && currentTime <= c.end) || null;
   }, [kineticCues, currentTime, lyricsEnabled]);
 
+  const nextKineticCue = useMemo(() => {
+    if (!lyricsEnabled || kineticCues.length === 0) return null;
+    if (activeKineticCue) {
+      const idx = kineticCues.findIndex((c) => c.id === activeKineticCue.id);
+      return idx >= 0 && idx + 1 < kineticCues.length ? kineticCues[idx + 1] : null;
+    }
+    return kineticCues.find((c) => c.start > currentTime && c.start - currentTime <= 5) || null;
+  }, [kineticCues, activeKineticCue, currentTime, lyricsEnabled]);
+
+  const cueFillProgressPct = useMemo(() => {
+    if (!activeKineticCue) return 0;
+    const span = Math.max(0.25, activeKineticCue.end - activeKineticCue.start);
+    return Math.min(100, Math.max(0, ((currentTime - activeKineticCue.start) / span) * 100));
+  }, [activeKineticCue, currentTime]);
+
   const showBrandTagForKineticCue = useMemo(() => {
     if (!activeKineticCue || kineticCues.length === 0) return false;
     const idx = kineticCues.findIndex((c) => c.id === activeKineticCue.id);
@@ -652,8 +682,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
   const trackLyricFont = useMemo(() => {
     const fonts = [
-      '"Cormorant Garamond", Georgia, serif',
       '"Montserrat", "Plus Jakarta Sans", sans-serif',
+      '"Cormorant Garamond", Georgia, serif',
       '"Playfair Display", Georgia, serif',
       '"Plus Jakarta Sans", sans-serif',
       '"Cinzel", Georgia, serif',
@@ -665,21 +695,14 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
   const activeLyricPlacement = useMemo(() => {
     if (!activeKineticCue) return null;
-    const zones = [
-      'top-[14%] left-[7%] text-left items-start max-w-[46%]',
-      'top-[14%] right-[7%] text-right items-end max-w-[46%]',
-      'top-[42%] left-[6%] text-left items-start max-w-[42%]',
-      'top-[42%] right-[6%] text-right items-end max-w-[42%]',
-      'bottom-[16%] left-[7%] text-left items-start max-w-[48%]',
-      'bottom-[16%] right-[7%] text-right items-end max-w-[48%]',
-      'top-[12%] left-1/2 -translate-x-1/2 text-center items-center max-w-[78%]',
-    ];
-    const idx = Math.abs((activeKineticCue.id || 0) + (activeTrack?.index || 0)) % zones.length;
     const len = activeKineticCue.text.length;
     const sizeClass =
-      len <= 24 ? 'text-lg sm:text-2xl' : len <= 46 ? 'text-base sm:text-xl' : 'text-sm sm:text-lg';
-    return { zoneClass: zones[idx], sizeClass };
-  }, [activeKineticCue, activeTrack?.index]);
+      len <= 22 ? 'text-xl sm:text-3xl' : len <= 42 ? 'text-base sm:text-2xl' : 'text-sm sm:text-lg';
+    return {
+      zoneClass: 'bottom-[13%] left-1/2 -translate-x-1/2 text-center items-center w-[92%] max-w-2xl',
+      sizeClass,
+    };
+  }, [activeKineticCue]);
 
   const syncAudioWithVideo = () => {
     const vid = videoRef.current;
@@ -1153,7 +1176,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                             setIsLoadingStream(false);
                           }
                           const nowMs = Date.now();
-                          if (nowMs - lastTimeCommitMsRef.current >= 250 || vid.paused) {
+                          if (nowMs - lastTimeCommitMsRef.current >= 60 || vid.paused) {
                             lastTimeCommitMsRef.current = nowMs;
                             syncAudioWithVideo();
                             setCurrentTime(ct);
@@ -1248,29 +1271,61 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
 
                     {activeKineticCue && activeLyricPlacement && !isIframeMode && (
                       <div
-                        className={`pointer-events-none absolute z-25 flex flex-col gap-0.5 transition-all duration-500 bg-transparent ${activeLyricPlacement.zoneClass}`}
+                        className={`pointer-events-none absolute z-25 flex flex-col gap-1 transition-all duration-300 bg-transparent ${activeLyricPlacement.zoneClass}`}
                       >
                         {showBrandTagForKineticCue && (
-                          <span className="text-[9px] leading-none opacity-65 font-semibold tracking-wider text-amber-200/90">
+                          <span className="text-[9px] leading-none opacity-75 font-black uppercase tracking-[0.22em] text-amber-200/95 drop-shadow">
                             AsiaFlix Prime • Music
                           </span>
                         )}
-                        <p
-                          key={`lyric-${activeKineticCue.id}-${activeKineticCue.animClass}`}
-                          style={{
-                            fontFamily: activeKineticCue.cueFont || trackLyricFont,
-                            fontWeight: activeKineticCue.mode === 'chorus' ? 700 : 500,
-                            textShadow:
-                              activeKineticCue.mode === 'chorus'
-                                ? `0 3px 14px rgba(0, 0, 0, 0.92), 0 0 18px ${activeKineticCue.lyricColor}55`
-                                : '0 2px 8px rgba(0, 0, 0, 0.9)',
-                            background: 'transparent',
-                            color: activeKineticCue.lyricColor,
-                          }}
-                          className={`${activeLyricPlacement.sizeClass} ${activeKineticCue.animClass} tracking-wide leading-snug italic sm:not-italic`}
+                        <div
+                          key={`lyric-${activeKineticCue.id}`}
+                          className="relative inline-block transition-transform duration-300 scale-100 animate-fade-in"
                         >
-                          {activeKineticCue.text}
-                        </p>
+                          <p
+                            style={{
+                              fontFamily: activeKineticCue.cueFont || trackLyricFont,
+                              fontWeight: 900,
+                              letterSpacing: '0.025em',
+                              lineHeight: 1.2,
+                              textShadow:
+                                '0 3px 0 rgba(0,0,0,0.92), 0 6px 18px rgba(0,0,0,0.95), 0 0 24px rgba(229,9,20,0.55)',
+                              color: 'rgba(255,255,255,0.42)',
+                            }}
+                            className={`${activeLyricPlacement.sizeClass} uppercase sm:normal-case tracking-wide select-none`}
+                          >
+                            {activeKineticCue.text}
+                          </p>
+                          <p
+                            aria-hidden="true"
+                            style={{
+                              fontFamily: activeKineticCue.cueFont || trackLyricFont,
+                              fontWeight: 900,
+                              letterSpacing: '0.025em',
+                              lineHeight: 1.2,
+                              clipPath: `inset(0 ${Math.max(0, 100 - cueFillProgressPct).toFixed(1)}% 0 0)`,
+                              backgroundImage: 'linear-gradient(90deg, #ff2a6d 0%, #fbbf24 55%, #ffffff 100%)',
+                              WebkitBackgroundClip: 'text',
+                              backgroundClip: 'text',
+                              color: 'transparent',
+                              filter: 'drop-shadow(0 0 14px rgba(251,191,36,0.55))',
+                            }}
+                            className={`${activeLyricPlacement.sizeClass} absolute inset-0 uppercase sm:normal-case tracking-wide select-none pointer-events-none`}
+                          >
+                            {activeKineticCue.text}
+                          </p>
+                        </div>
+                        {nextKineticCue && (
+                          <p
+                            style={{
+                              fontFamily: trackLyricFont,
+                              textShadow: '0 2px 10px rgba(0,0,0,0.92)',
+                            }}
+                            className="text-[11px] sm:text-xs font-semibold text-white/55 tracking-wide line-clamp-1 transition-opacity duration-300"
+                          >
+                            {nextKineticCue.text}
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -1409,17 +1464,19 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                                 {drmShield.isTimerRunning ? `REC ${drmShield.formattedRemaining}` : '🎥 Record'}
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => setLyricsEnabled((v) => !v)}
-                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
-                                lyricsEnabled
-                                  ? 'bg-[#ff1e56]/25 border-[#ff1e56]/60 text-white'
-                                  : 'bg-white/10 border-white/15 text-zinc-400'
-                              }`}
-                            >
-                              {lyricsEnabled ? '✨ Lyrics ON' : 'Lyrics OFF'}
-                            </button>
+                            {isAdminAuthenticated && (
+                              <button
+                                type="button"
+                                onClick={() => setLyricsEnabled((v) => !v)}
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
+                                  lyricsEnabled
+                                    ? 'bg-[#ff1e56]/25 border-[#ff1e56]/60 text-white'
+                                    : 'bg-white/10 border-white/15 text-zinc-400'
+                                }`}
+                              >
+                                {lyricsEnabled ? '✨ Lyrics ON' : 'Lyrics OFF'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={handleFullscreen}

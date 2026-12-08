@@ -229,11 +229,17 @@ const clearPendingDeepLinkFromStorage = () => {
 
 const checkIsInstallRoute = (): boolean => {
   if (typeof window === 'undefined') return false;
-  return Boolean(
-    window.location.pathname.toLowerCase().startsWith('/install') ||
-      window.location.search.includes('install=app') ||
-      window.location.search.includes('install=true') ||
-      window.location.hash.toLowerCase() === '#install-app'
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const installParam = (params.get('install') || '').trim().toLowerCase();
+  const hash = window.location.hash.trim().toLowerCase();
+  return (
+    path === '/install' ||
+    installParam === '1' ||
+    installParam === 'app' ||
+    installParam === 'true' ||
+    hash === '#install' ||
+    hash === '#install-app'
   );
 };
 
@@ -781,7 +787,8 @@ export default function App() {
     });
   }, [dramas, streamYearFilter]);
   const [installStatusFeedback, setInstallStatusFeedback] = useState<'idle' | 'installing' | 'adding' | 'installed'>('idle');
-  const [isInstallRoute, setIsInstallRoute] = useState<boolean>(() => checkIsInstallRoute());
+  const [isInstallPage, setIsInstallPage] = useState<boolean>(() => checkIsInstallRoute());
+  const isInstallRoute = isInstallPage;
   const [isAlreadyInstalledDevice, setIsAlreadyInstalledDevice] = useState<boolean>(() =>
     detectInstalledAppMode()
   );
@@ -934,9 +941,7 @@ export default function App() {
 
   // Mandatory "New Update Available!" auto-popup once per session ONLY when real SW waiting exists (never on /install)
   useEffect(() => {
-    const isInstallRoute =
-      typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/install');
-    if (isInstallRoute || showAppSplash || !hasAppUpdate || autoPromptedUpdateRef.current) return;
+    if (checkIsInstallRoute() || showAppSplash || !hasAppUpdate || autoPromptedUpdateRef.current) return;
     try {
       if (sessionStorage.getItem('asiaflix_ota_prompt_shown') === '1') {
         autoPromptedUpdateRef.current = true;
@@ -1144,9 +1149,7 @@ export default function App() {
 
   useEffect(() => {
     // STRICT APP-ONLY RULE: Mandatory profile gate inside standalone app (never on web browser or /install)
-    const isInstallRoute =
-      typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/install');
-    if (!isInstalledApp || isInstallRoute || showAppSplash || vipProfile || appLockState.isLocked) return;
+    if (!isInstalledApp || checkIsInstallRoute() || showAppSplash || vipProfile || appLockState.isLocked) return;
     const gateTimer = window.setTimeout(() => {
       if (!loadVipProfile()) {
         setIsFirstTimeProfileGateOpen(true);
@@ -1190,7 +1193,7 @@ export default function App() {
     }
 
     const handleHashInstall = () => {
-      setIsInstallRoute(checkIsInstallRoute());
+      setIsInstallPage(checkIsInstallRoute());
     };
 
     window.addEventListener(VIP_STATS_UPDATED_EVENT, syncStats);
@@ -1305,6 +1308,23 @@ export default function App() {
       );
       window.setTimeout(() => setInstallGuideToast(null), 5500);
     }
+  };
+
+  const navigateToInstallPage = () => {
+    if (!isAppInstallEnabled()) return;
+    setIsAppDownloadModalOpen(false);
+    setIsAppDrawerOpen(false);
+    setIsAsiaFlixUseOpen(false);
+    setWebGateSelection(null);
+    try {
+      if (window.location.pathname.replace(/\/+$/, '').toLowerCase() !== '/install') {
+        window.history.pushState({ installPage: true }, '', '/install');
+      }
+    } catch {
+      // ignore history API restriction
+    }
+    setIsInstallPage(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   // --- DRAMA ROULETTE (SURPRISE ME) STATE ---
@@ -1474,7 +1494,7 @@ export default function App() {
     const slug = createDramaSlug(drama);
     const targetPath = getDramaWatchPath(drama, epOverride);
     updateClientShareMetaTags(drama, epOverride);
-    if (!isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
+    if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
       window.history.pushState({ dramaSlug: slug, epNum: epOverride }, '', targetPath);
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1485,7 +1505,7 @@ export default function App() {
     const slug = createDramaSlug(selectedDrama);
     const targetPath = getDramaWatchPath(selectedDrama, epNum);
     updateClientShareMetaTags(selectedDrama, epNum);
-    if (!isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
+    if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
       window.history.pushState({ dramaSlug: slug, epNum }, '', targetPath);
     }
   };
@@ -1500,7 +1520,7 @@ export default function App() {
     setDeepLinkTrack(null);
     setSelectedDrama(null);
     updateClientShareMetaTags(null, null);
-    if (!isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
+    if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
       window.history.pushState({}, '', '/');
     }
     window.requestAnimationFrame(() => {
@@ -2068,7 +2088,7 @@ export default function App() {
       isArcadeOpen ||
       isAsiaFlixUseOpen;
 
-    if (hasOverlayOpen && !selectedDrama && !hasPushedModalHistoryRef.current && !isHandlingPopStateRef.current) {
+    if (!checkIsInstallRoute() && hasOverlayOpen && !selectedDrama && !hasPushedModalHistoryRef.current && !isHandlingPopStateRef.current) {
       hasPushedModalHistoryRef.current = true;
       try {
         window.history.pushState({ asiaflixOverlay: true }, '', window.location.pathname + window.location.search);
@@ -2098,6 +2118,7 @@ export default function App() {
   useEffect(() => {
     const handlePopState = () => {
       isHandlingPopStateRef.current = true;
+      setIsInstallPage(checkIsInstallRoute());
 
       const finishTick = () => {
         window.setTimeout(() => {
@@ -5391,7 +5412,7 @@ export default function App() {
     setDeepLinkTrack(null);
     setSelectedDrama(null);
     document.title = DEFAULT_DOC_TITLE;
-    if (!isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
+    if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
       window.history.pushState({}, '', '/');
     }
     setIsWatchlistOpen(false);
@@ -5559,7 +5580,7 @@ export default function App() {
       </svg>
 
       {/* Cinematic App Launch Splash Animation (Always plays on app/portal open, never blocks /install) */}
-      {showAppSplash && !isInstallRoute && (
+      {showAppSplash && !isInstallPage && (
         <AppLaunchSplash
           logoUrl={customLogoUrl}
           onComplete={() => setShowAppSplash(false)}
@@ -5567,10 +5588,11 @@ export default function App() {
       )}
 
       {/* Crisp Falling Particle Ambience Canvas (Paused automatically during modals/players for zero lag) */}
-      <SakuraCanvas
-        enabled={particleMode !== 'off'}
-        mode={particleMode}
-        paused={Boolean(
+      {!isInstallPage && (
+        <SakuraCanvas
+          enabled={particleMode !== 'off'}
+          mode={particleMode}
+          paused={Boolean(
           (selectedDrama && !isMiniPlayer) ||
             isClipsOpen ||
             isMusicOpen ||
@@ -5592,9 +5614,10 @@ export default function App() {
             isBirthdayModalOpen ||
             rouletteState.isOpen
         )}
-      />
+        />
+      )}
 
-      {!isInstalledApp && (isInstallRoute || Boolean(urlDeepLink?.slug || urlDeepLink?.vcode) || Boolean(webGateSelection)) && (
+      {!isInstalledApp && (isInstallPage || Boolean(urlDeepLink?.slug || urlDeepLink?.vcode) || Boolean(webGateSelection)) && (
         <div
           className={
             isInstallRoute
@@ -5650,7 +5673,7 @@ export default function App() {
               !isInstallRoute
                 ? () => {
                     setWebGateSelection(null);
-                    if (urlDeepLink?.slug || urlDeepLink?.vcode) {
+                    if (!checkIsInstallRoute() && (urlDeepLink?.slug || urlDeepLink?.vcode)) {
                       window.history.pushState({}, '', '/');
                     }
                   }
@@ -5749,10 +5772,8 @@ export default function App() {
               vipStats={vipStats}
               vipProfile={vipProfile}
               onSurpriseMe={handleSurpriseMe}
-              onInstallApp={() => void handleInstallApp()}
-              onOpenAppDownloadModal={() => {
-                if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
-              }}
+              onInstallApp={navigateToInstallPage}
+              onOpenAppDownloadModal={navigateToInstallPage}
               isAppInstalled={false}
               isInstalledApp={isInstalledApp}
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
@@ -7020,29 +7041,33 @@ export default function App() {
       )}
 
       {/* 10. PHONE-STYLE FLOATING LIVE PUSH NOTIFICATION TOAST POPUP */}
-      <LiveToastNotification
-        notification={activeToastNotif}
-        drama={
-          activeToastNotif
-            ? dramas.find((d) => 
-                (activeToastNotif.dramaId && d.id === activeToastNotif.dramaId) ||
-                d.title.toLowerCase() === activeToastNotif.title.toLowerCase() ||
-                activeToastNotif.title.toLowerCase().includes(d.title.toLowerCase())
-              ) || null
-            : null
-        }
-        onOpenDrama={handleOpenDrama}
-        onDismiss={handleDismissToast}
-      />
+      {!isInstallPage && (
+        <LiveToastNotification
+          notification={activeToastNotif}
+          drama={
+            activeToastNotif
+              ? dramas.find((d) => 
+                  (activeToastNotif.dramaId && d.id === activeToastNotif.dramaId) ||
+                  d.title.toLowerCase() === activeToastNotif.title.toLowerCase() ||
+                  activeToastNotif.title.toLowerCase().includes(d.title.toLowerCase())
+                ) || null
+              : null
+          }
+          onOpenDrama={handleOpenDrama}
+          onDismiss={handleDismissToast}
+        />
+      )}
 
       {/* 11. FLOATING & CENTER VIP POP-UP AD SYSTEM */}
-      <FloatingPopupAd
-        adConfig={adConfig}
-        isDramaModalOpen={Boolean(selectedDrama && !isMiniPlayer)}
-        isPlayerOpen={Boolean(selectedDrama && !isMiniPlayer)}
-        isAdminOpen={isAdminOpen}
-        isPhoneDevice={isPhoneDevice}
-      />
+      {!isInstallPage && (
+        <FloatingPopupAd
+          adConfig={adConfig}
+          isDramaModalOpen={Boolean(selectedDrama && !isMiniPlayer)}
+          isPlayerOpen={Boolean(selectedDrama && !isMiniPlayer)}
+          isAdminOpen={isAdminOpen}
+          isPhoneDevice={isPhoneDevice}
+        />
+      )}
 
       {/* 12. DRAMA ROULETTE SLOT-MACHINE MODAL */}
       {rouletteState.isOpen && typeof document !== 'undefined' && createPortal(
@@ -7303,7 +7328,11 @@ export default function App() {
         onClose={() => setIsAsiaFlixUseOpen(false)}
         videos={asiaFlixUseVideos}
         onOpenInstallModal={() => {
-          if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+          if (!isInstalledApp) {
+            navigateToInstallPage();
+          } else if (isAppInstallEnabled()) {
+            setIsAppDownloadModalOpen(true);
+          }
         }}
         customLogoUrl={customLogoUrl}
       />

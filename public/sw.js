@@ -1,7 +1,7 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-zip15-v2.7.0';
+const CACHE_NAME = 'asiaflix-prime-zip18-v2.8.0';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
@@ -254,8 +254,31 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname.startsWith('/api/')) return;
 
-  const isNavigation =
-    req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html');
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((networkRes) => {
+          if (networkRes && networkRes.ok && networkRes.status === 200 && !networkRes.redirected) {
+            const clone = networkRes.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(req, clone))
+              .catch(() => undefined);
+          }
+          return networkRes;
+        })
+        .catch(async () => {
+          const cached = await caches.match(req);
+          if (cached) return cached;
+          const fallback = await caches.match('/index.html');
+          if (fallback) return fallback;
+          return Response.error();
+        })
+    );
+    return;
+  }
+
+  const isNavigation = url.pathname === '/' || url.pathname.endsWith('/index.html');
   const isManifest = url.pathname === '/manifest.json';
   const isCoreAsset =
     url.pathname.startsWith('/assets/') && /\.(js|mjs|css)(\?.*)?$/i.test(url.pathname);

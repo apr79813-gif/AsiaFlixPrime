@@ -77,10 +77,32 @@ function parseTrackQuery(raw: string | null): AudioType | null {
   return null;
 }
 
+export function isInstallPathOrQuery(
+  pathname: string = typeof window !== 'undefined' ? window.location.pathname : '/',
+  search: string = typeof window !== 'undefined' ? window.location.search : '',
+  hash: string = typeof window !== 'undefined' ? window.location.hash : ''
+): boolean {
+  const cleanPath = (pathname || '/').replace(/\/+$/, '').toLowerCase();
+  if (cleanPath === '/install') return true;
+  if (search) {
+    const params = new URLSearchParams(search);
+    const installParam = (params.get('install') || '').trim().toLowerCase();
+    if (installParam === '1' || installParam === 'app' || installParam === 'true') {
+      return true;
+    }
+  }
+  const cleanHash = (hash || '').trim().toLowerCase();
+  return cleanHash === '#install' || cleanHash === '#install-app';
+}
+
 export function parseDeepLinkFromLocation(
   pathname: string = typeof window !== 'undefined' ? window.location.pathname : '/',
   search: string = typeof window !== 'undefined' ? window.location.search : ''
 ): ParsedWatchDeepLink | null {
+  const currentHash = typeof window !== 'undefined' ? window.location.hash : '';
+  if (isInstallPathOrQuery(pathname, search, currentHash)) {
+    return null;
+  }
   const params = search ? new URLSearchParams(search) : null;
   const tRaw = params?.get('t');
   const tParsed = tRaw ? parseInt(tRaw, 10) : NaN;

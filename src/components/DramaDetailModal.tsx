@@ -717,6 +717,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [iframeControlNotice, setIframeControlNotice] = useState<boolean>(false);
   const [isVideoPlaying, setIsVideoPlaying] = useState<boolean>(false);
   const [isVideoLoading, setIsVideoLoading] = useState<boolean>(true);
+  const [videoPlaybackError, setVideoPlaybackError] = useState<string | null>(null);
   const [isVideoFrameReady, setIsVideoFrameReady] = useState<boolean>(false);
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState<boolean>(false);
   const hasPlaybackStartedRef = useRef<boolean>(false);
@@ -994,6 +995,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIframeControlNotice(false);
     setIsVideoPlaying(false);
     setIsVideoLoading(true);
+    setVideoPlaybackError(null);
     setIsVideoFrameReady(false);
     hasPlaybackStartedRef.current = false;
     bufferingPausedRef.current = false;
@@ -1062,6 +1064,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIframeControlNotice(false);
     setIsVideoPlaying(false);
     setIsVideoLoading(true);
+    setVideoPlaybackError(null);
     setIsVideoFrameReady(false);
     hasPlaybackStartedRef.current = false;
     bufferingPausedRef.current = false;
@@ -2960,6 +2963,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setAudibleCorsSupported(true);
       return;
     }
+    if (/pixeldrain\.(?:com|dev)\/api\/file\//i.test(activeAudibleUrl)) {
+      setAudibleCorsSupported(false);
+      return;
+    }
     if (!/^https?:\/\//i.test(activeAudibleUrl)) {
       setAudibleCorsSupported(false);
       return;
@@ -4102,6 +4109,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIframeControlNotice(false);
     setIsVideoPlaying(false);
     setIsVideoFrameReady(false);
+    setVideoPlaybackError(null);
     setIsVideoLoading(true);
     setStreamReloadNonce((n) => n + 1);
     showHudFeedback(`Switched to ${label}`);
@@ -4133,6 +4141,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIframeControlNotice(false);
     setIsVideoPlaying(false);
     setIsVideoFrameReady(false);
+    setVideoPlaybackError(null);
     setIsVideoLoading(true);
     setStreamReloadNonce((n) => n + 1);
     showHudFeedback('🔄 Stream Reloaded');
@@ -5369,12 +5378,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 controls={false}
                 controlsList="nodownload noplaybackrate"
                 onContextMenu={(e) => e.preventDefault()}
-                preload="auto"
+                preload="metadata"
                 autoPlay={!isCinematicIntroPlaying}
                 playsInline
                 muted={shouldMuteVideoForExternalAudio || userMasterMuted}
                 onLoadStart={() => {
                   setIsVideoFrameReady(false);
+                  setVideoPlaybackError(null);
                   setIsVideoLoading(true);
                   setLoadPercent(1);
                   if (audioRef.current && !audioRef.current.paused) {
@@ -5450,7 +5460,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
                 }}
-                onError={() => {
+                onError={(e) => {
+                  const mediaErrorCode = e.currentTarget?.error?.code;
+
                   // Auto-fallback from OK.ru progressive MP4 to proxied HLS manifest if available
                   if (
                     asyncResolvedStream.key === asyncResolveKey &&
@@ -5461,6 +5473,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     const curTime = videoRef.current?.currentTime || 0;
                     pendingRestoreTimeRef.current = { time: curTime, shouldPlay: true };
                     setIsVideoFrameReady(false);
+                    setVideoPlaybackError(null);
                     setIsVideoLoading(true);
                     setAsyncResolvedStream((prev) => ({
                       ...prev,
@@ -5506,16 +5519,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     });
                     return;
                   }
-                  if (autoSwitchAttemptRef.current < 3) {
+                  const isCodecOrFormatUnsupported =
+                    mediaErrorCode === 3 ||
+                    mediaErrorCode === 4 ||
+                    /\.mkv(\?|#|$)|pixeldrain\.(?:com|dev)\/api\/file\//i.test(effectiveVideoSrc || '');
+                  if (!isCodecOrFormatUnsupported && autoSwitchAttemptRef.current < 1) {
                     autoSwitchAttemptRef.current += 1;
                     window.setTimeout(() => handleSwitchBackupServer(), 80);
                     return;
                   }
                   setIsVideoPlaying(false);
+                  setVideoPlaybackError(
+                    'This video format/codec is not supported on your device browser. Use MP4 (H.264 + AAC) for universal playback.'
+                  );
                 }}
                 onCanPlay={(e) => {
                   const vid = e.currentTarget;
                   setLoadPercent(100);
+                  setVideoPlaybackError(null);
                   setIsVideoLoading(false);
                   clearMidBufferTimer();
                   setIsMidStreamBuffering(false);
@@ -6018,12 +6039,34 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
 
+              {/* Unsupported Format / Codec Playback Error Notice */}
+              {videoPlaybackError && !isVideoLoading && !isCinematicIntroPlaying && (
+                <div className="absolute inset-0 z-[28] flex flex-col items-center justify-center p-4 sm:p-6 text-center bg-black/85 backdrop-blur-sm">
+                  <div className="max-w-md space-y-3 rounded-2xl bg-[#11131e]/95 border border-red-500/40 p-4 sm:p-5 shadow-2xl">
+                    <p className="text-xs sm:text-sm font-bold text-red-200 leading-relaxed">
+                      {videoPlaybackError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleReloadStream();
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[#e50914] hover:bg-red-600 text-white text-xs font-black transition-colors cursor-pointer"
+                    >
+                      Retry Stream
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Clean Single Center Pause Feedback (Shown Only When Paused or Briefly on Tap) */}
               {!isCinematicIntroPlaying &&
                 !isTouchLocked &&
                 !isMiniPlayer &&
                 !isVideoLoading &&
                 !isMidStreamBuffering &&
+                !videoPlaybackError &&
                 (!isVideoPlaying || centerTapFlash !== null) && (
                   <div className="pointer-events-none absolute inset-0 z-[26] flex items-center justify-center bg-transparent">
                     <button

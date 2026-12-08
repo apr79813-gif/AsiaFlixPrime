@@ -443,6 +443,8 @@ export interface UniversalResolvedVideo {
   src: string;
   mirrors: UniversalMirrorOption[];
   asyncProvider?: AsyncStreamProviderMeta;
+  isDirectVideo?: boolean;
+  isExternalEmbed?: boolean;
 }
 
 export interface ExtractedQualityStream {
@@ -939,6 +941,14 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
     return `https://drive.google.com/uc?export=download&id=${gdriveDirectMatch[1]}`;
   }
 
+  // 5. Pixeldrain share/embed/api URL -> official direct file URL (never ?embed)
+  const pixeldrainDirectMatch = trimmed.match(
+    /https?:\/\/(www\.)?pixeldrain\.(com|dev)\/(u|api\/file)\/([a-zA-Z0-9_-]+)/i
+  );
+  if (pixeldrainDirectMatch) {
+    return `https://pixeldrain.com/api/file/${pixeldrainDirectMatch[4]}`;
+  }
+
   return trimmed;
 }
 
@@ -1411,7 +1421,22 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
 
   // Already-proxied /api/okru-proxy streams -> native HTML5 <video> immediately
   if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed)) {
-    return { type: 'video', src: trimmed, mirrors: [] };
+    return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
+  }
+
+  // Official Pixeldrain direct file URL (.mkv / .mp4 / .webm) -> native HTML5 <video> (never ?embed)
+  const pixeldrainMatch = trimmed.match(
+    /https?:\/\/(www\.)?pixeldrain\.(com|dev)\/(u|api\/file)\/([a-zA-Z0-9_-]+)/i
+  );
+  if (pixeldrainMatch) {
+    const fileId = pixeldrainMatch[4];
+    return {
+      type: 'video',
+      src: `https://pixeldrain.com/api/file/${fileId}`,
+      mirrors: [],
+      isDirectVideo: true,
+      isExternalEmbed: false,
+    };
   }
 
   // Telegram Code-Word Vault (?vcode=AFP_...), ?tg_file_id=..., or single-post t.me/<chan>/<id> -> native <video> via proxy
@@ -1424,6 +1449,8 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
       type: 'video',
       src: '',
       mirrors: [],
+      isDirectVideo: true,
+      isExternalEmbed: false,
       asyncProvider: { provider: 'telegram', id, rawUrl: trimmed },
     };
   }
@@ -1440,18 +1467,26 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
       /\.(mp4|m4v|m3u8|webm|ogg|mkv|mov)$/i.test(filePart.split(/[?#]/)[0]);
     if (hasDirectVideoFile) {
       const directDownloadUrl = `https://archive.org/download/${id}${filePart}`;
-      return { type: 'video', src: directDownloadUrl, mirrors: [] };
+      return {
+        type: 'video',
+        src: directDownloadUrl,
+        mirrors: [],
+        isDirectVideo: true,
+        isExternalEmbed: false,
+      };
     }
     return {
       type: 'video',
       src: '',
       mirrors: [],
+      isDirectVideo: true,
+      isExternalEmbed: false,
       asyncProvider: { provider: 'archive', id, rawUrl: trimmed },
     };
   }
 
   if (!/^https?:\/\//i.test(trimmed)) {
-    return { type: 'iframe', src: 'about:blank', mirrors: [] };
+    return { type: 'iframe', src: 'about:blank', mirrors: [], isDirectVideo: false, isExternalEmbed: true };
   }
 
   // 1. CLOUD HOST EMBED RULES ALWAYS RUN FIRST (before extension checks, e.g. streamtape slugs ending in .mp4)
@@ -1625,13 +1660,14 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'iframe', src, mirrors: [{ label: '🇮🇳 Main HD Server', url: src }] };
   }
 
-  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, GitHub Raw, jsDelivr, Cloudflare R2, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
+  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, Pixeldrain API File, GitHub Raw, jsDelivr, Cloudflare R2, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
   const lowerUrl = trimmed.toLowerCase();
   const pathWithoutQuery = trimmed.split(/[?#]/)[0].toLowerCase();
   if (
     /\.(mp4|m3u8|webm|ogg|mkv|mov|mp3|m4a|wav|aac)$/i.test(pathWithoutQuery) ||
     (lowerUrl.includes('huggingface.co') && lowerUrl.includes('/resolve/')) ||
     (lowerUrl.includes('archive.org') && lowerUrl.includes('/download/')) ||
+    lowerUrl.includes('pixeldrain.com/api/file/') ||
     lowerUrl.includes('raw.githubusercontent.com') ||
     lowerUrl.includes('cdn.jsdelivr.net') ||
     lowerUrl.includes('r2.dev') ||
@@ -1640,11 +1676,17 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     lowerUrl.includes('b2cdn.com') ||
     /\/(?:direct|stream|dl|watch)\//i.test(lowerUrl)
   ) {
-    return { type: 'video', src: trimmed, mirrors: [] };
+    return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
   }
 
   // 3. Fallback custom embed iframe
-  return { type: 'iframe', src: trimmed, mirrors: [{ label: '🇮🇳 Main HD Server', url: trimmed }] };
+  return {
+    type: 'iframe',
+    src: trimmed,
+    mirrors: [{ label: '🇮🇳 Main HD Server', url: trimmed }],
+    isDirectVideo: false,
+    isExternalEmbed: true,
+  };
 }
 
 export const ADMIN_SUBTITLES_STORAGE_KEY = 'asiaflix_admin_subtitles';

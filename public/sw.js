@@ -1,8 +1,9 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-zip10-v2.6.2';
+const CACHE_NAME = 'asiaflix-prime-zip15-v2.7.0';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
+const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
 
@@ -201,8 +202,23 @@ function startBackgroundPolling() {
   }, CHECK_INTERVAL_MS);
 }
 
-self.addEventListener('install', () => {
-  // Keep new worker in waiting state until user triggers SKIP_WAITING / Update Now
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.allSettled(
+          CORE_PRECACHE_URLS.map((url) =>
+            fetch(url, { cache: 'reload' }).then((res) => {
+              if (res && res.ok) return cache.put(url, res);
+              return undefined;
+            })
+          )
+        )
+      )
+      .catch(() => undefined)
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {

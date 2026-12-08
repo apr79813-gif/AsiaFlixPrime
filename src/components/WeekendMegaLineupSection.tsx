@@ -55,6 +55,7 @@ interface WeekendMegaLineupSectionProps {
   isAdminAuthenticated?: boolean;
   isPhoneDevice?: boolean;
   isAppMode?: boolean;
+  isWebPortal?: boolean;
 }
 
 export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> = ({
@@ -69,13 +70,20 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
   isAdminAuthenticated,
   isPhoneDevice = false,
   isAppMode = false,
+  isWebPortal = false,
 }) => {
   const [selectedDayFilter, setSelectedDayFilter] = useState<'all' | 'today' | DayShort>('all');
   const [appScheduleCollapsed, setAppScheduleCollapsed] = useState<boolean>(false);
   const [detectedPhone, setDetectedPhone] = useState<boolean>(() => detectPhoneOrPortrait());
+  const [isNarrowMobile, setIsNarrowMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
 
   useEffect(() => {
-    const update = () => setDetectedPhone(detectPhoneOrPortrait());
+    const update = () => {
+      setDetectedPhone(detectPhoneOrPortrait());
+      setIsNarrowMobile(window.innerWidth < 768);
+    };
     update();
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
@@ -85,7 +93,8 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
     };
   }, []);
 
-  const effectiveIsPhone = Boolean(isPhoneDevice || detectedPhone);
+  const isMobileWeb = Boolean(isWebPortal && !isAppMode && isNarrowMobile);
+  const effectiveIsPhone = isMobileWeb ? false : Boolean(isPhoneDevice || detectedPhone);
   const todayShort = getTodayShortName();
   const todayFull = getTodayFullName();
 
@@ -283,21 +292,29 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
   }
 
   return (
-    <section className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 my-10 w-full">
-      <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#1c0f14] via-[#12131a] to-[#0a0a0f] border border-[#e50914]/30 shadow-[0_10px_40px_rgba(229,9,20,0.15)] p-5 sm:p-7 w-full">
+    <section className={`max-w-[1600px] mx-auto w-full ${isMobileWeb ? 'px-3 my-5' : 'px-4 sm:px-6 lg:px-8 my-10'}`}>
+      <div
+        className={`relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#1c0f14] via-[#12131a] to-[#0a0a0f] border border-[#e50914]/30 shadow-[0_10px_40px_rgba(229,9,20,0.15)] w-full ${
+          isMobileWeb ? 'p-4' : 'p-5 sm:p-7'
+        }`}
+      >
         {/* Ambient background glows */}
         <div className="absolute top-0 right-0 w-96 h-96 bg-[#e50914]/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-0 left-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
 
         {/* Section Header */}
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-5 border-b border-white/[0.08]">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-black uppercase tracking-wider bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white shadow-md ${effectiveIsPhone ? 'text-xs' : 'text-[11px]'}`}>
+        <div
+          className={`relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 border-b border-white/[0.08] ${
+            isMobileWeb ? 'mb-4 pb-4' : 'mb-6 pb-5'
+          }`}
+        >
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full font-black uppercase tracking-wider bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white shadow-md ${effectiveIsPhone ? 'text-xs' : 'text-[10px] sm:text-[11px]'}`}>
                 <Flame className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-3.5 h-3.5'} animate-pulse text-amber-300`} />
                 ⚡ LIVE WEEKLY RELEASE CALENDAR
               </span>
-              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold bg-amber-500/15 border border-amber-500/30 text-amber-300 ${effectiveIsPhone ? 'text-xs' : 'text-[11px]'}`}>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold bg-amber-500/15 border border-amber-500/30 text-amber-300 ${effectiveIsPhone ? 'text-xs' : 'text-[10px] sm:text-[11px]'}`}>
                 <Clock className={`${effectiveIsPhone ? 'w-3.5 h-3.5' : 'w-3 h-3'} text-amber-400`} />
                 <span>Today: <strong>{todayFull}</strong></span>
               </span>
@@ -306,9 +323,25 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
               </span>
             </div>
 
-            <h2 className={`font-black text-white tracking-normal [word-spacing:0.05em] flex items-center gap-2.5 flex-wrap ${effectiveIsPhone ? 'text-3xl' : 'text-xl sm:text-2xl lg:text-3xl'}`}>
+            <h2
+              className={`font-black text-white tracking-normal [word-spacing:0.05em] flex items-center gap-2 flex-wrap ${
+                isMobileWeb
+                  ? 'text-lg leading-snug'
+                  : effectiveIsPhone
+                  ? 'text-3xl'
+                  : 'text-xl sm:text-2xl lg:text-3xl'
+              }`}
+            >
               <span>🗓️ Weekly Episode Drops &amp; Airing Lineup</span>
-              <span className={`font-bold text-zinc-300 bg-white/10 px-2.5 py-0.5 rounded-md ${effectiveIsPhone ? 'text-sm inline' : 'text-xs hidden sm:inline'}`}>
+              <span
+                className={`font-bold text-zinc-200 bg-white/10 px-2.5 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
+                  isMobileWeb
+                    ? 'text-[11px] inline-flex'
+                    : effectiveIsPhone
+                    ? 'text-sm inline'
+                    : 'text-xs hidden sm:inline'
+                }`}
+              >
                 {weekendDramas.length} Ongoing Titles
               </span>
             </h2>
@@ -430,7 +463,13 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
           </div>
         ) : (
           <div className="relative">
-            <div className={`flex overflow-x-auto pb-4 pt-1 scrollbar-thin scrollbar-thumb-red-600/40 scrollbar-track-transparent snap-x ${effectiveIsPhone ? 'gap-[22px]' : 'gap-4'}`}>
+            <div
+              className={`flex overflow-x-auto pb-3 pt-1 snap-x snap-mandatory ${
+                isMobileWeb
+                  ? 'gap-3 no-scrollbar'
+                  : `scrollbar-thin scrollbar-thumb-red-600/40 scrollbar-track-transparent ${effectiveIsPhone ? 'gap-[22px]' : 'gap-4'}`
+              }`}
+            >
               {filteredDramas.map((drama, idx) => {
                 const droppingToday = isDramaAiringTodayActive(drama);
                 const hasComingSoonAudios = Boolean(drama.comingSoonAudios && drama.comingSoonAudios.length > 0);
@@ -490,6 +529,10 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                   return m ? m[0] : '';
                 })();
 
+                const cardThumbSrc = isMobileWeb
+                  ? drama.thumbnailUrl || drama.heroBanner2 || drama.backdrop || drama.poster
+                  : drama.poster;
+
                 return (
                   <article
                     key={drama.id}
@@ -505,23 +548,27 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                         : undefined
                     }
                     className={`shrink-0 snap-start bg-gradient-to-b from-[#13141c] to-[#0b0c12] rounded-2xl border ott-card-elevate flex flex-col justify-between overflow-hidden group ${
-                      effectiveIsPhone ? '' : 'w-[232px] sm:w-[252px] h-[465px]'
+                      isMobileWeb
+                        ? 'w-[260px] h-auto'
+                        : effectiveIsPhone
+                        ? ''
+                        : 'w-[232px] sm:w-[252px] h-[465px]'
                     } ${
                       droppingToday
                         ? 'border-rose-500/45 shadow-[0_0_22px_rgba(229,9,20,0.18)] hover:border-[#ff2b54]/80'
                         : 'border-white/[0.08] hover:border-[#e50914]/70'
                     }`}
                   >
-                    {/* Locked-Height Poster Area */}
+                    {/* Locked-Height Poster / 16:9 Thumbnail Area */}
                     <div
                       onClick={() => onSelectDrama(drama)}
                       style={effectiveIsPhone ? { height: '510px', minHeight: '510px' } : undefined}
                       className={`relative w-full shrink-0 overflow-hidden bg-zinc-900 cursor-pointer ${
-                        effectiveIsPhone ? '' : 'h-[240px]'
+                        isMobileWeb ? 'aspect-video' : effectiveIsPhone ? '' : 'h-[240px]'
                       }`}
                     >
                       <img
-                        src={drama.poster}
+                        src={cardThumbSrc}
                         alt={drama.title}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
@@ -647,7 +694,11 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                     </div>
 
                     {/* Locked-Height Info Area */}
-                    <div className={`flex-1 min-h-0 flex flex-col justify-between gap-1.5 bg-gradient-to-b from-[#11121a] to-[#0a0b10] ${effectiveIsPhone ? 'px-4 py-3.5' : 'p-3.5'}`}>
+                    <div
+                      className={`flex-1 min-h-0 flex flex-col justify-between gap-1.5 bg-gradient-to-b from-[#11121a] to-[#0a0b10] ${
+                        isMobileWeb ? 'p-3' : effectiveIsPhone ? 'px-4 py-3.5' : 'p-3.5'
+                      }`}
+                    >
                       <div className="space-y-1.5 min-w-0">
                         <h3
                           onClick={() => onSelectDrama(drama)}
@@ -661,8 +712,10 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
 
                         {/* Fixed-Height Cyber-Glass Schedule Pod Container */}
                         <div
-                          className={`${effectiveIsPhone ? 'h-[112px]' : 'h-[96px]'} overflow-y-auto no-scrollbar flex flex-col ${
-                            (drama.activeTrackSchedules?.length || 0) <= 1 ? 'justify-center' : 'justify-start'
+                          className={`${
+                            isMobileWeb ? 'max-h-[96px]' : effectiveIsPhone ? 'h-[112px]' : 'h-[96px]'
+                          } overflow-y-auto no-scrollbar flex flex-col ${
+                            !isMobileWeb && (drama.activeTrackSchedules?.length || 0) <= 1 ? 'justify-center' : 'justify-start'
                           } gap-1.5`}
                         >
                           {drama.activeTrackSchedules && drama.activeTrackSchedules.length > 0 ? (

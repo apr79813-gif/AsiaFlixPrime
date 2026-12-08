@@ -30,6 +30,7 @@ interface DramaRowProps {
   rowAudioContext?: 'hindi' | 'fandub' | 'orig';
   isComingSoonContext?: boolean;
   isPhoneDevice?: boolean;
+  isWebPortal?: boolean;
 }
 
 export const DramaRow: React.FC<DramaRowProps> = ({
@@ -45,13 +46,20 @@ export const DramaRow: React.FC<DramaRowProps> = ({
   rowAudioContext,
   isComingSoonContext = false,
   isPhoneDevice = false,
+  isWebPortal = false,
 }) => {
   const rowRef = useRef<HTMLDivElement>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [detectedPhone, setDetectedPhone] = useState<boolean>(() => detectPhoneOrPortrait());
+  const [isNarrowMobile, setIsNarrowMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
 
   useEffect(() => {
-    const update = () => setDetectedPhone(detectPhoneOrPortrait());
+    const update = () => {
+      setDetectedPhone(detectPhoneOrPortrait());
+      setIsNarrowMobile(window.innerWidth < 768);
+    };
     update();
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
@@ -61,7 +69,8 @@ export const DramaRow: React.FC<DramaRowProps> = ({
     };
   }, []);
 
-  const effectiveIsPhone = Boolean(isPhoneDevice || detectedPhone);
+  const isMobileWeb = Boolean(isWebPortal && isNarrowMobile);
+  const effectiveIsPhone = isWebPortal ? false : Boolean(isPhoneDevice || detectedPhone);
 
   // Derive strict row audio context from explicit prop, title, or activeAudioContext
   const effectiveRowAudioContext: 'hindi' | 'fandub' | 'orig' | undefined = useMemo(() => {
@@ -99,13 +108,19 @@ export const DramaRow: React.FC<DramaRowProps> = ({
   return (
     <section
       id={id}
-      className={`max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 w-full ${
-        effectiveIsPhone ? 'py-5 my-3 mb-12' : 'mb-12'
+      className={`max-w-[1600px] mx-auto w-full ${
+        isMobileWeb
+          ? 'px-3 py-1.5 my-0.5 mb-5'
+          : isWebPortal
+          ? 'px-4 sm:px-6 lg:px-8 mb-8 md:mb-10'
+          : effectiveIsPhone
+          ? 'px-4 sm:px-6 lg:px-8 py-5 my-3 mb-12'
+          : 'px-4 sm:px-6 lg:px-8 mb-12'
       }`}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-4 mb-5">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className={`flex items-center justify-between gap-3 ${isMobileWeb ? 'mb-3' : 'mb-5'}`}>
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div
             className={`rounded-full bg-gradient-to-b from-[#e50914] to-[#ff2b54] shadow-[0_0_12px_#e50914] shrink-0 ${
               effectiveIsPhone ? 'w-1.5 h-9' : 'w-1 h-6'
@@ -113,12 +128,12 @@ export const DramaRow: React.FC<DramaRowProps> = ({
           />
           <div className="min-w-0">
             <h2
-              className={`font-black text-white tracking-tight flex items-center gap-2.5 flex-wrap ${
-                effectiveIsPhone ? 'text-[26px]' : 'text-lg sm:text-xl'
+              className={`font-black text-white tracking-tight flex items-center gap-2 flex-wrap ${
+                isMobileWeb ? 'text-base leading-snug' : effectiveIsPhone ? 'text-[26px]' : 'text-lg sm:text-xl'
               }`}
             >
               {icon && <span className="shrink-0">{icon}</span>}
-              <span className="truncate">{title}</span>
+              <span className={isMobileWeb ? 'line-clamp-1' : 'truncate'}>{title}</span>
               <span
                 className={`font-bold text-zinc-200 bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full shrink-0 ${
                   effectiveIsPhone ? 'text-[14px] px-3.5 py-1' : 'text-[11px] px-2.5 py-0.5'
@@ -128,7 +143,7 @@ export const DramaRow: React.FC<DramaRowProps> = ({
               </span>
             </h2>
             {subtitle && (
-              <p className={`mt-1 truncate ${effectiveIsPhone ? 'text-[15px] text-zinc-300 font-semibold' : 'text-xs text-zinc-400'}`}>
+              <p className={`mt-0.5 truncate ${effectiveIsPhone ? 'text-[15px] text-zinc-300 font-semibold' : 'text-[11px] sm:text-xs text-zinc-400'}`}>
                 {subtitle}
               </p>
             )}
@@ -182,12 +197,14 @@ export const DramaRow: React.FC<DramaRowProps> = ({
       {isExpanded ? (
         <div
           className={
-            effectiveIsPhone
+            isMobileWeb
+              ? 'grid grid-cols-2 gap-3'
+              : effectiveIsPhone
               ? ''
               : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-4'
           }
           style={
-            effectiveIsPhone
+            effectiveIsPhone && !isMobileWeb
               ? {
                   display: 'grid',
                   gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
@@ -210,18 +227,23 @@ export const DramaRow: React.FC<DramaRowProps> = ({
               isComingSoonContext={isComingSoonContext}
               isPhoneDevice={effectiveIsPhone}
               isGrid={true}
+              isWebPortal={isWebPortal}
             />
           ))}
         </div>
       ) : (
         <div
           ref={rowRef}
-          className={`flex overflow-x-auto scroll-smooth pb-3 scrollbar-thin scrollbar-thumb-zinc-700 -mx-4 px-4 sm:mx-0 sm:px-0 ${
-            effectiveIsPhone ? 'gap-[22px]' : 'gap-4'
+          className={`flex items-stretch overflow-x-auto scroll-smooth ${
+            isMobileWeb
+              ? 'gap-3 pb-2 -mx-3 px-3 snap-x snap-mandatory no-scrollbar'
+              : `pb-3 scrollbar-thin scrollbar-thumb-zinc-700 -mx-4 px-4 sm:mx-0 sm:px-0 ${
+                  effectiveIsPhone ? 'gap-[22px]' : 'gap-4'
+                }`
           }`}
         >
           {uniqueDramas.map((drama, idx) =>
-            effectiveIsPhone ? (
+            effectiveIsPhone && !isMobileWeb ? (
               <DramaCard
                 key={drama.id}
                 drama={drama}
@@ -235,9 +257,19 @@ export const DramaRow: React.FC<DramaRowProps> = ({
                 isComingSoonContext={isComingSoonContext}
                 isPhoneDevice={true}
                 isGrid={false}
+                isWebPortal={isWebPortal}
               />
             ) : (
-              <div key={drama.id} className="w-[165px] sm:w-[195px] shrink-0">
+              <div
+                key={drama.id}
+                className={
+                  isMobileWeb
+                    ? 'w-[172px] shrink-0 snap-start'
+                    : isWebPortal
+                    ? 'w-[172px] sm:w-[195px] md:w-[205px] shrink-0'
+                    : 'w-[165px] sm:w-[195px] shrink-0'
+                }
+              >
                 <DramaCard
                   drama={drama}
                   onSelect={onSelectDrama}
@@ -249,6 +281,7 @@ export const DramaRow: React.FC<DramaRowProps> = ({
                   rowAudioContext={effectiveRowAudioContext}
                   isComingSoonContext={isComingSoonContext}
                   isPhoneDevice={false}
+                  isWebPortal={isWebPortal}
                 />
               </div>
             )

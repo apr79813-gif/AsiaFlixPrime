@@ -7,6 +7,7 @@ interface LiveIssueBoardProps {
   onSelectDrama: (drama: DramaItem) => void;
   onOpenSupport: () => void;
   isPhoneDevice?: boolean;
+  isWebPortal?: boolean;
 }
 
 export const LiveIssueBoard: React.FC<LiveIssueBoardProps> = ({
@@ -14,6 +15,7 @@ export const LiveIssueBoard: React.FC<LiveIssueBoardProps> = ({
   onSelectDrama,
   onOpenSupport,
   isPhoneDevice = false,
+  isWebPortal = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'all' | 'issues' | 'fixed'>('all');
 
@@ -183,8 +185,8 @@ export const LiveIssueBoard: React.FC<LiveIssueBoardProps> = ({
           </button>
         </div>
 
-        {/* Two Side-by-Side Cyber-Glass Columns */}
-        <div className={`relative z-10 grid gap-5 ${isTwoCol ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        {/* Two Side-by-Side Cyber-Glass Columns (1-col on mobile Web Portal) */}
+        <div className={`relative z-10 grid gap-5 ${isTwoCol ? (isWebPortal ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-2') : 'grid-cols-1'}`}>
           {/* COLUMN 1: ACTIVE ISSUES / BEING FIXED */}
           {showIssuesColumn && (
             <div className="rounded-2xl bg-gradient-to-br from-amber-950/25 via-[#151218]/90 to-[#0e0f15] border border-amber-500/35 shadow-[0_0_25px_rgba(245,158,11,0.1)] p-4 sm:p-5 flex flex-col">

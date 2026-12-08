@@ -25,6 +25,7 @@ interface HeroBannerProps {
   isWatchlisted: (dramaId: string) => boolean;
   onOpenAdminBanners?: () => void;
   isAdminAuthenticated?: boolean;
+  isWebPortal?: boolean;
 }
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({
@@ -35,6 +36,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   isWatchlisted,
   onOpenAdminBanners,
   isAdminAuthenticated = false,
+  isWebPortal = false,
 }) => {
   const { t } = useAppTranslation();
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -132,7 +134,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const resolvedBannerImg = isPhoneViewport ? phoneBannerUrl : laptopBannerUrl;
 
   return (
-    <div className="w-full">
+    <div className={isWebPortal ? 'w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-2 sm:pt-3' : 'w-full'}>
       <section
         onTouchStart={(e) => {
           touchStartXRef.current = e.touches[0]?.clientX ?? null;
@@ -150,7 +152,11 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             }
           }
         }}
-        className="afp-hero-stage relative overflow-hidden w-full aspect-video md:aspect-auto md:h-[68vh] lg:h-[72vh] max-h-[620px] rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 shadow-2xl flex items-end bg-[#07070c] backdrop-blur-xl"
+        className={`afp-hero-stage relative overflow-hidden w-full flex items-end bg-[#07070c] backdrop-blur-xl ${
+          isWebPortal
+            ? 'aspect-video md:aspect-[21/9] md:max-h-[540px] rounded-xl sm:rounded-2xl border border-white/15 shadow-2xl'
+            : 'aspect-video md:aspect-auto md:h-[68vh] lg:h-[72vh] max-h-[620px] rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 shadow-2xl'
+        }`}
       >
       {/* Responsive 16:9 Phone (Hero Banner 2 / Home Banner 2) vs Desktop Hero Banner */}
       <div className="absolute inset-0 z-0">
@@ -163,13 +169,29 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           decoding="async"
           className="w-full h-full object-cover object-center transition-all duration-1000"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#07070c]/95 via-[#07070c]/55 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07070c] via-[#07070c]/35 to-transparent" />
+        <div
+          className={`absolute inset-0 bg-gradient-to-r ${
+            isWebPortal
+              ? 'from-[#07070c]/95 via-[#07070c]/55 to-transparent'
+              : 'from-[#07070c]/95 via-[#07070c]/55 to-transparent'
+          }`}
+        />
+        <div
+          className={`absolute inset-0 bg-gradient-to-t ${
+            isWebPortal
+              ? 'from-[#07070c]/95 via-[#07070c]/45 to-transparent'
+              : 'from-[#07070c] via-[#07070c]/35 to-transparent'
+          }`}
+        />
       </div>
 
-      <div className="relative z-20 max-w-[1600px] mx-auto px-4 pt-3.5 pb-3 sm:px-8 sm:pt-10 sm:pb-4 md:pb-6 w-full">
+      <div
+        className={`relative z-20 max-w-[1600px] mx-auto w-full ${
+          isWebPortal ? 'p-3 sm:p-6 md:px-8 md:pb-6' : 'px-4 pt-3.5 pb-3 sm:px-8 sm:pt-10 sm:pb-4 md:pb-6'
+        }`}
+      >
         {/* Header Badges Row */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 mb-1.5 sm:mb-4">
+        <div className={`flex flex-wrap items-center gap-1.5 sm:gap-2.5 ${isWebPortal ? 'mb-1 sm:mb-3' : 'mb-1.5 sm:mb-4'}`}>
           {/* Top 1 / VIP Pick Badge */}
           {isTopOne ? (
             <div className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-3.5 sm:py-1.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-black text-[10px] sm:text-xs font-black shadow-[0_0_20px_rgba(245,158,11,0.6)] uppercase tracking-wider">
@@ -208,7 +230,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
         <div className="max-w-2xl">
           {/* Audio & Category tags */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1.5 sm:mb-3">
+          <div className={`flex flex-wrap items-center gap-1.5 sm:gap-2 ${isWebPortal ? 'mb-1 sm:mb-2.5' : 'mb-1.5 sm:mb-3'}`}>
             {currentSlide.audio && (
               <span className="bg-[#e50914] text-white text-[10px] sm:text-xs font-black uppercase tracking-wider px-2 py-0.5 sm:px-2.5 rounded shadow-sm">
                 {currentSlide.audio}
@@ -263,15 +285,23 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
           {/* Official Series Poster Logo Typography */}
           <h1
-            className={`text-xl sm:text-3xl md:text-5xl leading-[1.08] line-clamp-2 text-balance mb-1.5 sm:mb-2.5 max-w-[88%] sm:max-w-[62%] no-underline ${getPosterTitleStyleClass(
-              associatedDrama || currentSlide
-            )}`}
+            className={`${
+              isWebPortal
+                ? 'text-lg md:text-4xl lg:text-5xl font-extrabold leading-tight line-clamp-1 md:line-clamp-2 text-balance mb-1 md:mb-2.5 max-w-[92%] md:max-w-[68%]'
+                : 'text-xl sm:text-3xl md:text-5xl leading-[1.08] line-clamp-2 text-balance mb-1.5 sm:mb-2.5 max-w-[88%] sm:max-w-[62%]'
+            } no-underline ${getPosterTitleStyleClass(associatedDrama || currentSlide)}`}
           >
             {currentSlide.title}
           </h1>
 
           {/* Synopsis */}
-          <p className="text-[11px] sm:text-xs text-white/75 leading-snug line-clamp-2 mb-3 sm:mb-5 max-w-[75%] sm:max-w-[48%] drop-shadow">
+          <p
+            className={
+              isWebPortal
+                ? 'text-[11px] md:text-xs text-white/80 leading-snug line-clamp-1 md:line-clamp-2 mb-2 md:mb-4 max-w-[90%] md:max-w-[52%] drop-shadow'
+                : 'text-[11px] sm:text-xs text-white/75 leading-snug line-clamp-2 mb-3 sm:mb-5 max-w-[75%] sm:max-w-[48%] drop-shadow'
+            }
+          >
             {currentSlide.synopsis}
           </p>
 
@@ -281,7 +311,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectDrama(associatedDrama)}
-                className="flex items-center gap-1.5 sm:gap-2 px-4 py-2 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer ${
+                  isWebPortal ? 'px-3 py-1.5 md:px-6 md:py-3 text-xs md:text-sm' : 'px-4 py-2 sm:px-6 sm:py-3 text-xs sm:text-sm'
+                }`}
               >
                 <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
                 <span>{t('play')}</span>
@@ -291,7 +323,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 href={currentSlide.telegramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 sm:gap-2 px-4 py-2 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs sm:text-sm font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all"
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all ${
+                  isWebPortal ? 'px-3 py-1.5 md:px-6 md:py-3 text-xs md:text-sm' : 'px-4 py-2 sm:px-6 sm:py-3 text-xs sm:text-sm'
+                }`}
               >
                 <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
                 <span>{t('play')}</span>
@@ -302,11 +336,13 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
               href={currentSlide.telegramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 sm:gap-2 px-3 py-2 sm:px-5 sm:py-3 rounded-lg sm:rounded-xl bg-white/[0.12] sm:bg-white/[0.08] hover:bg-white/[0.16] text-white text-xs sm:text-sm font-bold border border-white/15 backdrop-blur-md transition-all hover:scale-[1.02]"
+              className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-white/[0.12] sm:bg-white/[0.08] hover:bg-white/[0.16] text-white font-bold border border-white/15 backdrop-blur-md transition-all hover:scale-[1.02] ${
+                isWebPortal ? 'px-3 py-1.5 md:px-5 md:py-3 text-xs md:text-sm' : 'px-3 py-2 sm:px-5 sm:py-3 text-xs sm:text-sm'
+              }`}
             >
               <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-zinc-200" />
-              <span className="sm:hidden">Telegram</span>
-              <span className="hidden sm:inline">Open in Telegram</span>
+              <span className="md:hidden">Telegram</span>
+              <span className="hidden md:inline">Open in Telegram</span>
             </a>
 
             {associatedDrama && (

@@ -492,22 +492,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return false;
     }
   }, [isUnder18]);
-  const [showPartnerCredit, setShowPartnerCredit] = useState<boolean>(() => {
+  const [showPartnerCredit] = useState<boolean>(() => {
     try {
       return localStorage.getItem('asiaflix_show_partner_credit') !== '0';
     } catch {
       return true;
     }
   });
-  const togglePartnerCreditVisibility = () => {
-    setShowPartnerCredit((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('asiaflix_show_partner_credit', next ? '1' : '0');
-      } catch {}
-      return next;
-    });
-  };
   const [selectedSeason, setSelectedSeason] = useState<number>(() => drama?.seasonNumber || 1);
 
   const getEpisodeSeasonNum = (ep: EpisodeItem): number => {
@@ -6042,7 +6033,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         handleTogglePlayPause();
                       }}
                       aria-label={isVideoPlaying ? 'Pause video' : 'Paused — Tap to Play'}
-                      className="pointer-events-auto w-16 h-16 rounded-full bg-black/45 backdrop-blur-sm relative flex items-center justify-center cursor-pointer group active:scale-95 transition-transform"
+                      className="pointer-events-auto w-16 h-16 rounded-full bg-transparent relative flex items-center justify-center cursor-pointer group active:scale-95 transition-transform"
                     >
                       {!isVideoPlaying ? (
                         <>
@@ -6066,7 +6057,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           <Play className="w-7 h-7 text-white fill-white ml-0.5 relative z-10 drop-shadow-[0_0_12px_rgba(255,255,255,0.65)] group-hover:scale-110 transition-all duration-300" />
                         </>
                       ) : (
-                        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/60 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
+                        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-transparent flex items-center justify-center text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
                           <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
                         </div>
                       )}
@@ -10052,17 +10043,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         🛡️ Fair-Use &amp; DMCA Safe-Harbor Notice: AsiaFlix Prime does not host, upload, or store any video files on its servers. This player only embeds third-party cloud links provided by independent web hosts.
                       </p>
                       <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                        {isExternalEmbedActive && (showPartnerCredit || isAdmin) && (
-                          <button
-                            type="button"
-                            onClick={isAdmin ? togglePartnerCreditVisibility : undefined}
+                        {isExternalEmbedActive && showPartnerCredit && (
+                          <p
                             title={`Source: ${partnerSourceLabel}`}
-                            className={`text-[9.5px] opacity-60 hover:opacity-90 px-2 py-0.5 rounded bg-white/5 border border-white/10 text-zinc-400 whitespace-nowrap ${
-                              isAdmin ? 'cursor-pointer' : 'cursor-default'
-                            }`}
+                            className="text-[10px] text-white/35 tracking-wide bg-transparent border-0 p-0 m-0 text-right whitespace-nowrap"
                           >
-                            {showPartnerCredit ? '🤝 Partner Stream' : '🤝 Credit Hidden'}
-                          </button>
+                            Partner Stream
+                          </p>
                         )}
                         {onReportIssue && (
                           <button

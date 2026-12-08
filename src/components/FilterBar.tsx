@@ -18,6 +18,7 @@ interface FilterBarProps {
   onSurpriseMe?: () => void;
   totalFilteredCount: number;
   isPhoneDevice?: boolean;
+  isWebPortal?: boolean;
 }
 
 const MOOD_PILLS: Array<{ id: MoodFilterType; label: string }> = [
@@ -44,6 +45,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onSurpriseMe,
   totalFilteredCount,
   isPhoneDevice = false,
+  isWebPortal = false,
 }) => {
   const currentYear = new Date().getFullYear();
   const years = Array.from({ length: currentYear - 2000 + 1 }).map((_, i) => currentYear - i);
@@ -87,15 +89,45 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     }
   };
 
-  const audioBtnPad = isPhoneDevice ? 'px-4 py-2 text-sm font-black' : 'px-3 py-1.5 text-xs font-bold';
-  const catBtnPad = isPhoneDevice ? 'px-4 py-2 text-sm font-black rounded-xl' : 'px-2.5 sm:px-3 py-1 text-xs font-semibold rounded-lg';
+  const audioBtnPad = isWebPortal
+    ? 'shrink-0 text-[11px] md:text-xs font-bold px-2.5 py-1 md:px-3 md:py-1.5 rounded-full whitespace-nowrap'
+    : isPhoneDevice
+    ? 'px-4 py-2 text-sm font-black rounded-xl'
+    : 'px-3 py-1.5 text-xs font-bold rounded-xl';
+  const catBtnPad = isWebPortal
+    ? 'shrink-0 text-[11px] md:text-xs font-bold px-2.5 py-1 md:px-3 md:py-1.5 rounded-full whitespace-nowrap'
+    : isPhoneDevice
+    ? 'px-4 py-2 text-sm font-black rounded-xl'
+    : 'px-2.5 sm:px-3 py-1 text-xs font-semibold rounded-lg';
+
+  const rowContainerClass = isWebPortal
+    ? 'flex items-center md:flex-wrap md:justify-center gap-1.5 md:gap-2 overflow-x-auto md:overflow-visible no-scrollbar whitespace-nowrap px-3 md:px-0 py-1 mb-1 md:mb-2.5'
+    : 'flex flex-wrap items-center justify-center gap-2 mb-3';
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 mb-8 w-full">
+    <div
+      className={`max-w-[1600px] mx-auto w-full ${
+        isWebPortal ? 'px-0 md:px-6 lg:px-8 mb-5 md:mb-8' : 'px-4 sm:px-6 lg:px-8 mb-8'
+      }`}
+    >
       {/* Search Bar */}
-      <div className={`relative mx-auto mb-4 sm:mb-5 ${isPhoneDevice ? 'max-w-3xl' : 'max-w-2xl'}`}>
+      <div
+        className={`relative mx-auto ${
+          isWebPortal
+            ? 'w-full max-w-2xl px-3 md:px-0 mb-2.5 md:mb-4'
+            : `${isPhoneDevice ? 'max-w-3xl' : 'max-w-2xl'} mb-4 sm:mb-5`
+        }`}
+      >
         <div className="relative flex items-center">
-          <Search className={`absolute left-4 text-zinc-400 pointer-events-none ${isPhoneDevice ? 'w-6 h-6' : 'w-5 h-5'}`} />
+          <Search
+            className={`absolute ${
+              isWebPortal
+                ? 'left-3.5 md:left-4 w-4 h-4 md:w-5 md:h-5'
+                : isPhoneDevice
+                ? 'left-4 w-6 h-6'
+                : 'left-4 w-5 h-5'
+            } text-zinc-400 pointer-events-none`}
+          />
           <input
             type="text"
             value={searchQuery}
@@ -106,10 +138,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 : 'Search by drama title, actor, or tag (e.g. Rain or Shine, Lee Jun-ho)...'
             }
             className={`w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/10 focus:border-[#e50914] rounded-2xl text-white placeholder-zinc-500 outline-none transition-all shadow-inner focus:ring-2 focus:ring-[#e50914]/30 ${
-              isPhoneDevice ? 'pl-13 pr-22 py-4 text-base font-medium' : 'pl-12 pr-20 py-3 sm:py-3.5 text-xs sm:text-sm'
+              isWebPortal
+                ? 'pl-10 pr-20 py-2.5 md:pl-12 md:py-3.5 text-xs sm:text-sm'
+                : isPhoneDevice
+                ? 'pl-13 pr-22 py-4 text-base font-medium'
+                : 'pl-12 pr-20 py-3 sm:py-3.5 text-xs sm:text-sm'
             }`}
           />
-          <div className="absolute right-3 flex items-center gap-1">
+          <div className="absolute right-2.5 md:right-3 flex items-center gap-1">
             {searchQuery && (
               <button
                 type="button"
@@ -117,7 +153,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 aria-label="Clear search"
               >
-                <X className={isPhoneDevice ? 'w-5 h-5' : 'w-4 h-4'} />
+                <X className={isPhoneDevice && !isWebPortal ? 'w-5 h-5' : 'w-4 h-4'} />
               </button>
             )}
             <button
@@ -125,26 +161,30 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               onClick={handleVoiceSearch}
               title="1-Tap Voice Search (Hindi / English)"
               aria-label="Voice Search"
-              className={`p-2 rounded-xl transition-all cursor-pointer ${
+              className={`p-1.5 md:p-2 rounded-xl transition-all cursor-pointer ${
                 isListening
                   ? 'bg-[#e50914] text-white animate-pulse shadow-[0_0_16px_rgba(229,9,20,0.8)]'
                   : 'bg-white/[0.07] hover:bg-[#e50914] text-zinc-300 hover:text-white'
               }`}
             >
-              <Mic className={isPhoneDevice ? 'w-5 h-5' : 'w-4 h-4'} />
+              <Mic className={isPhoneDevice && !isWebPortal ? 'w-5 h-5' : 'w-4 h-4'} />
             </button>
           </div>
         </div>
       </div>
 
-      {/* Audio Category Focus */}
-      <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
-        <span className={`text-zinc-500 font-bold uppercase tracking-wider mr-1 ${isPhoneDevice ? 'text-sm inline' : 'text-xs hidden sm:inline'}`}>
+      {/* Row 1: Audio Category Focus */}
+      <div className={rowContainerClass}>
+        <span
+          className={`text-zinc-500 font-bold uppercase tracking-wider mr-1 ${
+            isWebPortal ? 'hidden md:inline text-xs' : isPhoneDevice ? 'text-sm inline' : 'text-xs hidden sm:inline'
+          }`}
+        >
           Audio Track:
         </span>
         <button
           onClick={() => onSelectAudio('all')}
-          className={`${audioBtnPad} rounded-xl transition-all cursor-pointer ${
+          className={`${audioBtnPad} transition-all cursor-pointer ${
             selectedAudio === 'all'
               ? 'bg-[#e50914] text-white shadow-[0_0_15px_rgba(229,9,20,0.5)]'
               : 'bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.08]'
@@ -154,7 +194,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </button>
         <button
           onClick={() => onSelectAudio('Hindi Dubbed')}
-          className={`${audioBtnPad} rounded-xl flex items-center gap-1.5 transition-all cursor-pointer ${
+          className={`${audioBtnPad} flex items-center gap-1.5 transition-all cursor-pointer ${
             selectedAudio === 'Hindi Dubbed'
               ? 'bg-[#e50914] text-white shadow-[0_0_15px_rgba(229,9,20,0.5)]'
               : 'bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.08]'
@@ -164,7 +204,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </button>
         <button
           onClick={() => onSelectAudio(selectedAudio === 'Hindi Fan Dubbed' || selectedAudio === 'Fan Dubbed' ? 'all' : 'Hindi Fan Dubbed')}
-          className={`${audioBtnPad} rounded-xl flex items-center gap-1.5 transition-all cursor-pointer ${
+          className={`${audioBtnPad} flex items-center gap-1.5 transition-all cursor-pointer ${
             selectedAudio === 'Hindi Fan Dubbed' || selectedAudio === 'Fan Dubbed'
               ? 'bg-[#e50914] text-white shadow-[0_0_15px_rgba(229,9,20,0.5)]'
               : 'bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.08]'
@@ -174,7 +214,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </button>
         <button
           onClick={() => onSelectAudio('Original / Eng Sub')}
-          className={`${audioBtnPad} rounded-xl flex items-center gap-1.5 transition-all cursor-pointer ${
+          className={`${audioBtnPad} flex items-center gap-1.5 transition-all cursor-pointer ${
             selectedAudio === 'Original / Eng Sub'
               ? 'bg-[#e50914] text-white shadow-[0_0_15px_rgba(229,9,20,0.5)]'
               : 'bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.08]'
@@ -184,9 +224,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </button>
       </div>
 
-      {/* Mood & Trope Quick-Filter Pills + Surprise Me Drama Roulette */}
+      {/* Row 2: Mood & Trope Quick-Filter Pills + Surprise Me */}
       {(onSelectMood || onSurpriseMe) && (
-        <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
+        <div className={rowContainerClass}>
           {onSelectMood &&
             MOOD_PILLS.map((mood) => {
               const active = selectedMood === mood.id;
@@ -194,7 +234,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 <button
                   key={mood.id}
                   onClick={() => onSelectMood(active && mood.id !== 'all' ? 'all' : mood.id)}
-                  className={`${audioBtnPad} rounded-xl transition-all cursor-pointer border ${
+                  className={`${audioBtnPad} transition-all cursor-pointer border ${
                     active
                       ? 'bg-gradient-to-r from-[#e50914]/90 to-amber-500/90 text-white border-amber-300/60 shadow-[0_0_16px_rgba(245,158,11,0.35)]'
                       : 'bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 border-white/[0.08]'
@@ -208,7 +248,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           {onSurpriseMe && (
             <button
               onClick={onSurpriseMe}
-              className="bg-white/[0.06] hover:bg-white/[0.12] text-gray-300 hover:text-white font-semibold px-4 py-2 rounded-xl text-xs sm:text-sm hover:scale-105 active:scale-95 transition-all cursor-pointer border border-white/10 backdrop-blur-md whitespace-nowrap"
+              className={`${
+                isWebPortal
+                  ? 'shrink-0 text-[11px] md:text-xs font-bold px-2.5 py-1 md:px-4 md:py-1.5 rounded-full whitespace-nowrap'
+                  : 'px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap'
+              } bg-white/[0.06] hover:bg-white/[0.12] text-gray-200 hover:text-white transition-all cursor-pointer border border-white/10 backdrop-blur-md`}
               title="Spin the Drama Roulette & Watch a Top-Rated Pick!"
             >
               🎲 Surprise Me
@@ -217,8 +261,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </div>
       )}
 
-      {/* Origin / Format Chips + Dropdowns */}
-      <div className="flex flex-wrap items-center justify-center gap-2">
+      {/* Row 3: Origin / Format Chips + Dropdowns */}
+      <div
+        className={
+          isWebPortal
+            ? 'flex items-center md:flex-wrap md:justify-center gap-1.5 md:gap-2 overflow-x-auto md:overflow-visible no-scrollbar whitespace-nowrap px-3 md:px-0 py-1'
+            : 'flex flex-wrap items-center justify-center gap-2'
+        }
+      >
         <button
           onClick={() => onSelectCategory('all')}
           className={`${catBtnPad} transition-all cursor-pointer ${
@@ -291,16 +341,20 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </button>
 
         {/* Release Year Dropdown */}
-        <div className="flex items-center gap-1">
-          <Calendar className={`text-zinc-400 ${isPhoneDevice ? 'w-4 h-4 block' : 'w-3.5 h-3.5 hidden sm:block'}`} />
+        <div className="flex items-center gap-1 shrink-0">
+          <Calendar className={`text-zinc-400 ${isWebPortal ? 'hidden md:block w-3.5 h-3.5' : isPhoneDevice ? 'w-4 h-4 block' : 'w-3.5 h-3.5 hidden sm:block'}`} />
           <select
             value={selectedYear}
             onChange={(e) => onSelectYear(e.target.value)}
             className={`bg-[#14151b] border border-white/10 hover:border-white/20 text-white outline-none cursor-pointer focus:border-[#e50914] ${
-              isPhoneDevice ? 'text-sm font-black rounded-xl px-3 py-2' : 'text-xs font-bold rounded-lg px-2 py-1'
+              isWebPortal
+                ? 'text-[11px] md:text-xs font-bold rounded-full px-2.5 py-1 md:px-3 md:py-1'
+                : isPhoneDevice
+                ? 'text-sm font-black rounded-xl px-3 py-2'
+                : 'text-xs font-bold rounded-lg px-2 py-1'
             }`}
           >
-            <option value="all">Year</option>
+            <option value="all">Year ▾</option>
             {years.map((y) => (
               <option key={y} value={y.toString()}>
                 {y}
@@ -310,16 +364,20 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </div>
 
         {/* Status Dropdown */}
-        <div className="flex items-center gap-1">
-          <Filter className={`text-zinc-400 ${isPhoneDevice ? 'w-4 h-4 block' : 'w-3.5 h-3.5 hidden sm:block'}`} />
+        <div className="flex items-center gap-1 shrink-0">
+          <Filter className={`text-zinc-400 ${isWebPortal ? 'hidden md:block w-3.5 h-3.5' : isPhoneDevice ? 'w-4 h-4 block' : 'w-3.5 h-3.5 hidden sm:block'}`} />
           <select
             value={selectedStatus}
             onChange={(e) => onSelectStatus(e.target.value)}
             className={`bg-[#14151b] border border-white/10 hover:border-white/20 text-white outline-none cursor-pointer focus:border-[#e50914] ${
-              isPhoneDevice ? 'text-sm font-black rounded-xl px-3 py-2' : 'text-xs font-bold rounded-lg px-2 py-1'
+              isWebPortal
+                ? 'text-[11px] md:text-xs font-bold rounded-full px-2.5 py-1 md:px-3 md:py-1'
+                : isPhoneDevice
+                ? 'text-sm font-black rounded-xl px-3 py-2'
+                : 'text-xs font-bold rounded-lg px-2 py-1'
             }`}
           >
-            <option value="all">Status</option>
+            <option value="all">Status ▾</option>
             <option value="Now Streaming (Ongoing)">Ongoing</option>
             <option value="Completed (Full Series)">Completed</option>
             <option value="Coming Soon">Coming Soon</option>

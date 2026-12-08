@@ -8,6 +8,7 @@ interface SpotlightBarProps {
   onOpenAdminSpotlight?: () => void;
   isAdminAuthenticated?: boolean;
   isPhoneDevice?: boolean;
+  isWebPortal?: boolean;
 }
 
 export const SpotlightBar: React.FC<SpotlightBarProps> = ({
@@ -16,42 +17,46 @@ export const SpotlightBar: React.FC<SpotlightBarProps> = ({
   onOpenAdminSpotlight,
   isAdminAuthenticated,
   isPhoneDevice = false,
+  isWebPortal = false,
 }) => {
   if (!spotlightDramas || spotlightDramas.length === 0) return null;
 
   const uniqueSpotlights = Array.from(new Map(spotlightDramas.map((d) => [d.id, d])).values());
   const visibleSpotlights = uniqueSpotlights.slice(0, 5);
-  const gridColsClass =
-    visibleSpotlights.length >= 5
-      ? 'grid grid-cols-5 gap-4 w-full'
-      : 'grid grid-cols-4 gap-4 w-full';
+  const gridColsClass = isWebPortal
+    ? visibleSpotlights.length >= 5
+      ? 'flex md:grid md:grid-cols-5 gap-3 md:gap-4 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-1 w-full'
+      : 'flex md:grid md:grid-cols-4 gap-3 md:gap-4 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-1 w-full'
+    : visibleSpotlights.length >= 5
+    ? 'grid grid-cols-5 gap-4 w-full'
+    : 'grid grid-cols-4 gap-4 w-full';
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 my-6 sm:my-8 w-full">
+    <div className={`max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 w-full ${isWebPortal ? 'my-4 md:my-8' : 'my-6 sm:my-8'}`}>
       <div className="p-3.5 sm:p-5 rounded-2xl bg-gradient-to-r from-[#171216] via-[#111218] to-[#12161f] border border-white/[0.08] shadow-lg relative overflow-hidden w-full">
         {/* Subtle decorative glow */}
         <div className="absolute top-0 right-0 w-80 h-32 bg-[#e50914]/10 blur-3xl pointer-events-none" />
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3.5 sm:mb-4">
-          <div className="flex items-center gap-2.5">
-            <div className={`rounded-lg bg-[#e50914]/20 border border-[#e50914]/40 text-[#ff2b54] ${isPhoneDevice ? 'p-2' : 'p-1.5'}`}>
-              <Flame className={`${isPhoneDevice ? 'w-5 h-5' : 'w-4 h-4'} animate-bounce`} />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 mb-3.5 sm:mb-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className={`rounded-lg bg-[#e50914]/20 border border-[#e50914]/40 text-[#ff2b54] shrink-0 ${isPhoneDevice && !isWebPortal ? 'p-2' : 'p-1.5 md:p-2'}`}>
+              <Flame className={`${isPhoneDevice && !isWebPortal ? 'w-5 h-5' : 'w-4 h-4 md:w-5 md:h-5'} animate-bounce`} />
             </div>
-            <div>
-              <h2 className={`font-black text-white tracking-wide uppercase flex items-center gap-2 ${isPhoneDevice ? 'text-lg' : 'text-xs sm:text-sm'}`}>
-                Top Trending Spotlight
-                <span className={`font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20 ${isPhoneDevice ? 'text-xs' : 'text-[9px] sm:text-[10px]'}`}>
+            <div className="min-w-0">
+              <h2 className={`font-black text-white tracking-wide uppercase flex items-center flex-wrap gap-2 ${isPhoneDevice && !isWebPortal ? 'text-lg' : 'text-xs sm:text-sm md:text-base'}`}>
+                <span>Top Trending Spotlight</span>
+                <span className={`font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20 ${isPhoneDevice && !isWebPortal ? 'text-xs' : 'text-[9px] sm:text-[10px]'}`}>
                   VIP PICKS
                 </span>
               </h2>
-              <p className={`text-zinc-400 ${isPhoneDevice ? 'text-xs font-semibold' : 'text-[10px] sm:text-[11px]'}`}>
+              <p className={`text-zinc-400 ${isPhoneDevice && !isWebPortal ? 'text-xs font-semibold' : 'text-[10px] sm:text-[11px]'}`}>
                 Curated trending releases on AsiaFlix Prime
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className={`flex items-center gap-2 font-semibold text-zinc-400 ${isPhoneDevice ? 'text-sm' : 'text-[11px] sm:text-xs'}`}>
+          <div className="flex items-center gap-3 shrink-0">
+            <div className={`flex items-center gap-2 font-semibold text-zinc-400 ${isPhoneDevice && !isWebPortal ? 'text-sm' : 'text-[11px] sm:text-xs'}`}>
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span>Live Synced 🔥</span>
             </div>
@@ -68,15 +73,17 @@ export const SpotlightBar: React.FC<SpotlightBarProps> = ({
           </div>
         </div>
 
-        {/* Full-Width Spotlight Grid */}
+        {/* Full-Width Spotlight Grid (Horizontal Swipe on Mobile Web Portal) */}
         <div className={gridColsClass}>
           {visibleSpotlights.map((drama, idx) => (
             <div
               key={drama.id}
               onClick={() => onSelectDrama(drama)}
-              className="group cursor-pointer flex items-center gap-3.5 min-h-[135px] p-3.5 rounded-2xl bg-black/45 hover:bg-white/[0.06] border border-white/[0.08] hover:border-[#e50914]/50 transition-all hover:translate-y-[-2px] relative overflow-hidden"
+              className={`group cursor-pointer flex items-center gap-3.5 min-h-[120px] md:min-h-[135px] p-3 md:p-3.5 rounded-2xl bg-black/45 hover:bg-white/[0.06] border border-white/[0.08] hover:border-[#e50914]/50 transition-all hover:translate-y-[-2px] relative overflow-hidden ${
+                isWebPortal ? 'w-[258px] md:w-auto shrink-0 snap-start' : ''
+              }`}
             >
-              <div className="relative overflow-hidden shrink-0 bg-zinc-900 border border-white/10 w-24 h-32 rounded-xl">
+              <div className="relative overflow-hidden shrink-0 bg-zinc-900 border border-white/10 w-20 h-28 md:w-24 md:h-32 rounded-xl">
                 <img
                   src={drama.poster}
                   alt={drama.title}

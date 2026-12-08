@@ -5,6 +5,9 @@ export const FALLBACK_RAW_LOGO_URL =
   'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 
 export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v6';
+export const TRANSPARENT_LOGO_SESSION_KEY = 'asiaflix_transparent_logo_v3';
+export const TRANSPARENT_PIXEL_DATA_URI =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 const transparentLogoCache = new Map<string, string>();
 const transparentLogoInflight = new Map<string, Promise<string>>();
@@ -45,10 +48,26 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
 
   if (isDefaultLogo && typeof window !== 'undefined') {
     try {
+      const ssCached = sessionStorage.getItem(TRANSPARENT_LOGO_SESSION_KEY);
+      if (ssCached && ssCached.startsWith('data:image/png')) {
+        transparentLogoCache.set(candidate, ssCached);
+        (window as unknown as { __ASIAFLIX_TRANSPARENT_LOGO__?: string }).__ASIAFLIX_TRANSPARENT_LOGO__ = ssCached;
+        syncHeadIconsAndManifest(ssCached);
+        return ssCached;
+      }
+    } catch {
+      // ignore sessionStorage read issues
+    }
+    try {
       const lsCached = localStorage.getItem(CLEAN_LOGO_STORAGE_KEY);
       if (lsCached && lsCached.startsWith('data:image/png')) {
         transparentLogoCache.set(candidate, lsCached);
         (window as unknown as { __ASIAFLIX_TRANSPARENT_LOGO__?: string }).__ASIAFLIX_TRANSPARENT_LOGO__ = lsCached;
+        try {
+          sessionStorage.setItem(TRANSPARENT_LOGO_SESSION_KEY, lsCached);
+        } catch {
+          // ignore sessionStorage quota
+        }
         syncHeadIconsAndManifest(lsCached);
         return lsCached;
       }
@@ -151,6 +170,11 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
           if (isDefaultLogo) {
             (window as unknown as { __ASIAFLIX_TRANSPARENT_LOGO__?: string }).__ASIAFLIX_TRANSPARENT_LOGO__ = pngUrl;
             try {
+              sessionStorage.setItem(TRANSPARENT_LOGO_SESSION_KEY, pngUrl);
+            } catch {
+              // ignore sessionStorage quota
+            }
+            try {
               localStorage.setItem(CLEAN_LOGO_STORAGE_KEY, pngUrl);
             } catch {
               // ignore storage quota
@@ -192,30 +216,43 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
 export const getTransparentLogoDataUrl = getTransparentOfficialLogoDataUrl;
 export const getTransparentLogoUrl = getTransparentOfficialLogoDataUrl;
 
+// Eagerly preload & key official logo at module import time so splash/navbar never flash black square
+if (typeof window !== 'undefined') {
+  void getTransparentOfficialLogoDataUrl(OFFICIAL_WATERMARK_LOGO_URL);
+}
+
 export function useTransparentLogo(rawUrl?: string): string {
   const target = (rawUrl || '').trim() || OFFICIAL_WATERMARK_LOGO_URL;
   const getInitial = () => {
     const cached = transparentLogoCache.get(target);
-    if (cached) return cached;
+    if (cached && cached.startsWith('data:image/png')) return cached;
     if (
       (target === OFFICIAL_WATERMARK_LOGO_URL || !rawUrl) &&
       typeof window !== 'undefined'
     ) {
       const globalCached = (window as unknown as { __ASIAFLIX_TRANSPARENT_LOGO__?: string }).__ASIAFLIX_TRANSPARENT_LOGO__;
-      if (globalCached) return globalCached;
+      if (globalCached && globalCached.startsWith('data:image/png')) return globalCached;
+      try {
+        const ssCached = sessionStorage.getItem(TRANSPARENT_LOGO_SESSION_KEY);
+        if (ssCached && ssCached.startsWith('data:image/png')) return ssCached;
+      } catch {
+        // ignore sessionStorage read issues
+      }
       try {
         const lsCached = localStorage.getItem(CLEAN_LOGO_STORAGE_KEY);
         if (lsCached && lsCached.startsWith('data:image/png')) return lsCached;
-      } catch {}
+      } catch {
+        // ignore localStorage read issues
+      }
     }
-    return target;
+    return TRANSPARENT_PIXEL_DATA_URI;
   };
   const [resolved, setResolved] = useState<string>(getInitial);
 
   useEffect(() => {
     let cancelled = false;
     const cached = transparentLogoCache.get(target);
-    if (cached) {
+    if (cached && cached.startsWith('data:image/png')) {
       setResolved(cached);
       return;
     }
@@ -249,11 +286,13 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
       aria-hidden="true"
     >
       <img
-        src={transparentLogo}
+        src={isCleanPng ? transparentLogo : TRANSPARENT_PIXEL_DATA_URI}
         alt={alt}
         referrerPolicy="no-referrer"
-        style={{ background: 'transparent', mixBlendMode: isCleanPng ? 'normal' : 'screen' }}
-        className="h-10 sm:h-12 w-auto object-contain opacity-85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] select-none"
+        style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
+        className={`h-10 sm:h-12 w-auto object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] select-none transition-opacity duration-150 ${
+          isCleanPng ? 'opacity-85' : 'opacity-0'
+        }`}
       />
     </div>
   );
@@ -634,15 +673,17 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       >
         <div className="relative flex items-center justify-center">
           <img
-            src={transparentLogo}
+            src={transparentLogo.startsWith('data:image/png') ? transparentLogo : TRANSPARENT_PIXEL_DATA_URI}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
-            style={{ background: 'transparent' }}
-            className="h-24 sm:h-36 md:h-40 w-auto object-contain select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)]"
+            style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
+            className={`h-24 sm:h-36 md:h-40 w-auto object-contain select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)] transition-opacity duration-150 ${
+              transparentLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
+            }`}
           />
 
           {/* Masked Diagonal Metallic Golden-Crimson Light Sheen across /logo-watermark.png (1.2s - 2.7s) */}
-          {elapsedSec >= 1.15 && elapsedSec <= 2.8 && (
+          {transparentLogo.startsWith('data:image/png') && elapsedSec >= 1.15 && elapsedSec <= 2.8 && (
             <div
               aria-hidden="true"
               style={{
@@ -862,14 +903,16 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           />
 
           <img
-            src={transparentLogo}
+            src={transparentLogo.startsWith('data:image/png') ? transparentLogo : TRANSPARENT_PIXEL_DATA_URI}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
             style={{
               backgroundColor: 'transparent',
               mixBlendMode: 'screen',
             }}
-            className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 border-0 shadow-none select-none"
+            className={`w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 border-0 shadow-none select-none transition-opacity duration-150 ${
+              transparentLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
+            }`}
           />
 
           {transparentLogo.startsWith('data:image/png') && (

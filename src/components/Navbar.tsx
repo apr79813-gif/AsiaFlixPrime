@@ -204,10 +204,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
                 style={{
-                  background: 'transparent',
-                  mixBlendMode: transparentLogoSrc.startsWith('data:image/png') ? 'normal' : 'screen',
+                  backgroundColor: 'transparent',
+                  mixBlendMode: 'screen',
                 }}
-                className="h-8 sm:h-10 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
+                className={`h-8 sm:h-10 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0 transition-opacity duration-150 ${
+                  transparentLogoSrc.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
+                }`}
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -345,8 +347,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   }
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_10px_30px_rgba(0,0,0,0.28)] transition-all">
-      <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2 w-full">
+    <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_10px_30px_rgba(0,0,0,0.28)] transition-all max-w-full overflow-x-clip">
+      <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2.5 w-full">
         {/* Brand */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
           <div onClick={handleLogoClick} className="flex items-center gap-1.5 sm:gap-2 group cursor-pointer select-none shrink-0">
@@ -355,8 +357,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 src={transparentLogoSrc}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{ background: 'transparent' }}
-                className="h-8 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-transform shrink-0"
+                style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
+                className={`h-8 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-all shrink-0 ${
+                  transparentLogoSrc.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
+                }`}
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">
@@ -391,6 +395,18 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Action Controls (horizontally scrollable on narrow mobile screens, never squashed) */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 py-0.5">
+          {/* 1-Click Install App / Download APK Modal Trigger (Website Mode Only — ALWAYS Visible) */}
+          {appInstallEnabled && (onInstallApp || onOpenAppDownloadModal) && (
+            <button
+              onClick={onInstallApp || onOpenAppDownloadModal}
+              className="px-2.5 py-1.5 md:px-3 md:py-2 text-xs md:text-[13px] font-extrabold rounded-xl bg-emerald-500/20 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-500/45 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.25)]"
+              title="Install AsiaFlix Prime App to Home Screen"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>📲 Install App</span>
+            </button>
+          )}
+
           {/* VIP Binge Level & Daily Streak Badge */}
           <div className="shrink-0" ref={vipPopoverRef}>
             <button
@@ -458,18 +474,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </div>
 
-          {/* 1-Click Install App / Download APK Modal Trigger */}
-          {appInstallEnabled && (onInstallApp || onOpenAppDownloadModal) && !isAppInstalled && (
-            <button
-              onClick={onInstallApp || onOpenAppDownloadModal}
-              className="px-2.5 py-1.5 md:px-3 md:py-2 text-xs md:text-[13px] font-extrabold rounded-xl bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.2)]"
-              title="Install AsiaFlix Prime App to Home Screen"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>📲 Install App</span>
-            </button>
-          )}
-
           {/* ALWAYS-VISIBLE PROMINENT HOME BUTTON (PHONE, TABLET, LAPTOP) */}
           {onGoHome && (
             <button
@@ -521,25 +525,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Universal 1-Tap OTA App & Website Update Trigger */}
-          {onOpenAppUpdate && (
-            <button
-              type="button"
-              onClick={onOpenAppUpdate}
-              className={`relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-xs md:text-[13px] font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
-                hasAppUpdate
-                  ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/25 hover:from-[#e50914]/35 hover:to-[#ff1e56]/35 border-[#ff1e56]/60 text-white shadow-[0_0_16px_rgba(229,9,20,0.35)]'
-                  : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-200 hover:text-white shadow-[0_0_10px_rgba(16,185,129,0.2)]'
-              }`}
-              title={hasAppUpdate ? 'New Update Available!' : 'App Updated — Check Sync Status'}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#ff1e56]' : 'text-zinc-300'}`} />
-              <span>{t('appUpdate')}</span>
-              {hasAppUpdate && (
-                <span className="w-2 h-2 rounded-full bg-[#ff1e56]" />
-              )}
-            </button>
-          )}
+          {/* App Update intentionally hidden in Website Mode — Install App only */}
 
           {onOpenLanguage && (
             <button
@@ -677,7 +663,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Sticky Quick Category Bar on Desktop & Mobile Website */}
       {onSelectAppQuickChip && (
-        <div className="max-w-[1600px] mx-auto px-3 md:px-4 pb-2 pt-0.5 flex items-center gap-2 overflow-x-auto no-scrollbar border-t border-white/[0.05]">
+        <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap border-t border-white/[0.05]">
           {(
             [
               { id: 'all', label: `🏠 ${t('home')}` },

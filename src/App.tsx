@@ -38,6 +38,7 @@ import { APP_LANGUAGES, useAppTranslation } from './services/i18nEngine';
 import { isUnder18User } from './services/ageRatingHelper';
 import {
   AppLaunchSplash,
+  TRANSPARENT_PIXEL_DATA_URI,
   getTransparentLogoUrl,
   getTransparentOfficialLogoDataUrl,
   useTransparentLogo,
@@ -110,7 +111,6 @@ import {
   withTimeout,
 } from './services/supabaseService';
 import {
-  isRunningInInstalledApp,
   isAppInstallEnabled,
   useAppInstallEnabled,
   useAppLockState,
@@ -227,6 +227,16 @@ const clearPendingDeepLinkFromStorage = () => {
   }
 };
 
+const checkIsInstallRoute = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    window.location.pathname.toLowerCase().startsWith('/install') ||
+      window.location.search.includes('install=app') ||
+      window.location.search.includes('install=true') ||
+      window.location.hash.toLowerCase() === '#install-app'
+  );
+};
+
 const buildAndroidInstalledAppIntentUrl = (slug?: string | null, ep?: number | null): string => {
   if (typeof window === 'undefined') return '/';
   const host = window.location.host;
@@ -235,23 +245,19 @@ const buildAndroidInstalledAppIntentUrl = (slug?: string | null, ep?: number | n
   const cleanEp = ep && ep > 0 ? ep : 1;
   const targetPath = cleanSlug
     ? `/?app_mode=1&series=${encodeURIComponent(cleanSlug)}&ep=${encodeURIComponent(String(cleanEp))}`
-    : '/?mode=standalone';
+    : '/?source=pwa';
   const fallbackUrl = `${window.location.origin}${targetPath}`;
   return `intent://${host}${targetPath}#Intent;scheme=${scheme};action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;launchFlags=0x10000000;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
 };
 
 const detectInstalledAppMode = (): boolean => {
   if (typeof window === 'undefined') return false;
-  const isStandalone = isRunningInInstalledApp();
-  if (!isStandalone) {
-    try {
-      localStorage.removeItem('asiaflix_pwa_installed');
-      localStorage.removeItem('asiaflix_app_installed');
-    } catch {
-      // ignore storage errors
-    }
-  }
-  return isStandalone;
+  return Boolean(
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+      document.referrer.startsWith('android-app://')
+  );
 };
 
 export default function App() {
@@ -774,7 +780,16 @@ export default function App() {
       return String(y) === streamYearFilter;
     });
   }, [dramas, streamYearFilter]);
-  const [installStatusFeedback, setInstallStatusFeedback] = useState<'idle' | 'installing' | 'installed'>('idle');
+  const [installStatusFeedback, setInstallStatusFeedback] = useState<'idle' | 'installing' | 'adding' | 'installed'>('idle');
+  const [isInstallRoute, setIsInstallRoute] = useState<boolean>(() => checkIsInstallRoute());
+  const [isAlreadyInstalledDevice, setIsAlreadyInstalledDevice] = useState<boolean>(() =>
+    detectInstalledAppMode()
+  );
+  const [webGateSelection, setWebGateSelection] = useState<{
+    drama: DramaItem;
+    epNum: number | null;
+  } | null>(null);
+  const installFinishTimerRef = useRef<number | null>(null);
   const [vipProfile, setVipProfile] = useState<VipProfile | null>(() => loadVipProfile());
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
@@ -808,15 +823,7 @@ export default function App() {
   const [birthdayClockTick, setBirthdayClockTick] = useState<number>(() => Date.now());
   const [isBirthdayModalOpen, setIsBirthdayModalOpen] = useState<boolean>(false);
 
-  const [isAppDownloadModalOpen, setIsAppDownloadModalOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || !isAppInstallEnabled()) return false;
-    return (
-      window.location.pathname.toLowerCase().startsWith('/install') ||
-      window.location.search.includes('install=app') ||
-      window.location.search.includes('install=true') ||
-      window.location.hash.toLowerCase() === '#install-app'
-    );
-  });
+  const [isAppDownloadModalOpen, setIsAppDownloadModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (!appInstallEnabled && isAppDownloadModalOpen) {
@@ -824,16 +831,6 @@ export default function App() {
     }
   }, [appInstallEnabled, isAppDownloadModalOpen]);
   const [directAppLinkCopied, setDirectAppLinkCopied] = useState<boolean>(false);
-  const [apkDownloadProgress, setApkDownloadProgress] = useState<number | null>(null);
-  const [apkDownloadStatusText, setApkDownloadStatusText] = useState<string>('');
-  const [hasDownloadedApkSession, setHasDownloadedApkSession] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return sessionStorage.getItem('asiaflix_apk_downloaded') === '1';
-    } catch {
-      return false;
-    }
-  });
   const [liveInstallProgress, setLiveInstallProgress] = useState<number | null>(null);
   const [liveInstallStepText, setLiveInstallStepText] = useState<string>('');
   const [customApkUrl, setCustomApkUrl] = useState<string>(() => {
@@ -876,123 +873,17 @@ export default function App() {
     }
   });
 
-  const resolvedApkDownloadUrl = useMemo(() => {
-    const cleanTag = encodeURIComponent(liveBuildHash || LATEST_APP_VERSION);
-    if (customApkUrl) {
-      try {
-        const u = new URL(customApkUrl, typeof window !== 'undefined' ? window.location.origin : 'https://asiaflixprime.pages.dev');
-        if (u.origin === (typeof window !== 'undefined' ? window.location.origin : '')) {
-          u.searchParams.set('build', liveBuildHash);
-        }
-        return u.toString();
-      } catch {
-        return customApkUrl;
-      }
-    }
-    if (typeof window !== 'undefined') {
-      return `${window.location.origin}/api/latest-apk?build=${cleanTag}`;
-    }
-    return `/AsiaFlix-Prime-Latest.apk?build=${cleanTag}`;
-  }, [customApkUrl, liveBuildHash]);
-
-  const handleStartOfficialApkDownload = async () => {
-    if (apkDownloadProgress !== null && apkDownloadProgress < 100) return;
-    setApkDownloadProgress(14);
-    setApkDownloadStatusText('Checking latest AsiaFlix Prime APK release...');
-
-    let finalDownloadUrl = '';
-    const buildParam = encodeURIComponent(liveBuildHash || LATEST_APP_VERSION);
-
-    if (customApkUrl) {
-      finalDownloadUrl = resolvedApkDownloadUrl;
-    } else if (typeof window !== 'undefined') {
-      const apiApkUrl = `${window.location.origin}/api/latest-apk?build=${buildParam}`;
-      const staticApkUrl = `${window.location.origin}/AsiaFlix-Prime-Latest.apk?build=${buildParam}`;
-      for (const probeUrl of [apiApkUrl, staticApkUrl]) {
-        try {
-          const probe = await fetch(probeUrl, { method: 'HEAD', cache: 'no-store' });
-          const ct = (probe.headers.get('content-type') || '').toLowerCase();
-          if (probe.ok && !ct.includes('text/html') && !ct.includes('application/json')) {
-            finalDownloadUrl = probeUrl;
-            break;
-          }
-        } catch {
-          // probe next endpoint
-        }
-      }
-    }
-
-    if (!finalDownloadUrl) {
-      setApkDownloadProgress(100);
-      setApkDownloadStatusText('⚡ Launching Direct Standalone App Installer...');
-      window.setTimeout(() => {
-        setApkDownloadProgress(null);
-      }, 3200);
-      await handleStartLiveInstallProgress();
+  const handleStartLiveInstallProgress = async () => {
+    if (isInstalledApp || isAlreadyInstalledDevice) {
+      setInstallStatusFeedback('installed');
+      setLiveInstallProgress(100);
+      setLiveInstallStepText('✅ App Already Installed — Tap to Open App');
+      setInstallGuideToast('✅ App Already Installed — Tap to Open App');
+      window.setTimeout(() => setInstallGuideToast(null), 4000);
       return;
     }
-
-    setApkDownloadStatusText('Downloading AsiaFlix-Prime-Latest.apk...');
-    let pct = 24;
-    const progTimer = window.setInterval(() => {
-      pct = Math.min(92, pct + 14);
-      setApkDownloadProgress(pct);
-    }, 180);
-
-    try {
-      const a = document.createElement('a');
-      a.href = finalDownloadUrl;
-      a.download = 'AsiaFlix-Prime-Latest.apk';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    } catch {
-      // ignore fallback DOM anchor click errors
-    }
-
-    await new Promise((resolve) => window.setTimeout(resolve, 1100));
-    window.clearInterval(progTimer);
-    setApkDownloadProgress(100);
-    setApkDownloadStatusText('✅ APK Downloaded — Tap Browser Downloads / Notification to Install');
-    try {
-      sessionStorage.setItem('asiaflix_apk_downloaded', '1');
-    } catch {
-      // ignore storage errors
-    }
-    setHasDownloadedApkSession(true);
-    window.setTimeout(() => {
-      setApkDownloadProgress(null);
-    }, 6500);
-  };
-
-  const handleStartLiveInstallProgress = async () => {
-    if (liveInstallProgress !== null && liveInstallProgress < 100) return;
-    setInstallStatusFeedback('installing');
-    setLiveInstallProgress(6);
-    setLiveInstallStepText('Connecting to AsiaFlix Prime CDN...');
-
-    for (let pct = 12; pct <= 96; pct += 14) {
-      await new Promise((resolve) => window.setTimeout(resolve, 230));
-      setLiveInstallProgress(pct);
-      const loadedMb = ((pct / 100) * 14.8).toFixed(1);
-      if (pct < 32) {
-        setLiveInstallStepText('Verifying Play Protect Signature (SHA-256)...');
-      } else {
-        setLiveInstallStepText(`Downloading Standalone Package (${loadedMb} MB / 14.8 MB)...`);
-      }
-    }
-
-    await new Promise((resolve) => window.setTimeout(resolve, 220));
-    setLiveInstallProgress(100);
-    setLiveInstallStepText('Installing...');
-    await handleInstallApp();
-    setInstallStatusFeedback('installed');
-    setLiveInstallStepText('✅ Installed! Open AsiaFlix Prime from your Home Screen.');
-    window.setTimeout(() => {
-      setLiveInstallProgress(null);
-      setLiveInstallStepText('');
-    }, 4500);
+    if (installStatusFeedback === 'adding' || installStatusFeedback === 'installing') return;
+    await handleInstallApp(true);
   };
 
   // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (Real Service Worker Waiting Sync) ---
@@ -1283,16 +1174,23 @@ export default function App() {
     const syncTimestamps = () => setWatchTimestampsVersion((v) => v + 1);
     const syncDisplayMode = () => setIsInstalledApp(detectInstalledAppMode());
     syncDisplayMode();
+
+    const navWithRelated = navigator as unknown as {
+      getInstalledRelatedApps?: () => Promise<Array<{ platform?: string; url?: string; id?: string }>>;
+    };
+    if (typeof navWithRelated.getInstalledRelatedApps === 'function') {
+      void navWithRelated
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length > 0) {
+            setIsAlreadyInstalledDevice(true);
+          }
+        })
+        .catch(() => {});
+    }
+
     const handleHashInstall = () => {
-      if (!isAppInstallEnabled()) return;
-      if (
-        window.location.pathname.toLowerCase().startsWith('/install') ||
-        window.location.search.includes('install=app') ||
-        window.location.search.includes('install=true') ||
-        window.location.hash.toLowerCase() === '#install-app'
-      ) {
-        setIsAppDownloadModalOpen(true);
-      }
+      setIsInstallRoute(checkIsInstallRoute());
     };
 
     window.addEventListener(VIP_STATS_UPDATED_EVENT, syncStats);
@@ -1306,10 +1204,8 @@ export default function App() {
 
     const standaloneMq = window.matchMedia?.('(display-mode: standalone)');
     const fullscreenMq = window.matchMedia?.('(display-mode: fullscreen)');
-    const overlayMq = window.matchMedia?.('(display-mode: window-controls-overlay)');
     standaloneMq?.addEventListener?.('change', syncDisplayMode);
     fullscreenMq?.addEventListener?.('change', syncDisplayMode);
-    overlayMq?.addEventListener?.('change', syncDisplayMode);
 
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -1323,15 +1219,25 @@ export default function App() {
     const handleAppInstalled = () => {
       deferredInstallPromptRef.current = null;
       winWithPrompt.__deferredInstallPrompt = null;
-      setIsInstalledApp(true);
-      setIsAppDownloadModalOpen(false);
-      setInstallGuideToast('✅ AsiaFlix Prime App installed successfully!');
-      window.setTimeout(() => setInstallGuideToast(null), 3500);
+      if (installFinishTimerRef.current !== null) {
+        window.clearTimeout(installFinishTimerRef.current);
+        installFinishTimerRef.current = null;
+      }
+      setIsAlreadyInstalledDevice(true);
+      setInstallStatusFeedback('installed');
+      setLiveInstallProgress(100);
+      setLiveInstallStepText('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
+      setInstallGuideToast('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
+      window.setTimeout(() => setInstallGuideToast(null), 5000);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     window.addEventListener('appinstalled', handleAppInstalled);
     return () => {
+      if (installFinishTimerRef.current !== null) {
+        window.clearTimeout(installFinishTimerRef.current);
+        installFinishTimerRef.current = null;
+      }
       window.removeEventListener(VIP_STATS_UPDATED_EVENT, syncStats);
       window.removeEventListener(VIP_PROFILE_UPDATED_EVENT, syncProfile);
       window.removeEventListener(TIMESTAMPS_UPDATED_EVENT, syncTimestamps);
@@ -1342,14 +1248,19 @@ export default function App() {
       window.removeEventListener('popstate', handleHashInstall);
       standaloneMq?.removeEventListener?.('change', syncDisplayMode);
       fullscreenMq?.removeEventListener?.('change', syncDisplayMode);
-      overlayMq?.removeEventListener?.('change', syncDisplayMode);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
-  const handleInstallApp = async () => {
+  const handleInstallApp = async (fromModalOrGate = false) => {
     if (!isAppInstallEnabled()) return;
+    if (isInstalledApp || isAlreadyInstalledDevice) {
+      setInstallStatusFeedback('installed');
+      setInstallGuideToast('✅ App Already Installed — Tap to Open App');
+      window.setTimeout(() => setInstallGuideToast(null), 4000);
+      return;
+    }
     const winWithPrompt = window as unknown as {
       __deferredInstallPrompt?: { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null;
     };
@@ -1361,16 +1272,39 @@ export default function App() {
         if (choice?.outcome === 'accepted') {
           deferredInstallPromptRef.current = null;
           winWithPrompt.__deferredInstallPrompt = null;
-          setIsAppDownloadModalOpen(false);
-          setInstallGuideToast('📲 Installing AsiaFlix Prime fullscreen app on your device...');
-          window.setTimeout(() => setInstallGuideToast(null), 4000);
+          setInstallStatusFeedback('adding');
+          setLiveInstallProgress(65);
+          setLiveInstallStepText(
+            '⏳ Adding AsiaFlix Prime to your Home Screen... Please keep this tab open for 10 seconds'
+          );
+          setInstallGuideToast(
+            '⏳ Adding AsiaFlix Prime to your Home Screen... Please keep this tab open for 10 seconds'
+          );
+          if (installFinishTimerRef.current !== null) {
+            window.clearTimeout(installFinishTimerRef.current);
+          }
+          installFinishTimerRef.current = window.setTimeout(() => {
+            installFinishTimerRef.current = null;
+            setInstallStatusFeedback('installed');
+            setLiveInstallProgress(100);
+            setLiveInstallStepText('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
+            setInstallGuideToast('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
+            window.setTimeout(() => setInstallGuideToast(null), 5000);
+          }, 12000);
           return;
         }
       } catch {
-        // open direct installer modal below
+        // open guide modal below if browser did not trigger prompt
       }
     }
-    setIsAppDownloadModalOpen(true);
+    if (!fromModalOrGate) {
+      setIsAppDownloadModalOpen(true);
+    } else {
+      setInstallGuideToast(
+        'Tap Chrome Menu (⋮) → "Install app" or Safari Share (⬆️) → "Add to Home Screen".'
+      );
+      window.setTimeout(() => setInstallGuideToast(null), 5500);
+    }
   };
 
   // --- DRAMA ROULETTE (SURPRISE ME) STATE ---
@@ -1516,6 +1450,18 @@ export default function App() {
   };
 
   const handleOpenDrama = (drama: DramaItem, epOverride: number | null = null) => {
+    if (!isInstalledApp) {
+      savePendingDeepLinkToStorage({
+        seriesSlug: createDramaSlug(drama),
+        episode: epOverride ?? (isMovieContent(drama) ? 1 : null),
+        isFullMovie: isMovieContent(drama),
+        track: null,
+        t: null,
+      });
+      setWebGateSelection({ drama, epNum: epOverride });
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
     if (!selectedDrama) {
       savedScrollYRef.current = window.scrollY;
     }
@@ -5543,9 +5489,15 @@ export default function App() {
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const [isPhoneDevice, setIsPhoneDevice] = useState<boolean>(() => detectPhoneOrPortrait());
+  const [isNarrowMobileWeb, setIsNarrowMobileWeb] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
 
   useEffect(() => {
-    const updatePhoneState = () => setIsPhoneDevice(detectPhoneOrPortrait());
+    const updatePhoneState = () => {
+      setIsPhoneDevice(detectPhoneOrPortrait());
+      setIsNarrowMobileWeb(window.innerWidth < 768);
+    };
     updatePhoneState();
     window.addEventListener('resize', updatePhoneState);
     window.addEventListener('orientationchange', updatePhoneState);
@@ -5606,8 +5558,8 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* Cinematic App Launch Splash Animation (Always plays on app open) */}
-      {showAppSplash && (
+      {/* Cinematic App Launch Splash Animation (Always plays on app/portal open, never blocks /install) */}
+      {showAppSplash && !isInstallRoute && (
         <AppLaunchSplash
           logoUrl={customLogoUrl}
           onComplete={() => setShowAppSplash(false)}
@@ -5642,39 +5594,72 @@ export default function App() {
         )}
       />
 
-      {!isInstalledApp && (
-        <AppRequiredGate
-          logoUrl={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
-          clickedDrama={gateDeepLink?.slug ? findDramaBySlug(dramas, gateDeepLink.slug) || null : null}
-          deepLinkSlug={gateDeepLink?.slug ?? null}
-          deepLinkEp={gateDeepLink?.epNum ?? null}
-          isFullMovie={Boolean(gateDeepLink?.isFullMovie)}
-          onLaunchInstalledApp={() => {
-            if (gateDeepLink?.slug) {
-              savePendingDeepLinkToStorage({
-                seriesSlug: gateDeepLink.slug,
-                episode: gateDeepLink.epNum ?? 1,
-                isFullMovie: gateDeepLink.isFullMovie,
-                track: gateDeepLink.track ?? null,
-                t: gateDeepLink.t ?? null,
-              });
+      {!isInstalledApp && (isInstallRoute || Boolean(urlDeepLink?.slug || urlDeepLink?.vcode) || Boolean(webGateSelection)) && (
+        <div
+          className={
+            isInstallRoute
+              ? 'w-full min-h-screen'
+              : 'fixed inset-0 z-[95] overflow-y-auto bg-[#07070c]'
+          }
+        >
+          <AppRequiredGate
+            logoUrl={transparentAppLogo}
+            clickedDrama={
+              webGateSelection?.drama ||
+              (gateDeepLink?.slug ? findDramaBySlug(dramas, gateDeepLink.slug) || null : null)
             }
-            if (/Android/i.test(navigator.userAgent || '')) {
-              window.location.href = buildAndroidInstalledAppIntentUrl(
-                gateDeepLink?.slug,
-                gateDeepLink?.epNum
-              );
-            } else {
-              setInstallGuideToast(
-                '📲 Open AsiaFlix Prime from your device Home Screen — your clicked episode will open automatically!'
-              );
-              window.setTimeout(() => setInstallGuideToast(null), 4500);
+            deepLinkSlug={
+              webGateSelection ? createDramaSlug(webGateSelection.drama) : gateDeepLink?.slug ?? null
             }
-          }}
-          onInstallOfficialApp={() => void handleInstallApp()}
-          onSecretAdminTap={handleAdminEntryTrigger}
-          installHintToast={installGuideToast}
-        />
+            deepLinkEp={webGateSelection ? webGateSelection.epNum : gateDeepLink?.epNum ?? null}
+            isFullMovie={Boolean(
+              webGateSelection
+                ? isMovieContent(webGateSelection.drama)
+                : gateDeepLink?.isFullMovie
+            )}
+            isInstallPage={isInstallRoute}
+            isAlreadyInstalled={isAlreadyInstalledDevice}
+            installStatus={installStatusFeedback}
+            onLaunchInstalledApp={() => {
+              const targetSlug = webGateSelection
+                ? createDramaSlug(webGateSelection.drama)
+                : gateDeepLink?.slug;
+              const targetEp = webGateSelection ? webGateSelection.epNum : gateDeepLink?.epNum;
+              if (targetSlug) {
+                savePendingDeepLinkToStorage({
+                  seriesSlug: targetSlug,
+                  episode: targetEp ?? 1,
+                  isFullMovie: Boolean(
+                    webGateSelection ? isMovieContent(webGateSelection.drama) : gateDeepLink?.isFullMovie
+                  ),
+                  track: gateDeepLink?.track ?? null,
+                  t: gateDeepLink?.t ?? null,
+                });
+              }
+              if (/Android/i.test(navigator.userAgent || '')) {
+                window.location.href = buildAndroidInstalledAppIntentUrl(targetSlug, targetEp);
+              } else {
+                setInstallGuideToast(
+                  '📲 Open AsiaFlix Prime from your device Home Screen — your clicked episode will open automatically!'
+                );
+                window.setTimeout(() => setInstallGuideToast(null), 4500);
+              }
+            }}
+            onInstallOfficialApp={() => void handleInstallApp(true)}
+            onBackToPortal={
+              !isInstallRoute
+                ? () => {
+                    setWebGateSelection(null);
+                    if (urlDeepLink?.slug || urlDeepLink?.vcode) {
+                      window.history.pushState({}, '', '/');
+                    }
+                  }
+                : undefined
+            }
+            onSecretAdminTap={handleAdminEntryTrigger}
+            installHintToast={installGuideToast}
+          />
+        </div>
       )}
 
       {isInstalledApp && selectedDrama && (
@@ -5737,7 +5722,7 @@ export default function App() {
           />
       )}
 
-      {isInstalledApp && (!selectedDrama || isMiniPlayer) && (
+      {!isInstallRoute && (!isInstalledApp || !selectedDrama || isMiniPlayer) && (
         <>
           {/* Header / Navbar (Website Mode Only — fixed top-0 with blurred dark glass & quick category strip) */}
           {!isInstalledApp && (
@@ -5764,20 +5749,16 @@ export default function App() {
               vipStats={vipStats}
               vipProfile={vipProfile}
               onSurpriseMe={handleSurpriseMe}
-              onInstallApp={handleInstallApp}
+              onInstallApp={() => void handleInstallApp()}
               onOpenAppDownloadModal={() => {
                 if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
               }}
-              isAppInstalled={isAppInstalled}
+              isAppInstalled={false}
               isInstalledApp={isInstalledApp}
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
               onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
-              onOpenMusic={() => {
-                setInitialMusicVideo(null);
-                setIsMusicOpen(true);
-              }}
-              onOpenAppUpdate={handleOpenAppUpdateModal}
-              hasAppUpdate={hasAppUpdate}
+              onOpenAppUpdate={undefined}
+              hasAppUpdate={false}
               activeAppQuickChip={activeAppQuickChip}
               onSelectAppQuickChip={handleSelectAppQuickChip}
               isUserBirthdayToday={isUserBirthdayToday}
@@ -5785,16 +5766,11 @@ export default function App() {
               isRouletteOpen={rouletteState.isOpen}
               onOpenLanguage={() => setIsLanguageModalOpen(true)}
               activeAppTab={activeAppTab}
-              onOpenStreamTab={() => {
-                closeAllOverlaysAndDramas();
-                setActiveAppTab('stream');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
             />
           )}
 
           {!isInstalledApp && (
-            <div className="pt-[108px] sm:pt-[116px] w-full">
+            <div className="pt-[96px] md:pt-[116px] w-full overflow-x-hidden">
               {/* Top Notice Running Marquee (Website Mode Only) */}
               <MarqueeNotice noticeText={marqueeText} isLiveSynced={true} />
 
@@ -5802,6 +5778,7 @@ export default function App() {
               <AudienceNotificationBanner
                 botUsername={telegramBotSettings.botUsername}
                 onOpenNotificationsDrawer={() => setIsNotificationsOpen(true)}
+                isWebPortal={true}
               />
             </div>
           )}
@@ -5970,6 +5947,15 @@ export default function App() {
                                 <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#e50914] text-white text-[10px] font-black shadow">
                                   {d.releaseYear || 2026}
                                 </span>
+                                {transparentAppLogo.startsWith('data:image/png') && (
+                                  <img
+                                    src={transparentAppLogo}
+                                    alt="AsiaFlix Prime"
+                                    referrerPolicy="no-referrer"
+                                    style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
+                                    className="absolute top-2.5 right-2.5 z-10 w-9 h-9 object-contain pointer-events-none select-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
+                                  />
+                                )}
                                 <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-bold text-white flex items-center gap-1">
                                   <Play className="w-2.5 h-2.5 fill-current" />
                                   <span>Watch</span>
@@ -6230,7 +6216,7 @@ export default function App() {
               />
             </>
           ) : (
-            <>
+            <div className="asiaflix-web-portal w-full overflow-x-hidden pb-24 md:pb-8">
       {/* VIP Perks Bar - Horizontal Strip Below Navbar & Above Hero Banner */}
       <section className="bg-gradient-to-r from-[#0d0d14] via-[#14121c] to-[#0d0d14] border-b border-white/[0.06] py-2.5 md:py-3 px-3 sm:px-6 lg:px-8 relative z-30">
         <div className="max-w-[1600px] mx-auto">
@@ -6273,6 +6259,7 @@ export default function App() {
         isWatchlisted={isDramaWatchlisted}
         onOpenAdminBanners={() => handleOpenAdminWithTab('banners')}
         isAdminAuthenticated={effectiveAdminUi}
+        isWebPortal={true}
       />
 
       {/* Top Trending Spotlight Strip */}
@@ -6282,6 +6269,7 @@ export default function App() {
         onOpenAdminSpotlight={() => handleOpenAdminWithTab('trending')}
         isAdminAuthenticated={effectiveAdminUi}
         isPhoneDevice={isPhoneDevice}
+        isWebPortal={true}
       />
 
       {/* Live Issue & Issue Fixed Notice Board (Directly Powered by Sheet Column T & U) */}
@@ -6290,6 +6278,7 @@ export default function App() {
         onSelectDrama={handleOpenDrama}
         onOpenSupport={() => setIsSupportOpen(true)}
         isPhoneDevice={isPhoneDevice}
+        isWebPortal={true}
       />
 
       {/* Weekend Mega Lineup Special Section */}
@@ -6304,6 +6293,7 @@ export default function App() {
         isActive={weekendSettings.isActive}
         isAdminAuthenticated={effectiveAdminUi}
         isPhoneDevice={isPhoneDevice}
+        isWebPortal={true}
       />
 
       {/* AD SLOT 1: HOME 728x90 LEADERBOARD BANNER (Right below WeekendMegaLineupSection) */}
@@ -6326,10 +6316,11 @@ export default function App() {
         onSurpriseMe={handleSurpriseMe}
         totalFilteredCount={filteredDramas.length}
         isPhoneDevice={isPhoneDevice}
+        isWebPortal={true}
       />
 
       {/* MAIN CATALOG CONTENT */}
-      <main className="flex-1 pb-16 w-full">
+      <main className="flex-1 pb-8 md:pb-12 w-full">
         {/* If search query or specific filter is active: show isolated instant search results */}
         {searchQuery.trim() !== '' || selectedAudio !== 'all' || selectedCategory !== 'all' || selectedYear !== 'all' || selectedStatus !== 'all' || selectedMood !== 'all' ? (
           <section className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 mb-12 w-full">
@@ -6380,18 +6371,7 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <div
-                className={isPhoneDevice ? '' : 'grid grid-cols-6 gap-4'}
-                style={
-                  isPhoneDevice
-                    ? {
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                        gap: '22px',
-                      }
-                    : undefined
-                }
-              >
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 md:gap-4">
                 {filteredDramas.map((drama, idx) => (
                   <DramaCard
                     key={drama.id}
@@ -6414,6 +6394,7 @@ export default function App() {
                     isComingSoonContext={selectedStatus === 'Coming Soon'}
                     isPhoneDevice={isPhoneDevice}
                     isGrid={true}
+                    isWebPortal={true}
                   />
                 ))}
               </div>
@@ -6421,7 +6402,7 @@ export default function App() {
           </section>
         ) : (
           /* STANDARD CURATED OTT ROWS */
-          <div className={isPhoneDevice ? 'space-y-12' : 'space-y-4'}>
+          <div className="space-y-3 md:space-y-6">
             {/* 1. Continue Watching (if user has active progress) */}
             {continueWatchingDramas.length > 0 && (
               <DramaRow
@@ -6434,6 +6415,7 @@ export default function App() {
                 onToggleWatchlist={handleToggleWatchlist}
                 isWatchlisted={isDramaWatchlisted}
                 isPhoneDevice={isPhoneDevice}
+                isWebPortal={true}
               />
             )}
 
@@ -6448,6 +6430,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 3. Coming Soon & Premieres */}
@@ -6462,6 +6445,7 @@ export default function App() {
               isWatchlisted={isDramaWatchlisted}
               isComingSoonContext={true}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 3. Trending Now (Curated VIP Picks) */}
@@ -6475,6 +6459,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 4. Hindi Dubbed Collection (Clean VIP Audio) */}
@@ -6491,6 +6476,7 @@ export default function App() {
                 activeAudioContext="Hindi Dubbed"
                 rowAudioContext="hindi"
                 isPhoneDevice={isPhoneDevice}
+                isWebPortal={true}
               />
             )}
 
@@ -6508,6 +6494,7 @@ export default function App() {
                 activeAudioContext="Hindi Fan Dubbed"
                 rowAudioContext="fandub"
                 isPhoneDevice={isPhoneDevice}
+                isWebPortal={true}
               />
             )}
 
@@ -6525,6 +6512,7 @@ export default function App() {
                 activeAudioContext="Original / Eng Sub"
                 rowAudioContext="orig"
                 isPhoneDevice={isPhoneDevice}
+                isWebPortal={true}
               />
             )}
 
@@ -6539,6 +6527,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 7. K-Dramas (Korean) */}
@@ -6552,6 +6541,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 7. C-Dramas (Chinese) */}
@@ -6565,6 +6555,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 🌐 Other Series (J-Drama, T-Drama & More) */}
@@ -6579,6 +6570,7 @@ export default function App() {
                 onToggleWatchlist={handleToggleWatchlist}
                 isWatchlisted={isDramaWatchlisted}
                 isPhoneDevice={isPhoneDevice}
+                isWebPortal={true}
               />
             )}
 
@@ -6593,6 +6585,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 9. Hollywood & Bollywood in Hindi Dubbed */}
@@ -6606,6 +6599,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
 
             {/* 10. Completed Full Series (Binge Ready) */}
@@ -6619,6 +6613,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               isWatchlisted={isDramaWatchlisted}
               isPhoneDevice={isPhoneDevice}
+              isWebPortal={true}
             />
           </div>
         )}
@@ -6627,7 +6622,7 @@ export default function App() {
         <AdBannerSlot slot="footer" adConfig={adConfig} isPhoneDevice={isPhoneDevice} />
 
         {/* Channel Policy & Safety Section */}
-        <PolicySafetySection adsEnabled={adConfig.enabled} />
+        <PolicySafetySection adsEnabled={adConfig.enabled} isWebPortal={true} />
       </main>
 
       {/* Footer */}
@@ -6645,7 +6640,7 @@ export default function App() {
         onFocusSearch={() => setIsInstantSearchOpen(true)}
         onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
       />
-            </>
+            </div>
           )}
         </>
       )}
@@ -7102,34 +7097,36 @@ export default function App() {
 
             <div className="flex items-center gap-3 pr-8">
               <img
-                src={transparentAppLogo}
+                src={transparentAppLogo.startsWith('data:image/png') ? transparentAppLogo : TRANSPARENT_PIXEL_DATA_URI}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{ background: 'transparent' }}
-                className="w-12 h-12 object-contain shrink-0 drop-shadow-[0_0_12px_rgba(255,42,133,0.65)]"
+                style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
+                className={`w-12 h-12 object-contain shrink-0 drop-shadow-[0_0_12px_rgba(255,42,133,0.65)] transition-opacity duration-150 ${
+                  transparentAppLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
+                }`}
               />
               <div>
                 <h2 className="text-lg font-black text-white tracking-tight">
                   📲 AsiaFlix Prime Official App
                 </h2>
                 <p className="text-xs text-zinc-400 font-medium mt-0.5">
-                  Standalone OTT Player • {LATEST_APP_VERSION} • <strong className="text-white">14.8 MB</strong>
+                  Standalone Fullscreen App • {LATEST_APP_VERSION} • Zero URL Bar
                 </p>
               </div>
             </div>
 
             {/* Verified Trust Bar */}
             <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/25 flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-200">
-              <span>🛡️ Play Protect Verified • No Ads • Fullscreen App</span>
-              <span className="font-mono text-emerald-300 shrink-0">14.8 MB</span>
+              <span>🛡️ Official Single-App Installer • Ad-Free • 1080p HD</span>
+              <span className="font-mono text-emerald-300 shrink-0">PWA</span>
             </div>
 
             <div className="space-y-3">
-              {/* Method 1: Live 14.8 MB Standalone Package Progress + Native Install */}
+              {/* Single 1-Click Direct App Install (PWA — Never installs duplicate icons) */}
               <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-[#ff7a00]">
-                    1-Tap Fullscreen App Installer
+                    1-Click Direct App Install
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black">
                     Zero URL Bar
@@ -7148,44 +7145,40 @@ export default function App() {
                         className="h-full rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] transition-all duration-200"
                       />
                     </div>
-                    <div className="flex items-center justify-between text-[10.5px] font-mono text-zinc-300">
-                      <span>{((liveInstallProgress / 100) * 14.8).toFixed(1)} MB / 14.8 MB</span>
-                      <span className="text-emerald-300 font-sans font-bold">
-                        {liveInstallProgress >= 100 ? 'Ready to Install ✓' : 'Streaming Package...'}
-                      </span>
-                    </div>
+                    <p className="text-[10.5px] font-bold text-amber-200 leading-snug">
+                      {installStatusFeedback === 'installed'
+                        ? '✅ Added to Home Screen! Open AsiaFlix from your Home Screen.'
+                        : '⏳ Adding AsiaFlix Prime to your Home Screen... Please keep this tab open for 10 seconds'}
+                    </p>
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => void handleStartLiveInstallProgress()}
-                  disabled={liveInstallProgress !== null && liveInstallProgress < 100}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] hover:brightness-110 disabled:opacity-75 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
-                >
-                  <span>
-                    {liveInstallProgress !== null && liveInstallProgress < 100
-                      ? `Downloading App (${((liveInstallProgress / 100) * 14.8).toFixed(1)} / 14.8 MB)...`
-                      : installStatusFeedback === 'installing'
-                      ? 'Installing...'
-                      : installStatusFeedback === 'installed'
-                      ? '✅ Installed!'
-                      : '📲 Install App Now (14.8 MB)'}
-                  </span>
-                </button>
-                {installStatusFeedback === 'installed' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsAppDownloadModalOpen(false);
-                      setInstallStatusFeedback('idle');
-                      if (window.location.pathname.toLowerCase().startsWith('/install')) {
-                        window.history.pushState({}, '', '/');
+                {isAlreadyInstalledDevice || installStatusFeedback === 'installed' ? (
+                  <a
+                    href={buildAndroidInstalledAppIntentUrl(null, null)}
+                    onClick={(e) => {
+                      if (!/Android/i.test(navigator.userAgent || '')) {
+                        e.preventDefault();
+                        setInstallGuideToast('✅ App Already Installed — Open AsiaFlix from your Home Screen!');
+                        window.setTimeout(() => setInstallGuideToast(null), 4000);
                       }
                     }}
-                    className="w-full py-2 px-3 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-black text-center cursor-pointer"
+                    className="w-full py-3 px-4 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer"
                   >
-                    ✅ Installed! Return to AsiaFlix Prime
+                    <span>✅ App Already Installed — Tap to Open App</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleStartLiveInstallProgress()}
+                    disabled={installStatusFeedback === 'adding' || installStatusFeedback === 'installing'}
+                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] hover:brightness-110 disabled:opacity-75 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
+                  >
+                    <span>
+                      {installStatusFeedback === 'adding' || installStatusFeedback === 'installing'
+                        ? '⏳ Adding to Home Screen (Keep Tab Open 10s)...'
+                        : '📲 1-Click Direct App Install'}
+                    </span>
                   </button>
                 )}
 
@@ -7197,79 +7190,6 @@ export default function App() {
                     <span>🌐 Open in Chrome for 1-Tap Android Install</span>
                   </a>
                 )}
-              </div>
-
-              {/* Method 2: Direct Official Android .APK File Downloader */}
-              <div className="p-3.5 rounded-2xl bg-[#10111a] border border-[#ff1e56]/30 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                    Direct Android .APK Package
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[10px] font-black">
-                    14.8 MB • {LATEST_APP_VERSION}
-                  </span>
-                </div>
-
-                {hasDownloadedApkSession ? (
-                  <div className="space-y-1.5">
-                    <div className="w-full py-3 px-4 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-100 text-xs sm:text-sm font-black flex items-center justify-center gap-2 text-center">
-                      <span>✅ APK Downloaded — Tap Browser Downloads / Notification to Install</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleStartOfficialApkDownload()}
-                      className="w-full py-1.5 text-center text-[11px] font-bold text-emerald-300 hover:text-white underline cursor-pointer"
-                    >
-                      Re-download APK
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleStartOfficialApkDownload()}
-                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
-                  >
-                    <span>📦 Download Official Android APK (14.8 MB)</span>
-                  </button>
-                )}
-
-                {apkDownloadProgress !== null && (
-                  <div className="space-y-1.5 pt-0.5">
-                    <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="text-emerald-200 truncate">{apkDownloadStatusText}</span>
-                      <span className="font-mono text-emerald-300 shrink-0">
-                        {((apkDownloadProgress / 100) * 14.8).toFixed(1)} MB / 14.8 MB ({apkDownloadProgress}%)
-                      </span>
-                    </div>
-                    <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        style={{ width: `${apkDownloadProgress}%` }}
-                        className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-300 transition-all duration-200"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-3 gap-1.5 pt-1 text-center">
-                  <div className="p-2 rounded-xl bg-black/40 border border-white/10 space-y-0.5">
-                    <span className="block text-xs font-black text-[#ff7a00]">Step 1</span>
-                    <span className="block text-[10px] text-zinc-300 leading-tight">
-                      Tap Download APK
-                    </span>
-                  </div>
-                  <div className="p-2 rounded-xl bg-black/40 border border-white/10 space-y-0.5">
-                    <span className="block text-xs font-black text-[#ff1e56]">Step 2</span>
-                    <span className="block text-[10px] text-zinc-300 leading-tight">
-                      Open Downloaded File
-                    </span>
-                  </div>
-                  <div className="p-2 rounded-xl bg-black/40 border border-white/10 space-y-0.5">
-                    <span className="block text-xs font-black text-emerald-300">Step 3</span>
-                    <span className="block text-[10px] text-zinc-300 leading-tight">
-                      Install Standalone App
-                    </span>
-                  </div>
-                </div>
               </div>
 
               {/* Copy Direct /install Link */}
@@ -7292,7 +7212,7 @@ export default function App() {
             </div>
 
             <p className="text-[11px] text-zinc-400 text-center leading-relaxed">
-              Share <span className="text-[#ff7a00] font-semibold">{typeof window !== 'undefined' ? `${window.location.origin}/install` : 'https://asiaflixprime.pages.dev/install'}</span> on Telegram for direct 1-tap app download.
+              Share <span className="text-[#ff7a00] font-semibold">{typeof window !== 'undefined' ? `${window.location.origin}/install` : 'https://asiaflixprime.pages.dev/install'}</span> on Telegram for direct 1-tap app install.
             </p>
           </div>
         </div>,
@@ -7301,7 +7221,7 @@ export default function App() {
 
       {/* 15. NETFLIX-STYLE VERTICAL SHORT CLIPS FEED (INSTALLED APP EXCLUSIVE) */}
       <ClipsFeedModal
-        isOpen={isClipsOpen}
+        isOpen={isInstalledApp && isClipsOpen}
         onClose={() => {
           setIsClipsOpen(false);
           setInitialClipId(null);
@@ -7372,8 +7292,8 @@ export default function App() {
         onOpenSupport={() => setIsSupportOpen(true)}
         onOpenSearch={() => setIsInstantSearchOpen(true)}
         onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
-        onOpenAppUpdate={handleOpenAppUpdateModal}
-        hasAppUpdate={hasAppUpdate}
+        onOpenAppUpdate={isInstalledApp ? handleOpenAppUpdateModal : undefined}
+        hasAppUpdate={isInstalledApp ? hasAppUpdate : false}
         appVersion={installedAppVersion}
       />
 
@@ -7390,7 +7310,7 @@ export default function App() {
 
       {/* 17B. ASIAFLIX MUSIC — DEDICATED OST & KINETIC LYRIC VIDEO STUDIO */}
       <AsiaFlixMusicModal
-        isOpen={isMusicOpen}
+        isOpen={isInstalledApp && isMusicOpen}
         onClose={() => {
           setIsMusicOpen(false);
           setInitialMusicVideo(null);
@@ -7584,10 +7504,12 @@ export default function App() {
             )}
 
             <img
-              src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
+              src={transparentAppLogo.startsWith('data:image/png') ? transparentAppLogo : TRANSPARENT_PIXEL_DATA_URI}
               alt="AsiaFlix Prime"
-              style={{ background: 'transparent' }}
-              className="w-20 h-20 mx-auto mb-4 object-contain drop-shadow-[0_2px_12px_rgba(255,30,86,0.4)]"
+              style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
+              className={`w-20 h-20 mx-auto mb-4 object-contain drop-shadow-[0_2px_12px_rgba(255,30,86,0.4)] transition-opacity duration-150 ${
+                transparentAppLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
+              }`}
             />
 
             {hasAppUpdate || isAppUpdating || appUpdateDone ? (
@@ -7746,16 +7668,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleLockLogoTap}
-                className="relative group focus:outline-none cursor-pointer bg-[#000000] rounded-full p-2"
+                className="relative group focus:outline-none cursor-pointer bg-transparent rounded-full p-2"
                 title="AsiaFlix Prime"
                 aria-label="AsiaFlix Prime Shield"
               >
                 <img
-                  src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
+                  src={transparentAppLogo.startsWith('data:image/png') ? transparentAppLogo : TRANSPARENT_PIXEL_DATA_URI}
                   alt="AsiaFlix Prime"
                   referrerPolicy="no-referrer"
                   style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
-                  className="w-16 h-16 object-contain border-0 shadow-none"
+                  className={`w-16 h-16 object-contain border-0 shadow-none transition-opacity duration-150 ${
+                    transparentAppLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
               </button>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#e50914]/40 text-[11px] font-black uppercase tracking-wider text-[#ff1e56]">

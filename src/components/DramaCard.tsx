@@ -37,6 +37,7 @@ interface DramaCardProps {
   isComingSoonContext?: boolean;
   isPhoneDevice?: boolean;
   isGrid?: boolean;
+  isWebPortal?: boolean;
 }
 
 export const DramaCard: React.FC<DramaCardProps> = React.memo(({
@@ -51,8 +52,12 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   isComingSoonContext = false,
   isPhoneDevice = false,
   isGrid = false,
+  isWebPortal = false,
 }) => {
   const [detectedPhone, setDetectedPhone] = useState<boolean>(() => detectPhoneOrPortrait());
+  const [isNarrowMobile, setIsNarrowMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const [savedProgress, setSavedProgress] = useState<WatchTimestampEntry | null>(() =>
     getWatchTimestampForDrama(drama.id)
   );
@@ -65,7 +70,10 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   useEffect(() => {
     setSavedProgress(getWatchTimestampForDrama(drama.id));
     const syncTs = () => setSavedProgress(getWatchTimestampForDrama(drama.id));
-    const update = () => setDetectedPhone(detectPhoneOrPortrait());
+    const update = () => {
+      setDetectedPhone(detectPhoneOrPortrait());
+      setIsNarrowMobile(window.innerWidth < 768);
+    };
     update();
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
@@ -79,7 +87,8 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
     };
   }, [drama.id]);
 
-  const effectiveIsPhone = Boolean(isPhoneDevice || detectedPhone);
+  const isMobileWeb = Boolean(isWebPortal && isNarrowMobile);
+  const effectiveIsPhone = isWebPortal ? false : Boolean(isPhoneDevice || detectedPhone);
   const isRankOne = isTopOne || rank === 1 || drama.spotlightTag === 'TOP #1';
   const showRankBadge = isRankOne || (typeof rank === 'number' && rank >= 2 && rank <= 10);
 
@@ -311,7 +320,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           : undefined
       }
       className={`group relative ${
-        effectiveIsPhone ? '' : 'h-[420px]'
+        isWebPortal ? 'h-full w-full' : effectiveIsPhone ? '' : 'h-[420px]'
       } bg-gradient-to-b from-[#11121a] to-[#0a0b10] rounded-2xl border border-white/[0.08] hover:border-[#e50914]/70 ott-card-elevate flex flex-col overflow-hidden`}
     >
       {/* Locked-Height Poster Area */}
@@ -319,7 +328,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
         onClick={() => onSelect(drama)}
         style={effectiveIsPhone ? { height: '535px', minHeight: '535px' } : undefined}
         className={`relative w-full shrink-0 overflow-hidden bg-zinc-900 cursor-pointer ${
-          effectiveIsPhone ? '' : 'h-[250px]'
+          isWebPortal ? 'aspect-[2/3]' : effectiveIsPhone ? '' : 'h-[250px]'
         }`}
       >
         {posterErrorStage < 2 && resolvedPosterSrc ? (
@@ -327,8 +336,8 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             src={resolvedPosterSrc}
             alt={drama.title}
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-            loading="lazy"
+            className="w-full h-full object-cover object-center block opacity-100 group-hover:scale-105 transition-transform duration-500"
+            loading={isWebPortal ? 'eager' : 'lazy'}
             decoding="async"
             onError={() => {
               setPosterErrorStage((s) => (s === 0 ? 1 : 2));
@@ -655,14 +664,24 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
         </div>
 
         {/* Row 4: Bottom Action Buttons */}
-        <div className={`grid grid-cols-2 mt-auto pt-2 ${effectiveIsPhone ? 'gap-3' : 'gap-2'}`}>
+        <div
+          className={
+            isWebPortal
+              ? 'flex items-center gap-1.5 mt-auto pt-2'
+              : `grid grid-cols-2 mt-auto pt-2 ${effectiveIsPhone ? 'gap-3' : 'gap-2'}`
+          }
+        >
           <button
             onClick={() => onSelect(drama)}
-            className={`w-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-center transition-all flex items-center justify-center cursor-pointer ${
-              effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-bold'
-            }`}
+            className={
+              isWebPortal
+                ? 'flex-1 min-w-0 bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-center transition-all flex items-center justify-center cursor-pointer py-1.5 px-2 rounded-lg text-[11px] font-bold whitespace-nowrap'
+                : `w-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-center transition-all flex items-center justify-center cursor-pointer ${
+                    effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-bold'
+                  }`
+            }
           >
-            <span>{isMovie ? 'Details' : 'Episodes'}</span>
+            <span className="whitespace-nowrap">{isMovie ? 'Details' : 'Episodes'}</span>
           </button>
 
           {primaryTelegram ? (
@@ -671,24 +690,32 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className={`w-full bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-center shadow-[0_0_12px_rgba(229,9,20,0.4)] hover:shadow-[0_0_16px_rgba(229,9,20,0.65)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
-                effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
-              }`}
+              className={
+                isWebPortal
+                  ? 'flex-1 min-w-0 bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-center shadow-[0_0_12px_rgba(229,9,20,0.4)] hover:shadow-[0_0_16px_rgba(229,9,20,0.65)] transition-all flex items-center justify-center gap-1 cursor-pointer py-1.5 px-2 rounded-lg text-[11px] font-bold whitespace-nowrap'
+                  : `w-full bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-center shadow-[0_0_12px_rgba(229,9,20,0.4)] hover:shadow-[0_0_16px_rgba(229,9,20,0.65)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
+                      effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
+                    }`
+              }
               title="Stream / Open Telegram Link"
             >
               <Send className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} shrink-0`} />
-              <span className="truncate">{isMovie ? 'Movie' : 'Stream'}</span>
+              <span className={isWebPortal ? 'whitespace-nowrap' : 'truncate'}>{isMovie ? 'Movie' : 'Stream'}</span>
             </a>
           ) : (
             <button
               onClick={() => onSelect(drama)}
-              className={`w-full bg-[#e50914] hover:bg-[#f6121d] text-white text-center shadow-[0_0_14px_rgba(229,9,20,0.45)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
-                effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
-              }`}
+              className={
+                isWebPortal
+                  ? 'flex-1 min-w-0 bg-[#e50914] hover:bg-[#f6121d] text-white text-center shadow-[0_0_14px_rgba(229,9,20,0.45)] transition-all flex items-center justify-center gap-1 cursor-pointer py-1.5 px-2 rounded-lg text-[11px] font-bold whitespace-nowrap'
+                  : `w-full bg-[#e50914] hover:bg-[#f6121d] text-white text-center shadow-[0_0_14px_rgba(229,9,20,0.45)] transition-all flex items-center justify-center gap-1.5 truncate cursor-pointer ${
+                      effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-black'
+                    }`
+              }
               title="Watch Online in HD Cinema Player"
             >
               <Play className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-3 h-3'} fill-white shrink-0`} />
-              <span className="truncate">Watch HD</span>
+              <span className={isWebPortal ? 'whitespace-nowrap' : 'truncate'}>Watch HD</span>
             </button>
           )}
         </div>

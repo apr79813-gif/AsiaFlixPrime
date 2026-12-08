@@ -33,7 +33,7 @@ interface AppPosterCardProps {
   showProgressBar?: boolean;
 }
 
-const AppPosterCard: React.FC<AppPosterCardProps> = ({
+const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   drama,
   onSelectDrama,
   onToggleWatchlist,
@@ -96,6 +96,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = ({
             alt={drama.title}
             referrerPolicy="no-referrer"
             loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             onError={() => {
               setPosterErrorStage((prev) => (prev === 0 && proxyPosterUrl !== primaryPosterUrl ? 1 : 2));
@@ -189,7 +190,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = ({
       </div>
     </article>
   );
-};
+});
 
 interface AppCatalogRowProps {
   id: string;
@@ -327,6 +328,7 @@ interface AppHomeFeedProps {
   isMusicOpen?: boolean;
   isRouletteOpen?: boolean;
   onOpenLanguage?: () => void;
+  onOpenStreamTab?: () => void;
 }
 
 export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
@@ -385,6 +387,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   isMusicOpen = false,
   isRouletteOpen = false,
   onOpenLanguage,
+  onOpenStreamTab,
 }) => {
   const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
@@ -650,6 +653,15 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           </button>
         );
       })}
+      {onOpenStreamTab && (
+        <button
+          type="button"
+          onClick={onOpenStreamTab}
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer bg-white/[0.06] backdrop-blur-md text-rose-200 border-[#ff1e56]/35 hover:bg-[#e50914] hover:text-white hover:border-[#e50914]"
+        >
+          📡 Stream
+        </button>
+      )}
       {onOpenMusic && (
         <button
           type="button"
@@ -852,6 +864,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     }
                     alt={activeSlide.title}
                     referrerPolicy="no-referrer"
+                    fetchPriority="high"
+                    decoding="async"
                     className="absolute inset-0 w-full h-full object-cover object-center transition-all duration-700"
                   />
 

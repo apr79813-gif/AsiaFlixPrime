@@ -82,27 +82,11 @@
     60% { opacity: 1; transform: translateY(-2px) rotate(0.6deg); }
     100% { opacity: 1; transform: translateY(0) rotate(0deg); }
   }
-  @keyframes afpLyricCurtain {
-    0% { clip-path: inset(0 100% 0 0); opacity: 0.45; filter: brightness(1.45); }
-    100% { clip-path: inset(0 0% 0 0); opacity: 1; filter: brightness(1); }
-  }
-  @keyframes afpLyricBloom {
-    0% { opacity: 0.15; filter: blur(6px); transform: scale(0.91); }
-    72% { opacity: 1; filter: blur(0px); transform: scale(1.02); }
-    100% { opacity: 1; filter: blur(0px); transform: scale(1); }
-  }
-  @keyframes afpLyricWordFloat {
-    0% { opacity: 0; transform: translateY(10px); }
-    100% { opacity: 1; transform: translateY(0); }
-  }
   .afp-lyric-typing { animation: afpLyricTyping 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
   .afp-lyric-swipe { animation: afpLyricSwipe 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
   .afp-lyric-smoke { animation: afpLyricSmoke 0.65s ease-out forwards; }
   .afp-lyric-glow { animation: afpLyricGlow 0.6s ease-out forwards; }
   .afp-lyric-wave { animation: afpLyricWave 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) forwards; }
-  .afp-lyric-curtain { animation: afpLyricCurtain 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-  .afp-lyric-bloom { animation: afpLyricBloom 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-  .afp-lyric-word-float { display: inline-block; opacity: 0; animation: afpLyricWordFloat 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 
   /* Native App Mode: lock pinch-zoom, rubber-band bounce, and accidental text selection */
   html.installed-app-mode,

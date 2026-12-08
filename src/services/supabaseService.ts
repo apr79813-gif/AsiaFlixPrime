@@ -3,6 +3,45 @@ import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, 
 import { formatPermanentTimestamp } from './scheduleHelper';
 import { parseSheetSubtitleCell, parseSheetAudioCell, normalizeUniversalAssetUrl } from './vipPlayerHelper';
 
+export const CATALOG_CACHE_STORAGE_KEY = 'asiaflix_catalog_cache_v2';
+
+export function loadCachedCatalog(): DramaItem[] | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CATALOG_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as DramaItem[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedCatalog(dramas: DramaItem[]): void {
+  if (typeof window === 'undefined' || !Array.isArray(dramas) || dramas.length === 0) return;
+  try {
+    localStorage.setItem(CATALOG_CACHE_STORAGE_KEY, JSON.stringify(dramas));
+  } catch {
+    // Ignore storage quota overflow
+  }
+}
+
+export async function withTimeout<T>(promise: Promise<T>, timeoutMs = 5000): Promise<T | null> {
+  let timer: number | undefined;
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = window.setTimeout(() => resolve(null), timeoutMs);
+    });
+    return await Promise.race([promise, timeoutPromise]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+    }
+  }
+}
+
 export function normalizeApkUrl(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';

@@ -104,8 +104,6 @@ import {
   encodeTelegramVaultCode,
   extractEpisodeNumberFromMediaText,
   maskFilenameToVaultCode,
-  DetectedAudioTrackInfo,
-  probeClientLocalMediaFileTracks,
 } from '../services/vipPlayerHelper';
 import {
   generateFullEpisodeDubbedAudioWav,
@@ -219,7 +217,6 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     | 'banners'
     | 'new_drama'
     | 'subtitles'
-    | 'hindi_extractor'
     | 'edits'
     | 'migrator'
     | 'broadcast'
@@ -327,7 +324,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [tgControllerFeedback, setTgControllerFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [editingTgMessageId, setEditingTgMessageId] = useState<number | null>(null);
   const [editingTgText, setEditingTgText] = useState('');
-  const [tgPosterSeriesFilter, setTgPosterSeriesFilter] = useState<'stream' | 'non-stream'>('stream');
+  const [tgControllerStreamFilter, setTgControllerStreamFilter] = useState<'stream' | 'non_stream'>('stream');
   const [selectedControllerSeriesId, setSelectedControllerSeriesId] = useState<string>(() => dramas[0]?.id || '');
   const [tgControllerEpInput, setTgControllerEpInput] = useState<string>(() =>
     dramas[0]?.isMovie ? 'Full Movie' : '1'
@@ -853,206 +850,6 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   } | null>(null);
   const [dubCopiedTag, setDubCopiedTag] = useState<string | null>(null);
   const dubGenAbortRef = useRef<AbortController | null>(null);
-
-  // Admin 1-Click Multi-Audio Hindi Track Separator State
-  const [hindiExtFile, setHindiExtFile] = useState<File | null>(null);
-  const [hindiExtIsDragging, setHindiExtIsDragging] = useState<boolean>(false);
-  const [hindiExtDramaId, setHindiExtDramaId] = useState<string>(() => dramas[0]?.id || '');
-  const [hindiExtEpNum, setHindiExtEpNum] = useState<string>('1');
-  const [hindiExtFormat, setHindiExtFormat] = useState<'m4a' | 'mp3'>('m4a');
-  const [hindiExtTracks, setHindiExtTracks] = useState<DetectedAudioTrackInfo[]>([]);
-  const [hindiExtSelectedIdx, setHindiExtSelectedIdx] = useState<number>(0);
-  const [hindiExtIsProbing, setHindiExtIsProbing] = useState<boolean>(false);
-  const [hindiExtIsExtracting, setHindiExtIsExtracting] = useState<boolean>(false);
-  const [hindiExtError, setHindiExtError] = useState<string | null>(null);
-  const [hindiExtResult, setHindiExtResult] = useState<{
-    streamUrl: string;
-    fileId: string;
-    fileName: string;
-    sizeMb: number;
-    exceedsGetFile20Mb?: boolean;
-    epNum: number;
-    selectedLabel: string;
-    audioPreviewUrl?: string;
-    downloadBlobUrl?: string;
-  } | null>(null);
-  const [hindiExtCopiedTag, setHindiExtCopiedTag] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!hindiExtDramaId && localDramas.length > 0) {
-      setHindiExtDramaId(localDramas[0].id);
-    }
-  }, [localDramas, hindiExtDramaId]);
-
-  useEffect(() => {
-    return () => {
-      if (hindiExtResult?.downloadBlobUrl) {
-        try {
-          URL.revokeObjectURL(hindiExtResult.downloadBlobUrl);
-        } catch {}
-      }
-    };
-  }, [hindiExtResult?.downloadBlobUrl]);
-
-  const handleProbeHindiExtractorFile = async (file: File, forceServerProbe = false) => {
-    setHindiExtFile(file);
-    setHindiExtError(null);
-    setHindiExtResult(null);
-    setHindiExtTracks([]);
-    setHindiExtSelectedIdx(0);
-    setHindiExtIsProbing(true);
-
-    const parsedEp = extractEpisodeNumberFromMediaText(file.name);
-    if (parsedEp && parsedEp > 0) {
-      setHindiExtEpNum(String(parsedEp));
-    }
-
-    try {
-      let tracks: DetectedAudioTrackInfo[] = [];
-      if (!forceServerProbe) {
-        tracks = await probeClientLocalMediaFileTracks(file);
-      }
-
-      if (tracks.length < 2 || forceServerProbe) {
-        try {
-          const qs = new URLSearchParams({
-            action: 'probe',
-            fileName: file.name || 'media.mkv',
-          });
-          const resp = await fetch(`/api/remux-hindi-only?${qs.toString()}`, {
-            method: 'POST',
-            headers: { 'Content-Type': file.type || 'application/octet-stream' },
-            body: file,
-          });
-          const data = (await resp.json().catch(() => ({}))) as {
-            ok?: boolean;
-            detectedAudioTracks?: DetectedAudioTrackInfo[];
-            recommendedTrack?: number;
-            error?: string;
-          };
-          if (resp.ok && data.ok && Array.isArray(data.detectedAudioTracks) && data.detectedAudioTracks.length > 0) {
-            tracks = data.detectedAudioTracks;
-          } else if (tracks.length === 0 && !resp.ok && data.error) {
-            setHindiExtError(data.error);
-          }
-        } catch (err) {
-          if (tracks.length === 0) {
-            setHindiExtError(err instanceof Error ? err.message : 'Failed to inspect audio tracks.');
-          }
-        }
-      }
-
-      if (tracks.length > 0) {
-        setHindiExtTracks(tracks);
-        const hiMatch = tracks.find((t) => t.isHindi);
-        if (hiMatch) {
-          setHindiExtSelectedIdx(hiMatch.index);
-        } else if (tracks.length >= 2) {
-          const firstIsForeign =
-            /^(ko|kor|en|eng|ja|jpn|zh|chi|zho|cmn|th|tha)$/i.test(tracks[0].language) ||
-            /(korean|english|japanese|chinese|mandarin|thai|original)/i.test(tracks[0].label);
-          setHindiExtSelectedIdx(firstIsForeign ? 1 : 0);
-        } else {
-          setHindiExtSelectedIdx(tracks[0].index);
-        }
-      } else {
-        setHindiExtTracks([
-          { index: 0, trackNumber: 1, language: 'und', label: 'Track 1 (Primary Audio)', isHindi: false, enabled: true },
-          { index: 1, trackNumber: 2, language: 'hin', label: 'Track 2 (Hindi / Secondary)', isHindi: true, enabled: false },
-        ]);
-        setHindiExtSelectedIdx(1);
-      }
-    } finally {
-      setHindiExtIsProbing(false);
-    }
-  };
-
-  const handleExtractPureHindiAndUpload = async (uploadToBot: boolean) => {
-    if (!hindiExtFile) {
-      setHindiExtError('Please drop or choose a multi-audio video/audio file first.');
-      return;
-    }
-    const targetDrama = localDramas.find((d) => d.id === hindiExtDramaId);
-    const epNum = Math.max(1, parseInt(hindiExtEpNum, 10) || 1);
-    const { chatId } = getResolvedStreamReleaseDestination(botDraft);
-
-    setHindiExtError(null);
-    setHindiExtIsExtracting(true);
-    try {
-      const qs = new URLSearchParams({
-        action: 'extract',
-        track: String(hindiExtSelectedIdx),
-        uploadToBot: uploadToBot ? '1' : '0',
-        format: hindiExtFormat,
-        fileName: hindiExtFile.name || `episode-${epNum}.mkv`,
-        title: targetDrama?.title || 'AsiaFlix Pure Hindi',
-        performer: 'AsiaFlix Hindi Isolator',
-        epNum: String(epNum),
-      });
-      if (chatId) qs.set('chatId', chatId);
-
-      const resp = await fetch(`/api/remux-hindi-only?${qs.toString()}`, {
-        method: 'POST',
-        headers: { 'Content-Type': hindiExtFile.type || 'application/octet-stream' },
-        body: hindiExtFile,
-      });
-
-      if (!uploadToBot) {
-        if (!resp.ok) {
-          const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errJson.error || `Extraction failed (HTTP ${resp.status})`);
-        }
-        const blob = await resp.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        const outName = `${(hindiExtFile.name || 'hindi-track').replace(/\.[^.]+$/, '')}-HINDI-ONLY.${hindiExtFormat}`;
-        const chosenTrack = hindiExtTracks.find((t) => t.index === hindiExtSelectedIdx);
-        setHindiExtResult({
-          streamUrl: '',
-          fileId: '',
-          fileName: outName,
-          sizeMb: Number((blob.size / (1024 * 1024)).toFixed(2)),
-          epNum,
-          selectedLabel: chosenTrack?.label || `Track ${hindiExtSelectedIdx + 1}`,
-          audioPreviewUrl: blobUrl,
-          downloadBlobUrl: blobUrl,
-        });
-        return;
-      }
-
-      const data = (await resp.json().catch(() => ({}))) as {
-        ok?: boolean;
-        fileId?: string;
-        fileName?: string;
-        sizeMb?: number;
-        exceedsGetFile20Mb?: boolean;
-        streamUrl?: string;
-        selectedTrack?: DetectedAudioTrackInfo;
-        audioBase64?: string;
-        error?: string;
-      };
-      if (!resp.ok || !data.ok || !data.streamUrl) {
-        throw new Error(data.error || `Upload failed (HTTP ${resp.status})`);
-      }
-
-      setHindiExtResult({
-        streamUrl: data.streamUrl,
-        fileId: data.fileId || '',
-        fileName: data.fileName || `ep-${epNum}-HINDI-ONLY.${hindiExtFormat}`,
-        sizeMb: data.sizeMb || 0,
-        exceedsGetFile20Mb: data.exceedsGetFile20Mb,
-        epNum,
-        selectedLabel:
-          data.selectedTrack?.label ||
-          hindiExtTracks.find((t) => t.index === hindiExtSelectedIdx)?.label ||
-          `Track ${hindiExtSelectedIdx + 1}`,
-        audioPreviewUrl: data.audioBase64,
-      });
-    } catch (err) {
-      setHindiExtError(err instanceof Error ? err.message : 'Hindi track extraction failed.');
-    } finally {
-      setHindiExtIsExtracting(false);
-    }
-  };
 
   const findSubtitleSourceForEpisode = (dramaId: string, epNumRaw: string): string => {
     const targetDrama = localDramas.find((d) => d.id === dramaId);
@@ -1633,7 +1430,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         storyline: targetDrama.synopsis,
         rating: targetDrama.rating,
         releaseYear: targetDrama.releaseYear,
-        imageUrl: targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.thumbnailUrl || targetDrama.heroBanner2 || targetDrama.heroBanner || targetDrama.poster,
+        imageUrl: targetDrama.thumbnailUrl || (targetDrama as { groupPostImage?: string }).groupPostImage || targetDrama.groupPostUrl || targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.heroBanner2 || targetDrama.heroBanner || targetDrama.poster,
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${streamDest.chatId})!` : ` (Telegram: ${tgRes.error})`;
@@ -2423,7 +2220,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         storyline: newDrama.synopsis,
         rating: newDrama.rating,
         releaseYear: newDrama.releaseYear,
-        imageUrl: newDrama.thumbnailUrl || newDrama.heroBanner2 || newDrama.heroBanner || newDrama.poster,
+        imageUrl: newDrama.thumbnailUrl || (newDrama as { groupPostImage?: string }).groupPostImage || newDrama.groupPostUrl || newDrama.heroBanner2 || newDrama.heroBanner || newDrama.poster,
         watchUrl,
       });
       if (tgRes.success) tgPosted = true;
@@ -2535,7 +2332,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         storyline: updatedDrama.synopsis,
         rating: updatedDrama.rating,
         releaseYear: updatedDrama.releaseYear,
-        imageUrl: updatedDrama.episodeThumbnails?.[epNum] || updatedDrama.thumbnailUrl || updatedDrama.heroBanner2 || updatedDrama.heroBanner || updatedDrama.poster,
+        imageUrl: updatedDrama.thumbnailUrl || updatedDrama.episodeThumbnails?.[epNum] || (updatedDrama as { groupPostImage?: string }).groupPostImage || updatedDrama.groupPostUrl || updatedDrama.heroBanner2 || updatedDrama.heroBanner || updatedDrama.poster,
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${quickStreamDest.chatId})! 📣` : ` (Telegram: ${tgRes.error})`;
@@ -2956,14 +2753,6 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       badgeColor: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
                     },
                     {
-                      id: 'hindi_extractor' as const,
-                      icon: '🇮🇳',
-                      title: '1-Click Hindi Track Extractor (Keep Only Hindi Track)',
-                      desc: 'Drop 2–3 track MP4/MKV/audio files, strip foreign tracks & upload pure Hindi FD/HD audio to Bot',
-                      badge: 'TRACK ISOLATOR',
-                      badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
-                    },
-                    {
                       id: 'users' as const,
                       icon: '👥',
                       title: 'Registered Users & Analytics',
@@ -3085,32 +2874,6 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
                           activeTab === sub.id
                             ? 'bg-[#e50914] text-white border-[#ff1e56]'
-                            : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:text-white'
-                        }`}
-                      >
-                        {sub.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {(['subtitles', 'hindi_extractor'] as const).includes(
-                  activeTab as 'subtitles' | 'hindi_extractor'
-                ) && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {(
-                      [
-                        { id: 'subtitles', label: '🎙️ Dubber & Subtitles' },
-                        { id: 'hindi_extractor', label: '🇮🇳 Hindi Track Separator' },
-                      ] as const
-                    ).map((sub) => (
-                      <button
-                        key={sub.id}
-                        type="button"
-                        onClick={() => setActiveTab(sub.id)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
-                          activeTab === sub.id
-                            ? 'bg-amber-400 text-black border-amber-200'
                             : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:text-white'
                         }`}
                       >
@@ -3994,11 +3757,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               const slug = createDramaSlug(drama);
                               const watchUrl = `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum || 1}&track=${encodeURIComponent(audioLabel)}`;
                               const poster16x9 =
+                                drama.thumbnailUrl ||
                                 (drama as { groupPostImage?: string }).groupPostImage ||
                                 drama.groupPostUrl ||
                                 (epNum && drama.episodeThumbnails?.[epNum]) ||
                                 drama.heroBanner2 ||
-                                drama.thumbnailUrl ||
                                 drama.heroBanner ||
                                 drama.backdrop ||
                                 drama.poster;
@@ -5060,299 +4823,6 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </div>
             )}
 
-            {/* TAB: MULTI-AUDIO TRACK SEPARATOR (KEEP ONLY HINDI TRACK) */}
-            {activeTab === 'hindi_extractor' && (
-              <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-500/15 via-black/45 to-amber-500/10 border border-emerald-400/35 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-                    <div>
-                      <h4 className="text-xs sm:text-sm font-black text-white flex items-center gap-2">
-                        <span>🇮🇳 Multi-Audio Track Separator (Keep Only Hindi Track)</span>
-                      </h4>
-                      <p className="text-[11px] text-zinc-300 mt-0.5 leading-relaxed">
-                        Drop any 2–3 track <code className="text-amber-300">.mp4</code> / <code className="text-amber-300">.mkv</code> video or multi-track audio file where Chrome defaults to Korean/English. Strip out foreign tracks and keep <strong>100% pure single-track Hindi audio</strong> ready for Google Sheet <code className="text-emerald-300">FD&#123;ep&#125;</code> &amp; <code className="text-pink-300">HD&#123;ep&#125;</code> links.
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 shrink-0">
-                      1-Click Hindi Isolator
-                    </span>
-                  </div>
-
-                  {/* Series, Episode & Output Format Row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Series / Movie
-                      </label>
-                      <select
-                        value={hindiExtDramaId}
-                        onChange={(e) => setHindiExtDramaId(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-white/[0.06] border border-white/10 text-white text-xs outline-none focus:border-emerald-400"
-                      >
-                        {localDramas.map((d) => (
-                          <option key={`hi-ext-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
-                            {d.title}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Episode Number
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={hindiExtEpNum}
-                        onChange={(e) => setHindiExtEpNum(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs outline-none focus:border-emerald-400"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Pure Audio Format
-                      </label>
-                      <select
-                        value={hindiExtFormat}
-                        onChange={(e) => setHindiExtFormat(e.target.value as 'm4a' | 'mp3')}
-                        className="w-full px-3 py-2 rounded-lg bg-white/[0.06] border border-white/10 text-white text-xs outline-none focus:border-emerald-400"
-                      >
-                        <option value="m4a" className="bg-[#0b0d17] text-white">M4A / AAC (Fast Stream Copy)</option>
-                        <option value="mp3" className="bg-[#0b0d17] text-white">MP3 (Universal Audio)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Drag & Drop Multi-Audio Video/Audio Dropzone */}
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setHindiExtIsDragging(true);
-                    }}
-                    onDragLeave={() => setHindiExtIsDragging(false)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setHindiExtIsDragging(false);
-                      const f = e.dataTransfer.files?.[0];
-                      if (f) void handleProbeHindiExtractorFile(f, false);
-                    }}
-                    className={`p-5 rounded-2xl border-2 border-dashed transition-all text-center space-y-2.5 ${
-                      hindiExtIsDragging
-                        ? 'border-amber-400 bg-amber-400/10'
-                        : 'border-white/20 bg-black/45 hover:border-emerald-400/60'
-                    }`}
-                  >
-                    <Upload className="w-7 h-7 mx-auto text-emerald-400" />
-                    <div className="space-y-1">
-                      <p className="text-xs sm:text-sm font-black text-white">
-                        {hindiExtFile
-                          ? `Selected: ${hindiExtFile.name} (${(hindiExtFile.size / (1024 * 1024)).toFixed(2)} MB)`
-                          : 'Drop Multi-Audio .MP4 / .MKV Video or Multi-Track Audio File Here'}
-                      </p>
-                      <p className="text-[11px] text-zinc-400">
-                        Automatically scans embedded audio streams and pre-selects Hindi while stripping Korean/English tracks
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <label className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black cursor-pointer inline-flex items-center gap-1.5 transition-colors">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{hindiExtFile ? 'Choose Different File' : 'Browse Video / Audio File'}</span>
-                        <input
-                          type="file"
-                          accept=".mp4,.mkv,.webm,.mov,.m4a,.mp3,.aac,.ogg,.wav,.ts,video/*,audio/*"
-                          onChange={(ev) => {
-                            const f = ev.target.files?.[0];
-                            if (f) void handleProbeHindiExtractorFile(f, false);
-                            ev.target.value = '';
-                          }}
-                          className="hidden"
-                        />
-                      </label>
-                      {hindiExtFile && (
-                        <button
-                          type="button"
-                          disabled={hindiExtIsProbing}
-                          onClick={() => void handleProbeHindiExtractorFile(hindiExtFile, true)}
-                          className="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-black text-zinc-200 cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
-                        >
-                          {hindiExtIsProbing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                          <span>Deep FFprobe Scan</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Detected Audio Tracks Checkboxes */}
-                  {hindiExtIsProbing && (
-                    <div className="p-3 rounded-xl bg-black/50 border border-white/10 text-xs font-bold text-amber-300 flex items-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Scanning audio streams in media container...</span>
-                    </div>
-                  )}
-
-                  {hindiExtTracks.length > 0 && !hindiExtIsProbing && (
-                    <div className="p-3.5 rounded-xl bg-black/55 border border-white/15 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                          🎧 Detected Audio Tracks ({hindiExtTracks.length}) — Check Track to Keep:
-                        </span>
-                        <span className="text-[10.5px] font-bold text-zinc-400">
-                          Unchecked foreign tracks will be permanently stripped
-                        </span>
-                      </div>
-                      <div className="space-y-1.5">
-                        {hindiExtTracks.map((tr) => {
-                          const checked = hindiExtSelectedIdx === tr.index;
-                          return (
-                            <label
-                              key={`hi-ext-trk-${tr.index}`}
-                              onClick={() => setHindiExtSelectedIdx(tr.index)}
-                              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border cursor-pointer transition-all ${
-                                checked
-                                  ? 'bg-amber-500/15 border-amber-400/60 text-amber-200'
-                                  : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.08]'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => setHindiExtSelectedIdx(tr.index)}
-                                  className="w-4 h-4 accent-amber-400 cursor-pointer shrink-0"
-                                />
-                                <span className="text-xs font-black truncate">
-                                  Track {tr.index + 1}: {tr.label}
-                                </span>
-                                {tr.isHindi && (
-                                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-[9.5px] font-black text-emerald-300 shrink-0">
-                                    🇮🇳 HINDI DETECTED
-                                  </span>
-                                )}
-                              </div>
-                              <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono font-bold uppercase text-zinc-300 shrink-0">
-                                {tr.language || 'und'}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {hindiExtError && (
-                    <div className="p-2.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-bold">
-                      ❌ {hindiExtError}
-                    </div>
-                  )}
-
-                  {/* Primary Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={!hindiExtFile || hindiExtIsProbing || hindiExtIsExtracting}
-                      onClick={() => void handleExtractPureHindiAndUpload(true)}
-                      className="flex-1 min-w-[240px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black text-xs font-black shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      {hindiExtIsExtracting ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Send className="w-4 h-4" />
-                      )}
-                      <span>
-                        {hindiExtIsExtracting
-                          ? 'Stripping Foreign Tracks & Uploading to Bot...'
-                          : '⚡ Extract Pure Hindi Audio & Upload to Bot'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!hindiExtFile || hindiExtIsProbing || hindiExtIsExtracting}
-                      onClick={() => void handleExtractPureHindiAndUpload(false)}
-                      className="py-2.5 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Extract &amp; Download Only</span>
-                    </button>
-                  </div>
-
-                  {/* Output Preview & Ready-to-Copy FD{ep} / HD{ep} Sheet Links */}
-                  {hindiExtResult && (
-                    <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-black text-emerald-200">
-                        <span>
-                          ✅ Pure Single-Track Ready: {hindiExtResult.fileName} ({hindiExtResult.sizeMb} MB)
-                        </span>
-                        <span className="text-[10.5px] font-bold text-amber-300">
-                          Isolated: {hindiExtResult.selectedLabel}
-                        </span>
-                      </div>
-
-                      {hindiExtResult.audioPreviewUrl && (
-                        <audio controls src={hindiExtResult.audioPreviewUrl} className="w-full h-9" />
-                      )}
-
-                      {hindiExtResult.downloadBlobUrl && (
-                        <a
-                          href={hindiExtResult.downloadBlobUrl}
-                          download={hindiExtResult.fileName}
-                          className="w-full py-2 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
-                        >
-                          <Download className="w-4 h-4" />
-                          <span>📥 Download Pure Hindi Audio ({hindiExtResult.fileName})</span>
-                        </a>
-                      )}
-
-                      {hindiExtResult.streamUrl && (
-                        <div className="p-2.5 rounded-xl bg-black/60 border border-sky-400/35 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-black text-sky-200">
-                            <span>✅ Uploaded to Telegram Bot — Ready for Google Sheet</span>
-                            {hindiExtResult.exceedsGetFile20Mb && (
-                              <span className="text-amber-300">⚠️ Over 20MB Telegram getFile proxy limit</span>
-                            )}
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {(['FD', 'HD'] as const).map((prefix) => {
-                              const lineText = `${prefix}${hindiExtResult.epNum} = ${hindiExtResult.streamUrl}`;
-                              const isCopied = hindiExtCopiedTag === prefix;
-                              return (
-                                <button
-                                  key={`ext-copy-${prefix}`}
-                                  type="button"
-                                  onClick={() => {
-                                    navigator.clipboard?.writeText(lineText).catch(() => {});
-                                    setHindiExtCopiedTag(prefix);
-                                    setTimeout(() => setHindiExtCopiedTag((p) => (p === prefix ? null : p)), 2200);
-                                  }}
-                                  className="px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                                >
-                                  <div className="min-w-0">
-                                    <span className="block text-[11px] font-black text-white">
-                                      Copy {prefix}{hindiExtResult.epNum} = ...
-                                    </span>
-                                    <span className="block text-[9.5px] font-mono text-zinc-400 truncate">
-                                      {lineText}
-                                    </span>
-                                  </div>
-                                  {isCopied ? (
-                                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                  ) : (
-                                    <Copy className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
             {/* TAB 4: BROADCAST NOTIFICATIONS & TELEGRAM GROUP MESSAGE CONTROLLER */}
             {activeTab === 'broadcast' && (
               <div className="space-y-4">
@@ -5447,38 +4917,27 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </select>
                   </div>
 
-                  {/* Simple 3-Field Branded Series Release Poster With Stream/Non-Stream Tabs & Live Verification */}
+                  {/* Simple 3-Field Branded Series Release Poster With Live Episode Verification */}
                   {(() => {
-                    const isValidPosterLink = (u?: string) =>
-                      Boolean(u && /^(https?:\/\/|\/\/|\/api\/|blob:)/i.test(u.trim()));
-                    const isPosterDramaStreamable = (d: DramaItem): boolean => {
-                      const hasMovie =
-                        isValidPosterLink(d.movieStreamLink) ||
-                        isValidPosterLink(d.movieFanDubStreamLink) ||
-                        isValidPosterLink(d.movieEngSubStreamLink);
-                      const hasEp = (d.episodes || []).some(
-                        (ep) =>
-                          isValidPosterLink(ep.streamLink) ||
-                          isValidPosterLink(ep.hindiFanDubStreamLink) ||
-                          isValidPosterLink(ep.engSubStreamLink)
+                    const isStreamCapableSeries = (d: DramaItem) =>
+                      Boolean(
+                        (d.movieStreamLink && /^https?:\/\//i.test(d.movieStreamLink)) ||
+                          (d.movieFanDubStreamLink && /^https?:\/\//i.test(d.movieFanDubStreamLink)) ||
+                          (d.movieEngSubStreamLink && /^https?:\/\//i.test(d.movieEngSubStreamLink)) ||
+                          (d.episodes || []).some(
+                            (ep) =>
+                              (ep.streamLink && /^https?:\/\//i.test(ep.streamLink)) ||
+                              (ep.hindiFanDubStreamLink && /^https?:\/\//i.test(ep.hindiFanDubStreamLink)) ||
+                              (ep.engSubStreamLink && /^https?:\/\//i.test(ep.engSubStreamLink))
+                          )
                       );
-                      const hasSeasonEp = (d.seasons || []).some((sz) =>
-                        (sz.episodes || []).some(
-                          (ep) =>
-                            isValidPosterLink(ep.streamLink) ||
-                            isValidPosterLink(ep.hindiFanDubStreamLink) ||
-                            isValidPosterLink(ep.engSubStreamLink)
-                        )
-                      );
-                      return hasMovie || hasEp || hasSeasonEp;
-                    };
-                    const streamPosterDramas = localDramas.filter(isPosterDramaStreamable);
-                    const nonStreamPosterDramas = localDramas.filter((d) => !isPosterDramaStreamable(d));
-                    const filteredPosterDramas =
-                      tgPosterSeriesFilter === 'stream' ? streamPosterDramas : nonStreamPosterDramas;
-                    const activeSelectId = filteredPosterDramas.some((d) => d.id === selectedControllerSeriesId)
+                    const streamSeriesList = localDramas.filter(isStreamCapableSeries);
+                    const nonStreamSeriesList = localDramas.filter((d) => !isStreamCapableSeries(d));
+                    const filteredControllerDramas =
+                      tgControllerStreamFilter === 'stream' ? streamSeriesList : nonStreamSeriesList;
+                    const activeControllerId = filteredControllerDramas.some((d) => d.id === selectedControllerSeriesId)
                       ? selectedControllerSeriesId
-                      : filteredPosterDramas[0]?.id || '';
+                      : filteredControllerDramas[0]?.id || '';
 
                     return (
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
@@ -5486,58 +4945,60 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       <span className="text-[11px] font-black text-amber-300">
                         🎬 Drop 16:9 Release Poster Card to {tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Groups/Channels' : tgTargetScope}
                       </span>
-                      <div className="inline-flex items-center p-0.5 rounded-lg bg-black/45 border border-white/10 gap-1">
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
-                            setTgPosterSeriesFilter('stream');
-                            if (streamPosterDramas[0]) {
-                              setSelectedControllerSeriesId(streamPosterDramas[0].id);
+                            setTgControllerStreamFilter('stream');
+                            const firstStream = streamSeriesList[0];
+                            if (firstStream) {
+                              setSelectedControllerSeriesId(firstStream.id);
                               setTgControllerEpInput(
-                                streamPosterDramas[0].isMovie
+                                firstStream.isMovie
                                   ? 'Full Movie'
-                                  : String(streamPosterDramas[0].episodes?.length || 1)
+                                  : String(firstStream.episodes?.length || 1)
                               );
                             }
                           }}
-                          className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer ${
-                            tgPosterSeriesFilter === 'stream'
-                              ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white shadow'
-                              : 'text-zinc-400 hover:text-white'
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
+                            tgControllerStreamFilter === 'stream'
+                              ? 'bg-emerald-500 text-white shadow-sm'
+                              : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14]'
                           }`}
                         >
-                          📡 Stream Series ({streamPosterDramas.length})
+                          📡 Stream Series ({streamSeriesList.length})
                         </button>
                         <button
                           type="button"
                           onClick={() => {
-                            setTgPosterSeriesFilter('non-stream');
-                            if (nonStreamPosterDramas[0]) {
-                              setSelectedControllerSeriesId(nonStreamPosterDramas[0].id);
+                            setTgControllerStreamFilter('non_stream');
+                            const firstNonStream = nonStreamSeriesList[0];
+                            if (firstNonStream) {
+                              setSelectedControllerSeriesId(firstNonStream.id);
                               setTgControllerEpInput(
-                                nonStreamPosterDramas[0].isMovie
+                                firstNonStream.isMovie
                                   ? 'Full Movie'
-                                  : String(nonStreamPosterDramas[0].episodes?.length || 1)
+                                  : String(firstNonStream.episodes?.length || 1)
                               );
                             }
                           }}
-                          className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer ${
-                            tgPosterSeriesFilter === 'non-stream'
-                              ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow'
-                              : 'text-zinc-400 hover:text-white'
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
+                            tgControllerStreamFilter === 'non_stream'
+                              ? 'bg-amber-500 text-black shadow-sm'
+                              : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14]'
                           }`}
                         >
-                          🎬 Non-Stream Series ({nonStreamPosterDramas.length})
+                          🎬 Non-Stream Series ({nonStreamSeriesList.length})
                         </button>
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                       <select
-                        value={activeSelectId}
+                        value={activeControllerId}
                         onChange={(e) => {
                           const nextId = e.target.value;
                           setSelectedControllerSeriesId(nextId);
-                          const nextDrama = localDramas.find((d) => d.id === nextId);
+                          const nextDrama = filteredControllerDramas.find((d) => d.id === nextId);
                           if (nextDrama?.isMovie) {
                             setTgControllerEpInput('Full Movie');
                           } else if (nextDrama?.episodes?.length) {
@@ -5547,14 +5008,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         aria-label="Select Series"
                         className="sm:col-span-2 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs font-bold text-white outline-none"
                       >
-                        {filteredPosterDramas.length === 0 ? (
+                        {filteredControllerDramas.length === 0 ? (
                           <option value="" className="bg-[#0b0d17] text-zinc-400">
                             No series in this category
                           </option>
                         ) : (
-                          filteredPosterDramas.map((d) => (
+                          filteredControllerDramas.map((d) => (
                             <option key={`tg-ctrl-${d.id}`} value={d.id} className="bg-[#0b0d17] text-white">
-                              [{isPosterDramaStreamable(d) ? '📡 STREAM' : '🎬 NON-STREAM'}] {d.title} ({d.releaseYear || 'N/A'}) • {d.defaultAudio}
+                              {d.title} ({d.releaseYear || 2026}) — {d.defaultAudio}
                             </option>
                           ))
                         )}
@@ -5590,9 +5051,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <div className="flex justify-end">
                       <button
                         type="button"
-                        disabled={isSendingSeriesCard || !activeSelectId}
+                        disabled={isSendingSeriesCard || !activeControllerId}
                         onClick={async () => {
-                          const target = localDramas.find((d) => d.id === activeSelectId);
+                          const target =
+                            filteredControllerDramas.find((d) => d.id === activeControllerId) ||
+                            localDramas.find((d) => d.id === activeControllerId);
                           if (!target) return;
                           setTgControllerFeedback(null);
 
@@ -5677,9 +5140,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             resolvedDeepLinkEp = targetEpNum;
                           }
 
-                          const requiresStreamVerification =
-                            tgPosterSeriesFilter === 'stream' && isPosterDramaStreamable(target);
-                          if (requiresStreamVerification && !isVerifiedAvailable) {
+                          if (!isVerifiedAvailable) {
                             setTgControllerFeedback({
                               type: 'error',
                               message:
@@ -5702,13 +5163,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           )}`;
                           const totalEps = target.totalEpisodes || target.episodes.length || 1;
                           const poster16x9 =
+                            target.thumbnailUrl ||
                             (target as { groupPostImage?: string }).groupPostImage ||
                             target.groupPostUrl ||
                             (!rangeMatch && !isFilmMode && !isCompleteMode && singleEpMatch
                               ? target.episodeThumbnails?.[parseInt(singleEpMatch[1], 10)]
                               : undefined) ||
                             target.heroBanner2 ||
-                            target.thumbnailUrl ||
                             target.heroBanner ||
                             target.backdrop ||
                             target.poster;

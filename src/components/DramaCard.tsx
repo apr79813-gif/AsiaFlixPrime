@@ -9,7 +9,6 @@ import {
   formatTimeSeconds,
   TIMESTAMPS_UPDATED_EVENT,
   WatchTimestampEntry,
-  prewarmMediaRange256KB,
 } from '../services/vipPlayerHelper';
 
 const detectPhoneOrPortrait = (): boolean => {
@@ -40,7 +39,7 @@ interface DramaCardProps {
   isGrid?: boolean;
 }
 
-export const DramaCard: React.FC<DramaCardProps> = ({
+export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   drama,
   onSelect,
   onToggleWatchlist,
@@ -295,12 +294,6 @@ export const DramaCard: React.FC<DramaCardProps> = ({
 
   return (
     <article
-      onMouseEnter={() => {
-        if (previewStreamUrl) prewarmMediaRange256KB(previewStreamUrl);
-      }}
-      onTouchStart={() => {
-        if (previewStreamUrl) prewarmMediaRange256KB(previewStreamUrl);
-      }}
       style={
         effectiveIsPhone
           ? !isGrid
@@ -336,6 +329,7 @@ export const DramaCard: React.FC<DramaCardProps> = ({
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
             loading="lazy"
+            decoding="async"
             onError={() => {
               setPosterErrorStage((s) => (s === 0 ? 1 : 2));
             }}
@@ -701,4 +695,4 @@ export const DramaCard: React.FC<DramaCardProps> = ({
       </div>
     </article>
   );
-};
+});

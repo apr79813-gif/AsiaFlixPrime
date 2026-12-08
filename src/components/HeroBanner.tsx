@@ -159,6 +159,8 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           src={resolvedBannerImg}
           alt={currentSlide.title}
           referrerPolicy="no-referrer"
+          fetchPriority="high"
+          decoding="async"
           className="w-full h-full object-cover object-center transition-all duration-1000"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-[#07070c]/95 via-[#07070c]/55 to-transparent" />

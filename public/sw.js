@@ -1,7 +1,7 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-zip12-v2.7.0';
+const CACHE_NAME = 'asiaflix-prime-zip10-v2.6.2';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const LOGO_URL = '/pwa-192x192.png';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
@@ -154,7 +154,7 @@ async function checkSupabaseNotificationsInBackground() {
   for (const row of rows) {
     const id = row.id ? String(row.id) : '';
     const title = row.heading || row.title || '';
-    const message = row.message || row.body || 'New episode ready on AsiaFlix Prime!';
+    const message = row.message || row.body || 'New update available on AsiaFlix Prime!';
     const posterUrl = row.poster_url || row.posterUrl || undefined;
 
     if (!id || isInternalRecord(title)) continue;
@@ -202,7 +202,7 @@ function startBackgroundPolling() {
 }
 
 self.addEventListener('install', () => {
-  self.skipWaiting();
+  // Keep new worker in waiting state until user triggers SKIP_WAITING / Update Now
 });
 
 self.addEventListener('activate', (event) => {
@@ -294,7 +294,7 @@ self.addEventListener('push', (event) => {
       if (shownSwNotifIds.has(String(tag))) return;
       await self.registration.showNotification(title, {
         body,
-        icon: posterUrl || LOGO_URL,
+        icon: LOGO_URL,
         image: posterUrl || undefined,
         badge: LOGO_URL,
         tag: String(tag),
@@ -363,7 +363,7 @@ self.addEventListener('message', (event) => {
       loadShownIdsFromDB().then(async () => {
         await self.registration.showNotification(p.title || 'AsiaFlix Prime', {
           body: p.body || 'New 1080p episode ready to stream!',
-          icon: p.icon || LOGO_URL,
+          icon: LOGO_URL,
           image: p.image || p.icon || undefined,
           badge: LOGO_URL,
           tag,

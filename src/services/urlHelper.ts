@@ -65,6 +65,7 @@ export interface ParsedWatchDeepLink {
   track?: AudioType | null;
   musicId?: string | null;
   clipId?: string | null;
+  vcode?: string | null;
 }
 
 function parseTrackQuery(raw: string | null): AudioType | null {
@@ -90,6 +91,7 @@ export function parseDeepLinkFromLocation(
   const isFullMovieParam = typeParam === 'full-movie' || typeParam === 'movie';
   const musicId = params?.get('music')?.trim() || null;
   const clipId = params?.get('clip')?.trim() || null;
+  const vcode = params?.get('vcode')?.trim() || null;
 
   const pathMatch = pathname.match(/^\/watch\/([^/?#]+)(?:\/(full-movie|ep-\d+))?\/?$/i);
   if (pathMatch) {
@@ -108,6 +110,7 @@ export function parseDeepLinkFromLocation(
         track,
         musicId,
         clipId,
+        vcode,
       };
     }
   }
@@ -128,10 +131,11 @@ export function parseDeepLinkFromLocation(
         track,
         musicId,
         clipId,
+        vcode,
       };
     }
 
-    if (musicId || clipId) {
+    if (musicId || clipId || vcode) {
       return {
         slug: '',
         epNum: null,
@@ -140,6 +144,7 @@ export function parseDeepLinkFromLocation(
         track,
         musicId,
         clipId,
+        vcode,
       };
     }
   }

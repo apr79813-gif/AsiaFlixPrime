@@ -109,7 +109,6 @@ const ALLOWED_HOST_SUFFIXES = [
   'telegram.org',
   'cdn-telegram.org',
   'telegram-cdn.org',
-  'playdrive.vip',
 ];
 
 function isAllowedMediaHost(hostname: string): boolean {
@@ -301,24 +300,82 @@ function formatTrackDisplayLabel(lang: string, rawName: string, index: number): 
     }
     return cleanedRaw;
   }
-  if (friendlyLang) return `${friendlyLang} (Stereo)`;
-  if (cleanLang && cleanLang !== 'und') return `${cleanLang.toUpperCase()} (Stereo)`;
-  return `Audio Track ${index + 1} (Stereo)`;
+  if (friendlyLang) return friendlyLang;
+  if (cleanLang && cleanLang !== 'und') return cleanLang.toUpperCase();
+  return `Audio Track ${index + 1}`;
 }
 
 export interface ProbedAudioTrack {
   index: number;
   trackNumber: number;
   language: string;
+  shortCode?: string;
+  channels?: number;
+  channelLabel?: string;
   label: string;
   isHindi: boolean;
+}
+
+const EDGE_SHORT_CODES: Record<string, string> = {
+  hi: 'HIN',
+  hin: 'HIN',
+  ind: 'HIN',
+  hindi: 'HIN',
+  en: 'ENG',
+  eng: 'ENG',
+  ko: 'KOR',
+  kor: 'KOR',
+  ja: 'JPN',
+  jpn: 'JPN',
+  zh: 'CHI',
+  chi: 'CHI',
+  zho: 'CHI',
+  cmn: 'CHI',
+  ta: 'TAM',
+  tam: 'TAM',
+  te: 'TEL',
+  tel: 'TEL',
+  th: 'THA',
+  tha: 'THA',
+  ml: 'MAL',
+  mal: 'MAL',
+  kn: 'KAN',
+  kan: 'KAN',
+  mr: 'MAR',
+  mar: 'MAR',
+  bn: 'BEN',
+  ben: 'BEN',
+  es: 'SPA',
+  spa: 'SPA',
+};
+
+function getEdgeTrackShortCode(lang: string, label: string): string {
+  const clean = (lang || '').trim().toLowerCase();
+  if (EDGE_SHORT_CODES[clean]) return EDGE_SHORT_CODES[clean];
+  const low = (label || '').toLowerCase();
+  if (/hindi|hinglish|हिंदी|हिन्दी/.test(low)) return 'HIN';
+  if (/english/.test(low)) return 'ENG';
+  if (/korean/.test(low)) return 'KOR';
+  if (/japanese/.test(low)) return 'JPN';
+  if (/chinese|mandarin/.test(low)) return 'CHI';
+  if (/tamil/.test(low)) return 'TAM';
+  if (/telugu/.test(low)) return 'TEL';
+  if (/thai/.test(low)) return 'THA';
+  if (clean && clean !== 'und') return clean.slice(0, 3).toUpperCase();
+  return 'AUD';
+}
+
+function getEdgeChannelLabel(channels: number): string {
+  if (channels >= 8) return '7.1';
+  if (channels >= 6) return '5.1';
+  if (channels === 1) return 'Mono';
+  return 'Stereo';
 }
 
 interface ParsedMp4AudioTrack {
   index: number;
   trackNumber: number;
   tkhdOffset: number;
-  tkhdVersion: number;
   hdlrSubtypeOffset: number;
   lang: string;
   rawLangCode: number;
@@ -361,7 +418,6 @@ function parseMp4AudioTracksFromMoov(moovBuf: Uint8Array): ParsedMp4AudioTrack[]
     if (!child) break;
     if (child.type === 'trak') {
       let tkhdOffset = -1;
-      let tkhdVersion = 0;
       let trackId = 0;
       let hdlrSubtypeOffset = -1;
       let handlerType = '';
@@ -378,7 +434,6 @@ function parseMp4AudioTracksFromMoov(moovBuf: Uint8Array): ParsedMp4AudioTrack[]
         if (tChild.type === 'tkhd' && tChild.size >= 24) {
           tkhdOffset = tPos;
           const version = moovBuf[tPos + tChild.headerSize];
-          tkhdVersion = version;
           const idOff = tPos + tChild.headerSize + (version === 1 ? 20 : 12);
           if (idOff + 4 <= tPos + tChild.size) {
             trackId = readUint32BE(moovBuf, idOff);
@@ -429,7 +484,6 @@ function parseMp4AudioTracksFromMoov(moovBuf: Uint8Array): ParsedMp4AudioTrack[]
           index: idx,
           trackNumber: trackId > 0 ? trackId : idx + 1,
           tkhdOffset,
-          tkhdVersion,
           hdlrSubtypeOffset,
           lang: lang || 'und',
           rawLangCode,
@@ -513,6 +567,7 @@ function parseMkvAudioTracks(buf: Uint8Array): ProbedAudioTrack[] {
       let trackNum = 0;
       let lang = '';
       let trackName = '';
+      let channels = 2;
 
       let ep = childStart;
       while (ep + 2 < childEnd) {
@@ -540,6 +595,23 @@ function parseMkvAudioTracks(buf: Uint8Array): ProbedAudioTrack[] {
         } else if (subId.value === 0x536e) {
           // Name
           trackName = new TextDecoder().decode(buf.subarray(sStart, sEnd)).replace(/\0+$/g, '').trim();
+        } else if (subId.value === 0xe1) {
+          // Audio master element -> read Channels (0x9F)
+          let ap = sStart;
+          while (ap + 2 < sEnd) {
+            const aId = readEbmlVint(buf, ap, false);
+            if (!aId) break;
+            const aSz = readEbmlVint(buf, ap + aId.length, true);
+            if (!aSz || aSz.value < 0) break;
+            const aStart = ap + aId.length + aSz.length;
+            const aEnd = Math.min(sEnd, aStart + aSz.value);
+            if (aId.value === 0x9f && aStart < aEnd) {
+              let chVal = 0;
+              for (let k = aStart; k < aEnd; k++) chVal = (chVal << 8) | buf[k];
+              if (chVal >= 1 && chVal <= 16) channels = chVal;
+            }
+            ap = aEnd;
+          }
         }
         ep = sEnd;
       }
@@ -547,10 +619,14 @@ function parseMkvAudioTracks(buf: Uint8Array): ProbedAudioTrack[] {
       if (trackType === 2) {
         const idx = audioTracks.length;
         const label = formatTrackDisplayLabel(lang, trackName, idx);
+        const normLang = lang || 'und';
         audioTracks.push({
           index: idx,
           trackNumber: trackNum > 0 ? trackNum : idx + 1,
-          language: lang || 'und',
+          language: normLang,
+          shortCode: getEdgeTrackShortCode(normLang, label),
+          channels,
+          channelLabel: getEdgeChannelLabel(channels),
           label,
           isHindi: isHindiTrackMatch(lang, `${trackName} ${label}`),
         });
@@ -633,6 +709,9 @@ async function probeUpstreamAudioTracks(
             index: t.index,
             trackNumber: t.trackNumber,
             language: t.lang,
+            shortCode: getEdgeTrackShortCode(t.lang, t.label),
+            channels: 2,
+            channelLabel: 'Stereo',
             label: t.label,
             isHindi: t.isHindi,
           }));
@@ -655,6 +734,9 @@ async function probeUpstreamAudioTracks(
                   index: t.index,
                   trackNumber: t.trackNumber,
                   language: t.lang,
+                  shortCode: getEdgeTrackShortCode(t.lang, t.label),
+                  channels: 2,
+                  channelLabel: 'Stereo',
                   label: t.label,
                   isHindi: t.isHindi,
                 }));
@@ -704,6 +786,9 @@ async function probeUpstreamAudioTracks(
                     index: t.index,
                     trackNumber: t.trackNumber,
                     language: t.lang,
+                    shortCode: getEdgeTrackShortCode(t.lang, t.label),
+                    channels: 2,
+                    channelLabel: 'Stereo',
                     label: t.label,
                     isHindi: t.isHindi,
                   }));
@@ -750,13 +835,6 @@ function patchMoovAudioTracksInPlace(moovBuf: Uint8Array, audioTrackParam: strin
     moovBuf[tr.tkhdOffset + 9] = 0x00;
     moovBuf[tr.tkhdOffset + 10] = 0x00;
     moovBuf[tr.tkhdOffset + 11] = enable ? 0x03 : 0x00;
-
-    // Also mute tkhd volume (8.8 fixed-point: 0x0100 = 1.0, 0x0000 = muted) on unselected tracks
-    const volOff = tr.tkhdOffset + (tr.tkhdVersion === 1 ? 56 : 44);
-    if (volOff + 2 <= moovBuf.length) {
-      moovBuf[volOff] = enable ? 0x01 : 0x00;
-      moovBuf[volOff + 1] = 0x00;
-    }
 
     // Hard demuxer switch: rewrite hdlr component_subtype 'soun' -> 'null' for unselected tracks so Chrome ignores them
     if (tr.hdlrSubtypeOffset >= 0 && tr.hdlrSubtypeOffset + 4 <= moovBuf.length) {

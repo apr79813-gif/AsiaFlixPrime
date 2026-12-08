@@ -12,7 +12,7 @@ interface MobileBottomNavProps {
   watchlistCount?: number;
   isInstalledApp?: boolean;
   activeAppTab?: 'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile';
-  onOpenStream?: () => void;
+  onOpenStreamTab?: () => void;
   onOpenClips?: () => void;
   onOpenProfile?: () => void;
   vipAvatar?: string;
@@ -27,7 +27,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   watchlistCount = 0,
   isInstalledApp = false,
   activeAppTab = 'home',
-  onOpenStream,
+  onOpenStreamTab,
   onOpenClips,
   onOpenProfile,
   vipAvatar,
@@ -59,12 +59,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
         <button
           type="button"
-          onClick={onOpenStream || onGoHome}
+          onClick={onOpenStreamTab || onGoHome}
           className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-xl transition-colors cursor-pointer ${
             activeAppTab === 'stream' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          <Radio className={`w-5 h-5 ${activeAppTab === 'stream' ? 'text-[#e50914]' : ''}`} />
+          <Radio className={`w-5 h-5 ${activeAppTab === 'stream' ? 'text-[#ff1e56]' : ''}`} />
           <span className="text-[10px] font-bold tracking-tight">Stream</span>
         </button>
 
@@ -152,16 +152,11 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span>{t('home')}</span>
       </button>
 
-      {onOpenStream && (
+      {onOpenStreamTab && (
         <button
-          type="button"
-          onClick={onOpenStream}
-          className={`px-3 py-2.5 rounded-2xl text-[13px] font-black flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer border ${
-            activeAppTab === 'stream'
-              ? 'bg-[#e50914] text-white border-[#ff1e56] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-              : 'bg-white/[0.08] hover:bg-[#e50914] text-white border-white/10'
-          }`}
-          title="Open Stream Directory (All Series & Episodes)"
+          onClick={onOpenStreamTab}
+          className="px-3 py-2.5 rounded-2xl bg-rose-500/15 hover:bg-[#e50914] border border-[#ff1e56]/40 text-rose-200 hover:text-white text-[13px] font-black flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          title="Open Direct Stream Directory"
         >
           <Radio className="w-4 h-4" />
           <span className="hidden sm:inline">Stream</span>
@@ -181,7 +176,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
       <button
         onClick={onFocusSearch}
-        className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-[13px] font-extrabold flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.45)] transition-all hover:scale-105 active:scale-95 cursor-pointer"
+        className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-[13px] font-black flex items-center gap-1.5 shadow-[0_0_20px_rgba(229,9,20,0.45)] transition-all hover:scale-105 active:scale-95 cursor-pointer"
         title="Instant Search Dramas, Movies, and Cast"
       >
         <Search className="w-4 h-4" />

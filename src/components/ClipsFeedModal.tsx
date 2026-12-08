@@ -3,8 +3,6 @@ import Hls from 'hls.js';
 import {
   Bookmark,
   Check,
-  ChevronDown,
-  ChevronUp,
   Clapperboard,
   Flame,
   Heart,
@@ -26,10 +24,7 @@ import {
   resolveOkRuOrVkNativeStream,
   resolveUniversalVideoSource,
   trackStreamNetworkUsageMB,
-  TURBO_HLS_CONFIG,
-  prewarmMediaRange256KB,
 } from '../services/vipPlayerHelper';
-import { getAgeRatingMeta, isUserUnder18, USER_AGE_UPDATED_EVENT } from '../services/ageRatingHelper';
 import {
   VIDEO_EDITS_UPDATED_EVENT,
   VideoEditProfile,
@@ -39,6 +34,8 @@ import {
   paintDelogoOverlay,
 } from '../services/videoEditsService';
 import { getDramaWatchPath, isMovieContent } from '../services/urlHelper';
+import { getAgeRatingMeta, isUnder18User } from '../services/ageRatingHelper';
+import { loadVipProfile } from './UserProfileModal';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 
 export const LIKED_CLIPS_STORAGE_KEY = 'asiaflix_liked_clips';
@@ -187,14 +184,27 @@ const CLIP_WINDOW_SEGMENTS = [
   { start: 1340, label: 'Climax Scene' },
 ];
 
-const isUsableClipUrl = (u?: string | null): boolean => {
-  if (!u) return false;
-  const trimmed = u.trim();
-  if (trimmed.length <= 4) return false;
-  if (/^(#|none|n\/a|na|null|undefined)$/i.test(trimmed)) return false;
-  if (/playdrive\.vip|\/(?:e|embed)\//i.test(trimmed)) return false;
-  return true;
-};
+function isExternalEmbedOnlyUrl(rawUrl?: string): boolean {
+  const s = (rawUrl || '').trim().toLowerCase();
+  if (!s) return true;
+  if (
+    s.includes('playdrive.vip') ||
+    s.includes('youtube.com') ||
+    s.includes('youtu.be/') ||
+    s.includes('vimeo.com') ||
+    s.includes('dailymotion.com') ||
+    s.includes('dai.ly/') ||
+    s.includes('/embed/') ||
+    /\/e\/[a-z0-9_-]+/i.test(s)
+  ) {
+    return true;
+  }
+  const meta = resolveUniversalVideoSource(rawUrl || '', 0);
+  if (meta.type === 'iframe' && !meta.asyncProvider) {
+    return true;
+  }
+  return false;
+}
 
 export function buildAllDramaClips(
   dramas: DramaItem[],
@@ -204,18 +214,17 @@ export function buildAllDramaClips(
   const dramaBuckets: ClipItem[][] = [];
   const seenClipIds = new Set<string>();
   const seenDramaIds = new Set<string>();
-  const under18Locked = isUserUnder18();
 
   dramas.forEach((drama) => {
     if (!drama?.id || seenDramaIds.has(drama.id)) return;
-    if (under18Locked && getAgeRatingMeta(drama.ageRating).is18Plus) return;
     seenDramaIds.add(drama.id);
 
     const bucket: ClipItem[] = [];
 
     if (Array.isArray(drama.clips) && drama.clips.length > 0) {
       drama.clips.forEach((c) => {
-        if (!c?.id || seenClipIds.has(c.id) || !isUsableClipUrl(c.streamUrl)) return;
+        if (!c?.id || seenClipIds.has(c.id)) return;
+        if (isExternalEmbedOnlyUrl(c.streamUrl)) return;
         seenClipIds.add(c.id);
         sheetClips.push({
           ...c,
@@ -274,7 +283,9 @@ export function buildAllDramaClips(
         return 0;
       });
 
-      const chosen = sortedCandidates.find((c) => isUsableClipUrl(c.url));
+      const chosen = sortedCandidates.find(
+        (c) => c.url && /^https?:\/\//i.test(c.url.trim()) && !isExternalEmbedOnlyUrl(c.url)
+      );
       if (!chosen || !chosen.url) return;
 
       const seasonTag = epSeason > 1 ? `-sz${epSeason}` : '';
@@ -306,45 +317,6 @@ export function buildAllDramaClips(
       });
     });
 
-    if (bucket.length === 0 && Array.isArray(drama.seasons) && drama.seasons.length > 0) {
-      drama.seasons.forEach((sz) => {
-        (sz.episodes || []).slice(0, 6).forEach((ep, idx) => {
-          const rawLink = ep.streamLink || ep.hindiFanDubStreamLink || ep.engSubStreamLink;
-          if (!isUsableClipUrl(rawLink)) return;
-          const epNum =
-            typeof ep.episodeNumber === 'number'
-              ? ep.episodeNumber
-              : parseInt(String(ep.episodeNumber || idx + 1).match(/(\d+)/)?.[1] || String(idx + 1), 10) ||
-                idx + 1;
-          CLIP_WINDOW_SEGMENTS.forEach((seg, segIdx) => {
-            const clipId = `auto-${drama.id}-sz${sz.seasonNumber}-ep${epNum}-s${segIdx}`;
-            if (seenClipIds.has(clipId)) return;
-            seenClipIds.add(clipId);
-            const segDur = hashCountSeed(`${drama.id}-sz${sz.seasonNumber}-ep${epNum}-s${segIdx}-len`, 19, 30);
-            bucket.push({
-              id: clipId,
-              dramaId: drama.id,
-              title: drama.title,
-              label: seg.label,
-              episodeNumber: epNum,
-              streamUrl: rawLink!.trim(),
-              poster: drama.poster,
-              backdrop: drama.backdrop || drama.poster,
-              thumbnailUrl: drama.poster,
-              startTime: seg.start,
-              endTime: seg.start + segDur,
-              audio: drama.defaultAudio || 'Hindi Dubbed',
-              sourceType: 'auto',
-              category: drama.category,
-              tags: drama.tags || [],
-              synopsis: drama.synopsis,
-              telegramUrl: ep.telegramUrl || drama.telegramUrl,
-            });
-          });
-        });
-      });
-    }
-
     if (
       bucket.length === 0 &&
       (drama.movieStreamLink || drama.movieFanDubStreamLink || drama.movieEngSubStreamLink)
@@ -356,7 +328,7 @@ export function buildAllDramaClips(
         : drama.movieFanDubStreamLink
         ? 'Hindi Fan Dubbed'
         : 'Original / Eng Sub';
-      if (isUsableClipUrl(mUrl)) {
+      if (/^https?:\/\//i.test(mUrl.trim()) && !isExternalEmbedOnlyUrl(mUrl)) {
         CLIP_WINDOW_SEGMENTS.forEach((seg, segIdx) => {
           const clipId = `auto-${drama.id}-movie-s${segIdx}`;
           if (seenClipIds.has(clipId)) return;
@@ -400,12 +372,12 @@ export function buildAllDramaClips(
     pool[j] = tmp;
   }
 
-  const remaining = pool.slice(0, 420);
+  const remaining = pool.slice(0, 220);
   const ordered: ClipItem[] = [];
   const emittedIds = new Set<string>();
   let lastDramaId = '';
 
-  while (remaining.length > 0 && ordered.length < 360) {
+  while (remaining.length > 0 && ordered.length < 180) {
     let pickIdx = remaining.findIndex((c) => c.dramaId !== lastDramaId);
     if (pickIdx === -1) pickIdx = 0;
     const [picked] = remaining.splice(pickIdx, 1);
@@ -436,6 +408,7 @@ interface ClipSlideProps {
   onWatchFullEpisode: (clip: ClipItem) => void;
   transparentLogoSrc: string;
   isPausedExternally?: boolean;
+  isUnder18?: boolean;
 }
 
 const ClipSlide: React.FC<ClipSlideProps> = ({
@@ -455,7 +428,9 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
   onWatchFullEpisode,
   transparentLogoSrc,
   isPausedExternally = false,
+  isUnder18 = false,
 }) => {
+  const isAgeRestrictedBlocked = Boolean(isUnder18 && getAgeRatingMeta(drama?.ageRating).is18Plus);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLVideoElement | null>(null);
   const delogoCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -620,8 +595,8 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
             setResolvedSrc(direct);
             setIsHlsStream(/\.m3u8(\?|$)/i.test(direct));
           } else {
-            setResolvedType('iframe');
-            setResolvedSrc(`https://archive.org/embed/${meta.asyncProvider.id}`);
+            setResolvedType('video');
+            setResolvedSrc('');
             setIsBuffering(false);
           }
         }
@@ -657,12 +632,8 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
             setResolvedSrc(src);
             setIsHlsStream(!picked?.proxiedUrl && Boolean(extracted.proxiedHlsUrl));
           } else {
-            setResolvedType('iframe');
-            setResolvedSrc(
-              meta.asyncProvider.provider === 'okru'
-                ? `https://ok.ru/videoembed/${meta.asyncProvider.id}?autoplay=1`
-                : meta.asyncProvider.rawUrl
-            );
+            setResolvedType('video');
+            setResolvedSrc('');
             setIsBuffering(false);
           }
         }
@@ -670,10 +641,15 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       }
 
       if (!cancelled) {
-        setResolvedType(meta.type);
+        if (meta.type === 'iframe') {
+          setResolvedType('video');
+          setResolvedSrc('');
+          setIsBuffering(false);
+          return;
+        }
+        setResolvedType('video');
         setResolvedSrc(meta.src);
         setIsHlsStream(/\.m3u8(\?|$)/i.test(meta.src));
-        if (meta.type === 'iframe') setIsBuffering(false);
       }
     };
 
@@ -721,7 +697,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     }
 
     if (isHlsStream && Hls.isSupported()) {
-      const hls = new Hls({ ...TURBO_HLS_CONFIG, maxBufferLength: 20 });
+      const hls = new Hls({ enableWorker: true, maxBufferLength: 20 });
       hlsRef.current = hls;
       hls.loadSource(resolvedSrc);
       hls.attachMedia(vid);
@@ -754,7 +730,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     }
 
     if (/\.m3u8(\?|$)/i.test(extAudioSrc) && Hls.isSupported()) {
-      const hls = new Hls(TURBO_HLS_CONFIG);
+      const hls = new Hls({ enableWorker: true });
       audioHlsRef.current = hls;
       hls.loadSource(extAudioSrc);
       hls.attachMedia(aud);
@@ -1042,7 +1018,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     (typeof window !== 'undefined' && resolvedSrc.startsWith(window.location.origin));
 
   return (
-    <section className="relative w-full h-[100dvh] snap-start snap-always shrink-0 flex items-center justify-center bg-black overflow-hidden select-none">
+    <section className="relative w-full h-full snap-start shrink-0 flex items-center justify-center bg-black overflow-hidden select-none">
       {/* Ambient Blurred Glow Backdrop */}
       <img
         src={clip.backdrop || clip.poster}
@@ -1056,9 +1032,27 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       {/* Full-Frame Mobile Video Stage */}
       <div
         ref={stageBoxRef}
-        className="w-full h-full sm:max-w-[430px] sm:h-[92vh] sm:my-auto sm:rounded-3xl mx-auto relative overflow-hidden bg-black sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center touch-pan-y"
+        className="w-full h-full sm:max-w-[430px] sm:h-[92vh] sm:my-auto sm:rounded-3xl mx-auto relative overflow-hidden bg-black sm:border sm:border-white/15 sm:shadow-[0_0_80px_rgba(229,9,20,0.28)] flex items-center justify-center"
       >
-        {isNearActive && resolvedType === 'video' ? (
+        {isAgeRestrictedBlocked ? (
+          <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#19080e] via-[#090910] to-[#050509] z-20">
+            <img
+              src={clip.poster}
+              alt={clip.title}
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-20 blur-md pointer-events-none"
+            />
+            <div className="relative z-10 max-w-xs space-y-2.5 bg-black/70 border border-[#ff1e56]/40 rounded-2xl p-5 backdrop-blur-xl">
+              <div className="text-3xl">🔞</div>
+              <h4 className="text-sm sm:text-base font-black text-white">
+                Age Restricted (18+ Only)
+              </h4>
+              <p className="text-[11px] text-zinc-300 leading-relaxed">
+                This clip contains mature content rated {drama?.ageRating || '18+'}. Playback is blocked for viewers under 18.
+              </p>
+            </div>
+          </div>
+        ) : isNearActive && resolvedType === 'video' && resolvedSrc ? (
           <>
             <video
               ref={videoRef}
@@ -1066,6 +1060,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               loop={!(endOffset > startOffset)}
               preload="auto"
               controlsList="nodownload noplaybackrate"
+              onContextMenu={(e) => e.preventDefault()}
               crossOrigin={isSameOriginStream ? 'anonymous' : undefined}
               onLoadedMetadata={handleVideoLoadedMetadata}
               onProgress={(e) => {
@@ -1127,16 +1122,6 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               />
             )}
           </>
-        ) : isNearActive && resolvedType === 'iframe' && resolvedSrc ? (
-          <div className="w-full h-full overflow-hidden flex items-center justify-center bg-black touch-pan-y">
-            <iframe
-              src={resolvedSrc}
-              title={clip.title}
-              allow="autoplay; fullscreen; encrypted-media"
-              style={{ transform: 'scale(1.24)', transformOrigin: 'center center' }}
-              className="w-full h-full border-0 pointer-events-none"
-            />
-          </div>
         ) : (
           <img
             src={clip.poster}
@@ -1491,26 +1476,16 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
+  const isUnder18 = useMemo(() => isUnder18User(loadVipProfile()), [isOpen]);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
-  const [isUnder18, setIsUnder18] = useState<boolean>(() => isUserUnder18());
   const [likedIds, setLikedIds] = useState<Set<string>>(() => {
     return new Set(getLikedClipsList().map((c) => c.id));
   });
   const [showFirstClipLogoReveal, setShowFirstClipLogoReveal] = useState(true);
   const [reelSessionMb, setReelSessionMb] = useState(0.4);
   const [reelSpeedMbps, setReelSpeedMbps] = useState(14.2);
-
-  useEffect(() => {
-    const syncAge = () => setIsUnder18(isUserUnder18());
-    window.addEventListener(USER_AGE_UPDATED_EVENT, syncAge);
-    window.addEventListener('storage', syncAge);
-    return () => {
-      window.removeEventListener(USER_AGE_UPDATED_EVENT, syncAge);
-      window.removeEventListener('storage', syncAge);
-    };
-  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1533,11 +1508,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   }, [dramas]);
 
   const visibleClips = useMemo(() => {
-    const built = buildAllDramaClips(dramas, preferredAudio).filter((c) => {
-      if (!isUnder18) return true;
-      const d = dramaById.get(c.dramaId);
-      return !(d && getAgeRatingMeta(d.ageRating).is18Plus);
-    });
+    const built = buildAllDramaClips(dramas, preferredAudio);
     if (initialClipId) {
       const idx = built.findIndex((c) => c.id === initialClipId);
       if (idx > 0) {
@@ -1546,15 +1517,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
       }
     }
     return built;
-  }, [dramas, preferredAudio, initialClipId, isUnder18, dramaById]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const nextClip = visibleClips[activeIndex + 1];
-    if (nextClip?.streamUrl) prewarmMediaRange256KB(nextClip.streamUrl);
-    const next2 = visibleClips[activeIndex + 2];
-    if (next2?.streamUrl) prewarmMediaRange256KB(next2.streamUrl);
-  }, [isOpen, activeIndex, visibleClips]);
+  }, [dramas, preferredAudio, initialClipId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1573,11 +1536,10 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
   const scrollToClipIndex = useCallback(
     (idx: number) => {
       const container = scrollContainerRef.current;
-      if (!container || visibleClips.length === 0) return;
+      if (!container) return;
       const clamped = Math.max(0, Math.min(visibleClips.length - 1, idx));
-      const slideHeight = container.clientHeight || window.innerHeight || 1;
       container.scrollTo({
-        top: clamped * slideHeight,
+        top: clamped * container.clientHeight,
         behavior: 'smooth',
       });
       setActiveIndex(clamped);
@@ -1636,7 +1598,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           e.preventDefault();
         }
       }}
-      className="afp-keep-dark fixed inset-0 z-[95] h-[100dvh] w-full bg-black overflow-hidden"
+      className="afp-keep-dark fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden"
     >
       <style>{`
         @keyframes afpClipLogoGlide {
@@ -1706,7 +1668,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
 
       {/* Vertical Snap-Scroll Feed */}
       {visibleClips.length === 0 ? (
-        <div className="h-[100dvh] w-full flex flex-col items-center justify-center text-center p-6 space-y-3">
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-3">
           <Sparkles className="w-10 h-10 text-[#ff1e56]" />
           <h3 className="text-lg font-black text-white">No Playable Clips Ready Yet</h3>
           <p className="text-xs text-zinc-400 max-w-sm">
@@ -1721,79 +1683,52 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           </button>
         </div>
       ) : (
-        <>
-          <div
-            ref={scrollContainerRef}
-            onScroll={handleScroll}
-            onWheel={(e) => e.stopPropagation()}
-            className="h-[100dvh] w-full overflow-y-scroll snap-y snap-mandatory scroll-smooth touch-pan-y overscroll-contain no-scrollbar"
-          >
-            {visibleClips.map((clip, idx) => {
-              const drama = dramaById.get(clip.dramaId);
-              const isNear = idx >= activeIndex - 1 && idx <= activeIndex + 2;
-              return (
-                <ClipSlide
-                  key={clip.id}
-                  clip={clip}
-                  drama={drama}
-                  isActive={idx === activeIndex}
-                  isNearActive={isNear}
-                  isFirstClip={idx === 0}
-                  showFirstClipLogoReveal={showFirstClipLogoReveal}
-                  isMuted={isMuted}
-                  onToggleMute={() => setIsMuted((m) => !m)}
-                  onUnmuteFromAutoplayNotice={() => setIsMuted(false)}
-                  isLiked={likedIds.has(clip.id)}
-                  onToggleLike={handleToggleLike}
-                  isWatchlisted={isWatchlisted(clip.dramaId)}
-                  onToggleWatchlist={(d) => {
-                    if (d) onToggleWatchlist(d);
-                  }}
-                  onWatchFullEpisode={(targetClip) => {
-                    const d = dramaById.get(targetClip.dramaId);
-                    if (d) {
-                      onClose();
-                      onOpenDramaEpisode(
-                        d,
-                        targetClip.episodeNumber || 1,
-                        targetClip.audio || 'Hindi Dubbed',
-                        targetClip.startTime
-                      );
-                    }
-                  }}
-                  transparentLogoSrc={transparentLogoSrc}
-                  isPausedExternally={false}
-                />
-              );
-            })}
-          </div>
-
-          {/* Floating Up / Down Clip Switcher Controls */}
-          {visibleClips.length > 1 && (
-            <div className="fixed left-3 sm:left-6 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 pointer-events-auto">
-              <button
-                type="button"
-                onClick={() => scrollToClipIndex(activeIndex - 1)}
-                disabled={activeIndex <= 0}
-                aria-label="Previous Clip"
-                className="flex flex-col items-center justify-center w-11 py-2 rounded-2xl bg-black/65 hover:bg-black/85 border border-white/20 text-white backdrop-blur-md shadow-lg transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-              >
-                <ChevronUp className="w-4 h-4" />
-                <span className="text-[9px] font-black uppercase tracking-wider mt-0.5">Prev</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToClipIndex(activeIndex + 1)}
-                disabled={activeIndex >= visibleClips.length - 1}
-                aria-label="Next Clip"
-                className="flex flex-col items-center justify-center w-11 py-2 rounded-2xl bg-black/65 hover:bg-black/85 border border-white/20 text-white backdrop-blur-md shadow-lg transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-              >
-                <span className="text-[9px] font-black uppercase tracking-wider mb-0.5">Next</span>
-                <ChevronDown className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-        </>
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          onWheel={(e) => e.stopPropagation()}
+          className="flex-1 w-full h-full snap-y snap-mandatory overflow-y-scroll overscroll-contain touch-pan-y no-scrollbar"
+        >
+          {visibleClips.map((clip, idx) => {
+            const drama = dramaById.get(clip.dramaId);
+            const isNear = idx >= activeIndex - 1 && idx <= activeIndex + 2;
+            return (
+              <ClipSlide
+                key={clip.id}
+                clip={clip}
+                drama={drama}
+                isActive={idx === activeIndex}
+                isNearActive={isNear}
+                isFirstClip={idx === 0}
+                showFirstClipLogoReveal={showFirstClipLogoReveal}
+                isMuted={isMuted}
+                onToggleMute={() => setIsMuted((m) => !m)}
+                onUnmuteFromAutoplayNotice={() => setIsMuted(false)}
+                isLiked={likedIds.has(clip.id)}
+                onToggleLike={handleToggleLike}
+                isWatchlisted={isWatchlisted(clip.dramaId)}
+                onToggleWatchlist={(d) => {
+                  if (d) onToggleWatchlist(d);
+                }}
+                onWatchFullEpisode={(targetClip) => {
+                  const d = dramaById.get(targetClip.dramaId);
+                  if (d) {
+                    onClose();
+                    onOpenDramaEpisode(
+                      d,
+                      targetClip.episodeNumber || 1,
+                      targetClip.audio || 'Hindi Dubbed',
+                      targetClip.startTime
+                    );
+                  }
+                }}
+                transparentLogoSrc={transparentLogoSrc}
+                isPausedExternally={false}
+                isUnder18={isUnder18}
+              />
+            );
+          })}
+        </div>
       )}
     </div>
   );

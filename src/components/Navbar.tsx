@@ -24,7 +24,7 @@ import {
 import { ParticleMode } from './SakuraCanvas';
 import { VipProfile } from '../types/drama';
 import { VipStats, getVipRankMeta } from '../services/vipPlayerHelper';
-import { AsiaFlixVectorLogo } from './AnimatedChannelLogo';
+import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
 import { useAppInstallEnabled } from '../services/videoEditsService';
 
@@ -68,8 +68,8 @@ interface NavbarProps {
   isMusicOpen?: boolean;
   isRouletteOpen?: boolean;
   onOpenLanguage?: () => void;
-  onOpenStream?: () => void;
-  isStreamTabActive?: boolean;
+  activeAppTab?: 'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile';
+  onOpenStreamTab?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -107,16 +107,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   isMusicOpen = false,
   isRouletteOpen = false,
   onOpenAppUpdate,
-  hasAppUpdate: _hasAppUpdate = false,
+  hasAppUpdate = false,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
   isUserBirthdayToday = false,
   onOpenLanguage,
-  onOpenStream,
-  isStreamTabActive = false,
+  activeAppTab = 'home',
+  onOpenStreamTab,
 }) => {
   const { t } = useAppTranslation();
   const appInstallEnabled = useAppInstallEnabled();
+  const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const logoClicksRef = useRef(0);
   const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -187,7 +188,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     return (
       <header className="sticky top-0 z-50 w-full bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_8px_30px_rgba(0,0,0,0.28)]">
         {/* Main Native App Top Bar */}
-        <div className="max-w-[1440px] mx-auto h-14 px-4 flex items-center justify-between gap-3">
+        <div className="max-w-[1440px] mx-auto h-14 px-3 md:px-4 flex items-center justify-between gap-2 w-full">
           {/* Left: Official Brand Emblem + Title */}
           <button
             type="button"
@@ -195,44 +196,53 @@ export const Navbar: React.FC<NavbarProps> = ({
               if (onGoHome) onGoHome();
               handleLogoClick(e);
             }}
-            className="flex items-center gap-2.5 min-w-0 cursor-pointer select-none group"
+            className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0 cursor-pointer select-none group"
           >
             <div className="relative shrink-0 bg-transparent border-none shadow-none">
-              <AsiaFlixVectorLogo size={38} className="drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)]" />
+              <img
+                src={transparentLogoSrc}
+                alt="AsiaFlix Prime"
+                referrerPolicy="no-referrer"
+                style={{
+                  background: 'transparent',
+                  mixBlendMode: transparentLogoSrc.startsWith('data:image/png') ? 'normal' : 'screen',
+                }}
+                className="h-8 sm:h-10 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
+              />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
                   🎈
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-              <span className="text-base sm:text-lg font-black tracking-tight text-white whitespace-nowrap group-hover:text-red-400 transition-colors">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 whitespace-nowrap">
+              <span className="text-sm sm:text-lg font-black tracking-tight text-white whitespace-nowrap group-hover:text-red-400 transition-colors">
                 AsiaFlix
               </span>
-              <span className="bg-[#e50914] text-white text-[9px] font-black tracking-wider px-1.5 py-0.5 rounded shrink-0">
+              <span className="bg-[#e50914] text-white text-[8px] sm:text-[9px] font-black tracking-wider px-1.5 py-0.5 rounded shrink-0">
                 PRIME
               </span>
             </div>
           </button>
 
           {/* Right: Mini Avatar Chip (VIP Profile), Notifications Bell, and 3-Lines Category Drawer */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {onOpenProfile && (
               <button
                 type="button"
                 onClick={onOpenProfile}
-                className="h-9 pl-1.5 pr-2.5 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-white flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                className="w-8 h-8 md:w-auto md:h-9 md:pl-1.5 md:pr-2.5 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-white flex items-center justify-center md:gap-1.5 transition-all cursor-pointer shrink-0"
                 aria-label="Open VIP Profile"
                 title={vipProfile ? `${vipProfile.name} • VIP Profile` : 'Create VIP Profile'}
               >
-                <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#e50914] to-rose-700 flex items-center justify-center text-[11px] font-black text-white overflow-hidden shadow">
+                <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#e50914] to-rose-700 flex items-center justify-center text-[11px] font-black text-white overflow-hidden shadow shrink-0">
                   {vipProfile?.avatar && (vipProfile.avatar.startsWith('data:image') || vipProfile.avatar.startsWith('http')) ? (
                     <img src={vipProfile.avatar} alt={vipProfile.name} className="w-full h-full object-cover" />
                   ) : (
                     (vipProfile?.name?.trim()?.[0] || 'A').toUpperCase()
                   )}
                 </span>
-                <span className="text-[11px] font-extrabold max-w-[68px] truncate">
+                <span className="hidden md:inline text-[11px] font-extrabold max-w-[110px] truncate">
                   {vipProfile?.name || 'Account'}
                 </span>
               </button>
@@ -241,7 +251,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={onOpenNotifications}
-              className="relative w-10 h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="relative w-8 h-8 md:w-10 md:h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
               aria-label="Release Notifications"
               title="Notifications"
             >
@@ -257,7 +267,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={onOpenLanguage}
-                className="w-10 h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-sky-300 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-8 h-8 md:w-10 md:h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-sky-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 aria-label="App Language"
                 title="App Language"
               >
@@ -269,7 +279,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={onOpenAppMenu}
-                className="h-10 px-3 rounded-xl bg-white/[0.08] hover:bg-[#e50914] border border-white/15 hover:border-[#e50914] text-white flex items-center gap-1 transition-all cursor-pointer shadow-sm"
+                className="h-8 px-2.5 md:h-10 md:px-3 rounded-xl bg-white/[0.08] hover:bg-[#e50914] border border-white/15 hover:border-[#e50914] text-white flex items-center gap-1 transition-all cursor-pointer shadow-sm shrink-0"
                 aria-label="Open App Menu"
                 title="Categories & Options Menu"
               >
@@ -284,7 +294,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {onSelectAppQuickChip && (
           <div className="max-w-[1440px] mx-auto px-4 pb-2.5 pt-0.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
             {appQuickChips.map((chip) => {
-              const isActive = activeAppQuickChip === chip.id;
+              const isActive = activeAppTab === 'home' && activeAppQuickChip === chip.id;
               return (
                 <button
                   key={chip.id}
@@ -300,14 +310,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
               );
             })}
-            {onOpenStream && (
+            {onOpenStreamTab && (
               <button
                 type="button"
-                onClick={onOpenStream}
+                onClick={onOpenStreamTab}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
-                  isStreamTabActive
-                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff4d6d] shadow-[0_0_12px_rgba(229,9,20,0.45)]'
-                    : 'bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border-white/10'
+                  activeAppTab === 'stream'
+                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff1e56] shadow-[0_0_14px_rgba(229,9,20,0.5)]'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] text-rose-200 border-[#ff1e56]/30'
                 }`}
               >
                 📡 Stream
@@ -338,10 +348,16 @@ export const Navbar: React.FC<NavbarProps> = ({
     <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_10px_30px_rgba(0,0,0,0.28)] transition-all">
       <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2 w-full">
         {/* Brand */}
-        <div className="flex items-center gap-2 shrink-0 min-w-0">
-          <div onClick={handleLogoClick} className="flex items-center gap-2 group cursor-pointer select-none shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+          <div onClick={handleLogoClick} className="flex items-center gap-1.5 sm:gap-2 group cursor-pointer select-none shrink-0">
             <div className="relative shrink-0 flex items-center justify-center bg-transparent border-none shadow-none">
-              <AsiaFlixVectorLogo size={40} className="drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-transform" />
+              <img
+                src={transparentLogoSrc}
+                alt="AsiaFlix Prime"
+                referrerPolicy="no-referrer"
+                style={{ background: 'transparent' }}
+                className="h-8 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-transform shrink-0"
+              />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">
                   🎈
@@ -352,11 +368,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </div>
             <div className="shrink-0 whitespace-nowrap flex flex-col justify-center">
-              <div className="flex items-center gap-1.5 leading-none whitespace-nowrap">
-                <span className="text-base md:text-xl font-black tracking-tight text-white whitespace-nowrap group-hover:text-red-500 transition-colors">
+              <div className="flex items-center gap-1 sm:gap-1.5 leading-none whitespace-nowrap">
+                <span className="text-sm md:text-xl font-black tracking-tight text-white whitespace-nowrap group-hover:text-red-500 transition-colors">
                   AsiaFlix
                 </span>
-                <span className="bg-[#e50914] text-white text-[9px] md:text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded shadow-sm shrink-0">
+                <span className="bg-[#e50914] text-white text-[8px] md:text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded shadow-sm shrink-0">
                   PRIME
                 </span>
               </div>
@@ -505,16 +521,23 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Universal 1-Tap Catalog & App Sync Trigger */}
+          {/* Universal 1-Tap OTA App & Website Update Trigger */}
           {onOpenAppUpdate && (
             <button
               type="button"
               onClick={onOpenAppUpdate}
-              className="relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-xs md:text-[13px] font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 border bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-200 hover:text-white shadow-[0_0_10px_rgba(16,185,129,0.2)]"
-              title="Sync Live Catalog & App"
+              className={`relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-xs md:text-[13px] font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
+                hasAppUpdate
+                  ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/25 hover:from-[#e50914]/35 hover:to-[#ff1e56]/35 border-[#ff1e56]/60 text-white shadow-[0_0_16px_rgba(229,9,20,0.35)]'
+                  : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-200 hover:text-white shadow-[0_0_10px_rgba(16,185,129,0.2)]'
+              }`}
+              title={hasAppUpdate ? 'New Update Available!' : 'App Updated — Check Sync Status'}
             >
-              <RefreshCw className="w-3.5 h-3.5 text-zinc-300" />
+              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#ff1e56]' : 'text-zinc-300'}`} />
               <span>{t('appUpdate')}</span>
+              {hasAppUpdate && (
+                <span className="w-2 h-2 rounded-full bg-[#ff1e56]" />
+              )}
             </button>
           )}
 
@@ -680,16 +703,15 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             );
           })}
-          {onOpenStream && (
+          {onOpenStreamTab && (
             <button
               type="button"
-              onClick={onOpenStream}
-              className={`px-3 py-1 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
-                isStreamTabActive
-                  ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-                  : 'bg-white/[0.04] border-white/10 text-zinc-200 hover:bg-white/[0.12] hover:text-white'
+              onClick={onOpenStreamTab}
+              className={`px-3 py-1 rounded-full text-[11px] sm:text-xs whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                activeAppTab === 'stream'
+                  ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white font-bold border-[#ff1e56] shadow-[0_0_14px_rgba(229,9,20,0.45)]'
+                  : 'bg-white/[0.04] hover:bg-white/[0.12] text-rose-200 font-semibold border-[#ff1e56]/30'
               }`}
-              title="Browse All Streamable Dramas & Episodes"
             >
               📡 Stream
             </button>

@@ -1,53 +1,3 @@
-export const USER_AGE_STORAGE_KEY = 'asiaflix_user_age';
-export const USER_AGE_UPDATED_EVENT = 'asiaflix:user-age-updated';
-
-export function computeAgeFromDob(dob?: string | null): number | null {
-  const raw = (dob || '').trim();
-  if (!raw) return null;
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  const now = new Date();
-  let age = now.getFullYear() - parsed.getFullYear();
-  const monthDiff = now.getMonth() - parsed.getMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < parsed.getDate())) {
-    age -= 1;
-  }
-  if (!Number.isFinite(age) || age < 1 || age > 120) return null;
-  return age;
-}
-
-export function getStoredUserAge(): number | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(USER_AGE_STORAGE_KEY);
-    if (!raw) return null;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 1 || n > 120) return null;
-    return Math.floor(n);
-  } catch {
-    return null;
-  }
-}
-
-export function setStoredUserAge(age: number | null): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (age === null || !Number.isFinite(age) || age < 1) {
-      localStorage.removeItem(USER_AGE_STORAGE_KEY);
-    } else {
-      localStorage.setItem(USER_AGE_STORAGE_KEY, String(Math.floor(Math.min(120, age))));
-    }
-    window.dispatchEvent(new CustomEvent(USER_AGE_UPDATED_EVENT, { detail: { age } }));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function isUserUnder18(explicitAge?: number | null): boolean {
-  const age = typeof explicitAge === 'number' && Number.isFinite(explicitAge) ? explicitAge : getStoredUserAge();
-  return age !== null && age < 18;
-}
-
 export interface AgeRatingMeta {
   label: string;
   is18Plus: boolean;
@@ -96,3 +46,23 @@ export function getAgeRatingMeta(ageRating?: string, fallback: string = 'UA 16+'
       'bg-sky-500/15 text-sky-300 border border-sky-500/40 shadow-[0_0_8px_rgba(56,189,248,0.2)]',
   };
 }
+
+export function computeUserAge(dob?: string | null): number | null {
+  const cleanDob = (dob || '').trim();
+  if (!cleanDob) return null;
+  const birthDate = new Date(cleanDob.includes('T') ? cleanDob : `${cleanDob}T00:00:00`);
+  if (Number.isNaN(birthDate.getTime())) return null;
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 120 ? age : null;
+}
+
+export function isUnder18User(profile?: { dob?: string | null } | null): boolean {
+  const age = computeUserAge(profile?.dob);
+  return age !== null && age < 18;
+}
+

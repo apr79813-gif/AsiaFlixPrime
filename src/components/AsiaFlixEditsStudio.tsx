@@ -62,11 +62,6 @@ import {
   resolveOkRuOrVkNativeStream,
   resolveUniversalVideoSource,
 } from '../services/vipPlayerHelper';
-import {
-  AnimatedChannelLogo,
-  OFFICIAL_WATERMARK_LOGO_URL,
-  useTransparentLogo,
-} from './AnimatedChannelLogo';
 
 interface AsiaFlixEditsStudioProps {
   dramas: DramaItem[];
@@ -119,11 +114,9 @@ function estimateClipDuration(seedStr: string, fallback = '03:24'): string {
 export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   dramas,
   preselectedDramaId,
-  customLogoUrl,
   onSaved,
   onClose,
 }) => {
-  const transparentLogoUrl = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   // 100% live channel catalog ONLY (zero hardcoded static strings like "Nine to Six")
   const mediaCatalog = useMemo<ChannelMediaItem[]>(() => {
     const items: ChannelMediaItem[] = [];
@@ -368,7 +361,6 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   const hlsRef = useRef<Hls | null>(null);
   const [resolvedPreviewUrl, setResolvedPreviewUrl] = useState<string>('');
   const [isIframePreview, setIsIframePreview] = useState(false);
-  const [monitorScaleMode, setMonitorScaleMode] = useState<'520' | '300' | '100'>('520');
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(204);
@@ -1344,43 +1336,17 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                     <span>Video Track Hidden</span>
                   </div>
                 ) : isIframePreview ? (
-                  <div className="relative w-full h-full overflow-hidden bg-black">
-                    <iframe
-                      src={resolvedPreviewUrl}
-                      title={activeMediaItem.title}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width:
-                          monitorScaleMode === '520'
-                            ? '520%'
-                            : monitorScaleMode === '300'
-                            ? '300%'
-                            : '100%',
-                        height:
-                          monitorScaleMode === '520'
-                            ? '520%'
-                            : monitorScaleMode === '300'
-                            ? '300%'
-                            : '100%',
-                        transform:
-                          monitorScaleMode === '520'
-                            ? 'scale(0.1923077)'
-                            : monitorScaleMode === '300'
-                            ? 'scale(0.3333333)'
-                            : activeTransform.transform,
-                        transformOrigin: 'top left',
-                        filter: activeFilter,
-                        clipPath: activeTransform.clipPath,
-                        opacity: activeTransform.opacity,
-                        border: 'none',
-                      }}
-                      className="border-0 bg-black"
-                      allow="autoplay; fullscreen; encrypted-media"
-                      allowFullScreen
-                    />
-                  </div>
+                  <iframe
+                    src={resolvedPreviewUrl}
+                    title={activeMediaItem.title}
+                    style={{
+                      filter: activeFilter,
+                      transform: activeTransform.transform,
+                      clipPath: activeTransform.clipPath,
+                      opacity: activeTransform.opacity,
+                    }}
+                    className="w-full h-full border-0"
+                  />
                 ) : (
                   <video
                     ref={monitorVideoRef}
@@ -1487,10 +1453,6 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                     className="pointer-events-none absolute inset-0 z-10"
                   />
                 )}
-
-                {draftProfile.brandWatermarkCorner !== 'hidden' && (
-                  <AnimatedChannelLogo src={transparentLogoUrl} />
-                )}
               </div>
 
               {/* Monitor Transport Bar */}
@@ -1527,18 +1489,6 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setMonitorScaleMode((prev) =>
-                        prev === '520' ? '300' : prev === '300' ? '100' : '520'
-                      )
-                    }
-                    className="px-2 h-8 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 border border-purple-400/40 text-purple-200 text-[10px] font-black cursor-pointer"
-                    title="Cycle Monitor Embed Scale (520% Ultra-Micro -> 300% -> 100%)"
-                  >
-                    🔍 {monitorScaleMode}%
-                  </button>
                   <button
                     type="button"
                     onClick={() => setIsMuted((m) => !m)}

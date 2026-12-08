@@ -1,11 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 export const OFFICIAL_WATERMARK_LOGO_URL = '/logo-watermark.png';
-export const FALLBACK_PWA_LOGO_URL = '/pwa-512x512.png';
 export const FALLBACK_RAW_LOGO_URL =
   'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
 
-export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v8';
+export const CLEAN_LOGO_STORAGE_KEY = 'asiaflix_clean_logo_v6';
 
 const transparentLogoCache = new Map<string, string>();
 const transparentLogoInflight = new Map<string, Promise<string>>();
@@ -140,8 +139,9 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
             const g = data[i + 1];
             const b = data[i + 2];
             const maxC = Math.max(r, g, b);
-            // Strip ALL black/dark pixels (max(r,g,b) < 85) both outside sphere & inside center triangle cutout
-            if (maxC < 85) {
+            const minC = Math.min(r, g, b);
+            const sat = maxC - minC;
+            if (maxC < 90 && sat < 32) {
               data[i + 3] = 0;
             }
           }
@@ -161,8 +161,6 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
         } catch {
           if (allowProxy) {
             attemptLoad(`/api/image-proxy?url=${encodeURIComponent(candidate)}`, false, allowFallbackUrl);
-          } else if (allowFallbackUrl && candidate !== FALLBACK_PWA_LOGO_URL && candidate !== FALLBACK_RAW_LOGO_URL) {
-            attemptLoad(FALLBACK_PWA_LOGO_URL, false, true);
           } else if (allowFallbackUrl && candidate !== FALLBACK_RAW_LOGO_URL) {
             attemptLoad(FALLBACK_RAW_LOGO_URL, true, false);
           } else {
@@ -173,8 +171,6 @@ export async function getTransparentOfficialLogoDataUrl(rawUrl?: string): Promis
       img.onerror = () => {
         if (allowProxy) {
           attemptLoad(`/api/image-proxy?url=${encodeURIComponent(candidate)}`, false, allowFallbackUrl);
-        } else if (allowFallbackUrl && candidate !== FALLBACK_PWA_LOGO_URL && candidate !== FALLBACK_RAW_LOGO_URL) {
-          attemptLoad(FALLBACK_PWA_LOGO_URL, false, true);
         } else if (allowFallbackUrl && candidate !== FALLBACK_RAW_LOGO_URL) {
           attemptLoad(FALLBACK_RAW_LOGO_URL, true, false);
         } else {
@@ -235,213 +231,6 @@ export function useTransparentLogo(rawUrl?: string): string {
   return resolved;
 }
 
-interface AsiaFlixVectorLogoProps {
-  size?: number;
-  compact?: boolean;
-  variant?: 'icon' | 'vertical';
-  animated?: boolean;
-  className?: string;
-}
-
-export const AsiaFlixVectorLogo: React.FC<AsiaFlixVectorLogoProps> = ({
-  size = 36,
-  compact = false,
-  variant = 'icon',
-  animated = true,
-  className = '',
-}) => {
-  const uid = React.useId().replace(/[^a-zA-Z0-9]/g, '');
-  const dim = compact ? 28 : size;
-  const transparentLogoUrl = useTransparentLogo(OFFICIAL_WATERMARK_LOGO_URL);
-  const [imgFailed, setImgFailed] = useState(false);
-
-  // Exact 3D Swirling Ribbon Sphere SVG (3 overlapping 3D ribbons around a TRUE transparent rounded-triangle center cutout)
-  const sphereSvg = (
-    <svg
-      width={dim}
-      height={dim}
-      viewBox="0 0 120 120"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      style={{
-        background: 'transparent',
-        filter: 'drop-shadow(0 5px 14px rgba(244, 63, 94, 0.45))',
-      }}
-      className={`select-none shrink-0 overflow-visible ${animated ? 'afp-sphere-spin-sheen' : ''}`}
-      aria-hidden="true"
-    >
-      <defs>
-        <mask id={`afp-tri-cutout-${uid}`}>
-          <rect width="120" height="120" fill="black" />
-          <circle cx="60" cy="60" r="52" fill="white" />
-          {/* Rounded-triangle center cutout — black in mask makes center 100% transparent */}
-          <path
-            d="M45.5 38.5C45.5 34.4 50.0 31.8 53.5 34.0L83.2 52.8C86.6 54.9 86.6 59.9 83.2 62.0L53.5 80.8C50.0 83.0 45.5 80.4 45.5 76.3V38.5Z"
-            fill="black"
-          />
-        </mask>
-        <linearGradient id={`afp-rib-orange-${uid}`} x1="22" y1="8" x2="104" y2="70" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FF7A00" />
-          <stop offset="48%" stopColor="#FF5500" />
-          <stop offset="100%" stopColor="#F43F5E" />
-        </linearGradient>
-        <linearGradient id={`afp-rib-crimson-${uid}`} x1="8" y1="24" x2="86" y2="108" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FF5500" />
-          <stop offset="52%" stopColor="#F43F5E" />
-          <stop offset="100%" stopColor="#9D0B3C" />
-        </linearGradient>
-        <linearGradient id={`afp-rib-magenta-${uid}`} x1="112" y1="36" x2="26" y2="112" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#F43F5E" />
-          <stop offset="55%" stopColor="#D946EF" />
-          <stop offset="100%" stopColor="#A21CAF" />
-        </linearGradient>
-        <linearGradient id={`afp-rib-shadow-${uid}`} x1="18" y1="86" x2="72" y2="56" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#3B0419" stopOpacity="0.72" />
-          <stop offset="100%" stopColor="#3B0419" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-
-      <g mask={`url(#afp-tri-cutout-${uid})`}>
-        {/* Ribbon 1 (Crimson left/core base swirl) */}
-        <circle cx="60" cy="60" r="53" fill={`url(#afp-rib-crimson-${uid})`} />
-
-        {/* Ribbon 2 (Orange top-right 3D overlapping arc) */}
-        <path
-          d="M52 4C86 4 114 28 116 62C102 44 82 36 58 34C44 33 38 18 52 4Z"
-          fill={`url(#afp-rib-orange-${uid})`}
-        />
-        <path
-          d="M12 46C18 18 42 5 64 8C48 22 44 46 47 78C31 82 14 68 12 46Z"
-          fill={`url(#afp-rib-orange-${uid})`}
-          opacity="0.88"
-        />
-
-        {/* Ribbon 3 (Magenta bottom-right sweeping curl) */}
-        <path
-          d="M114 48C118 82 94 114 56 115C32 115 15 98 11 76C29 90 54 88 76 74C96 61 106 54 114 48Z"
-          fill={`url(#afp-rib-magenta-${uid})`}
-        />
-
-        {/* 3D ribbon crease fold shadow */}
-        <path
-          d="M16 74C24 92 48 96 72 80C54 85 34 80 20 64Z"
-          fill={`url(#afp-rib-shadow-${uid})`}
-        />
-
-        {/* Subtle glossy highlight along top curve */}
-        <ellipse
-          cx="46"
-          cy="22"
-          rx="20"
-          ry="7"
-          fill="white"
-          fillOpacity="0.22"
-          transform="rotate(-24 46 22)"
-        />
-      </g>
-    </svg>
-  );
-
-  if (variant === 'vertical') {
-    const titleSize = Math.max(10, Math.round(dim * 0.34));
-    const primeSize = Math.max(6.5, Math.round(dim * 0.165));
-    const verticalWidth = Math.max(46, Math.round(dim * 1.45));
-    return (
-      <div
-        className={`inline-flex flex-col items-center justify-center bg-transparent select-none ${
-          animated ? 'afp-logo-float-glow' : ''
-        } ${className}`}
-        style={{ background: 'transparent' }}
-      >
-        <style>{`
-          @keyframes afpFloatGlow {
-            0%, 100% {
-              transform: translateY(-2.5px) scale(1);
-              filter: drop-shadow(0 4px 14px rgba(244, 63, 94, 0.45));
-            }
-            50% {
-              transform: translateY(2.5px) scale(1.03);
-              filter: drop-shadow(0 6px 20px rgba(255, 85, 0, 0.62));
-            }
-          }
-          .afp-logo-float-glow {
-            animation: afpFloatGlow 3.6s ease-in-out infinite;
-          }
-        `}</style>
-        {!imgFailed && transparentLogoUrl ? (
-          <img
-            src={transparentLogoUrl}
-            alt="AsiaFlix Prime"
-            onError={() => setImgFailed(true)}
-            style={{ width: `${verticalWidth}px`, height: 'auto', background: 'transparent' }}
-            className="object-contain select-none pointer-events-none"
-          />
-        ) : (
-          <>
-            {sphereSvg}
-            <span
-              style={{
-                fontSize: `${titleSize}px`,
-                lineHeight: 1.04,
-                textShadow: '0 2px 8px rgba(0, 0, 0, 0.92), 0 0 12px rgba(0, 0, 0, 0.65)',
-              }}
-              className="mt-0.5 font-black tracking-tight text-white whitespace-nowrap"
-            >
-              AsiaFlix
-            </span>
-            <div className="mt-0.5 flex items-center justify-center gap-1 whitespace-nowrap">
-              <span
-                style={{ width: `${Math.max(8, Math.round(dim * 0.24))}px` }}
-                className="h-[1.5px] rounded-full bg-gradient-to-r from-transparent to-[#ff1e56]"
-              />
-              <span
-                style={{
-                  fontSize: `${primeSize}px`,
-                  letterSpacing: '0.24em',
-                  textShadow: '0 1px 6px rgba(0, 0, 0, 0.95)',
-                }}
-                className="font-black text-[#ff2a5f] uppercase leading-none"
-              >
-                PRIME
-              </span>
-              <span
-                style={{ width: `${Math.max(8, Math.round(dim * 0.24))}px` }}
-                className="h-[1.5px] rounded-full bg-gradient-to-l from-transparent to-[#ff1e56]"
-              />
-            </div>
-          </>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className={`inline-flex items-center justify-center bg-transparent ${
-        animated ? 'afp-logo-float-glow' : ''
-      } ${className}`}
-      style={{ background: 'transparent' }}
-    >
-      <style>{`
-        @keyframes afpFloatGlow {
-          0%, 100% {
-            transform: translateY(-2px) scale(1);
-            filter: drop-shadow(0 4px 12px rgba(244, 63, 94, 0.42));
-          }
-          50% {
-            transform: translateY(2px) scale(1.03);
-            filter: drop-shadow(0 6px 18px rgba(255, 85, 0, 0.58));
-          }
-        }
-        .afp-logo-float-glow {
-          animation: afpFloatGlow 3.6s ease-in-out infinite;
-        }
-      `}</style>
-      {sphereSvg}
-    </div>
-  );
-};
-
 interface AnimatedChannelLogoProps {
   src?: string;
   alt?: string;
@@ -451,41 +240,21 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
   src,
   alt = 'AsiaFlix Prime',
 }) => {
-  const cleanLogo = useTransparentLogo(src || OFFICIAL_WATERMARK_LOGO_URL);
-  const [imgErr, setImgErr] = useState(false);
+  const transparentLogo = useTransparentLogo(src || OFFICIAL_WATERMARK_LOGO_URL);
+  const isCleanPng = transparentLogo.startsWith('data:image/png');
 
   return (
     <div
-      className="pointer-events-none select-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 bg-transparent border-0 shadow-none"
-      style={{ background: 'transparent' }}
-      aria-label={alt}
+      className="pointer-events-none select-none absolute top-3 right-3.5 z-[28] bg-transparent border-none shadow-none p-0"
+      aria-hidden="true"
     >
-      <style>{`
-        @keyframes afpCornerFloatGlow {
-          0%, 100% {
-            transform: translateY(-2px) scale(1);
-            filter: drop-shadow(0 3px 10px rgba(244, 63, 94, 0.45));
-          }
-          50% {
-            transform: translateY(2px) scale(1.03);
-            filter: drop-shadow(0 5px 16px rgba(255, 85, 0, 0.62));
-          }
-        }
-        .afp-corner-float-glow {
-          animation: afpCornerFloatGlow 3.6s ease-in-out infinite;
-        }
-      `}</style>
-      {!imgErr && cleanLogo ? (
-        <img
-          src={cleanLogo}
-          alt={alt}
-          onError={() => setImgErr(true)}
-          style={{ background: 'transparent' }}
-          className="w-12 sm:w-14 h-auto object-contain select-none afp-corner-float-glow"
-        />
-      ) : (
-        <AsiaFlixVectorLogo variant="vertical" size={34} animated />
-      )}
+      <img
+        src={transparentLogo}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        style={{ background: 'transparent', mixBlendMode: isCleanPng ? 'normal' : 'screen' }}
+        className="h-10 sm:h-12 w-auto object-contain opacity-85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] select-none"
+      />
     </div>
   );
 };
@@ -495,9 +264,8 @@ export interface IntroAudioHandle {
 }
 
 /**
- * Synthesizes an 11-second crimson-fire & Dolby cinema WebAudio SFX score
- * (deep sub-bass boom, filtered pink-noise fire crackle/whoosh, metallic riser,
- * and harmonic Maj9 resolution chord — zero speech/TTS).
+ * Synthesizes a 3.5-second Dolby-style cinema sub-bass thump & warm crystal harmonic chord
+ * using WebAudio API. Synced tightly to the 3.5-second original-logo intro sequence.
  */
 export function startAsiaFlixIntroAudio(): IntroAudioHandle {
   if (typeof window === 'undefined') {
@@ -523,47 +291,48 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     }
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -14;
+    compressor.threshold.value = -15;
     compressor.knee.value = 18;
     compressor.ratio.value = 4.5;
-    compressor.attack.value = 0.008;
-    compressor.release.value = 0.35;
+    compressor.attack.value = 0.006;
+    compressor.release.value = 0.3;
 
     masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(0.84, ctx.currentTime);
+    masterGain.gain.setValueAtTime(0.86, ctx.currentTime);
     masterGain.connect(compressor);
     compressor.connect(ctx.destination);
 
     const t0 = ctx.currentTime;
 
-    // 1. Sub-bass thump boom (55 Hz -> 28 Hz) at start & mid vortex impact
+    // 0.06s: Dolby-style sub-bass thump (56 Hz -> 34 Hz)
     const subFilter = ctx.createBiquadFilter();
     subFilter.type = 'lowpass';
-    subFilter.frequency.setValueAtTime(170, t0);
+    subFilter.frequency.setValueAtTime(175, t0);
     subFilter.connect(masterGain);
 
     const triggerSubThump = (startOffset: number, peakGain: number, decaySec: number) => {
       if (!ctx) return;
       const start = t0 + startOffset;
+
       const oscSub = ctx.createOscillator();
       oscSub.type = 'sine';
-      oscSub.frequency.setValueAtTime(55, start);
-      oscSub.frequency.exponentialRampToValueAtTime(28, start + Math.min(0.85, decaySec));
+      oscSub.frequency.setValueAtTime(56, start);
+      oscSub.frequency.exponentialRampToValueAtTime(34, start + Math.min(0.48, decaySec));
 
       const oscWarm = ctx.createOscillator();
       oscWarm.type = 'triangle';
-      oscWarm.frequency.setValueAtTime(82, start);
-      oscWarm.frequency.exponentialRampToValueAtTime(36, start + 0.45);
+      oscWarm.frequency.setValueAtTime(84, start);
+      oscWarm.frequency.exponentialRampToValueAtTime(42, start + 0.3);
 
       const gMain = ctx.createGain();
       gMain.gain.setValueAtTime(0.0001, start);
-      gMain.gain.linearRampToValueAtTime(peakGain, start + 0.025);
+      gMain.gain.linearRampToValueAtTime(peakGain, start + 0.02);
       gMain.gain.exponentialRampToValueAtTime(0.0001, start + decaySec);
 
       const gWarm = ctx.createGain();
       gWarm.gain.setValueAtTime(0.0001, start);
-      gWarm.gain.linearRampToValueAtTime(peakGain * 0.25, start + 0.02);
-      gWarm.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
+      gWarm.gain.linearRampToValueAtTime(peakGain * 0.25, start + 0.018);
+      gWarm.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
 
       oscSub.connect(gMain);
       oscWarm.connect(gWarm);
@@ -572,100 +341,38 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
 
       oscSub.start(start);
       oscWarm.start(start);
-      oscSub.stop(start + decaySec + 0.06);
-      oscWarm.stop(start + 0.5);
+      oscSub.stop(start + decaySec + 0.05);
+      oscWarm.stop(start + 0.34);
     };
 
-    triggerSubThump(0.05, 0.85, 1.1);
-    triggerSubThump(5.55, 0.72, 1.0);
+    triggerSubThump(0.06, 0.94, 0.85);
 
-    // 2. Filtered pink-noise fire crackle & rising whoosh sweep (0.4s - 8.5s)
-    const bufferSec = 8.4;
-    const sampleRate = ctx.sampleRate || 44100;
-    const frameCount = Math.floor(sampleRate * bufferSec);
-    const noiseBuffer = ctx.createBuffer(1, frameCount, sampleRate);
-    const channelData = noiseBuffer.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < frameCount; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      const crackleBoost = Math.random() > 0.9965 ? (Math.random() - 0.5) * 1.4 : 0;
-      channelData[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.045 + crackleBoost));
-      b6 = white * 0.115926;
-    }
-
-    const noiseSrc = ctx.createBufferSource();
-    noiseSrc.buffer = noiseBuffer;
-    const fireFilter = ctx.createBiquadFilter();
-    fireFilter.type = 'bandpass';
-    fireFilter.Q.value = 1.6;
-    fireFilter.frequency.setValueAtTime(320, t0 + 0.4);
-    fireFilter.frequency.exponentialRampToValueAtTime(1450, t0 + 5.5);
-    fireFilter.frequency.exponentialRampToValueAtTime(2800, t0 + 7.8);
-    fireFilter.frequency.exponentialRampToValueAtTime(650, t0 + 8.7);
-
-    const fireGain = ctx.createGain();
-    fireGain.gain.setValueAtTime(0.0001, t0 + 0.4);
-    fireGain.gain.linearRampToValueAtTime(0.24, t0 + 1.8);
-    fireGain.gain.linearRampToValueAtTime(0.3, t0 + 5.6);
-    fireGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 8.75);
-
-    noiseSrc.connect(fireFilter);
-    fireFilter.connect(fireGain);
-    fireGain.connect(masterGain);
-    noiseSrc.start(t0 + 0.4);
-    noiseSrc.stop(t0 + 8.85);
-
-    // 3. Metallic riser shimmer (4.8s -> 8.2s)
-    const riserOsc = ctx.createOscillator();
-    riserOsc.type = 'sawtooth';
-    riserOsc.frequency.setValueAtTime(130.81, t0 + 4.8);
-    riserOsc.frequency.exponentialRampToValueAtTime(523.25, t0 + 8.1);
-    const riserFilter = ctx.createBiquadFilter();
-    riserFilter.type = 'lowpass';
-    riserFilter.frequency.setValueAtTime(420, t0 + 4.8);
-    riserFilter.frequency.exponentialRampToValueAtTime(2200, t0 + 8.1);
-    const riserGain = ctx.createGain();
-    riserGain.gain.setValueAtTime(0.0001, t0 + 4.8);
-    riserGain.gain.linearRampToValueAtTime(0.11, t0 + 7.7);
-    riserGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 8.35);
-    riserOsc.connect(riserFilter);
-    riserFilter.connect(riserGain);
-    riserGain.connect(masterGain);
-    riserOsc.start(t0 + 4.8);
-    riserOsc.stop(t0 + 8.4);
-
-    // 4. Warm Maj9 Crystal Chord Finale (5.6s -> 10.95s)
-    const chordStart = t0 + 5.6;
-    const chordEnd = t0 + 10.95;
+    // 0.22s - 3.35s: Warm Crystal Maj7 Swell + Prismatic Shimmer
+    const chordStart = t0 + 0.22;
+    const chordEnd = t0 + 3.35;
 
     const padBus = ctx.createGain();
     padBus.gain.setValueAtTime(0.0001, chordStart);
-    padBus.gain.linearRampToValueAtTime(0.24, chordStart + 0.85);
-    padBus.gain.linearRampToValueAtTime(0.26, t0 + 8.6);
+    padBus.gain.linearRampToValueAtTime(0.22, chordStart + 0.45);
+    padBus.gain.linearRampToValueAtTime(0.26, t0 + 1.65);
     padBus.gain.exponentialRampToValueAtTime(0.0001, chordEnd);
 
     const padLowPass = ctx.createBiquadFilter();
     padLowPass.type = 'lowpass';
-    padLowPass.Q.value = 1.1;
-    padLowPass.frequency.setValueAtTime(680, chordStart);
-    padLowPass.frequency.exponentialRampToValueAtTime(1950, t0 + 8.5);
+    padLowPass.Q.value = 1.05;
+    padLowPass.frequency.setValueAtTime(540, chordStart);
+    padLowPass.frequency.exponentialRampToValueAtTime(1420, t0 + 1.65);
     padLowPass.frequency.linearRampToValueAtTime(980, chordEnd);
 
     const wetGain = ctx.createGain();
-    wetGain.gain.value = 0.22;
+    wetGain.gain.value = 0.24;
     const delayL = ctx.createDelay(1.0);
-    delayL.delayTime.value = 0.19;
+    delayL.delayTime.value = 0.22;
     const delayR = ctx.createDelay(1.0);
-    delayR.delayTime.value = 0.29;
+    delayR.delayTime.value = 0.34;
     const verbDamp = ctx.createBiquadFilter();
     verbDamp.type = 'lowpass';
-    verbDamp.frequency.value = 1600;
+    verbDamp.frequency.value = 1500;
 
     padBus.connect(padLowPass);
     padLowPass.connect(masterGain);
@@ -676,15 +383,16 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
     verbDamp.connect(wetGain);
     wetGain.connect(masterGain);
 
+    // C4–E4–G4–B4–D5 warm cinema chord
     const maj9Freqs = [261.63, 329.63, 392.0, 493.88, 587.33];
     maj9Freqs.forEach((freq, idx) => {
       if (!ctx) return;
       const voiceGain = ctx.createGain();
-      voiceGain.gain.value = idx === 0 ? 0.24 : idx === 4 ? 0.09 : 0.15;
+      voiceGain.gain.value = idx === 0 ? 0.24 : idx === 4 ? 0.08 : 0.14;
 
       if (typeof ctx.createStereoPanner === 'function') {
         const pan = ctx.createStereoPanner();
-        pan.pan.value = (idx - 2) * 0.22;
+        pan.pan.value = (idx - 2) * 0.2;
         voiceGain.connect(pan);
         pan.connect(padBus);
       } else {
@@ -713,28 +421,28 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
       strTri.stop(chordEnd + 0.05);
     });
 
-    // Sparkle crystal chimes on logo reveal burst (8.1s)
-    [523.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
+    // 1.25s: Prismatic crystal bell overtone synced to light sweep
+    [523.25, 783.99, 1046.5].forEach((freq, i) => {
       if (!ctx) return;
-      const start = t0 + 8.1 + i * 0.14;
+      const start = t0 + 1.22 + i * 0.11;
       const bell = ctx.createOscillator();
       bell.type = 'sine';
       bell.frequency.setValueAtTime(freq, start);
       const bellGain = ctx.createGain();
       bellGain.gain.setValueAtTime(0.0001, start);
-      bellGain.gain.linearRampToValueAtTime(0.06 - i * 0.01, start + 0.04);
-      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.5);
+      bellGain.gain.linearRampToValueAtTime(0.055 - i * 0.012, start + 0.05);
+      bellGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.15);
       bell.connect(bellGain);
       bellGain.connect(padLowPass);
       bell.start(start);
-      bell.stop(start + 1.55);
+      bell.stop(start + 1.2);
     });
 
     const autoCloseId = window.setTimeout(() => {
       if (!stopped && ctx && ctx.state !== 'closed') {
         ctx.close().catch(() => {});
       }
-    }, 11350);
+    }, 3800);
     activeTimers.push(autoCloseId);
   } catch {
     // WebAudio blocked or unsupported — fail silently
@@ -750,10 +458,10 @@ export function startAsiaFlixIntroAudio(): IntroAudioHandle {
           const now = ctx.currentTime;
           masterGain.gain.cancelScheduledValues(now);
           masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), now);
-          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
           window.setTimeout(() => {
             ctx?.close().catch(() => {});
-          }, 110);
+          }, 130);
         } catch {
           ctx.close().catch(() => {});
         }
@@ -768,38 +476,34 @@ interface AsiaFlixCinematicIntroProps {
   posterUrl?: string;
   seriesThumbnails?: string[];
   title?: string;
-  episodeTitle?: string;
-  durationLabel?: string;
   onComplete: () => void;
   onSkip: () => void;
 }
 
 const INTRO_PARTICLES = [
-  { x: '18%', y: '34%', size: 3, delay: '0s', dur: '2.2s', color: 'rgba(255,30,86,0.75)' },
-  { x: '29%', y: '64%', size: 2.5, delay: '0.25s', dur: '2.4s', color: 'rgba(255,190,110,0.7)' },
-  { x: '72%', y: '30%', size: 3, delay: '0.15s', dur: '2.1s', color: 'rgba(255,30,86,0.68)' },
-  { x: '81%', y: '62%', size: 2, delay: '0.35s', dur: '2.5s', color: 'rgba(255,255,255,0.6)' },
+  { x: '18%', y: '34%', size: 3, delay: '0s', dur: '2.6s', color: 'rgba(255,30,86,0.75)' },
+  { x: '29%', y: '64%', size: 2.5, delay: '0.35s', dur: '2.9s', color: 'rgba(255,190,110,0.7)' },
+  { x: '72%', y: '30%', size: 3, delay: '0.2s', dur: '2.4s', color: 'rgba(255,30,86,0.68)' },
+  { x: '81%', y: '62%', size: 2, delay: '0.5s', dur: '3.1s', color: 'rgba(255,255,255,0.6)' },
+  { x: '42%', y: '24%', size: 2, delay: '0.15s', dur: '2.8s', color: 'rgba(255,190,110,0.65)' },
+  { x: '61%', y: '74%', size: 2.5, delay: '0.45s', dur: '2.5s', color: 'rgba(255,30,86,0.7)' },
+  { x: '24%', y: '48%', size: 2, delay: '0.6s', dur: '3.0s', color: 'rgba(255,255,255,0.55)' },
+  { x: '76%', y: '46%', size: 2.5, delay: '0.3s', dur: '2.7s', color: 'rgba(255,190,110,0.65)' },
 ];
-
-const FLAME_BRAND_CHARS = ['A', 'S', 'I', 'A', 'F', 'L', 'I', 'X', ' ', 'P', 'R', 'I', 'M', 'E'];
 
 export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
   logoSrc,
-  title = 'AsiaFlix Prime',
-  episodeTitle = 'HD Stream',
   onComplete,
   onSkip,
 }) => {
-  const resolvedIntroLogo = useTransparentLogo(logoSrc || OFFICIAL_WATERMARK_LOGO_URL);
+  const transparentLogo = useTransparentLogo(logoSrc || OFFICIAL_WATERMARK_LOGO_URL);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
-  const flameCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [elapsedMs, setElapsedMs] = useState<number>(0);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
 
   useEffect(() => {
-    const TOTAL_INTRO_MS = 11000;
     const startMs = performance.now();
     let rafId = 0;
 
@@ -809,12 +513,13 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       onCompleteRef.current();
     };
 
-    const hardTimeoutId = window.setTimeout(finish, TOTAL_INTRO_MS + 60);
+    const TOTAL_INTRO_SEC = 3.5;
+    const hardTimeoutId = window.setTimeout(finish, 3550);
 
     const tick = (now: number) => {
-      const elapsed = Math.min(TOTAL_INTRO_MS, now - startMs);
-      setElapsedMs(elapsed);
-      if (elapsed < TOTAL_INTRO_MS) {
+      const t = Math.min(TOTAL_INTRO_SEC, (now - startMs) / 1000);
+      setElapsedSec(t);
+      if (t < TOTAL_INTRO_SEC) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         finish();
@@ -829,248 +534,183 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
     };
   }, []);
 
-  // Netflix-style crimson/orange/gold flame + vortex canvas simulation across 11s
-  useEffect(() => {
-    const canvas = flameCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  // 0.0s - 1.2s: Dramatic Logo Emergence (scale 0.75 -> 1.0 + volumetric crimson-magenta radial aura)
+  // 1.2s - 2.7s: Prismatic diagonal golden-crimson sheen across /logo-watermark.png + horizontal anamorphic flare + subtitle
+  // 2.7s - 3.5s: Cinema Zoom-Through Dissolve (scale 1.0 -> 1.16, opacity -> 0) into pre-buffered stream
+  const emergeP = Math.min(1, elapsedSec / 1.2);
+  const emergeEase = 1 - Math.pow(1 - emergeP, 3);
+  const emergeOpacity = Math.min(1, elapsedSec / 0.42);
 
-    let rafId = 0;
-    const startAt = performance.now();
-    const resize = () => {
-      const rect = canvas.parentElement?.getBoundingClientRect();
-      const w = Math.max(320, Math.floor(rect?.width || 640));
-      const h = Math.max(180, Math.floor(rect?.height || 360));
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
+  const flareP = Math.max(0, Math.min(1, (elapsedSec - 1.15) / 1.1));
+  const flareEase = 1 - Math.pow(1 - flareP, 2);
 
-    const particles = Array.from({ length: 72 }).map((_, i) => ({
-      x: Math.random(),
-      y: 0.72 + Math.random() * 0.32,
-      vx: (Math.random() - 0.5) * 0.0022,
-      vy: 0.0025 + Math.random() * 0.0045,
-      size: 1.8 + Math.random() * 4.2,
-      angle: (i / 72) * Math.PI * 2,
-      radius: 0.28 + Math.random() * 0.25,
-      hue: i % 3 === 0 ? '#ff1e56' : i % 3 === 1 ? '#ff7a00' : '#ffd166',
-      alpha: 0.45 + Math.random() * 0.55,
-    }));
+  const subtitleP = Math.max(0, Math.min(1, (elapsedSec - 1.25) / 0.65));
+  const subtitleEase = 1 - Math.pow(1 - subtitleP, 3);
 
-    const draw = (now: number) => {
-      const elapsed = now - startAt;
-      const w = canvas.clientWidth || 640;
-      const h = canvas.clientHeight || 360;
-      const cx = w / 2;
-      const cy = h / 2;
+  const exitP = Math.max(0, Math.min(1, (elapsedSec - 2.7) / 0.8));
+  const exitEase = exitP * exitP;
 
-      ctx.fillStyle = 'rgba(4, 4, 8, 0.24)';
-      ctx.fillRect(0, 0, w, h);
+  const logoScale =
+    elapsedSec < 2.7
+      ? 0.75 + emergeEase * 0.25
+      : 1.0 + exitEase * 0.16;
 
-      const isVortexPhase = elapsed >= 5500;
-      const burstProgress = elapsed >= 7600 ? Math.min(1, (elapsed - 7600) / 1400) : 0;
-
-      for (const p of particles) {
-        if (!isVortexPhase) {
-          // Phase 1 (0–5.5s): Rising crimson/orange flame embers
-          p.y -= p.vy;
-          p.x += p.vx + Math.sin(elapsed * 0.004 + p.angle) * 0.0012;
-          if (p.y < -0.05) {
-            p.y = 1.05;
-            p.x = 0.12 + Math.random() * 0.76;
-          }
-          const px = p.x * w;
-          const py = p.y * h;
-          ctx.save();
-          ctx.globalAlpha = p.alpha * (0.65 + 0.35 * Math.sin(elapsed * 0.006 + p.angle));
-          ctx.shadowColor = p.hue;
-          ctx.shadowBlur = 12;
-          ctx.fillStyle = p.hue;
-          ctx.beginPath();
-          ctx.arc(px, py, p.size, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        } else {
-          // Phase 2 (5.5s–11s): Swirling vortex converging & bursting into AsiaFlix emblem
-          p.angle += 0.065;
-          const targetR = burstProgress > 0.35 ? 0.04 + burstProgress * 0.52 : Math.max(0.03, p.radius * (1 - (elapsed - 5500) / 2600));
-          const rx = cx + Math.cos(p.angle) * targetR * Math.min(w, h);
-          const ry = cy + Math.sin(p.angle) * targetR * Math.min(w, h) * 0.68;
-          ctx.save();
-          ctx.globalAlpha = p.alpha * (1 - burstProgress * 0.55);
-          ctx.shadowColor = p.hue;
-          ctx.shadowBlur = 16;
-          ctx.fillStyle = p.hue;
-          ctx.beginPath();
-          ctx.arc(rx, ry, p.size * (1 + burstProgress * 0.4), 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-
-      if (elapsed < 11000) {
-        rafId = window.requestAnimationFrame(draw);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(draw);
-    window.addEventListener('resize', resize);
-    return () => {
-      window.removeEventListener('resize', resize);
-      window.cancelAnimationFrame(rafId);
-    };
-  }, []);
-
-  const progressPct = Math.min(100, Math.max(0, (elapsedMs / 11000) * 100));
-  const isVortexReveal = elapsedMs >= 5500;
-  const isEmblemBurst = elapsedMs >= 7400;
-  const isFadingOut = elapsedMs >= 10500;
-  const ignitedCharsCount = Math.min(
-    FLAME_BRAND_CHARS.length,
-    Math.floor((elapsedMs / 4600) * FLAME_BRAND_CHARS.length) + 1
-  );
+  const overlayOpacity = elapsedSec >= 2.7 ? Math.max(0, 1 - exitEase) : 1;
+  const rotateYDeg = elapsedSec < 1.2 ? (1 - emergeEase) * -10 : 0;
 
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute inset-0 z-40 bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-opacity duration-500 ${
-        isFadingOut ? 'opacity-0' : 'opacity-100'
-      }`}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        zIndex: 40,
+        background: '#040407',
+        overflow: 'hidden',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: overlayOpacity,
+        transition: 'opacity 80ms linear',
+      }}
+      className="select-none"
     >
       <style>{`
-        @keyframes afpVortexRingSpin {
-          0% { transform: rotate(0deg) scale(0.95); }
-          100% { transform: rotate(360deg) scale(1.04); }
-        }
-        @keyframes afpLogoBurstPop {
-          0% { opacity: 0; transform: scale(0.45); filter: brightness(2); }
-          65% { opacity: 1; transform: scale(1.1); filter: brightness(1.3); }
-          100% { opacity: 1; transform: scale(1); filter: brightness(1); }
-        }
-        @keyframes afpIntroLightSweep {
+        @keyframes afpLogoMaskSheen {
           0% { transform: translateX(-160%) skewX(-24deg); opacity: 0; }
-          35% { opacity: 0.9; }
-          100% { transform: translateX(240%) skewX(-24deg); opacity: 0; }
+          25% { opacity: 0.95; }
+          80% { opacity: 0.9; }
+          100% { transform: translateX(250%) skewX(-24deg); opacity: 0; }
+        }
+        @keyframes afpMicroParticleFloat {
+          0% { transform: translateY(8px) scale(0.7); opacity: 0; }
+          45% { opacity: 0.85; }
+          100% { transform: translateY(-22px) scale(1.15); opacity: 0; }
+        }
+        @keyframes afpAuraPulse {
+          0%, 100% { transform: scale(0.95); opacity: 0.78; }
+          50% { transform: scale(1.06); opacity: 1; }
         }
       `}</style>
 
-      {/* Canvas crimson/orange/gold flame particle & vortex engine */}
-      <canvas ref={flameCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
-
-      {/* Radial crimson-gold studio backlight */}
+      {/* Pure Obsidian Center Radial Volumetric Crimson-Magenta Aura */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
         style={{
-          background: isVortexReveal
-            ? 'radial-gradient(circle at center, rgba(229,9,20,0.34) 0%, rgba(255,122,0,0.12) 38%, rgba(4,4,9,0.85) 75%)'
-            : 'radial-gradient(circle at 50% 65%, rgba(229,9,20,0.28) 0%, rgba(255,30,86,0.12) 35%, rgba(4,4,9,0.88) 72%)',
+          opacity: emergeOpacity * 0.95,
+          background:
+            'radial-gradient(circle at center, rgba(255,30,86,0.28) 0%, rgba(229,9,20,0.16) 28%, rgba(255,122,0,0.06) 48%, rgba(4,4,7,0) 72%)',
+          animation: 'afpAuraPulse 2.8s ease-in-out infinite',
         }}
+        className="pointer-events-none absolute inset-0"
       />
 
-      {/* Skip button bottom-right */}
+      {/* Subtle Floating Cinema Micro-Light Particles */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        {INTRO_PARTICLES.map((pt, i) => (
+          <span
+            key={i}
+            style={{
+              left: pt.x,
+              top: pt.y,
+              width: `${pt.size}px`,
+              height: `${pt.size}px`,
+              background: pt.color,
+              boxShadow: `0 0 ${pt.size * 4}px ${pt.color}`,
+              animation: `afpMicroParticleFloat ${pt.dur} ease-in-out ${pt.delay} infinite`,
+            }}
+            className="absolute rounded-full"
+          />
+        ))}
+      </div>
+
+      {/* Centered Original Transparent Logo Stage + Prismatic Sweep + Anamorphic Flare + Subtitle */}
+      <div
+        style={{
+          transform: `perspective(900px) scale(${logoScale.toFixed(4)}) rotateY(${rotateYDeg.toFixed(2)}deg)`,
+          opacity: emergeOpacity,
+        }}
+        className="relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none"
+      >
+        <div className="relative flex items-center justify-center">
+          <img
+            src={transparentLogo}
+            alt="AsiaFlix Prime"
+            referrerPolicy="no-referrer"
+            style={{ background: 'transparent' }}
+            className="h-24 sm:h-36 md:h-40 w-auto object-contain select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)]"
+          />
+
+          {/* Masked Diagonal Metallic Golden-Crimson Light Sheen across /logo-watermark.png (1.2s - 2.7s) */}
+          {elapsedSec >= 1.15 && elapsedSec <= 2.8 && (
+            <div
+              aria-hidden="true"
+              style={{
+                WebkitMaskImage: `url("${transparentLogo}")`,
+                maskImage: `url("${transparentLogo}")`,
+                WebkitMaskSize: 'contain',
+                maskSize: 'contain',
+                WebkitMaskRepeat: 'no-repeat',
+                maskRepeat: 'no-repeat',
+                WebkitMaskPosition: 'center',
+                maskPosition: 'center',
+              }}
+              className="pointer-events-none absolute inset-0 overflow-hidden"
+            >
+              <div
+                style={{
+                  background:
+                    'linear-gradient(105deg, transparent 10%, rgba(255,215,128,0.88) 44%, rgba(255,255,255,0.95) 50%, rgba(255,30,86,0.85) 58%, transparent 90%)',
+                  animation: 'afpLogoMaskSheen 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+                }}
+                className="absolute inset-y-0 -left-1/3 w-[68%]"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Crisp Horizontal Anamorphic Lens Flare Beneath Logo */}
+        <div
+          aria-hidden="true"
+          style={{
+            width: `${Math.round(120 + flareEase * 170)}px`,
+            opacity: elapsedSec >= 1.15 ? Math.min(0.95, flareEase * 1.1) : 0,
+            background:
+              'linear-gradient(90deg, rgba(255,30,86,0) 0%, rgba(255,30,86,0.75) 28%, rgba(255,255,255,0.98) 50%, rgba(255,30,86,0.75) 72%, rgba(255,30,86,0) 100%)',
+            boxShadow: '0 0 18px rgba(255,30,86,0.75), 0 0 8px rgba(255,255,255,0.65)',
+          }}
+          className="h-[2px] rounded-full mt-2 sm:mt-3"
+        />
+
+        {/* Clean Crisp Subtitle */}
+        <p
+          style={{
+            opacity: subtitleEase,
+            transform: `translateY(${((1 - subtitleEase) * 6).toFixed(1)}px)`,
+          }}
+          className="mt-2.5 text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.26em] text-zinc-200/90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] whitespace-nowrap"
+        >
+          ORIGINAL SERIES &amp; MOVIES • HD
+        </p>
+      </div>
+
+      {/* Instant Frosted-Glass Skip Intro Pill (Visible from 0.0s) */}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
           onSkip();
         }}
-        className="absolute bottom-5 right-5 z-50 px-3.5 py-1.5 rounded-full bg-black/65 hover:bg-[#e50914] border border-white/25 text-[11px] font-black text-white transition-colors cursor-pointer backdrop-blur-md shadow-lg"
+        style={{
+          position: 'absolute',
+          bottom: '16px',
+          right: '16px',
+          zIndex: 45,
+        }}
+        className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-[#e50914] backdrop-blur-md border border-white/25 text-[11px] font-extrabold text-white tracking-wide transition-colors cursor-pointer shadow-[0_4px_18px_rgba(0,0,0,0.65)]"
       >
-        Skip Intro
+        ⚡ Skip Intro
       </button>
-
-      {/* Center Stage: Phase 1 Flame Igniting Wordmark -> Phase 2 3D Swirling Ribbon Sphere Burst */}
-      <div className="relative z-20 flex flex-col items-center justify-center px-4 text-center max-w-xl">
-        {!isVortexReveal ? (
-          <div className="flex flex-col items-center gap-2">
-            <div className="flex flex-wrap items-center justify-center gap-x-1 sm:gap-x-1.5">
-              {FLAME_BRAND_CHARS.map((ch, idx) => {
-                const isLit = idx < ignitedCharsCount;
-                const isPrimeWord = idx >= 9;
-                if (ch === ' ') {
-                  return <span key={idx} className="w-2 sm:w-3" />;
-                }
-                return (
-                  <span
-                    key={idx}
-                    className={`text-xl sm:text-3xl md:text-4xl font-black tracking-widest transition-all duration-300 ${
-                      isLit
-                        ? isPrimeWord
-                          ? 'text-amber-300 opacity-100 scale-100 drop-shadow-[0_0_16px_rgba(255,122,0,0.9)]'
-                          : 'text-white opacity-100 scale-100 drop-shadow-[0_0_18px_rgba(229,9,20,0.95)]'
-                        : 'text-white/10 opacity-20 scale-75'
-                    }`}
-                  >
-                    {ch}
-                  </span>
-                );
-              })}
-            </div>
-            <p className="text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.26em] text-[#ff4d6d] animate-pulse">
-              VIP ASIAN CINEMA
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col items-center gap-2">
-            <div className="relative flex items-center justify-center px-6 py-4">
-              <div
-                aria-hidden="true"
-                style={{
-                  background: 'conic-gradient(from 0deg, transparent 0deg, #e50914 85deg, #ff1e56 175deg, #ff7a00 245deg, #ffd166 315deg, transparent 360deg)',
-                  WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
-                  mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
-                  animation: 'afpVortexRingSpin 1.35s linear infinite',
-                }}
-                className="w-36 h-36 sm:w-44 sm:h-44 rounded-full drop-shadow-[0_0_26px_rgba(229,9,20,0.9)]"
-              />
-              {isEmblemBurst ? (
-                <div
-                  style={{ animation: 'afpLogoBurstPop 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
-                  className="absolute inset-0 flex items-center justify-center bg-transparent"
-                >
-                  <div className="relative overflow-visible bg-transparent">
-                    {resolvedIntroLogo ? (
-                      <img
-                        src={resolvedIntroLogo}
-                        alt="AsiaFlix Prime"
-                        style={{ background: 'transparent' }}
-                        className="w-28 sm:w-36 h-auto object-contain select-none drop-shadow-[0_0_24px_rgba(244,63,94,0.65)]"
-                      />
-                    ) : (
-                      <AsiaFlixVectorLogo variant="vertical" size={84} animated />
-                    )}
-                    <div
-                      aria-hidden="true"
-                      style={{ animation: 'afpIntroLightSweep 1.35s ease-in-out 0.15s 1' }}
-                      className="pointer-events-none absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-transparent via-white/70 to-transparent"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-[#e50914] via-[#ff1e56] to-[#ff7a00] animate-ping opacity-80" />
-              )}
-            </div>
-            <p className="text-[11px] sm:text-xs font-bold text-zinc-300 truncate max-w-xs sm:max-w-md mt-1">
-              {title} • {episodeTitle}
-            </p>
-          </div>
-        )}
-      </div>
-
-      {/* Bottom 11-second progress bar */}
-      <div className="absolute bottom-1.5 inset-x-6 sm:inset-x-12 z-20 space-y-1">
-        <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden">
-          <div
-            style={{ width: `${progressPct.toFixed(1)}%` }}
-            className="h-full rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ffd166] transition-[width] duration-75 ease-linear"
-          />
-        </div>
-      </div>
     </div>
   );
 };
@@ -1084,58 +724,36 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
   logoUrl,
   onComplete,
 }) => {
-  const splashLogo = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
+  const transparentLogo = useTransparentLogo(logoUrl);
   const [phase, setPhase] = useState<'enter' | 'exit'>('enter');
-  const [elapsedMs, setElapsedMs] = useState<number>(0);
   const completedRef = useRef(false);
-  const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
 
   const finishSplash = () => {
     if (completedRef.current) return;
     completedRef.current = true;
-    onCompleteRef.current();
+    onComplete();
   };
 
   useEffect(() => {
-    const TOTAL_SPLASH_MS = 2500;
-    const EXIT_START_MS = 2050;
-    const startMs = performance.now();
-    let rafId = 0;
-
     const exitTimer = window.setTimeout(() => {
       setPhase('exit');
-    }, EXIT_START_MS);
+    }, 2150);
     const doneTimer = window.setTimeout(() => {
       finishSplash();
-    }, TOTAL_SPLASH_MS);
-
-    const tick = (now: number) => {
-      const elapsed = Math.min(TOTAL_SPLASH_MS, now - startMs);
-      setElapsedMs(elapsed);
-      if (elapsed < TOTAL_SPLASH_MS && !completedRef.current) {
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-    rafId = window.requestAnimationFrame(tick);
-
+    }, 2650);
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
-      window.cancelAnimationFrame(rafId);
     };
   }, []);
-
-  const splashProgressPct = Math.min(100, Math.max(0, (elapsedMs / 2500) * 100));
-  const ringPhase = elapsedMs < 900 ? 1 : elapsedMs < 1800 ? 2 : 3;
 
   return (
     <div
       onClick={finishSplash}
       role="presentation"
-      className={`fixed inset-0 z-[100001] bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[450ms] ease-out ${
+      className={`fixed inset-0 z-[100001] bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[500ms] ease-out ${
         phase === 'exit'
-          ? 'opacity-0 scale-[1.1] pointer-events-none'
+          ? 'opacity-0 scale-[1.12] pointer-events-none'
           : 'opacity-100 scale-100'
       }`}
     >
@@ -1149,13 +767,9 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           50% { transform: rotate(180deg) scale(1.03); }
           100% { transform: rotate(0deg) scale(0.96); }
         }
-        @keyframes afpAppSplashRingPulse {
-          0%, 100% { transform: scale(0.94); opacity: 0.45; }
-          50% { transform: scale(1.08); opacity: 0.9; }
-        }
         @keyframes afpAppSplashLogoPop {
-          0% { opacity: 0; transform: perspective(900px) scale(0.72) rotateY(-12deg); }
-          60% { opacity: 1; transform: perspective(900px) scale(1.04) rotateY(3deg); }
+          0% { opacity: 0; transform: perspective(900px) scale(0.68) rotateY(-14deg); }
+          55% { opacity: 1; transform: perspective(900px) scale(1.06) rotateY(4deg); }
           100% { opacity: 1; transform: perspective(900px) scale(1) rotateY(0deg); }
         }
         @keyframes afpAppSplashLightSweep {
@@ -1165,25 +779,23 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           100% { transform: translateX(220%) skewX(-24deg); opacity: 0; }
         }
         @keyframes afpAppSplashBadgeReveal {
-          0% { opacity: 0; transform: translateY(8px) scale(0.92); }
+          0% { opacity: 0; transform: translateY(10px) scale(0.9); }
           100% { opacity: 1; transform: translateY(0) scale(1); }
         }
         @keyframes afpAppSplashParticleFloat {
-          0% { transform: translateY(8px) scale(0.65); opacity: 0; }
+          0% { transform: translateY(10px) scale(0.65); opacity: 0; }
           50% { opacity: 0.9; }
-          100% { transform: translateY(-20px) scale(1.15); opacity: 0; }
+          100% { transform: translateY(-26px) scale(1.2); opacity: 0; }
         }
       `}</style>
 
-      {/* Ambient Multi-Phase Crimson-Magenta-Gold Aura */}
+      {/* Ambient Crimson-Magenta-Gold Aura */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute w-[360px] h-[360px] sm:w-[480px] sm:h-[480px] rounded-full blur-3xl opacity-80 transition-all duration-700"
+        className="pointer-events-none absolute w-[400px] h-[400px] sm:w-[540px] sm:h-[540px] rounded-full blur-3xl opacity-80"
         style={{
           background:
-            ringPhase === 2
-              ? 'radial-gradient(circle, rgba(255,122,0,0.3) 0%, rgba(255,30,86,0.2) 42%, rgba(0,242,254,0.1) 66%, rgba(0,0,0,0) 76%)'
-              : 'radial-gradient(circle, rgba(229,9,20,0.34) 0%, rgba(255,30,86,0.18) 42%, rgba(255,122,0,0.09) 64%, rgba(0,0,0,0) 76%)',
+            'radial-gradient(circle, rgba(229,9,20,0.34) 0%, rgba(255,30,86,0.18) 42%, rgba(255,122,0,0.09) 64%, rgba(0,0,0,0) 76%)',
         }}
       />
 
@@ -1206,17 +818,24 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
         ))}
       </div>
 
-      {/* Circularly Clipped Play-Sphere Logo (Zero Black Square) + Orbital Rings */}
+      {/* Diagonal Volumetric Light Sweep */}
       <div
-        style={{ animation: 'afpAppSplashLogoPop 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
+        aria-hidden="true"
+        style={{
+          background:
+            'linear-gradient(112deg, transparent 32%, rgba(229,9,20,0.18) 48%, rgba(251,191,36,0.22) 52%, transparent 68%)',
+          animation: 'afpAppSplashLightSweep 1.6s ease-in-out infinite',
+        }}
+        className="pointer-events-none fixed inset-y-0 -left-1/2 w-[90%] blur-xl"
+      />
+
+      {/* Multi-Stage Transparent Logo & Concentric Spinning Orbital Rings */}
+      <div
+        style={{ animation: 'afpAppSplashLogoPop 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
         className="relative flex flex-col items-center justify-center gap-4"
       >
-        <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center bg-transparent border-0 shadow-none">
-          <div
-            aria-hidden="true"
-            style={{ animation: 'afpAppSplashRingPulse 2.0s ease-in-out infinite' }}
-            className="absolute -inset-2 rounded-full border border-[#ff1e56]/30 shadow-[0_0_28px_rgba(255,30,86,0.35)]"
-          />
+        <div className="relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center bg-transparent border-0 shadow-none">
+          {/* Outer Crimson/Neon Pink/Gold Spinning Orbital Ring */}
           <div
             aria-hidden="true"
             style={{
@@ -1226,8 +845,10 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
               mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
               animation: 'afpAppSplashRingSpin 1.4s linear infinite',
             }}
-            className="absolute inset-0 rounded-full opacity-95 drop-shadow-[0_0_20px_rgba(229,9,20,0.75)]"
+            className="absolute inset-0 rounded-full opacity-95 drop-shadow-[0_0_22px_rgba(229,9,20,0.8)]"
           />
+
+          {/* Inner Counter-Rotating Halo Orbital Ring */}
           <div
             aria-hidden="true"
             style={{
@@ -1235,29 +856,53 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
                 'conic-gradient(from 180deg, transparent 0deg, rgba(255,122,0,0.85) 80deg, rgba(255,255,255,0.65) 140deg, transparent 240deg)',
               WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
               mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
-              animation: 'afpAppSplashRingCounter 2.0s linear infinite',
+              animation: 'afpAppSplashRingCounter 2.2s linear infinite',
             }}
-            className="absolute inset-2.5 rounded-full opacity-80"
+            className="absolute inset-3 rounded-full opacity-80"
           />
 
-          <div className="relative z-10 flex items-center justify-center bg-transparent">
-            {splashLogo ? (
-              <img
-                src={splashLogo}
-                alt="AsiaFlix Prime"
-                style={{ background: 'transparent' }}
-                className="w-28 sm:w-32 h-auto object-contain select-none drop-shadow-[0_0_24px_rgba(244,63,94,0.6)]"
+          <img
+            src={transparentLogo}
+            alt="AsiaFlix Prime"
+            referrerPolicy="no-referrer"
+            style={{
+              backgroundColor: 'transparent',
+              mixBlendMode: 'screen',
+            }}
+            className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 border-0 shadow-none select-none"
+          />
+
+          {transparentLogo.startsWith('data:image/png') && (
+            <div
+              aria-hidden="true"
+              style={{
+                WebkitMaskImage: `url("${transparentLogo}")`,
+                maskImage: `url("${transparentLogo}")`,
+                WebkitMaskSize: 'contain',
+                maskSize: 'contain',
+                WebkitMaskRepeat: 'no-repeat',
+                maskRepeat: 'no-repeat',
+                WebkitMaskPosition: 'center',
+                maskPosition: 'center',
+              }}
+              className="pointer-events-none absolute inset-4 z-20 overflow-hidden"
+            >
+              <div
+                style={{
+                  background:
+                    'linear-gradient(105deg, transparent 15%, rgba(255,255,255,0.88) 48%, rgba(255,184,0,0.48) 56%, transparent 85%)',
+                  animation: 'afpAppSplashLightSweep 1.5s ease-in-out infinite',
+                }}
+                className="absolute inset-y-0 -left-1/3 w-[65%]"
               />
-            ) : (
-              <AsiaFlixVectorLogo variant="vertical" size={98} animated />
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Clean HTML/CSS ASIAFLIX PRIME Brand Title & 2.5s Progress Bar */}
+        {/* PRIME Badge & Tagline Reveal */}
         <div
-          style={{ animation: 'afpAppSplashBadgeReveal 0.55s ease-out 0.25s both' }}
-          className="flex flex-col items-center gap-2 w-56 sm:w-64"
+          style={{ animation: 'afpAppSplashBadgeReveal 0.8s ease-out 0.45s both' }}
+          className="flex flex-col items-center gap-1.5"
         >
           <div className="flex items-center gap-2">
             <span className="text-lg sm:text-xl font-black tracking-[0.22em] text-white">ASIAFLIX</span>
@@ -1268,15 +913,6 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-zinc-400">
             VIP ASIAN CINEMA
           </span>
-
-          <div className="w-full pt-1.5 space-y-1">
-            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-              <div
-                style={{ width: `${splashProgressPct.toFixed(1)}%` }}
-                className="h-full rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] shadow-[0_0_14px_rgba(255,30,86,0.8)] transition-[width] duration-75 ease-linear"
-              />
-            </div>
-          </div>
         </div>
       </div>
     </div>

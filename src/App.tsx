@@ -33,6 +33,7 @@ import { AppNavigationDrawer } from './components/AppNavigationDrawer';
 import { AppHomeFeed } from './components/AppHomeFeed';
 import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
 import { AsiaFlixMusicModal } from './components/AsiaFlixMusicModal';
+import { AsiaFlixAiChatModal, NovaBoyAvatar } from './components/AsiaFlixAiChatModal';
 import { AppRequiredGate } from './components/AppRequiredGate';
 import { APP_LANGUAGES, useAppTranslation } from './services/i18nEngine';
 import { isUnder18User } from './services/ageRatingHelper';
@@ -895,6 +896,7 @@ function AppContent() {
   const [isAsiaFlixUseOpen, setIsAsiaFlixUseOpen] = useState<boolean>(false);
   const [isMusicOpen, setIsMusicOpen] = useState<boolean>(false);
   const [initialMusicVideo, setInitialMusicVideo] = useState<MusicVideoItem | null>(null);
+  const [isAiChatOpen, setIsAiChatOpen] = useState<boolean>(false);
   const [asiaFlixUseVideos, setAsiaFlixUseVideos] = useState<AsiaFlixUseVideoItem[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
@@ -2163,6 +2165,7 @@ function AppContent() {
     const hasOverlayOpen =
       isAdminOpen ||
       isMusicOpen ||
+      isAiChatOpen ||
       isClipsOpen ||
       isProfileModalOpen ||
       isWatchlistOpen ||
@@ -2184,6 +2187,7 @@ function AppContent() {
     selectedDrama,
     isAdminOpen,
     isMusicOpen,
+    isAiChatOpen,
     isClipsOpen,
     isProfileModalOpen,
     isWatchlistOpen,
@@ -2253,6 +2257,11 @@ function AppContent() {
       if (isWatchlistOpen) {
         setIsWatchlistOpen(false);
         setActiveAppTab('home');
+        finishTick();
+        return;
+      }
+      if (isAiChatOpen) {
+        setIsAiChatOpen(false);
         finishTick();
         return;
       }
@@ -2335,6 +2344,7 @@ function AppContent() {
     isAppDrawerOpen,
     isWatchlistOpen,
     isMusicOpen,
+    isAiChatOpen,
     isClipsOpen,
     isProfileModalOpen,
     isFirstTimeProfileGateOpen,
@@ -5517,6 +5527,7 @@ function AppContent() {
     setInitialClipId(null);
     setIsMusicOpen(false);
     setInitialMusicVideo(null);
+    setIsAiChatOpen(false);
     setIsAsiaFlixUseOpen(false);
     setIsProfileModalOpen(false);
     setIsFirstTimeProfileGateOpen(false);
@@ -5630,6 +5641,7 @@ function AppContent() {
       isAppDrawerOpen ||
       isClipsOpen ||
       isMusicOpen ||
+      isAiChatOpen ||
       isAsiaFlixUseOpen ||
       isProfileModalOpen ||
       isFirstTimeProfileGateOpen ||
@@ -5686,6 +5698,7 @@ function AppContent() {
           (selectedDrama && !isMiniPlayer) ||
             isClipsOpen ||
             isMusicOpen ||
+            isAiChatOpen ||
             isAdminOpen ||
             isAppDrawerOpen ||
             isInstantSearchOpen ||
@@ -7490,6 +7503,39 @@ function AppContent() {
           }}
         />
       )}
+
+      {/* 17D. ASIAFLIX NOVA — FLOATING CUTE BOY AVATAR AI CHAT LAUNCHER (INSTALLED APP ONLY) */}
+      {isInstalledApp &&
+        !isInstallRoute &&
+        !appLockState.isLocked &&
+        !selectedDrama &&
+        !isAdminOpen &&
+        !isClipsOpen &&
+        !isMusicOpen &&
+        !isAiChatOpen && (
+          <button
+            type="button"
+            onClick={() => setIsAiChatOpen(true)}
+            aria-label="Open AsiaFlix Nova AI Friend"
+            title="Chat with AsiaFlix Nova (AI Friend)"
+            className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-40 group p-1 rounded-full bg-gradient-to-tr from-[#e50914] via-purple-500 to-pink-500 shadow-[0_0_26px_rgba(168,85,247,0.55)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          >
+            <div className="relative rounded-full bg-[#0b0c16] p-0.5">
+              <NovaBoyAvatar size="md" showOnlineDot />
+              <span className="absolute -top-1.5 -left-1.5 px-1.5 py-0.5 rounded-full bg-gradient-to-r from-[#e50914] to-purple-600 border border-white/25 text-[9px] font-black tracking-wider text-white shadow-md">
+                AI
+              </span>
+            </div>
+          </button>
+        )}
+
+      {/* 17E. ASIAFLIX NOVA — PERSONAL AI CHAT COMPANION MODAL */}
+      <AsiaFlixAiChatModal
+        isOpen={isInstalledApp && isAiChatOpen}
+        onClose={() => setIsAiChatOpen(false)}
+        vipProfile={vipProfile}
+        dramas={dramas}
+      />
 
       {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}
       {isAdminModeSwitcherOpen && isAdminAuthenticated && typeof document !== 'undefined' && createPortal(

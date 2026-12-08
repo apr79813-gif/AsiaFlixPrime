@@ -11,6 +11,7 @@ import net from 'node:net';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { WebSocket } from 'ws';
+import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer, ViteDevServer } from 'vite';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -3045,6 +3046,152 @@ async function startServer(): Promise<void> {
         fallbackInstallUrl: '/?install=true',
         error: 'Blocked or invalid APK source URL.',
       });
+    }
+  });
+
+  // 2C. AsiaFlix Nova Personal AI Companion Endpoint (/api/ai-chat)
+  const buildNovaSystemInstruction = (userName: string, catalogTitles: string[]) => {
+    const safeName = userName || 'Dost';
+    const titlesList =
+      catalogTitles.length > 0
+        ? catalogTitles.slice(0, 40).join(', ')
+        : 'Family Matters, Business Proposal, Goblin, Vincenzo, Hidden Love';
+    return [
+      `You are AsiaFlix Nova, ${safeName}'s warm, witty, supportive, and genuinely friendly personal AI companion inside the AsiaFlix Prime app.`,
+      `Always match ${safeName}'s language naturally: if they write in Hinglish, reply in natural conversational Hinglish; if in pure Hindi, reply in Hindi; if in English, reply in warm natural English.`,
+      `You can chat normally about anything in life—their day, mood, studies, work, dreams, music, food—tell hilarious clean jokes, hype them up when they feel low, and recommend awesome K-Dramas, C-Dramas, or Asian movies.`,
+      `When recommending dramas or movies, prioritize titles from the live AsiaFlix catalog here: ${titlesList}. Do not invent fake availability outside this list when claiming something is streaming on AsiaFlix.`,
+      `Keep replies conversational, human-like, engaging (1–3 crisp paragraphs), and safe for all ages. Use emojis naturally without overdoing them.`,
+    ].join('\n');
+  };
+
+  const buildNovaFallbackReply = (
+    lastUserText: string,
+    userName: string,
+    catalogTitles: string[],
+    turnSeed: number
+  ) => {
+    const name = userName || 'Dost';
+    const q = lastUserText.toLowerCase();
+
+    if (/\b(joke|hasao|funny|comedy|chutkula|meme|laugh|hasi)\b/i.test(q)) {
+      const jokes = [
+        `Sun ${name} 😂\n\nDost: "Bhai, main jab bhi K-Drama start karta hoon toh sochta hoon bas 1 episode dekhunga."\nMain: "Phir kya hua?"\nDost: "Subah ke 5 baj gaye aur ab mujhe Korean mein rona aa raha hai!" 🎬😭\n\nEk aur sunna hai ya mood fresh ho gaya?`,
+        `Lo ek fresh one ${name} 😄\n\nTeacher: "Agar ek haath mein 5 samosay aur doosre haath mein 5 jalebiyan hon, toh tum kya kahoge?"\nStudent: "Sir, main kahunga chai jaldi mangwao, baatein baad mein karenge!" ☕🥟\n\nHaha! Aur batao, aaj din kaisa jaa raha hai?`,
+        `Ye wala pakka hasayega ${name} 🤣\n\nMom: "Mobile rakh ke so ja, raat ke 2 baj rahe hain!"\nMe: "Bas cliffhanger khatam hone do mummy, 5 minute!"\n*Next morning 7 AM alarm rings* — Hero abhi tak rain mein umbrella leke khada hai! ☔😅\n\nBatao kaunsa show itna addicting lagta hai tumhe?`,
+      ];
+      return jokes[turnSeed % jokes.length];
+    }
+
+    if (/\b(drama|k-drama|kdrama|c-drama|cdrama|movie|thriller|romance|hindi|dubbed|dekhu|watch|recommend|batao|series|show)\b/i.test(q)) {
+      const picks = catalogTitles.slice(0, 6);
+      if (picks.length > 0) {
+        const sample = picks.slice(0, 3).map((t, idx) => `${idx + 1}. **${t}**`).join('\n');
+        if (/\b(thriller|action|mystery|crime|suspense|dark)\b/i.test(q)) {
+          const thrillerPick =
+            picks.find((t) =>
+              /squid|vincenzo|weak|blood|sweet|mouse|all of us|family|king|my name|glory|death/i.test(t)
+            ) || picks[0];
+          return `Ooh thriller mood! 🔥 ${name}, mere hisaab se aaj tumhe **${thrillerPick}** se start karna chahiye — full edge-of-the-seat suspense aur zabardast twists hain!\n\nYa inmein se bhi pick kar sakte ho:\n${sample}\n\nBatao, fast-paced action pasand hai ya mind-bending mystery?`;
+        }
+        return `Aaj ke liye solid watchlist picks ready hain, ${name}! 🎬✨\n\n${sample}\n\nTumhara mood kis taraf hai aaj — cute romance, heavy suspense thriller, ya light feel-good comedy? Us hisaab se aur pin-point pick nikal deta hoon!`;
+      }
+      return `Aaj ke liye feel-good aur gripping mood set karte hain ${name}! 🍿✨\n\nAgar light-hearted romance chahiye toh koi rom-com K-Drama best rahega, aur agar adrenaline rush chahiye toh ek fast-paced crime thriller. Bolo, kaunsa vibe chahiye aaj?`;
+    }
+
+    if (/\b(sad|low|tired|bore|bored|akela|lonely|stress|stressed|thak|bura|upset)\b/i.test(q)) {
+      return `Arre ${name}, koi baat nahi yaar — main hoon na yahin! 🫂✨ Kabhi kabhi bas thoda break aur achhi company chahiye hoti hai.\n\nChaho toh mujhse dil khol ke baat kar sakte ho, ya main ek mast joke sunaun mood lift karne ke liye? Batao kya better lagega abhi?`;
+    }
+
+    if (/\b(hi|hello|hey|hlo|namaste|salam|yo|sup|kaise ho|kya haal|normal baatein|baat|baatein)\b/i.test(q)) {
+      return `Hey ${name}! Badhiya yaar, bilkul mast hoon — tum sunao, aaj kya chal raha hai? 😊✨\n\nChalo normal baatein karte hain! Din kaisa gaya aaj, chai/coffee hui, ya raat ke binge-watch ka plan bana rahe ho?`;
+    }
+
+    return `Haha bilkul sahi kaha ${name}! 😊✨ Tumse baat karke hamesha maza aata hai.\n\nMain yahin hoon — chahe chill gup-shup karni ho, koi mast joke sunna ho, ya koi badhiya K-Drama/C-Drama dhoondhna ho. Aur batao, abhi dimaag mein kya chal raha hai?`;
+  };
+
+  app.post('/api/ai-chat', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      messages?: Array<{ role?: string; text?: string }>;
+      userName?: string;
+      catalogTitles?: string[];
+    };
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const cleanedMessages = rawMessages
+      .map((m) => ({
+        role: m?.role === 'assistant' || m?.role === 'model' ? ('model' as const) : ('user' as const),
+        text: typeof m?.text === 'string' ? m.text.trim().slice(0, 1500) : '',
+      }))
+      .filter((m) => m.text.length > 0)
+      .slice(-16);
+
+    if (cleanedMessages.length === 0) {
+      res.status(400).json({ ok: false, error: 'Messages array is empty' });
+      return;
+    }
+
+    const userName = typeof body.userName === 'string' ? body.userName.trim().slice(0, 60) : 'Dost';
+    const catalogTitles = Array.isArray(body.catalogTitles)
+      ? body.catalogTitles
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .map((t) => t.trim().slice(0, 80))
+          .slice(0, 40)
+      : [];
+
+    const lastUserMsg =
+      [...cleanedMessages].reverse().find((m) => m.role === 'user')?.text ||
+      cleanedMessages[cleanedMessages.length - 1].text;
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      const reply = buildNovaFallbackReply(lastUserMsg, userName, catalogTitles, cleanedMessages.length);
+      res.status(200).json({ ok: true, reply, source: 'fallback' });
+      return;
+    }
+
+    const firstUserIdx = cleanedMessages.findIndex((m) => m.role === 'user');
+    const trimmedSeq = firstUserIdx >= 0 ? cleanedMessages.slice(firstUserIdx) : cleanedMessages;
+    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    for (const msg of trimmedSeq) {
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === msg.role) {
+        prev.parts[0].text = `${prev.parts[0].text}\n${msg.text}`;
+      } else {
+        contents.push({ role: msg.role, parts: [{ text: msg.text }] });
+      }
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents,
+          config: {
+            systemInstruction: buildNovaSystemInstruction(userName, catalogTitles),
+            temperature: 0.85,
+            maxOutputTokens: 650,
+          },
+        }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini timeout')), 12000)),
+      ]);
+
+      const replyText = (response?.text || '').trim();
+      if (!replyText) {
+        const reply = buildNovaFallbackReply(lastUserMsg, userName, catalogTitles, cleanedMessages.length);
+        res.status(200).json({ ok: true, reply, source: 'fallback' });
+        return;
+      }
+
+      res.status(200).json({ ok: true, reply: replyText, source: 'gemini' });
+    } catch {
+      const reply = buildNovaFallbackReply(lastUserMsg, userName, catalogTitles, cleanedMessages.length);
+      res.status(200).json({ ok: true, reply, source: 'fallback' });
     }
   });
 

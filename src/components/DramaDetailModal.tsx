@@ -351,7 +351,7 @@ interface StreamableEpisodeEntry {
   episodeKey: number | string;
 }
 
-const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4] as const;
 const QUALITY_OPTIONS = [
   {
     id: 'Auto (Recommended)',
@@ -4041,6 +4041,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const handleSpeedChange = (rate: number) => {
     setPlaybackSpeed(rate);
+    const nextEffective = Number((rate * (activeEditProfile?.speedRate || 1)).toFixed(2));
     if (resolvedPlayerSource?.type === 'iframe') {
       iframeRef.current?.focus();
       setIframeControlNotice(true);
@@ -4048,10 +4049,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
 
     if (videoRef.current) {
-      videoRef.current.playbackRate = rate;
-      voiceEngineRef.current?.setPlaybackRate(rate);
-      if (isExternalAudioActive && audioRef.current) {
-        audioRef.current.playbackRate = rate;
+      videoRef.current.playbackRate = nextEffective;
+      voiceEngineRef.current?.setPlaybackRate(nextEffective);
+      if (audioRef.current) {
+        audioRef.current.playbackRate = nextEffective;
       }
       showHudFeedback(`⚡ Speed: ${rate}x`);
     }
@@ -7149,24 +7150,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-              {SPEED_OPTIONS.map((rate) => (
-                <button
-                  type="button"
-                  key={`hud-spd-${rate}`}
-                  onClick={() => {
-                    handleSpeedChange(rate);
-                    setActiveHudPopover('none');
-                  }}
-                  className={`py-2 rounded-xl text-[11px] font-black border cursor-pointer ${
-                    playbackSpeed === rate
-                      ? 'bg-gradient-to-r from-[#e50914] to-[#ff2a85] text-white border-pink-300'
-                      : 'bg-white/[0.06] hover:bg-white/15 text-zinc-200 border-white/10'
-                  }`}
-                >
-                  {rate === 1 ? '1.0x Normal' : `${rate}x`}
-                </button>
-              ))}
+            <div className="max-h-60 overflow-y-auto overscroll-contain flex flex-col gap-1.5 pr-1">
+              {SPEED_OPTIONS.map((rate) => {
+                const isSelected = playbackSpeed === rate;
+                return (
+                  <button
+                    type="button"
+                    key={`hud-spd-${rate}`}
+                    onClick={() => {
+                      handleSpeedChange(rate);
+                      setActiveHudPopover('none');
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl text-[11px] font-black border flex items-center justify-between cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-gradient-to-r from-[#e50914] to-[#ff2a85] text-white border-pink-300 shadow-[0_4px_16px_rgba(255,42,133,0.35)]'
+                        : 'bg-white/[0.06] hover:bg-white/15 text-zinc-200 border-white/10'
+                    }`}
+                  >
+                    <span>{rate === 1 ? '1.0x Normal' : `${rate}x`}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

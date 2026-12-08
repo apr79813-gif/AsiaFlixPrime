@@ -77,6 +77,62 @@ function parseTrackQuery(raw: string | null): AudioType | null {
   return null;
 }
 
+export const isInstallRouteActive = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    const q = new URLSearchParams(window.location.search);
+    const installParam = (q.get('install') || '').trim().toLowerCase();
+    const h = window.location.hash.trim().toLowerCase();
+    return (
+      p === '/install' ||
+      installParam === '1' ||
+      installParam === 'app' ||
+      installParam === 'true' ||
+      h === '#install' ||
+      h === '#install-app'
+    );
+  } catch {
+    return false;
+  }
+};
+
+export function safeHistoryReplaceState(
+  data: unknown,
+  unused: string,
+  url?: string | URL | null,
+  options?: { allowExitInstall?: boolean }
+): void {
+  if (typeof window === 'undefined') return;
+  const targetStr = url !== undefined && url !== null ? String(url) : '';
+  if (!options?.allowExitInstall && isInstallRouteActive() && (targetStr === '/' || targetStr === '')) {
+    return;
+  }
+  try {
+    window.history.replaceState(data, unused, url);
+  } catch {
+    // ignore restricted WebView history errors
+  }
+}
+
+export function safeHistoryPushState(
+  data: unknown,
+  unused: string,
+  url?: string | URL | null,
+  options?: { allowExitInstall?: boolean }
+): void {
+  if (typeof window === 'undefined') return;
+  const targetStr = url !== undefined && url !== null ? String(url) : '';
+  if (!options?.allowExitInstall && isInstallRouteActive() && (targetStr === '/' || targetStr === '')) {
+    return;
+  }
+  try {
+    window.history.pushState(data, unused, url);
+  } catch {
+    // ignore restricted WebView history errors
+  }
+}
+
 export function isInstallPathOrQuery(
   pathname: string = typeof window !== 'undefined' ? window.location.pathname : '/',
   search: string = typeof window !== 'undefined' ? window.location.search : '',
@@ -100,7 +156,7 @@ export function parseDeepLinkFromLocation(
   search: string = typeof window !== 'undefined' ? window.location.search : ''
 ): ParsedWatchDeepLink | null {
   const currentHash = typeof window !== 'undefined' ? window.location.hash : '';
-  if (isInstallPathOrQuery(pathname, search, currentHash)) {
+  if (isInstallRouteActive() || isInstallPathOrQuery(pathname, search, currentHash)) {
     return null;
   }
   const params = search ? new URLSearchParams(search) : null;

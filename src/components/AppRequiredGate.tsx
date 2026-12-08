@@ -64,9 +64,13 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
     setPosterFailed(false);
   }, [clickedDrama?.id, clickedDrama?.heroBanner2, clickedDrama?.thumbnailUrl, clickedDrama?.poster]);
 
-  const isIosDevice =
-    typeof navigator !== 'undefined' &&
-    /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+  const userAgentStr = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isIosDevice = /iPad|iPhone|iPod/i.test(userAgentStr);
+  const isInAppBrowser = /Telegram|Instagram|FBAN|FBAV|wv\)/i.test(userAgentStr);
+  const isTelegramBrowser = /Telegram/i.test(userAgentStr);
+  const inAppBrowserCallout = isTelegramBrowser
+    ? "⚠️ You are inside Telegram Browser — Tap ⋮ (top-right) and select 'Open in Chrome' to install the app in 1 click!"
+    : "⚠️ You are inside an In-App Browser — Tap ⋮ (top-right) and select 'Open in Chrome' to install the app in 1 click!";
 
   const handleLogoTap = () => {
     if (!onSecretAdminTap) return;
@@ -121,7 +125,7 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
 
       {/* Top Widescreen Header Bar */}
       <header className="relative z-10 w-full max-w-7xl mx-auto px-4 md:px-8 pt-4 pb-2 flex items-center justify-between gap-4 shrink-0">
-        {onBackToPortal && !isInstallPage ? (
+        {onBackToPortal ? (
           <button
             type="button"
             onClick={onBackToPortal}
@@ -155,6 +159,14 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
           />
         </button>
       </header>
+
+      {isInAppBrowser && (
+        <div className="relative z-10 w-full max-w-lg lg:max-w-6xl mx-auto px-4 md:px-8 pt-2">
+          <div className="w-full rounded-2xl bg-gradient-to-r from-amber-500/20 via-[#e50914]/20 to-amber-500/20 border-2 border-amber-400/70 px-4 py-3 text-xs sm:text-sm font-extrabold text-amber-100 shadow-[0_0_24px_rgba(245,158,11,0.28)] leading-relaxed">
+            {inAppBrowserCallout}
+          </div>
+        </div>
+      )}
 
       {/* Main Responsive Widescreen 2-Column Stage (Laptop/Desktop lg:+) & Clean Vertical Stack (< lg) */}
       <main className="relative z-10 w-full max-w-lg lg:max-w-6xl mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start lg:items-center px-4 md:px-8 pb-8 pt-2 lg:py-6">
@@ -312,6 +324,12 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
                 : 'Browser video playback is disabled. Open or install the official standalone app for ad-free 1080p HD streaming, Hinglish audio & instant alerts.'}
             </p>
           </div>
+
+          {isInAppBrowser && (
+            <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/60 text-amber-100 text-xs font-extrabold leading-relaxed">
+              {inAppBrowserCallout}
+            </div>
+          )}
 
           {/* Primary Launch & 1-Click Install CTA Buttons */}
           <div className="space-y-3">

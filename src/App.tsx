@@ -65,7 +65,14 @@ import {
   setupTelegramWebhook,
 } from './services/notificationService';
 import { getTrackEpisodeCounts, formatPermanentTimestamp } from './services/scheduleHelper';
-import { createDramaSlug, getDramaWatchPath, isMovieContent, parseDeepLinkFromLocation } from './services/urlHelper';
+import {
+  createDramaSlug,
+  getDramaWatchPath,
+  isMovieContent,
+  parseDeepLinkFromLocation,
+  safeHistoryPushState,
+  safeHistoryReplaceState,
+} from './services/urlHelper';
 import {
   getVipStats,
   VipStats,
@@ -227,20 +234,91 @@ const clearPendingDeepLinkFromStorage = () => {
   }
 };
 
+const INSTALL_INTENT_SESSION_KEY = 'asiaflix_intent_install';
+
+const safeStorageGet = (key: string): string | null => {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+};
+
+const safeStorageSet = (key: string, value: string): void => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore restricted WebView storage errors
+  }
+};
+
+const safeStorageRemove = (key: string): void => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore restricted WebView storage errors
+  }
+};
+
+const safeSessionGet = (key: string): string | null => {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage ? window.sessionStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+};
+
+const safeSessionSet = (key: string, value: string): void => {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore restricted WebView sessionStorage errors
+  }
+};
+
+const safeSessionRemove = (key: string): void => {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // ignore restricted WebView sessionStorage errors
+  }
+};
+
+export const isInstallRouteActive = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    const q = new URLSearchParams(window.location.search);
+    const installParam = (q.get('install') || '').trim().toLowerCase();
+    const h = window.location.hash.trim().toLowerCase();
+    return (
+      p === '/install' ||
+      installParam === '1' ||
+      installParam === 'app' ||
+      installParam === 'true' ||
+      h === '#install' ||
+      h === '#install-app'
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (typeof window !== 'undefined' && isInstallRouteActive()) {
+  safeSessionSet(INSTALL_INTENT_SESSION_KEY, '1');
+}
+
 const checkIsInstallRoute = (): boolean => {
   if (typeof window === 'undefined') return false;
-  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-  const params = new URLSearchParams(window.location.search);
-  const installParam = (params.get('install') || '').trim().toLowerCase();
-  const hash = window.location.hash.trim().toLowerCase();
-  return (
-    path === '/install' ||
-    installParam === '1' ||
-    installParam === 'app' ||
-    installParam === 'true' ||
-    hash === '#install' ||
-    hash === '#install-app'
-  );
+  return isInstallRouteActive() || safeSessionGet(INSTALL_INTENT_SESSION_KEY) === '1';
 };
 
 const buildAndroidInstalledAppIntentUrl = (slug?: string | null, ep?: number | null): string => {
@@ -258,36 +336,40 @@ const buildAndroidInstalledAppIntentUrl = (slug?: string | null, ep?: number | n
 
 const detectInstalledAppMode = (): boolean => {
   if (typeof window === 'undefined') return false;
-  return Boolean(
-    window.matchMedia?.('(display-mode: standalone)').matches ||
-      window.matchMedia?.('(display-mode: fullscreen)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
-      document.referrer.startsWith('android-app://')
-  );
+  try {
+    return Boolean(
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+        window.matchMedia?.('(display-mode: fullscreen)').matches ||
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+        document.referrer.startsWith('android-app://')
+    );
+  } catch {
+    return false;
+  }
 };
 
-export default function App() {
+function AppContent() {
   useEffect(() => {
     applyAppThemeToDom('dark');
     if (
       typeof window !== 'undefined' &&
       window.location.protocol === 'https:' &&
       !/localhost|127\.0\.0\.1/i.test(window.location.hostname) &&
-      !sessionStorage.getItem('asiaflix_tg_webhook_bound_v1')
+      !safeSessionGet('asiaflix_tg_webhook_bound_v1')
     ) {
-      sessionStorage.setItem('asiaflix_tg_webhook_bound_v1', '1');
+      safeSessionSet('asiaflix_tg_webhook_bound_v1', '1');
       void setupTelegramWebhook();
     }
   }, []);
 
   // --- GOOGLE SHEETS DYNAMIC URL STATE ---
   const [googleSheetUrl, setGoogleSheetUrl] = useState<string>(() => {
-    return localStorage.getItem('asiaflix_google_sheet_url_v4') || SHEET_CSV_URL;
+    return safeStorageGet('asiaflix_google_sheet_url_v4') || SHEET_CSV_URL;
   });
 
   // --- CUSTOM BRAND LOGO URL (FROM SHEET OR SETTINGS) ---
   const [customLogoUrl, setCustomLogoUrl] = useState<string>(() => {
-    return localStorage.getItem('asiaflix_custom_logo_url') || '';
+    return safeStorageGet('asiaflix_custom_logo_url') || '';
   });
   const transparentAppLogo = useTransparentLogo(customLogoUrl);
   const [showAppSplash, setShowAppSplash] = useState<boolean>(true);
@@ -300,14 +382,14 @@ export default function App() {
 
   useEffect(() => {
     if (customLogoUrl) {
-      localStorage.setItem('asiaflix_custom_logo_url', customLogoUrl);
+      safeStorageSet('asiaflix_custom_logo_url', customLogoUrl);
     }
     void getTransparentOfficialLogoDataUrl(customLogoUrl || '/logo-watermark.png');
   }, [customLogoUrl]);
 
   // --- TELEGRAM BOT BROADCAST CONFIG STATE (Single Bot -> Public Releases @aisaflixprime & Support -1004303101631) ---
   const [telegramBotSettings, setTelegramBotSettings] = useState<TelegramBotSettings>(() => {
-    const saved = localStorage.getItem('asiaflix_telegram_bot_settings_v1');
+    const saved = safeStorageGet('asiaflix_telegram_bot_settings_v1');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -352,7 +434,7 @@ export default function App() {
 
   // --- CATALOG VIEW LAYOUT MODE ('grid' | 'cinema' for laptop-style feed on phone) ---
   const [catalogLayoutMode, setCatalogLayoutMode] = useState<'grid' | 'cinema'>(() => {
-    return (localStorage.getItem('asiaflix_catalog_layout_mode_v1') as 'grid' | 'cinema') || 'grid';
+    return (safeStorageGet('asiaflix_catalog_layout_mode_v1') as 'grid' | 'cinema') || 'grid';
   });
 
   const applyAdminSubtitleOverrides = (list: DramaItem[]): DramaItem[] => {
@@ -394,7 +476,7 @@ export default function App() {
   // --- DRAMA CATALOG STATE WITH INSTANT CACHE + CURATION RECOVERY (<100ms FIRST PAINT) ---
   const [dramas, setDramas] = useState<DramaItem[]>(() => {
     // 1. Load custom-added dramas
-    const savedCustom = localStorage.getItem('asiaflix_custom_dramas');
+    const savedCustom = safeStorageGet('asiaflix_custom_dramas');
     let customList: DramaItem[] = [];
     if (savedCustom) {
       try {
@@ -435,7 +517,7 @@ export default function App() {
       return applyAdminSubtitleOverrides([...customList, ...nonCustomCached]);
     }
 
-    const savedCurated = localStorage.getItem('asiaflix_curated_dramas_v4');
+    const savedCurated = safeStorageGet('asiaflix_curated_dramas_v4');
     if (savedCurated) {
       try {
         const parsed = JSON.parse(savedCurated) as DramaItem[];
@@ -457,7 +539,7 @@ export default function App() {
 
   // --- WEEKEND MEGA LINEUP SETTINGS ---
   const [weekendSettings, setWeekendSettings] = useState<WeekendSettings>(() => {
-    const saved = localStorage.getItem('asiaflix_weekend_settings_v2');
+    const saved = safeStorageGet('asiaflix_weekend_settings_v2');
     if (saved) {
       try {
         return JSON.parse(saved);
@@ -476,7 +558,7 @@ export default function App() {
 
   // --- READ NOTIFICATION IDS STATE (PERSISTED LOCALLY & IN SUPABASE CLOUD) ---
   const [readNotifIds, setReadNotifIds] = useState<string[]>(() => {
-    const saved = localStorage.getItem('asiaflix_read_notif_ids_v1');
+    const saved = safeStorageGet('asiaflix_read_notif_ids_v1');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -503,7 +585,7 @@ export default function App() {
 
   // --- NOTIFICATIONS STATE ---
   const [notifications, setNotifications] = useState<ReleaseNotification[]>(() => {
-    const saved = localStorage.getItem('asiaflix_notifications');
+    const saved = safeStorageGet('asiaflix_notifications');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -592,8 +674,12 @@ export default function App() {
           );
       const posterUrl = n.posterUrl || matchedDrama?.poster;
 
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-        sendNativeBrowserNotification(n.title, n.message, posterUrl, n.id);
+      try {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          sendNativeBrowserNotification(n.title, n.message, posterUrl, n.id);
+        }
+      } catch {
+        // ignore restricted WebView Notification API
       }
 
       return posterUrl && !n.posterUrl ? { ...n, posterUrl } : n;
@@ -610,7 +696,7 @@ export default function App() {
 
   // --- WATCHLIST STATE (CLEAN & CLOUD-SYNCABLE) ---
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>(() => {
-    const saved = localStorage.getItem('asiaflix_watchlist_v3');
+    const saved = safeStorageGet('asiaflix_watchlist_v3');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -628,7 +714,7 @@ export default function App() {
 
   // --- WATCHED EPISODES MAPPING (dramaId -> array of episodeNumber) ---
   const [watchedEpisodesMap, setWatchedEpisodesMap] = useState<Record<string, (number | string)[]>>(() => {
-    const saved = localStorage.getItem('asiaflix_watched_episodes_v3');
+    const saved = safeStorageGet('asiaflix_watched_episodes_v3');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -646,7 +732,7 @@ export default function App() {
 
   // --- SUPABASE & CLOUD USER ACCOUNT STATE ---
   const [supabaseUser, setSupabaseUser] = useState<{ id: string; email: string } | null>(() => {
-    const saved = localStorage.getItem('asiaflix_logged_in_user_v1');
+    const saved = safeStorageGet('asiaflix_logged_in_user_v1');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -670,7 +756,7 @@ export default function App() {
     if (nextIds.length !== readNotifIdsRef.current.length) {
       readNotifIdsRef.current = nextIds;
       setReadNotifIds(nextIds);
-      localStorage.setItem('asiaflix_read_notif_ids_v1', JSON.stringify(nextIds));
+      safeStorageSet('asiaflix_read_notif_ids_v1', JSON.stringify(nextIds));
 
       if (syncCloud && supabaseUserRef.current?.email) {
         saveUserWatchlistToSupabase(
@@ -696,7 +782,7 @@ export default function App() {
     setSupabaseUser(user);
     supabaseUserRef.current = user;
     if (user && user.email) {
-      localStorage.setItem('asiaflix_logged_in_user_v1', JSON.stringify(user));
+      safeStorageSet('asiaflix_logged_in_user_v1', JSON.stringify(user));
       const nextWatchlist = cloudWatchlist && cloudWatchlist.length > 0 ? cloudWatchlist : watchlistRef.current;
       const nextWatched =
         cloudWatchedEpisodesMap && Object.keys(cloudWatchedEpisodesMap).length > 0
@@ -713,18 +799,22 @@ export default function App() {
       const mergedReadIds = Array.from(new Set([...readNotifIdsRef.current, ...(cloudReadNotifIds || [])]));
       readNotifIdsRef.current = mergedReadIds;
       setReadNotifIds(mergedReadIds);
-      localStorage.setItem('asiaflix_read_notif_ids_v1', JSON.stringify(mergedReadIds));
+      safeStorageSet('asiaflix_read_notif_ids_v1', JSON.stringify(mergedReadIds));
       setNotifications((prev) => applyReadStateToNotifs(prev, mergedReadIds));
 
       if (mergedReadIds.length > (cloudReadNotifIds?.length || 0)) {
         saveUserWatchlistToSupabase(user.email, nextWatchlist, nextWatched, mergedReadIds);
       }
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-        requestBrowserNotificationPermission();
+      try {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+          requestBrowserNotificationPermission();
+        }
+      } catch {
+        // ignore restricted WebView Notification API
       }
       syncShownIdsToServiceWorker(mergedReadIds);
     } else {
-      localStorage.removeItem('asiaflix_logged_in_user_v1');
+      safeStorageRemove('asiaflix_logged_in_user_v1');
     }
   };
 
@@ -736,7 +826,7 @@ export default function App() {
 
   // --- FALLING PARTICLE AMBIENCE MODE ('snow' | 'sakura' | 'embers' | 'off') ---
   const [particleMode, setParticleMode] = useState<ParticleMode>(() => {
-    const saved = localStorage.getItem('asiaflix_particle_mode');
+    const saved = safeStorageGet('asiaflix_particle_mode');
     if (saved === 'snow' || saved === 'sakura' || saved === 'embers' || saved === 'off') {
       return saved;
     }
@@ -744,7 +834,7 @@ export default function App() {
   });
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_particle_mode', particleMode);
+    safeStorageSet('asiaflix_particle_mode', particleMode);
   }, [particleMode]);
 
   const handleCycleParticleMode = () => {
@@ -842,8 +932,8 @@ export default function App() {
   const [liveInstallStepText, setLiveInstallStepText] = useState<string>('');
   const [customApkUrl, setCustomApkUrl] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
-    const officialSaved = (localStorage.getItem('asiaflix_official_apk_url') || '').trim();
-    const legacySaved = (localStorage.getItem('asiaflix_custom_apk_url') || '').trim();
+    const officialSaved = (safeStorageGet('asiaflix_official_apk_url') || '').trim();
+    const legacySaved = (safeStorageGet('asiaflix_custom_apk_url') || '').trim();
     const candidate = officialSaved || legacySaved;
     if (!candidate || candidate === '/AsiaFlix-Prime.apk') {
       return '';
@@ -1193,6 +1283,11 @@ export default function App() {
     }
 
     const handleHashInstall = () => {
+      if (isInstallRouteActive()) {
+        safeSessionSet(INSTALL_INTENT_SESSION_KEY, '1');
+        setIsInstallPage(true);
+        return;
+      }
       setIsInstallPage(checkIsInstallRoute());
     };
 
@@ -1316,12 +1411,9 @@ export default function App() {
     setIsAppDrawerOpen(false);
     setIsAsiaFlixUseOpen(false);
     setWebGateSelection(null);
-    try {
-      if (window.location.pathname.replace(/\/+$/, '').toLowerCase() !== '/install') {
-        window.history.pushState({ installPage: true }, '', '/install');
-      }
-    } catch {
-      // ignore history API restriction
+    safeSessionSet(INSTALL_INTENT_SESSION_KEY, '1');
+    if (window.location.pathname.replace(/\/+$/, '').toLowerCase() !== '/install') {
+      safeHistoryPushState({ installPage: true }, '', '/install');
     }
     setIsInstallPage(true);
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1495,7 +1587,7 @@ export default function App() {
     const targetPath = getDramaWatchPath(drama, epOverride);
     updateClientShareMetaTags(drama, epOverride);
     if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
-      window.history.pushState({ dramaSlug: slug, epNum: epOverride }, '', targetPath);
+      safeHistoryPushState({ dramaSlug: slug, epNum: epOverride }, '', targetPath);
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
@@ -1506,7 +1598,7 @@ export default function App() {
     const targetPath = getDramaWatchPath(selectedDrama, epNum);
     updateClientShareMetaTags(selectedDrama, epNum);
     if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && window.location.pathname !== targetPath) {
-      window.history.pushState({ dramaSlug: slug, epNum }, '', targetPath);
+      safeHistoryPushState({ dramaSlug: slug, epNum }, '', targetPath);
     }
   };
 
@@ -1521,7 +1613,7 @@ export default function App() {
     setSelectedDrama(null);
     updateClientShareMetaTags(null, null);
     if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
-      window.history.pushState({}, '', '/');
+      safeHistoryPushState({}, '', '/');
     }
     window.requestAnimationFrame(() => {
       window.scrollTo({ top: restoreY, behavior: 'auto' });
@@ -1548,7 +1640,7 @@ export default function App() {
 
   // --- HOMEPAGE HERO BANNERS / BACKGROUND POSTERS STATE ---
   const [heroBanners, setHeroBanners] = useState<HeroBannerSlide[]>(() => {
-    const saved = localStorage.getItem('asiaflix_hero_banners_v5');
+    const saved = safeStorageGet('asiaflix_hero_banners_v5');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -1564,14 +1656,12 @@ export default function App() {
 
   // --- ADMIN AUTH STATE (Session-only; Admin modal ALWAYS prompts for PIN on open) ---
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
-    try {
-      localStorage.removeItem('asiaflix_admin_unlocked');
-    } catch {}
-    return sessionStorage.getItem('asiaflix_admin_session') === 'true';
+    safeStorageRemove('asiaflix_admin_unlocked');
+    return safeSessionGet('asiaflix_admin_session') === 'true';
   });
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
     if (typeof window === 'undefined') return 'admin';
-    return sessionStorage.getItem('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
+    return safeSessionGet('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
   });
   const [isAdminModeSwitcherOpen, setIsAdminModeSwitcherOpen] = useState<boolean>(false);
   const effectiveAdminUi = isAdminAuthenticated && adminViewMode === 'admin';
@@ -1579,27 +1669,23 @@ export default function App() {
   const handleAdminAuthSuccess = () => {
     setIsAdminAuthenticated(true);
     setAdminViewMode('admin');
-    sessionStorage.setItem('asiaflix_admin_session', 'true');
-    sessionStorage.setItem('asiaflix_admin_view_mode', 'admin');
+    safeSessionSet('asiaflix_admin_session', 'true');
+    safeSessionSet('asiaflix_admin_view_mode', 'admin');
   };
 
   const handleAdminAuthLogout = () => {
     setIsAdminAuthenticated(false);
     setAdminViewMode('admin');
     setIsAdminModeSwitcherOpen(false);
-    sessionStorage.removeItem('asiaflix_admin_session');
-    sessionStorage.removeItem('asiaflix_admin_unlocked');
-    sessionStorage.removeItem('asiaflix_admin_view_mode');
-    localStorage.removeItem('asiaflix_admin_unlocked');
+    safeSessionRemove('asiaflix_admin_session');
+    safeSessionRemove('asiaflix_admin_unlocked');
+    safeSessionRemove('asiaflix_admin_view_mode');
+    safeStorageRemove('asiaflix_admin_unlocked');
   };
 
   const handleSwitchAdminViewMode = (nextMode: 'admin' | 'user') => {
     setAdminViewMode(nextMode);
-    try {
-      sessionStorage.setItem('asiaflix_admin_view_mode', nextMode);
-    } catch {
-      // ignore sessionStorage failure
-    }
+    safeSessionSet('asiaflix_admin_view_mode', nextMode);
     setIsAdminModeSwitcherOpen(false);
   };
 
@@ -1653,38 +1739,38 @@ export default function App() {
 
   const handleUpdateDramasCuration = (updatedDramas: DramaItem[]) => {
     setDramas(updatedDramas);
-    localStorage.setItem('asiaflix_curated_dramas_v4', JSON.stringify(updatedDramas));
+    safeStorageSet('asiaflix_curated_dramas_v4', JSON.stringify(updatedDramas));
     saveCachedCatalog(updatedDramas);
   };
 
   // Persistent storage effects
   useEffect(() => {
-    localStorage.setItem('asiaflix_hero_banners_v5', JSON.stringify(heroBanners));
+    safeStorageSet('asiaflix_hero_banners_v5', JSON.stringify(heroBanners));
   }, [heroBanners]);
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_weekend_settings_v2', JSON.stringify(weekendSettings));
+    safeStorageSet('asiaflix_weekend_settings_v2', JSON.stringify(weekendSettings));
     if (weekendSettings.noticeText) {
       setMarqueeText(weekendSettings.noticeText);
     }
   }, [weekendSettings]);
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_watchlist_v3', JSON.stringify(watchlist));
+    safeStorageSet('asiaflix_watchlist_v3', JSON.stringify(watchlist));
     if (supabaseUser?.email) {
       saveUserWatchlistToSupabase(supabaseUser.email, watchlist, watchedEpisodesMap, readNotifIdsRef.current);
     }
   }, [watchlist, supabaseUser?.email]);
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_watched_episodes_v3', JSON.stringify(watchedEpisodesMap));
+    safeStorageSet('asiaflix_watched_episodes_v3', JSON.stringify(watchedEpisodesMap));
     if (supabaseUser?.email) {
       saveUserWatchlistToSupabase(supabaseUser.email, watchlist, watchedEpisodesMap, readNotifIdsRef.current);
     }
   }, [watchedEpisodesMap, supabaseUser?.email]);
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_notifications', JSON.stringify(notifications));
+    safeStorageSet('asiaflix_notifications', JSON.stringify(notifications));
   }, [notifications]);
 
   // Immediately mark notifications as read & sync to localStorage + Supabase when NotificationDrawer opens
@@ -1695,11 +1781,11 @@ export default function App() {
   }, [isNotificationsOpen, notifications]);
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_google_sheet_url_v4', googleSheetUrl);
+    safeStorageSet('asiaflix_google_sheet_url_v4', googleSheetUrl);
   }, [googleSheetUrl]);
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_telegram_bot_settings_v1', JSON.stringify(telegramBotSettings));
+    safeStorageSet('asiaflix_telegram_bot_settings_v1', JSON.stringify(telegramBotSettings));
   }, [telegramBotSettings]);
 
   // Guarded optional client-side getUpdates Vault responder (ONLY runs if Admin saved a runtime bot token & polling is active)
@@ -1714,7 +1800,7 @@ export default function App() {
       if (cancelled || inFlight || document.visibilityState === 'hidden') return;
       inFlight = true;
       try {
-        const lastOffset = Number(localStorage.getItem('asiaflix_tg_vault_last_update_id') || '0') || 0;
+        const lastOffset = Number(safeStorageGet('asiaflix_tg_vault_last_update_id') || '0') || 0;
         const allowed = encodeURIComponent(
           JSON.stringify(['message', 'edited_message', 'channel_post', 'edited_channel_post'])
         );
@@ -1926,17 +2012,17 @@ export default function App() {
         }
 
         if (maxUpdateId > lastOffset) {
-          localStorage.setItem('asiaflix_tg_vault_last_update_id', String(maxUpdateId));
+          safeStorageSet('asiaflix_tg_vault_last_update_id', String(maxUpdateId));
         }
-        localStorage.setItem('asiaflix_tg_vault_replied_updates_v1', JSON.stringify(Array.from(repliedSet).slice(-120)));
+        safeStorageSet('asiaflix_tg_vault_replied_updates_v1', JSON.stringify(Array.from(repliedSet).slice(-120)));
 
         if (addedEntries.length > 0) {
           try {
-            const rawPrev = localStorage.getItem('asiaflix_tg_vault_inbox_v1');
+            const rawPrev = safeStorageGet('asiaflix_tg_vault_inbox_v1');
             const prev = rawPrev ? (JSON.parse(rawPrev) as Array<{ vcode?: string }>) : [];
             const seen = new Set(Array.isArray(prev) ? prev.map((x) => x.vcode) : []);
             const merged = [...addedEntries.filter((x) => !seen.has(x.vcode as string)).reverse(), ...(Array.isArray(prev) ? prev : [])].slice(0, 30);
-            localStorage.setItem('asiaflix_tg_vault_inbox_v1', JSON.stringify(merged));
+            safeStorageSet('asiaflix_tg_vault_inbox_v1', JSON.stringify(merged));
             window.dispatchEvent(new CustomEvent('asiaflix-vault-inbox-updated'));
           } catch {}
         }
@@ -1955,7 +2041,7 @@ export default function App() {
   }, [telegramBotSettings.botToken, telegramBotSettings.streamBotToken]);
 
   useEffect(() => {
-    localStorage.setItem('asiaflix_catalog_layout_mode_v1', catalogLayoutMode);
+    safeStorageSet('asiaflix_catalog_layout_mode_v1', catalogLayoutMode);
   }, [catalogLayoutMode]);
 
   // Auto-resolve /watch/:slug[/ep-:epNum] & ?app_mode=1&series=... & pending localStorage deep links inside Installed App
@@ -2090,11 +2176,7 @@ export default function App() {
 
     if (!checkIsInstallRoute() && hasOverlayOpen && !selectedDrama && !hasPushedModalHistoryRef.current && !isHandlingPopStateRef.current) {
       hasPushedModalHistoryRef.current = true;
-      try {
-        window.history.pushState({ asiaflixOverlay: true }, '', window.location.pathname + window.location.search);
-      } catch {
-        // ignore history API restriction
-      }
+      safeHistoryPushState({ asiaflixOverlay: true }, '', window.location.pathname + window.location.search);
     } else if (!hasOverlayOpen) {
       hasPushedModalHistoryRef.current = false;
     }
@@ -2316,7 +2398,7 @@ export default function App() {
 
   // Initial sync: Restore cloud watchlist & read notifications if user is logged in, then sync catalog & notifications
   useEffect(() => {
-    const savedUserStr = localStorage.getItem('asiaflix_logged_in_user_v1');
+    const savedUserStr = safeStorageGet('asiaflix_logged_in_user_v1');
     if (savedUserStr) {
       try {
         const savedUser = JSON.parse(savedUserStr);
@@ -2333,7 +2415,7 @@ export default function App() {
                 const mergedReadIds = Array.from(new Set([...readNotifIdsRef.current, ...res.readNotifIds]));
                 readNotifIdsRef.current = mergedReadIds;
                 setReadNotifIds(mergedReadIds);
-                localStorage.setItem('asiaflix_read_notif_ids_v1', JSON.stringify(mergedReadIds));
+                safeStorageSet('asiaflix_read_notif_ids_v1', JSON.stringify(mergedReadIds));
                 setNotifications((prev) => applyReadStateToNotifs(prev, mergedReadIds));
               }
             }
@@ -2349,13 +2431,13 @@ export default function App() {
           const userObj = { id: u.id, email: u.email };
           setSupabaseUser(userObj);
           supabaseUserRef.current = userObj;
-          localStorage.setItem('asiaflix_logged_in_user_v1', JSON.stringify(userObj));
+          safeStorageSet('asiaflix_logged_in_user_v1', JSON.stringify(userObj));
           syncUserAccountWithSupabase(u.email, undefined, 'fetch').then((res) => {
             if (res.success && res.readNotifIds && res.readNotifIds.length > 0) {
               const mergedReadIds = Array.from(new Set([...readNotifIdsRef.current, ...res.readNotifIds]));
               readNotifIdsRef.current = mergedReadIds;
               setReadNotifIds(mergedReadIds);
-              localStorage.setItem('asiaflix_read_notif_ids_v1', JSON.stringify(mergedReadIds));
+              safeStorageSet('asiaflix_read_notif_ids_v1', JSON.stringify(mergedReadIds));
               setNotifications((prev) => applyReadStateToNotifs(prev, mergedReadIds));
             }
           });
@@ -2370,14 +2452,22 @@ export default function App() {
   useEffect(() => {
     registerServiceWorker();
 
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    if (Notification.permission !== 'default') return;
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) return;
+      if (Notification.permission !== 'default') return;
+    } catch {
+      return;
+    }
 
     const handleFirstInteraction = () => {
       window.removeEventListener('click', handleFirstInteraction, true);
       window.removeEventListener('touchstart', handleFirstInteraction, true);
-      if ('Notification' in window && Notification.permission === 'default') {
-        requestBrowserNotificationPermission();
+      try {
+        if ('Notification' in window && Notification.permission === 'default') {
+          requestBrowserNotificationPermission();
+        }
+      } catch {
+        // ignore restricted WebView Notification API
       }
     };
 
@@ -2470,7 +2560,7 @@ export default function App() {
   // Fresh Google Sheet data always takes 1st priority and completely overwrites old cached items.
   const mergePreservingCuratedAndCustom = (incoming: DramaItem[]) => {
     // 1. Get custom dramas from storage (preserve user-created custom dramas)
-    const savedCustom = localStorage.getItem('asiaflix_custom_dramas');
+    const savedCustom = safeStorageGet('asiaflix_custom_dramas');
     let customDramas: DramaItem[] = [];
     if (savedCustom) {
       try {
@@ -2498,7 +2588,7 @@ export default function App() {
     }
     lastCatalogSignatureRef.current = nextSig;
 
-    localStorage.setItem('asiaflix_curated_dramas_v4', JSON.stringify(result));
+    safeStorageSet('asiaflix_curated_dramas_v4', JSON.stringify(result));
     saveCachedCatalog(result);
     setDramas(result);
   };
@@ -4835,7 +4925,7 @@ export default function App() {
             if (notifSig !== lastNotifsSignatureRef.current) {
               lastNotifsSignatureRef.current = notifSig;
               setNotifications(mergedAllNotifs);
-              localStorage.setItem('asiaflix_notifications', JSON.stringify(mergedAllNotifs));
+              safeStorageSet('asiaflix_notifications', JSON.stringify(mergedAllNotifs));
               enqueueDeviceAlerts(mergedAllNotifs);
             }
           }
@@ -4990,7 +5080,7 @@ export default function App() {
 
   const handleClearAllNotifications = async () => {
     setNotifications([]);
-    localStorage.removeItem('asiaflix_notifications');
+    safeStorageRemove('asiaflix_notifications');
     try {
       await clearAllNotificationsFromSupabase();
     } catch (e) {
@@ -5068,7 +5158,7 @@ export default function App() {
       const updated = [newDrama, ...rest];
 
       // Update custom storage
-      const savedCustom = localStorage.getItem('asiaflix_custom_dramas');
+      const savedCustom = safeStorageGet('asiaflix_custom_dramas');
       let customList: DramaItem[] = [];
       if (savedCustom) {
         try {
@@ -5079,8 +5169,8 @@ export default function App() {
         }
       }
       const updatedCustom = [newDrama, ...customList.filter((d) => d.id !== newDrama.id)];
-      localStorage.setItem('asiaflix_custom_dramas', JSON.stringify(updatedCustom));
-      localStorage.setItem('asiaflix_curated_dramas_v4', JSON.stringify(updated));
+      safeStorageSet('asiaflix_custom_dramas', JSON.stringify(updatedCustom));
+      safeStorageSet('asiaflix_curated_dramas_v4', JSON.stringify(updated));
       return updated;
     });
   };
@@ -5097,7 +5187,7 @@ export default function App() {
       };
       // Sabse Aage at index 0
       const updated = [updatedTarget, ...rest];
-      localStorage.setItem('asiaflix_curated_dramas_v4', JSON.stringify(updated));
+      safeStorageSet('asiaflix_curated_dramas_v4', JSON.stringify(updated));
       return updated;
     });
   };
@@ -5413,7 +5503,7 @@ export default function App() {
     setSelectedDrama(null);
     document.title = DEFAULT_DOC_TITLE;
     if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
-      window.history.pushState({}, '', '/');
+      safeHistoryPushState({}, '', '/');
     }
     setIsWatchlistOpen(false);
     setIsNotificationsOpen(false);
@@ -5669,16 +5759,20 @@ export default function App() {
               }
             }}
             onInstallOfficialApp={() => void handleInstallApp(true)}
-            onBackToPortal={
-              !isInstallRoute
-                ? () => {
-                    setWebGateSelection(null);
-                    if (!checkIsInstallRoute() && (urlDeepLink?.slug || urlDeepLink?.vcode)) {
-                      window.history.pushState({}, '', '/');
-                    }
-                  }
-                : undefined
-            }
+            onBackToPortal={() => {
+              safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
+              setIsInstallPage(false);
+              setWebGateSelection(null);
+              if (
+                isInstallRouteActive() ||
+                urlDeepLink?.slug ||
+                urlDeepLink?.vcode ||
+                window.location.pathname !== '/' ||
+                window.location.search
+              ) {
+                safeHistoryPushState({}, '', '/', { allowExitInstall: true });
+              }
+            }}
             onSecretAdminTap={handleAdminEntryTrigger}
             installHintToast={installGuideToast}
           />
@@ -7886,5 +7980,59 @@ export default function App() {
         document.body
       )}
     </div>
+  );
+}
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected error' };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('AsiaFlix Prime ErrorBoundary caught error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-full bg-[#07070c] text-white flex flex-col items-center justify-center p-6 text-center gap-4">
+          <div className="w-3.5 h-3.5 rounded-full bg-[#e50914] shadow-[0_0_16px_rgba(229,9,20,0.8)]" />
+          <h1 className="text-xl font-black text-white">Something went wrong</h1>
+          <p className="text-xs sm:text-sm text-zinc-400 max-w-sm">
+            AsiaFlix Prime encountered a temporary browser error. Tap below to reload cleanly.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.location.reload();
+              } catch {
+                window.location.href = window.location.href;
+              }
+            }}
+            className="px-5 py-2.5 rounded-xl bg-[#e50914] hover:bg-red-600 text-white text-sm font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] cursor-pointer transition-all"
+          >
+            Reload Page
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <AppContent />
+    </AppErrorBoundary>
   );
 }

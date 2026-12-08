@@ -1,11 +1,32 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-zip18-v2.8.0';
+const CACHE_NAME = 'asiaflix-prime-zip19-v2.9.0';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
+const SW_FETCH_TIMEOUT_MS = 4500;
+
+async function fetchWithTimeout(input, init = {}, timeoutMs = SW_FETCH_TIMEOUT_MS) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timerId = null;
+  if (controller) {
+    timerId = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {}
+    }, timeoutMs);
+  }
+  try {
+    const options = controller ? { ...init, signal: controller.signal } : init;
+    return await fetch(input, options);
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+  }
+}
 
 let SUPABASE_URL = 'https://wzkipjjgbszldkvwkydv.supabase.co';
 let SUPABASE_ANON_KEY = 'sb_publishable_JndNcOb-db3xo84Me6FEXA_QqUn2ocY';
@@ -113,7 +134,7 @@ async function fetchLatestNotifications() {
 
   for (const url of endpoints) {
     try {
-      const res = await fetch(url, {
+      const res = await fetchWithTimeout(url, {
         method: 'GET',
         headers: {
           apikey: SUPABASE_ANON_KEY,
@@ -209,7 +230,7 @@ self.addEventListener('install', (event) => {
       .then((cache) =>
         Promise.allSettled(
           CORE_PRECACHE_URLS.map((url) =>
-            fetch(url, { cache: 'reload' }).then((res) => {
+            fetchWithTimeout(url, { cache: 'reload' }).then((res) => {
               if (res && res.ok) return cache.put(url, res);
               return undefined;
             })
@@ -256,7 +277,7 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetchWithTimeout(req)
         .then((networkRes) => {
           if (networkRes && networkRes.ok && networkRes.status === 200 && !networkRes.redirected) {
             const clone = networkRes.clone();
@@ -286,7 +307,7 @@ self.addEventListener('fetch', (event) => {
   if (!isNavigation && !isCoreAsset && !isManifest) return;
 
   event.respondWith(
-    fetch(new Request(req, { cache: 'no-store' }))
+    fetchWithTimeout(new Request(req, { cache: 'no-store' }))
       .then((networkRes) => {
         if (networkRes && networkRes.ok && networkRes.status === 200) {
           const clone = networkRes.clone();

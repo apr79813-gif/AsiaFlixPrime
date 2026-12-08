@@ -928,6 +928,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const appInstallEnabled = useAppInstallEnabled();
   const effectivePlaybackRate = Number((playbackSpeed * (activeEditProfile?.speedRate || 1)).toFixed(2));
   const [isFullscreenActive, setIsFullscreenActive] = useState<boolean>(false);
+  const [isIosFallbackFullscreen, setIsIosFallbackFullscreen] = useState<boolean>(false);
+  const isFullscreen = isFullscreenActive || isIosFallbackFullscreen;
+  const playerWrapperRef = playerContainerRef;
 
   // Danmaku Live Hype & Watch Party
   const [isDanmakuOn, setIsDanmakuOn] = useState<boolean>(true);
@@ -1363,7 +1366,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   useEffect(() => {
     const onFsChange = () => {
-      const fs = Boolean(document.fullscreenElement);
+      const docWithWebkit = document as Document & { webkitFullscreenElement?: Element | null };
+      const fs = Boolean(document.fullscreenElement || docWithWebkit.webkitFullscreenElement);
       setIsFullscreenActive(fs);
       if (!fs) {
         try {
@@ -1372,7 +1376,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -1399,7 +1407,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Network-adaptive Loading 1%..100% progress sweep + 250ms watchdog to immediately clear stuck Loading overlays once playing
   useEffect(() => {
-    if (!isVideoLoading && !isMidStreamBuffering) {
+    const activeLoading =
+      isEmbedLoading || isEmbedBuffering || isVideoLoading || isMidStreamBuffering;
+    if (!activeLoading) {
       setLoadPercent(100);
       return;
     }
@@ -1449,7 +1459,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       window.clearInterval(timer);
       window.clearInterval(watchdog);
     };
-  }, [isVideoLoading, isMidStreamBuffering, activeStreamEp, drama?.id]);
+  }, [isVideoLoading, isMidStreamBuffering, isEmbedLoading, isEmbedBuffering, activeStreamEp, drama?.id]);
 
   useEffect(() => {
     voiceEngineRef.current?.setPlaybackRate(effectivePlaybackRate);
@@ -4237,25 +4247,45 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleFullscreen = () => {
-    const target = playerContainerRef.current;
+    const target = playerWrapperRef.current;
     if (!target) return;
-    if (document.fullscreenElement) {
+    if (isIosFallbackFullscreen) {
+      setIsIosFallbackFullscreen(false);
       try {
         (screen.orientation as { unlock?: () => void })?.unlock?.();
       } catch {}
-      document.exitFullscreen().catch(() => {});
       return;
     }
-    target
-      .requestFullscreen?.()
-      .then(() => {
-        try {
-          (screen.orientation as { lock?: (mode: string) => Promise<void> })
-            ?.lock?.('landscape')
-            .catch(() => {});
-        } catch {}
-      })
-      .catch(() => {});
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    if (document.fullscreenElement || docWithWebkit.webkitFullscreenElement) {
+      try {
+        (screen.orientation as { unlock?: () => void })?.unlock?.();
+      } catch {}
+      (document.exitFullscreen?.() || docWithWebkit.webkitExitFullscreen?.())?.catch(() => {});
+      return;
+    }
+    const elWithWebkit = target as HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    const reqFs = target.requestFullscreen || elWithWebkit.webkitRequestFullscreen;
+    if (typeof reqFs === 'function') {
+      Promise.resolve(reqFs.call(target))
+        .then(() => {
+          try {
+            (screen.orientation as { lock?: (mode: string) => Promise<void> })
+              ?.lock?.('landscape')
+              .catch(() => {});
+          } catch {}
+        })
+        .catch(() => {
+          setIsIosFallbackFullscreen(true);
+        });
+    } else {
+      setIsIosFallbackFullscreen(true);
+    }
   };
 
   const handleReloadStream = () => {
@@ -4944,10 +4974,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           if (!effectiveCaptureBypass) e.preventDefault();
         }}
         style={{ touchAction: 'manipulation' }}
-        className={`drm-protected-stage afp-keep-dark bg-black relative overflow-hidden flex items-center justify-center select-none ${
-          isFullscreenActive
-            ? 'w-full h-full aspect-video'
-            : 'w-full aspect-video'
+        className={`drm-protected-stage afp-keep-dark bg-black overflow-hidden flex items-center justify-center select-none ${
+          isIosFallbackFullscreen
+            ? 'fixed inset-0 z-[999999] w-screen h-[100dvh]'
+            : isFullscreenActive
+            ? 'relative w-full h-full aspect-video'
+            : 'relative w-full aspect-video'
         }`}
       >
         {/* SVG Unsharp-Mask Edge Enhancement Filter for 1080p FHD (Ultra) */}
@@ -4969,8 +5001,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             e.preventDefault();
             e.stopPropagation();
           }}
-          className={`relative aspect-video overflow-hidden bg-black flex items-center justify-center ${
-            isFullscreenActive ? 'w-full h-full max-w-full max-h-full' : 'w-full h-full max-w-full max-h-full my-auto mx-auto'
+          className={`relative aspect-video overflow-hidden bg-transparent flex items-center justify-center ${
+            isFullscreen ? 'w-full h-full max-w-full max-h-full' : 'w-full h-full max-w-full max-h-full my-auto mx-auto'
           }`}
         >
           {/* Top-Left Compact Episode Pill — auto-hides after 2.2s when controls fade out */}
@@ -6226,7 +6258,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
               {/* Network-Adaptive Center Dual-Ring Loading Spinner + Logo Pulse (1%..100%) */}
               {(isVideoLoading || isMidStreamBuffering) && !isCinematicIntroPlaying && (
-                <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/30">
+                <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-transparent">
                   <div className="w-16 h-16 bg-transparent relative flex items-center justify-center">
                     <div
                       style={{
@@ -6255,16 +6287,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     <img
                       src={transparentLogoUrl}
                       alt="Loading"
-                      className="w-7 h-7 object-contain animate-pulse drop-shadow-[0_0_10px_rgba(244,63,94,0.85)]"
+                      className="w-7 h-7 object-contain animate-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.9)]"
                     />
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-black/70 border border-white/15 text-[11px] font-black text-white tabular-nums tracking-wide">
+                  <span className="px-2.5 py-0.5 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[11px] font-black text-white tabular-nums tracking-wide shadow-[0_0_16px_rgba(244,63,94,0.45)]">
                     Loading {Math.min(100, Math.max(1, loadPercent))}%
                   </span>
                 </div>
               )}
 
-              {/* Clean Single Center Pause Feedback (Shown Only When Paused or Briefly on Tap) */}
+              {/* Clean Transparent Center Play/Pause Indicator (Tapping anywhere passes straight through to play immediately) */}
               {!isCinematicIntroPlaying &&
                 !isTouchLocked &&
                 !isStreamLockMode &&
@@ -6273,15 +6305,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 !isMidStreamBuffering &&
                 (!isVideoPlaying || centerTapFlash !== null) && (
                   <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-transparent">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleTogglePlayPause();
-                      }}
-                      aria-label={isVideoPlaying ? 'Pause video' : 'Paused — Tap to Play'}
-                      className="pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 bg-transparent flex items-center justify-center relative cursor-pointer group active:scale-95 transition-transform"
-                    >
+                    <div className="pointer-events-none w-16 h-16 sm:w-20 sm:h-20 bg-transparent flex items-center justify-center relative">
                       {!isVideoPlaying ? (
                         <>
                           <div
@@ -6298,16 +6322,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           />
                           <div
                             style={{ animation: 'spin 5s linear infinite reverse' }}
-                            className="absolute inset-2 rounded-full border border-dashed border-white/30 border-t-[#00f2fe]/80 border-b-[#ff2a85]/80 group-hover:scale-110 transition-transform duration-300 pointer-events-none"
+                            className="absolute inset-2 rounded-full border border-dashed border-white/30 border-t-[#00f2fe]/80 border-b-[#ff2a85]/80 pointer-events-none"
                           />
-                          <Pause className="w-7 h-7 sm:w-9 sm:h-9 text-white fill-white drop-shadow-[0_0_16px_rgba(255,42,133,0.95)] group-hover:scale-110 transition-all duration-300" />
+                          <Play className="w-7 h-7 sm:w-9 sm:h-9 text-white fill-white ml-1 drop-shadow-[0_0_18px_rgba(255,42,133,0.95)]" />
                         </>
                       ) : (
-                        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/60 backdrop-blur-md border border-white/30 flex items-center justify-center text-white shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
+                        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white/10 backdrop-blur-md border border-white/25 flex items-center justify-center text-white shadow-[0_0_24px_rgba(244,63,94,0.5)]">
                           <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
                         </div>
                       )}
-                    </button>
+                    </div>
                   </div>
                 )}
             </div>
@@ -6317,59 +6341,105 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 e.preventDefault();
                 e.stopPropagation();
               }}
-              className="relative w-full h-full overflow-hidden bg-black"
+              className="relative w-full h-full overflow-hidden bg-transparent"
             >
-              <iframe
-                ref={iframeRef}
-                key={`${isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src}-${activeMirrorIndex}-${streamReloadNonce}-${isExternalAudioActive ? 'muted' : 'audio'}`}
-                src={(() => {
-                  const baseIframeSrc = isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src;
-                  if (!isExternalAudioActive || !baseIframeSrc) return baseIframeSrc;
-                  const sep = baseIframeSrc.includes('?') ? '&' : '?';
-                  return `${baseIframeSrc}${sep}muted=1&volume=0`;
-                })()}
-                onLoad={(e) => {
-                  setIsEmbedLoading(false);
-                  setIsEmbedBuffering(false);
-                  if (isExternalAudioActive) {
-                    try {
-                      e.currentTarget.contentWindow?.postMessage(
-                        JSON.stringify({ method: 'setVolume', value: 0 }),
-                        '*'
-                      );
-                    } catch {
-                      // Ignore cross-origin iframe restriction
-                    }
-                  }
-                }}
-                title={`${drama.title} Ep ${activeStreamEp}`}
+              {/* 2-Stage GPU-Safe Scale Wrapper: 6000% (300% x 2000%) in Normal View; 10,000% (400% x 2500%) in Fullscreen */}
+              <div
                 style={
                   isExternalEmbed
-                    ? {
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '6000%',
-                        height: '6000%',
-                        transform: 'scale(0.0166667)',
-                        transformOrigin: 'top left',
-                        border: 'none',
-                      }
+                    ? isFullscreen
+                      ? {
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '400%',
+                          height: '400%',
+                          transform: 'scale(0.25)',
+                          transformOrigin: 'top left',
+                        }
+                      : {
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '300%',
+                          height: '300%',
+                          transform: 'scale(0.333333)',
+                          transformOrigin: 'top left',
+                        }
                     : {
                         position: 'absolute',
-                        top: 0,
-                        left: 0,
+                        inset: 0,
                         width: '100%',
                         height: '100%',
-                        transform: 'none',
-                        border: 'none',
                       }
                 }
-                className="bg-black border-0"
-                allow="autoplay; fullscreen; encrypted-media"
-                allowFullScreen
-                referrerPolicy="no-referrer-when-downgrade"
-              />
+              >
+                <iframe
+                  ref={iframeRef}
+                  key={`${isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src}-${activeMirrorIndex}-${streamReloadNonce}-${isExternalAudioActive ? 'muted' : 'audio'}`}
+                  src={(() => {
+                    const baseIframeSrc = isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src;
+                    if (!isExternalAudioActive || !baseIframeSrc) return baseIframeSrc;
+                    const sep = baseIframeSrc.includes('?') ? '&' : '?';
+                    return `${baseIframeSrc}${sep}muted=1&volume=0`;
+                  })()}
+                  onLoad={(e) => {
+                    setIsEmbedLoading(false);
+                    setIsEmbedBuffering(false);
+                    setLoadPercent(100);
+                    if (isExternalAudioActive) {
+                      try {
+                        e.currentTarget.contentWindow?.postMessage(
+                          JSON.stringify({ method: 'setVolume', value: 0 }),
+                          '*'
+                        );
+                      } catch {
+                        // Ignore cross-origin iframe restriction
+                      }
+                    }
+                  }}
+                  title={`${drama.title} Ep ${activeStreamEp}`}
+                  style={
+                    isExternalEmbed
+                      ? isFullscreen
+                        ? {
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '2500%',
+                            height: '2500%',
+                            transform: 'scale(0.04)',
+                            transformOrigin: 'top left',
+                            border: 'none',
+                            backgroundColor: 'transparent',
+                          }
+                        : {
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '2000%',
+                            height: '2000%',
+                            transform: 'scale(0.05)',
+                            transformOrigin: 'top left',
+                            border: 'none',
+                            backgroundColor: 'transparent',
+                          }
+                      : {
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '100%',
+                          transform: 'none',
+                          border: 'none',
+                          backgroundColor: 'transparent',
+                        }
+                  }
+                  className="bg-transparent border-0"
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  referrerPolicy="no-referrer-when-downgrade"
+                />
+              </div>
 
               {/* Left 35%, Center 30%, & Right 35% Anti-Fullscreen Touch Zones (blocks double-tap fullscreen; single-tap Play/Pause; double-tap seek) */}
               {!isCinematicIntroPlaying && !isTouchLocked && !isStreamLockMode && !isMiniPlayer && (
@@ -6443,12 +6513,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </>
               )}
 
-              {/* Dead-Center Synchronized Loading Dual-Ring Spinner + Circular Crimson-Glass Play/Pause Indicator */}
+              {/* Dead-Center Transparent Glowing Neon Ring + AsiaFlix Logo Loader + Transparent Play Indicator */}
               {!isCinematicIntroPlaying && !isMiniPlayer && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30 bg-transparent">
                   {isEmbedLoading || isEmbedBuffering ? (
-                    <div className="flex flex-col items-center justify-center gap-2 bg-black/35 px-4 py-3 rounded-2xl backdrop-blur-sm">
-                      <div className="w-16 h-16 relative flex items-center justify-center">
+                    <div className="pointer-events-none flex flex-col items-center justify-center gap-2 bg-transparent">
+                      <div className="w-16 h-16 bg-transparent relative flex items-center justify-center">
                         <div
                           style={{
                             borderRadius: '9999px',
@@ -6476,32 +6546,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         <img
                           src={transparentLogoUrl}
                           alt="Loading stream"
-                          className="w-7 h-7 object-contain animate-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.85)]"
+                          className="w-7 h-7 object-contain animate-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.9)]"
                         />
                       </div>
-                      <span className="text-[10.5px] font-black tracking-wide text-white/95">
-                        Loading Stream...
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[11px] font-black tracking-wide text-white tabular-nums shadow-[0_0_16px_rgba(244,63,94,0.45)]">
+                        Loading {Math.min(100, Math.max(1, loadPercent))}%
                       </span>
                     </div>
                   ) : (isEmbedPaused || embedResumeEmblemVisible) ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleEmbedPlayPause();
-                      }}
-                      aria-label={isEmbedPaused ? 'Play embedded video' : 'Pause embedded video'}
-                      className={`pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center relative cursor-pointer transition-all duration-300 ${
-                        isEmbedPaused
-                          ? 'opacity-100 scale-100 hover:scale-105 active:scale-95'
-                          : 'opacity-80 scale-95'
+                    <div
+                      className={`pointer-events-none w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center relative transition-all duration-300 ${
+                        isEmbedPaused ? 'opacity-100 scale-100' : 'opacity-80 scale-95'
                       }`}
                       style={{
                         background:
                           'radial-gradient(circle at 35% 30%, rgba(255,240,245,0.28), rgba(244,63,94,0.52) 55%, rgba(229,9,20,0.72) 100%)',
                         backdropFilter: 'blur(14px)',
                         border: '1.5px solid rgba(255, 225, 232, 0.72)',
-                        boxShadow: '0 0 28px rgba(244, 63, 94, 0.65), 0 8px 24px rgba(0, 0, 0, 0.65)',
+                        boxShadow: '0 0 28px rgba(244, 63, 94, 0.65), 0 8px 24px rgba(0, 0, 0, 0.45)',
                       }}
                     >
                       {isEmbedPaused ? (
@@ -6509,12 +6571,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       ) : (
                         <Pause className="w-7 h-7 sm:w-9 sm:h-9 text-white fill-white drop-shadow" />
                       )}
-                    </button>
+                    </div>
                   ) : null}
                 </div>
               )}
 
-              {/* Dedicated Fullscreen Button for Embeds (only way to toggle fullscreen) */}
+              {/* Dedicated Fullscreen Button for Embeds (only way to toggle fullscreen; locks fullscreen to outer playerWrapperRef) */}
               {!isCinematicIntroPlaying && !isMiniPlayer && (
                 <button
                   type="button"
@@ -6523,11 +6585,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     handleFullscreen();
                   }}
                   aria-label="Toggle Fullscreen"
-                  className={`absolute bottom-2.5 right-2.5 z-[31] w-8 h-8 rounded-lg bg-black/55 hover:bg-[#e50914] backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow transition-opacity duration-300 cursor-pointer ${
-                    isPlayerControlsActive || isEmbedPaused ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  className={`absolute bottom-2.5 right-2.5 z-[31] w-8 h-8 rounded-lg bg-black/45 hover:bg-[#e50914] backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow transition-opacity duration-300 cursor-pointer ${
+                    isPlayerControlsActive || isEmbedPaused || isFullscreen ? 'opacity-100' : 'opacity-0 pointer-events-none'
                   }`}
                 >
-                  <Maximize className="w-4 h-4" />
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
                 </button>
               )}
             </div>

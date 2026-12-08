@@ -689,19 +689,74 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
     [rawSrtCues, duration, activeTrack?.subtitleText]
   );
 
-  const activeKineticCue = useMemo(() => {
-    if (currentTime <= 0.05) return null;
-    return kineticCues.find((c) => currentTime >= c.start && currentTime <= c.end) || null;
+  const activeCueIndex = useMemo(() => {
+    if (currentTime <= 0.05) return -1;
+    return kineticCues.findIndex((c) => currentTime >= c.start && currentTime <= c.end);
   }, [kineticCues, currentTime]);
 
-  const nextKineticCue = useMemo(() => {
-    if (kineticCues.length === 0) return null;
-    if (activeKineticCue) {
-      const idx = kineticCues.findIndex((c) => c.id === activeKineticCue.id);
-      return idx >= 0 && idx + 1 < kineticCues.length ? kineticCues[idx + 1] : null;
-    }
-    return kineticCues.find((c) => c.start > currentTime && c.start - currentTime <= 5) || null;
-  }, [kineticCues, activeKineticCue, currentTime]);
+  const activeKineticCue = useMemo(() => {
+    if (activeCueIndex < 0) return null;
+    return kineticCues[activeCueIndex] || null;
+  }, [kineticCues, activeCueIndex]);
+
+  const seriesLyricFont = useMemo(() => {
+    const SERIES_FONTS = [
+      '"Playfair Display", Georgia, serif',
+      '"Cormorant Garamond", Georgia, serif',
+      '"Cinzel", Georgia, serif',
+      '"Poppins", sans-serif',
+      '"Outfit", sans-serif',
+      '"Montserrat", sans-serif',
+      '"Dancing Script", cursive',
+    ];
+    const songIndexFromList = activeTrack
+      ? allMusicVideos.findIndex((e) => e.track.id === activeTrack.id)
+      : -1;
+    const songIndex =
+      songIndexFromList >= 0
+        ? songIndexFromList
+        : Math.max(0, Number(activeTrack?.index || 0));
+    return SERIES_FONTS[Math.abs(songIndex) % SERIES_FONTS.length];
+  }, [activeTrack?.id, activeTrack?.index, allMusicVideos]);
+
+  const activeKineticStyleMeta = useMemo(() => {
+    if (activeCueIndex < 0 || !activeKineticCue) return null;
+    const FACE_SAFE_POSITIONS = [
+      'bottom-6 right-5 text-right max-w-[70%]',
+      'top-[58%] left-5 text-left max-w-[42%]',
+      'bottom-5 inset-x-10 text-center',
+      'top-[58%] right-5 text-right max-w-[42%]',
+      'bottom-6 left-5 text-left max-w-[70%]',
+      'top-4 left-5 text-left max-w-[48%]',
+      'bottom-12 right-6 text-right max-w-[60%]',
+      'top-4 right-5 text-right max-w-[48%]',
+    ] as const;
+    const LINE_COLORS = [
+      '#FACC15',
+      '#FB7185',
+      '#38BDF8',
+      '#34D399',
+      '#FDBA74',
+      '#C084FC',
+      '#FFFFFF',
+    ] as const;
+
+    const posClass = FACE_SAFE_POSITIONS[activeCueIndex % 8];
+    const colorHex = LINE_COLORS[activeCueIndex % 7];
+    const animMode = activeCueIndex % 4; // 0: Typewriter, 1: Curtain Wipe, 2: Soft-to-Bright Bloom, 3: Floating Wave
+    const span = Math.max(0.45, activeKineticCue.end - activeKineticCue.start);
+    const writeDuration = Math.min(1.65, span * 0.78);
+    const writeRatio = Math.min(1, Math.max(0.06, (currentTime - activeKineticCue.start) / writeDuration));
+    const typedCount = Math.max(1, Math.ceil(activeKineticCue.text.length * writeRatio));
+
+    return {
+      posClass,
+      colorHex,
+      animMode,
+      typedText: activeKineticCue.text.slice(0, typedCount),
+      isStillTyping: typedCount < activeKineticCue.text.length,
+    };
+  }, [activeCueIndex, activeKineticCue, currentTime]);
 
   const showOpeningTitleCard = Boolean(activeTrack && !isPlaying && !hasPlaybackStarted && currentTime <= 0.05);
 
@@ -1325,28 +1380,74 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                       </div>
                     )}
 
-                    {activeKineticCue && !isIframeMode && (
-                      <div className="pointer-events-none absolute bottom-12 inset-x-4 z-25 text-center flex flex-col items-center gap-0.5 transition-opacity duration-200">
+                    {activeKineticCue && activeKineticStyleMeta && !isIframeMode ? (
+                      <div
+                        className={`pointer-events-none absolute z-25 bg-transparent ${activeKineticStyleMeta.posClass}`}
+                      >
                         <p
-                          key={`lyric-${activeKineticCue.id}`}
+                          key={`lyric-${activeKineticCue.id}-${activeKineticStyleMeta.animMode}`}
                           style={{
-                            textShadow: '0 2px 10px rgba(0,0,0,0.95), 0 0 18px rgba(255,30,86,0.45)',
+                            fontFamily: seriesLyricFont,
+                            fontWeight: 600,
+                            color: activeKineticStyleMeta.colorHex,
+                            textShadow: '0 2px 12px rgba(0,0,0,0.92), 0 0 18px rgba(0,0,0,0.65)',
                           }}
-                          className="inline-block px-3 py-1 rounded-lg bg-black/45 backdrop-blur-xs text-sm sm:text-base font-bold text-white tracking-wide leading-snug max-w-2xl"
+                          className={`bg-transparent font-semibold text-sm sm:text-lg leading-snug tracking-wide select-none ${
+                            activeKineticStyleMeta.animMode === 1
+                              ? 'afp-lyric-curtain'
+                              : activeKineticStyleMeta.animMode === 2
+                              ? 'afp-lyric-bloom'
+                              : ''
+                          }`}
                         >
-                          {activeKineticCue.text}
+                          {activeKineticStyleMeta.animMode === 0 ? (
+                            <>
+                              <span>{activeKineticStyleMeta.typedText}</span>
+                              {activeKineticStyleMeta.isStillTyping && (
+                                <span
+                                  style={{ color: activeKineticStyleMeta.colorHex }}
+                                  className="inline-block ml-0.5 opacity-90 animate-pulse"
+                                >
+                                  |
+                                </span>
+                              )}
+                            </>
+                          ) : activeKineticStyleMeta.animMode === 3 ? (
+                            activeKineticCue.text.split(/\s+/).filter(Boolean).map((word, wIdx) => (
+                              <span
+                                key={`lw-${activeKineticCue.id}-${wIdx}`}
+                                style={{ animationDelay: `${wIdx * 65}ms` }}
+                                className="afp-lyric-word-float mr-1.5 last:mr-0"
+                              >
+                                {word}
+                              </span>
+                            ))
+                          ) : (
+                            activeKineticCue.text
+                          )}
                         </p>
-                        {nextKineticCue && (
+                      </div>
+                    ) : (
+                      !isIframeMode &&
+                      !isLoadingStream &&
+                      !isBuffering &&
+                      hasPlaybackStarted &&
+                      kineticCues.length > 0 &&
+                      currentTime > 0.25 && (
+                        <div className="pointer-events-none absolute bottom-7 left-5 z-25 bg-transparent">
                           <p
                             style={{
-                              textShadow: '0 1px 6px rgba(0,0,0,0.92)',
+                              fontFamily: seriesLyricFont,
+                              fontWeight: 600,
+                              color: '#FB7185',
+                              textShadow: '0 2px 12px rgba(0,0,0,0.92)',
                             }}
-                            className="text-[11px] sm:text-xs font-medium text-white/60 line-clamp-1 max-w-xl"
+                            className="bg-transparent italic font-semibold text-xs sm:text-sm tracking-wider opacity-85 animate-pulse select-none"
                           >
-                            {nextKineticCue.text}
+                            Music...
                           </p>
-                        )}
-                      </div>
+                        </div>
+                      )
                     )}
 
                     {/* Screen Recording Prompt Modal (6-Min Support Quota) */}

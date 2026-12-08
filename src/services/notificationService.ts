@@ -1181,43 +1181,43 @@ export async function renderBrandedEpisodeBannerBlob(
     drawVertical3DAsiaFlixLogoOnCanvas(ctx, 88, 22, 34);
   }
 
-  // Helper to paint Whitish-Reddish Mixed Flame Frosted Glass pills ("NEW RELEASE", "IN HINDI DUBBED", "WATCH NOW")
+  // Helper to paint Vibrant Crimson-Red to Flame-Orange Gradient pills ("NEW RELEASE", "IN HINDI DUBBED", "WATCH NOW")
   const paintFrostedGlassPill = (
     gx: number,
     gy: number,
     gw: number,
     gh: number,
     radius: number,
-    _accentHex = 'rgba(244, 63, 94, 0.52)'
+    _accentHex = '#E50914'
   ) => {
     ctx.save();
-    // Warm crimson-flame outer glow
-    ctx.shadowColor = 'rgba(244, 63, 94, 0.65)';
-    ctx.shadowBlur = 18;
+    // Vibrant crimson-red outer glow
+    ctx.shadowColor = 'rgba(229, 9, 20, 0.78)';
+    ctx.shadowBlur = 20;
     ctx.shadowOffsetY = 4;
 
-    // Multi-stop Whitish-Reddish Mixed Flame Frosted Glass gradient
-    const flameGlassGrad = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
-    flameGlassGrad.addColorStop(0.0, 'rgba(255, 240, 245, 0.34)');
-    flameGlassGrad.addColorStop(0.45, 'rgba(244, 63, 94, 0.52)');
-    flameGlassGrad.addColorStop(1.0, 'rgba(255, 100, 50, 0.48)');
-    ctx.fillStyle = flameGlassGrad;
+    // Crimson-Red to Flame-Orange gradient (#E50914 -> #FF2A54 -> #FF5500)
+    const crimsonFlameGrad = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
+    crimsonFlameGrad.addColorStop(0.0, '#E50914');
+    crimsonFlameGrad.addColorStop(0.55, '#FF2A54');
+    crimsonFlameGrad.addColorStop(1.0, '#FF5500');
+    ctx.fillStyle = crimsonFlameGrad;
     drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
     ctx.fill();
 
-    // Top-half specular white glass reflection overlay
+    // Subtle top specular sheen
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
-    const topGloss = ctx.createLinearGradient(gx, gy, gx, gy + gh * 0.52);
+    const topGloss = ctx.createLinearGradient(gx, gy, gx, gy + gh * 0.5);
     topGloss.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
     topGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = topGloss;
-    drawRoundedRectPath(ctx, gx + 1.5, gy + 1.5, gw - 3, gh * 0.5, Math.max(4, radius - 2));
+    drawRoundedRectPath(ctx, gx + 1.5, gy + 1.5, gw - 3, gh * 0.48, Math.max(4, radius - 2));
     ctx.fill();
 
-    // Bright 1.5px whitish-rose glass border
-    ctx.strokeStyle = 'rgba(255, 225, 232, 0.78)';
-    ctx.lineWidth = 1.5;
+    // Glowing red-rose crisp border
+    ctx.strokeStyle = 'rgba(255, 180, 190, 0.85)';
+    ctx.lineWidth = 1.6;
     drawRoundedRectPath(ctx, gx, gy, gw, gh, radius);
     ctx.stroke();
     ctx.restore();

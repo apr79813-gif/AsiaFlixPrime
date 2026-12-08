@@ -7,7 +7,7 @@ import { MarqueeNotice } from './components/MarqueeNotice';
 import { AudienceNotificationBanner } from './components/AudienceNotificationBanner';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles, Lock, Globe, Check } from 'lucide-react';
+import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, Sparkles, Lock, Globe, Check } from 'lucide-react';
 import { HeroBanner } from './components/HeroBanner';
 import { SpotlightBar } from './components/SpotlightBar';
 import { LiveIssueBoard } from './components/LiveIssueBoard';
@@ -51,7 +51,6 @@ import {
   APP_BUILD_HASH_STORAGE_KEY,
   computeClientBundleHash,
   fetchLiveDeploymentMeta,
-  subscribeServiceWorkerUpdate,
   activateWaitingServiceWorkerAndClearUiCache,
   sendVegaStyleTelegramReleasePost,
   isAutoBroadcastTelegramEnabled,
@@ -752,6 +751,12 @@ export default function App() {
   const [streamDirSearch, setStreamDirSearch] = useState<string>('');
   const [streamDirYear, setStreamDirYear] = useState<string>('all');
   const [vipProfile, setVipProfile] = useState<VipProfile | null>(() => loadVipProfile());
+  const [portalPromptContext, setPortalPromptContext] = useState<{
+    drama?: DramaItem | null;
+    epNum?: number | null;
+    mode?: 'watch' | 'stream' | 'clips' | 'music';
+  } | null>(null);
+  const [portalLinkCopied, setPortalLinkCopied] = useState<boolean>(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
   const [isClipsOpen, setIsClipsOpen] = useState<boolean>(false);
@@ -855,14 +860,6 @@ export default function App() {
     }
   };
   const [liveBuildHash, setLiveBuildHash] = useState<string>(() => computeClientBundleHash());
-  const [seenBuildHash, setSeenBuildHash] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    try {
-      return localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
 
   const resolvedApkDownloadUrl = useMemo(() => {
     const cleanTag = encodeURIComponent(liveBuildHash || LATEST_APP_VERSION);
@@ -980,7 +977,7 @@ export default function App() {
     }, 4500);
   };
 
-  // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (Dynamic Deploy Build Sync) ---
+  // --- IN-APP SILENT CATALOG SYNC MANAGER (NO AUTO-POPUP MODAL) ---
   const [installedAppVersion, setInstalledAppVersion] = useState<string>(() => {
     if (typeof window === 'undefined') return LATEST_APP_VERSION;
     try {
@@ -989,35 +986,16 @@ export default function App() {
       return LATEST_APP_VERSION;
     }
   });
-  const [hasSwWaitingUpdate, setHasSwWaitingUpdate] = useState<boolean>(false);
-  const [isAppUpdateModalOpen, setIsAppUpdateModalOpen] = useState<boolean>(false);
-  const [isAppUpdating, setIsAppUpdating] = useState<boolean>(false);
-  const [appUpdateProgress, setAppUpdateProgress] = useState<number>(0);
-  const [appUpdateStepText, setAppUpdateStepText] = useState<string>('');
-  const [appUpdateDone, setAppUpdateDone] = useState<boolean>(false);
-  const hasAppUpdate =
-    hasSwWaitingUpdate ||
-    installedAppVersion !== LATEST_APP_VERSION ||
-    Boolean(seenBuildHash && liveBuildHash && seenBuildHash !== liveBuildHash);
-  const autoPromptedUpdateRef = useRef<boolean>(false);
+  const hasAppUpdate = false;
 
   useEffect(() => {
-    const unsubscribe = subscribeServiceWorkerUpdate((waiting) => {
-      setHasSwWaitingUpdate(waiting);
-    });
-
     let active = true;
     void fetchLiveDeploymentMeta().then((meta) => {
       if (!active) return;
       setLiveBuildHash(meta.buildHash);
       try {
-        const stored = localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY);
-        if (!stored) {
-          localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, meta.buildHash);
-          setSeenBuildHash(meta.buildHash);
-        } else {
-          setSeenBuildHash(stored);
-        }
+        localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+        localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, meta.buildHash);
       } catch {
         // ignore storage restrictions
       }
@@ -1025,127 +1003,21 @@ export default function App() {
 
     return () => {
       active = false;
-      unsubscribe();
     };
   }, []);
 
-  // Mandatory "New Update Available!" auto-popup once per session after splash hides
-  useEffect(() => {
-    if (showAppSplash || !hasAppUpdate || autoPromptedUpdateRef.current) return;
-    try {
-      if (sessionStorage.getItem('asiaflix_ota_prompt_shown') === '1') {
-        autoPromptedUpdateRef.current = true;
-        return;
-      }
-    } catch {
-      // ignore sessionStorage restrictions
-    }
-    const timer = window.setTimeout(() => {
-      autoPromptedUpdateRef.current = true;
-      try {
-        sessionStorage.setItem('asiaflix_ota_prompt_shown', '1');
-      } catch {
-        // ignore sessionStorage restrictions
-      }
-      setAppUpdateProgress(0);
-      setAppUpdateStepText('');
-      setAppUpdateDone(false);
-      setIsAppUpdateModalOpen(true);
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [showAppSplash, hasAppUpdate]);
-
   const handleOpenAppUpdateModal = () => {
-    setAppUpdateProgress(0);
-    setAppUpdateStepText('');
-    setAppUpdateDone(false);
-    setIsAppUpdateModalOpen(true);
-  };
-
-  const handleRunAppOtaUpdate = async () => {
-    if (isAppUpdating) return;
-    setIsAppUpdating(true);
-    setAppUpdateDone(false);
-    setAppUpdateProgress(1);
-    setAppUpdateStepText('Preparing latest AsiaFlix Prime update...');
-
-    const netConn = (navigator as unknown as { connection?: { downlink?: number } }).connection;
-    const downlinkMbps = typeof netConn?.downlink === 'number' && netConn.downlink > 0 ? netConn.downlink : 6;
-    const baseTickStep = Math.max(0.65, Math.min(2.2, downlinkMbps * 0.22));
-    let floatPct = 1;
-    let finishSweep = false;
-
-    const tickTimer = window.setInterval(() => {
-      if (!finishSweep) {
-        const headroom = 94 - floatPct;
-        const delta = Math.max(0.32, Math.min(baseTickStep, headroom * 0.085));
-        floatPct = Math.min(94, floatPct + delta);
-      } else {
-        floatPct = Math.min(100, floatPct + 3.5);
-      }
-      setAppUpdateProgress(Math.min(100, Math.max(1, Math.round(floatPct))));
-    }, 50);
-
-    try {
-      setAppUpdateStepText('Checking latest AsiaFlix Prime deployment...');
-      const latestMeta = await fetchLiveDeploymentMeta();
-      setLiveBuildHash(latestMeta.buildHash);
-
-      setAppUpdateStepText('Refreshing offline service worker & assets...');
-      if ('serviceWorker' in navigator) {
-        try {
-          const reg = await navigator.serviceWorker.ready;
-          reg.active?.postMessage({ type: 'FORCE_REFRESH' });
-        } catch {
-          // ignore SW messaging error
-        }
-      }
-      await activateWaitingServiceWorkerAndClearUiCache();
-
-      setAppUpdateStepText('Syncing latest dramas, Hero banners, audio & subtitles...');
-      await fetchGoogleSheetData();
-
+    void (async () => {
       try {
-        localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
-        localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, latestMeta.buildHash);
+        await activateWaitingServiceWorkerAndClearUiCache();
       } catch {
-        // ignore storage errors
+        // ignore SW clear error
       }
-
-      finishSweep = true;
-      await new Promise<void>((resolve) => {
-        const waitFinish = window.setInterval(() => {
-          if (floatPct >= 100) {
-            window.clearInterval(waitFinish);
-            resolve();
-          }
-        }, 50);
-        window.setTimeout(() => {
-          window.clearInterval(waitFinish);
-          resolve();
-        }, 1200);
-      });
-
-      window.clearInterval(tickTimer);
+      await fetchGoogleSheetData();
       setInstalledAppVersion(LATEST_APP_VERSION);
-      setSeenBuildHash(latestMeta.buildHash);
-      setHasSwWaitingUpdate(false);
-      setAppUpdateProgress(100);
-      setAppUpdateStepText(`Updated to ${LATEST_APP_VERSION}. Restarting AsiaFlix Prime...`);
-      setAppUpdateDone(true);
-
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 650);
-    } catch {
-      window.clearInterval(tickTimer);
-      setAppUpdateProgress(100);
-      setAppUpdateStepText(`Updated to ${LATEST_APP_VERSION}. Restarting AsiaFlix Prime...`);
-      setAppUpdateDone(true);
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 650);
-    }
+      setInstallGuideToast('✅ App & Live Catalog Synced!');
+      window.setTimeout(() => setInstallGuideToast(null), 3000);
+    })();
   };
 
   // --- EXACT 24-HOUR LOCAL BIRTHDAY CELEBRATION ENGINE (00:00:00 -> 23:59:59) ---
@@ -1489,7 +1361,26 @@ export default function App() {
     setMetaTag('name', 'twitter:image', shareImage);
   };
 
+  const launchInstalledAppOrPrompt = (slug?: string | null, epNum?: number | null) => {
+    if (typeof window === 'undefined') return;
+    const isAndroid = /Android/i.test(navigator.userAgent || '');
+    if (isAndroid) {
+      window.location.href = buildAndroidInstalledAppIntentUrl(slug, epNum);
+      return;
+    }
+    if (isAppInstallEnabled()) {
+      void handleInstallApp();
+    } else {
+      window.location.href = '/install';
+    }
+  };
+
   const handleOpenDrama = (drama: DramaItem, epOverride: number | null = null) => {
+    if (!isInstalledApp) {
+      updateClientShareMetaTags(drama, epOverride);
+      setPortalPromptContext({ drama, epNum: epOverride, mode: 'watch' });
+      return;
+    }
     if (!selectedDrama) {
       savedScrollYRef.current = window.scrollY;
     }
@@ -1983,12 +1874,20 @@ export default function App() {
     if (pending && dramas.length > 0) {
       if (pending.clipId) {
         pendingDeepLinkRef.current = null;
+        if (!isInstalledApp) {
+          setPortalPromptContext({ mode: 'clips' });
+          return;
+        }
         setInitialClipId(pending.clipId === 'reels' ? null : pending.clipId);
         setIsClipsOpen(true);
         return;
       }
       if (pending.musicId) {
         pendingDeepLinkRef.current = null;
+        if (!isInstalledApp) {
+          setPortalPromptContext({ mode: 'music' });
+          return;
+        }
         const allMvs = dramas.flatMap((d) => d.musicVideos || []);
         const matchedMv =
           allMvs.find(
@@ -2010,12 +1909,16 @@ export default function App() {
             : pending.isFullMovie || (typeof window !== 'undefined' && window.location.search.includes('app_mode=1'))
             ? 1
             : null;
+        updateClientShareMetaTags(matched, targetEp);
+        if (!isInstalledApp) {
+          setPortalPromptContext({ drama: matched, epNum: targetEp, mode: 'watch' });
+          return;
+        }
         setDeepLinkEpisode(targetEp);
         setDeepLinkTime(pending.t ?? null);
         setDeepLinkParty(pending.party ?? null);
         setDeepLinkTrack(pending.track ?? null);
         setSelectedDrama(matched);
-        updateClientShareMetaTags(matched, targetEp);
         return;
       }
     }
@@ -5510,7 +5413,12 @@ export default function App() {
     setDeepLinkTrack(null);
     setSelectedDrama(null);
     document.title = DEFAULT_DOC_TITLE;
-    if (!isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
+    if (
+      !isHandlingPopStateRef.current &&
+      !isInstallRoute &&
+      !window.location.pathname.toLowerCase().startsWith('/install') &&
+      (window.location.pathname !== '/' || window.location.search)
+    ) {
       window.history.pushState({}, '', '/');
     }
     setIsWatchlistOpen(false);
@@ -5534,6 +5442,10 @@ export default function App() {
   };
 
   const handleOpenStreamDirectory = () => {
+    if (!isInstalledApp) {
+      setPortalPromptContext({ mode: 'stream' });
+      return;
+    }
     closeAllOverlaysAndDramas();
     setActiveAppTab('stream');
     setIsStreamDirectoryOpen(true);
@@ -5642,10 +5554,10 @@ export default function App() {
       isMusicOpen ||
       isAsiaFlixUseOpen ||
       isProfileModalOpen ||
-      (!vipProfile && !isInstallRoute) ||
+      (isInstalledApp && !vipProfile && !isInstallRoute) ||
+      Boolean(portalPromptContext && !isInstallRoute) ||
       isFirstTimeProfileGateOpen ||
       isAppDownloadModalOpen ||
-      isAppUpdateModalOpen ||
       isAdminModeSwitcherOpen ||
       isLanguageModalOpen ||
       rouletteState.isOpen ||
@@ -5680,8 +5592,8 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* Cinematic App Launch Splash Animation (Always plays on app open) */}
-      {showAppSplash && (
+      {/* Cinematic App Launch Splash Animation (Skipped on /install so installer opens instantaneously) */}
+      {showAppSplash && !isInstallRoute && (
         <AppLaunchSplash
           logoUrl={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
           onComplete={() => setShowAppSplash(false)}
@@ -5712,12 +5624,9 @@ export default function App() {
           deepLinkEp={gateDeepLink?.epNum ?? null}
           isFullMovie={Boolean(gateDeepLink?.isFullMovie)}
           deferredPrompt={deferredInstallPromptRef.current}
-          onLaunchInstalledApp={() => {
-            setIsInstallRoute(false);
-            try {
-              window.history.replaceState({}, '', '/');
-            } catch {}
-          }}
+          onLaunchInstalledApp={() =>
+            launchInstalledAppOrPrompt(gateDeepLink?.slug ?? null, gateDeepLink?.epNum ?? null)
+          }
           onGoToWebsite={() => {
             setIsInstallRoute(false);
             try {
@@ -5730,7 +5639,35 @@ export default function App() {
         />
       )}
 
-      {!isInstallRoute && selectedDrama && (
+      {!isInstallRoute && portalPromptContext && !isInstalledApp && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[99990] overflow-y-auto bg-[#05050a]">
+          <AppRequiredGate
+            logoUrl={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
+            clickedDrama={portalPromptContext.drama || null}
+            deepLinkSlug={
+              portalPromptContext.drama ? createDramaSlug(portalPromptContext.drama) : null
+            }
+            deepLinkEp={portalPromptContext.epNum ?? null}
+            isFullMovie={Boolean(
+              portalPromptContext.drama && isMovieContent(portalPromptContext.drama)
+            )}
+            deferredPrompt={deferredInstallPromptRef.current}
+            onLaunchInstalledApp={() =>
+              launchInstalledAppOrPrompt(
+                portalPromptContext.drama ? createDramaSlug(portalPromptContext.drama) : null,
+                portalPromptContext.epNum ?? null
+              )
+            }
+            onGoToWebsite={() => setPortalPromptContext(null)}
+            onInstallOfficialApp={() => void handleInstallApp()}
+            onSecretAdminTap={handleAdminEntryTrigger}
+            installHintToast={installGuideToast}
+          />
+        </div>,
+        document.body
+      )}
+
+      {!isInstallRoute && isInstalledApp && selectedDrama && (
         <DramaDetailModal
             drama={selectedDrama}
             allDramas={dramas}
@@ -5825,6 +5762,10 @@ export default function App() {
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
               onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
               onOpenMusic={() => {
+                if (!isInstalledApp) {
+                  setPortalPromptContext({ mode: 'music' });
+                  return;
+                }
                 setInitialMusicVideo(null);
                 setIsMusicOpen(true);
               }}
@@ -5851,6 +5792,69 @@ export default function App() {
                 botUsername={telegramBotSettings.botUsername}
                 onOpenNotificationsDrawer={() => setIsNotificationsOpen(true)}
               />
+
+              {/* Clean Official Web Link & App-Download Portal Banner (Browser Mode Only) */}
+              <section className="max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-3 pb-1">
+                <div className="rounded-2xl bg-gradient-to-r from-[#170910] via-[#121320] to-[#170b14] border border-[#ff1e56]/35 p-3.5 sm:p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-[0_12px_36px_rgba(229,9,20,0.18)]">
+                  <div className="space-y-1 min-w-0">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#e50914]/20 border border-[#ff1e56]/40 text-[10px] font-black uppercase tracking-wider text-rose-200">
+                      <span>📲 Official App Portal • asiaflixprime.pages.dev</span>
+                    </div>
+                    <h2 className="text-sm sm:text-base font-black text-white leading-snug">
+                      Install AsiaFlix Prime App to Stream All Dramas &amp; Movies in Fullscreen HD
+                    </h2>
+                    <p className="text-[11px] text-zinc-400">
+                      Browse series links &amp; episode directory here — playback opens directly inside the installed AsiaFlix Prime App.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
+                    <a
+                      href="/install"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        try {
+                          window.history.pushState({}, '', '/install');
+                        } catch {}
+                        setIsInstallRoute(true);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] hover:brightness-110 text-white text-xs font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] flex items-center gap-1.5 transition-all"
+                    >
+                      <span>📲 Install App (/install)</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => launchInstalledAppOrPrompt(null, null)}
+                      className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/45 text-emerald-200 hover:text-white text-xs font-black transition-all cursor-pointer"
+                    >
+                      🚀 Open App
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const installUrl = `${window.location.origin}/install`;
+                        void navigator.clipboard?.writeText(installUrl).catch(() => {});
+                        setPortalLinkCopied(true);
+                        window.setTimeout(() => setPortalLinkCopied(false), 2200);
+                      }}
+                      className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-zinc-200 text-xs font-bold transition-all cursor-pointer"
+                    >
+                      {portalLinkCopied ? '✅ /install Link Copied' : '🔗 Copy /install Link'}
+                    </button>
+
+                    <a
+                      href={`https://t.me/${OFFICIAL_TELEGRAM_CHANNEL_HANDLE.replace(/^@/, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 text-xs font-bold transition-all"
+                    >
+                      📢 Telegram
+                    </a>
+                  </div>
+                </div>
+              </section>
             </div>
           )}
 
@@ -7094,7 +7098,7 @@ export default function App() {
 
       {/* 15. NETFLIX-STYLE VERTICAL SHORT CLIPS FEED (INSTALLED APP EXCLUSIVE) */}
       <ClipsFeedModal
-        isOpen={isClipsOpen}
+        isOpen={isInstalledApp && isClipsOpen}
         onClose={() => {
           setIsClipsOpen(false);
           setInitialClipId(null);
@@ -7120,11 +7124,11 @@ export default function App() {
         showAdminClipCount={effectiveAdminUi}
       />
 
-      {/* 16. MANDATORY LOGIN GATE & VIP USER PROFILE HUB */}
+      {/* 16. MANDATORY LOGIN GATE (INSTALLED APP ONLY) & VIP USER PROFILE HUB */}
       <UserProfileModal
-        isOpen={isProfileModalOpen || (!vipProfile && !isInstallRoute && !showAppSplash)}
+        isOpen={isProfileModalOpen || (isInstalledApp && !vipProfile && !isInstallRoute && !showAppSplash)}
         onClose={() => {
-          if (!vipProfile && !isInstallRoute) return;
+          if (isInstalledApp && !vipProfile && !isInstallRoute) return;
           setIsProfileModalOpen(false);
           if (isFirstTimeProfileGateOpen) {
             setIsFirstTimeProfileGateOpen(false);
@@ -7136,7 +7140,7 @@ export default function App() {
           }
           if (activeAppTab === 'profile') setActiveAppTab('home');
         }}
-        forceGate={!vipProfile && !isInstallRoute}
+        forceGate={isInstalledApp && !vipProfile && !isInstallRoute}
         profile={vipProfile}
         onSaveProfile={(next) => {
           setVipProfile(next);
@@ -7160,6 +7164,10 @@ export default function App() {
           if (track) setDeepLinkTrack(track);
         }}
         onOpenClipById={(clipId) => {
+          if (!isInstalledApp) {
+            setPortalPromptContext({ mode: 'clips' });
+            return;
+          }
           setInitialClipId(clipId);
           setIsClipsOpen(true);
         }}
@@ -7194,7 +7202,7 @@ export default function App() {
 
       {/* 17B. ASIAFLIX MUSIC — DEDICATED OST & KINETIC LYRIC VIDEO STUDIO */}
       <AsiaFlixMusicModal
-        isOpen={isMusicOpen}
+        isOpen={isInstalledApp && isMusicOpen}
         onClose={() => {
           setIsMusicOpen(false);
           setInitialMusicVideo(null);
@@ -7601,122 +7609,6 @@ export default function App() {
         document.body
       )}
 
-      {/* 19. MANDATORY "NEW UPDATE AVAILABLE!" POPUP CARD (NETWORK-ADAPTIVE MB + % UPDATER) */}
-      {isAppUpdateModalOpen && typeof document !== 'undefined' && createPortal(
-        <div
-          onClick={() => {
-            if (!isAppUpdating) setIsAppUpdateModalOpen(false);
-          }}
-          onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
-          role="dialog"
-          aria-modal="true"
-          aria-label="New Update Available!"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-[#11131e] border border-white/10 p-6 text-center shadow-2xl relative overflow-hidden space-y-4"
-          >
-            {!isAppUpdating && (
-              <button
-                type="button"
-                onClick={() => setIsAppUpdateModalOpen(false)}
-                className="absolute top-3.5 right-3.5 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                aria-label="Close Update Dialog"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-
-            <img
-              src={transparentAppLogo || customLogoUrl || '/logo-watermark.png'}
-              alt="AsiaFlix Prime"
-              style={{ background: 'transparent', backgroundColor: 'transparent', mixBlendMode: 'screen' }}
-              className="w-20 h-20 mx-auto mb-4 object-contain drop-shadow-[0_2px_12px_rgba(255,30,86,0.4)]"
-            />
-
-            {hasAppUpdate || isAppUpdating || appUpdateDone ? (
-              <>
-                <div className="space-y-2">
-                  <h3 className="text-xl font-black text-white tracking-tight">
-                    {appUpdateDone ? 'Update Installed!' : 'New Update Available!'}
-                  </h3>
-                  <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                    A new version of AsiaFlix Prime is available with performance improvements and new features. Please update to continue.
-                  </p>
-                </div>
-
-                {(isAppUpdating || appUpdateProgress > 0) && (
-                  <div className="space-y-2 p-3.5 rounded-2xl bg-[#07070c]/85 border border-white/10 text-left">
-                    <div className="flex items-center justify-between text-xs font-bold">
-                      <span className={appUpdateDone ? 'text-emerald-300' : 'text-zinc-200'}>
-                        {appUpdateDone ? 'Update Complete' : 'Downloading Update...'}
-                      </span>
-                      <span className="font-mono text-[#ff1e56]">
-                        {((16.4 * appUpdateProgress) / 100).toFixed(1)} MB / 16.4 MB ({appUpdateProgress}%)
-                      </span>
-                    </div>
-                    <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-75 ${
-                          appUpdateDone
-                            ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
-                            : 'bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]'
-                        }`}
-                        style={{ width: `${appUpdateProgress}%` }}
-                      />
-                    </div>
-                    {appUpdateStepText && (
-                      <p className="text-[11px] font-semibold text-zinc-400 truncate">
-                        {appUpdateStepText}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  disabled={isAppUpdating}
-                  onClick={handleRunAppOtaUpdate}
-                  className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 disabled:opacity-75 text-white text-sm font-black tracking-wide shadow-[0_0_24px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                  <RefreshCw className={`w-4 h-4 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
-                  <span>
-                    {isAppUpdating
-                      ? appUpdateDone
-                        ? 'RESTARTING APP...'
-                        : `UPDATING (${appUpdateProgress}%)`
-                      : 'UPDATE NOW'}
-                  </span>
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Up to Date ({installedAppVersion})</span>
-                  </div>
-                  <h3 className="text-lg font-black text-white">AsiaFlix Prime is Updated</h3>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    You are running the latest build ({liveBuildHash}). Tap below to force a fresh catalog &amp; app sync.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleRunAppOtaUpdate}
-                  className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white text-xs font-black tracking-wide shadow-[0_0_18px_rgba(229,9,20,0.4)] flex items-center justify-center gap-2 cursor-pointer transition-all"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  <span>FORCE SYNC UPDATE</span>
-                </button>
-              </>
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
       {/* 20. EXACT 24-HOUR BIRTHDAY CELEBRATION POPUP MODAL */}
       {isBirthdayModalOpen && isUserBirthdayToday && vipProfile && !appLockState.isLocked && typeof document !== 'undefined' && createPortal(
         <div

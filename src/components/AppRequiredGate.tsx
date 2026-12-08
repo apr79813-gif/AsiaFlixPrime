@@ -311,18 +311,22 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              if (onGoToWebsite) {
-                onGoToWebsite();
-              } else {
-                onLaunchInstalledApp();
-              }
-            }}
-            className="w-full py-3 px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/15 text-zinc-200 hover:text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-all"
+            onClick={onLaunchInstalledApp}
+            className="w-full py-3.5 px-4 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/45 text-emerald-200 hover:text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)]"
           >
-            <Rocket className="w-4 h-4 text-[#ff7a00] shrink-0" />
-            <span>Open Website Homepage Directly</span>
+            <Rocket className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>🚀 Already Installed? Open AsiaFlix App</span>
           </button>
+
+          {onGoToWebsite && (
+            <button
+              type="button"
+              onClick={onGoToWebsite}
+              className="w-full py-3 px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/15 text-zinc-200 hover:text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-all"
+            >
+              <span>Back to Website Portal</span>
+            </button>
+          )}
 
           {installHintToast && (
             <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-bold text-center">

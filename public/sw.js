@@ -154,7 +154,7 @@ async function checkSupabaseNotificationsInBackground() {
   for (const row of rows) {
     const id = row.id ? String(row.id) : '';
     const title = row.heading || row.title || '';
-    const message = row.message || row.body || 'New update available on AsiaFlix Prime!';
+    const message = row.message || row.body || 'New episode ready on AsiaFlix Prime!';
     const posterUrl = row.poster_url || row.posterUrl || undefined;
 
     if (!id || isInternalRecord(title)) continue;

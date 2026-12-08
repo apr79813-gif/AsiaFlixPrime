@@ -107,7 +107,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isMusicOpen = false,
   isRouletteOpen = false,
   onOpenAppUpdate,
-  hasAppUpdate = false,
+  hasAppUpdate: _hasAppUpdate = false,
   activeAppQuickChip = 'all',
   onSelectAppQuickChip,
   isUserBirthdayToday = false,
@@ -505,23 +505,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Universal 1-Tap OTA App & Website Update Trigger */}
+          {/* Universal 1-Tap Catalog & App Sync Trigger */}
           {onOpenAppUpdate && (
             <button
               type="button"
               onClick={onOpenAppUpdate}
-              className={`relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-xs md:text-[13px] font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
-                hasAppUpdate
-                  ? 'bg-gradient-to-r from-[#e50914]/25 to-[#ff1e56]/25 hover:from-[#e50914]/35 hover:to-[#ff1e56]/35 border-[#ff1e56]/60 text-white shadow-[0_0_16px_rgba(229,9,20,0.35)]'
-                  : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-200 hover:text-white shadow-[0_0_10px_rgba(16,185,129,0.2)]'
-              }`}
-              title={hasAppUpdate ? 'New Update Available!' : 'App Updated — Check Sync Status'}
+              className="relative flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-xs md:text-[13px] font-extrabold transition-all cursor-pointer whitespace-nowrap shrink-0 border bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-200 hover:text-white shadow-[0_0_10px_rgba(16,185,129,0.2)]"
+              title="Sync Live Catalog & App"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-[#ff1e56]' : 'text-zinc-300'}`} />
+              <RefreshCw className="w-3.5 h-3.5 text-zinc-300" />
               <span>{t('appUpdate')}</span>
-              {hasAppUpdate && (
-                <span className="w-2 h-2 rounded-full bg-[#ff1e56]" />
-              )}
             </button>
           )}
 

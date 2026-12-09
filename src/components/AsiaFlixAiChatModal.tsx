@@ -774,7 +774,78 @@ interface AsiaFlixAiChatModalProps {
   dramas: DramaItem[];
 }
 
-export const AsiaFlixAiChatModal: React.FC<AsiaFlixAiChatModalProps> = ({
+interface NovaErrorBoundaryState {
+  hasError: boolean;
+  errorMsg: string;
+}
+
+class NovaErrorBoundary extends React.Component<
+  { isOpen: boolean; onClose: () => void; children: React.ReactNode },
+  NovaErrorBoundaryState
+> {
+  constructor(props: { isOpen: boolean; onClose: () => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '' };
+  }
+
+  static getDerivedStateFromError(error: Error): NovaErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMsg: error?.message || 'Unexpected error rendering Nova AI.',
+    };
+  }
+
+  componentDidUpdate(prevProps: { isOpen: boolean; onClose: () => void }) {
+    if (!prevProps.isOpen && this.props.isOpen && this.state.hasError) {
+      this.setState({ hasError: false, errorMsg: '' });
+    }
+  }
+
+  render() {
+    if (this.state.hasError && this.props.isOpen && typeof document !== 'undefined') {
+      return createPortal(
+        <div
+          className="afp-app-modal-frame fixed inset-0 z-[99985] bg-[#0B0D14] text-white flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="AsiaFlix Nova AI Recovery"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-[#131724] border border-white/15 p-6 text-center space-y-4 shadow-2xl">
+            <NovaBoyAvatar size="lg" showOnlineDot={false} className="mx-auto" />
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-white">Nova AI Hit a Temporary Error</h3>
+              <p className="text-xs text-zinc-400 break-words">
+                {this.state.errorMsg || 'Something went wrong loading the chat view.'}
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, errorMsg: '' })}
+                className="px-4 py-2 rounded-xl bg-white text-[#0B0D14] hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Nova AI</span>
+              </button>
+              <button
+                type="button"
+                onClick={this.props.onClose}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
   isOpen,
   onClose,
   vipProfile,
@@ -956,6 +1027,16 @@ export const AsiaFlixAiChatModal: React.FC<AsiaFlixAiChatModalProps> = ({
     () => threads.find((t) => t.id === activeThreadId) || threads[0],
     [threads, activeThreadId]
   );
+
+  const filteredThreads = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.messages.some((m) => m.text.toLowerCase().includes(q))
+    );
+  }, [threads, historySearch]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1718,16 +1799,6 @@ export const AsiaFlixAiChatModal: React.FC<AsiaFlixAiChatModalProps> = ({
   };
 
   const savedHistoryThreads = threads.filter((t) => t.messages.length > 0);
-  const filteredThreads = useMemo(() => {
-    const q = historySearch.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.messages.some((m) => m.text.toLowerCase().includes(q))
-    );
-  }, [threads, historySearch]);
-
   const isWelcomeState = !activeThread || activeThread.messages.length === 0;
 
   return createPortal(
@@ -2955,3 +3026,9 @@ export const AsiaFlixAiChatModal: React.FC<AsiaFlixAiChatModalProps> = ({
     document.body
   );
 };
+
+export const AsiaFlixAiChatModal: React.FC<AsiaFlixAiChatModalProps> = (props) => (
+  <NovaErrorBoundary isOpen={props.isOpen} onClose={props.onClose}>
+    <AsiaFlixAiChatModalInner {...props} />
+  </NovaErrorBoundary>
+);

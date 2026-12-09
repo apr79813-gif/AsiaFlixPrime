@@ -532,21 +532,30 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppUpdate}
-          className={`relative h-8 sm:h-9 px-2 sm:px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+          className={`relative h-8 sm:h-9 px-2 sm:px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
             hasAppUpdate
-              ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+              ? 'bg-amber-500/25 hover:bg-amber-500/35 border-amber-400/70 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
               : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
           }`}
           aria-label={t('appUpdate')}
           title={hasAppUpdate ? 'New OTA Update Ready' : 'App Updated'}
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${hasAppUpdate ? 'text-amber-300' : 'text-emerald-400'}`} />
-          <span className="hidden sm:inline">{t('appUpdate')}</span>
-          <span
-            className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
-              hasAppUpdate ? 'bg-amber-400' : 'bg-emerald-400'
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${
+              hasAppUpdate ? 'text-amber-300 animate-spin' : 'text-emerald-400'
             }`}
           />
+          <span className="hidden sm:inline">{t('appUpdate')}</span>
+          <span className="relative flex w-1.5 h-1.5 sm:w-2 sm:h-2">
+            {hasAppUpdate && (
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-85" />
+            )}
+            <span
+              className={`relative inline-flex w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
+                hasAppUpdate ? 'bg-amber-400' : 'bg-emerald-400'
+              }`}
+            />
+          </span>
         </button>
       )}
       {onOpenLanguage && (

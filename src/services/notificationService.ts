@@ -79,11 +79,22 @@ export function playNotificationSound(): void {
   }
 }
 
-export const LATEST_APP_VERSION = 'v2.6.0';
+declare const __ASIAFLIX_APP_VERSION__: string | undefined;
+declare const __ASIAFLIX_BUILD_HASH__: string | undefined;
+
+export const LATEST_APP_VERSION =
+  typeof __ASIAFLIX_APP_VERSION__ !== 'undefined' && __ASIAFLIX_APP_VERSION__
+    ? __ASIAFLIX_APP_VERSION__
+    : 'v2.7.0';
+export const CURRENT_BUILD_HASH =
+  typeof __ASIAFLIX_BUILD_HASH__ !== 'undefined' && __ASIAFLIX_BUILD_HASH__
+    ? __ASIAFLIX_BUILD_HASH__
+    : LATEST_APP_VERSION;
 export const APP_VERSION_STORAGE_KEY = 'asiaflix_app_version';
 export const APP_BUILD_HASH_STORAGE_KEY = 'asiaflix_build_hash_v1';
 
 export function computeClientBundleHash(catalogSalt = ''): string {
+  if (!catalogSalt && CURRENT_BUILD_HASH) return CURRENT_BUILD_HASH;
   if (typeof document === 'undefined') return `${LATEST_APP_VERSION}-ssr`;
   const parts: string[] = [LATEST_APP_VERSION];
   try {
@@ -110,9 +121,30 @@ export async function fetchLiveDeploymentMeta(): Promise<{
   buildHash: string;
   apkUrl?: string;
 }> {
-  const clientFallbackHash = computeClientBundleHash();
   try {
-    const res = await fetch('/api/version', { cache: 'no-store' });
+    const vRes = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (vRes.ok) {
+      const vData = await vRes.json().catch(() => null);
+      if (
+        vData &&
+        typeof vData.version === 'string' &&
+        vData.version.trim() &&
+        typeof vData.buildHash === 'string' &&
+        vData.buildHash.trim()
+      ) {
+        return {
+          version: vData.version.trim(),
+          buildHash: vData.buildHash.trim(),
+        };
+      }
+    }
+  } catch {
+    // Fallback cleanly to /api/version when /version.json is unavailable
+  }
+
+  const clientFallbackHash = CURRENT_BUILD_HASH || computeClientBundleHash();
+  try {
+    const res = await fetch(`/api/version?t=${Date.now()}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data && typeof data.buildHash === 'string' && data.buildHash.trim()) {

@@ -50,6 +50,7 @@ import {
   requestBrowserNotificationPermission,
   syncShownIdsToServiceWorker,
   LATEST_APP_VERSION,
+  CURRENT_BUILD_HASH,
   APP_VERSION_STORAGE_KEY,
   APP_BUILD_HASH_STORAGE_KEY,
   computeClientBundleHash,
@@ -971,13 +972,16 @@ function AppContent() {
       // ignore storage quota errors
     }
   };
-  const [liveBuildHash, setLiveBuildHash] = useState<string>(() => computeClientBundleHash());
+  const [liveAppVersion, setLiveAppVersion] = useState<string>(LATEST_APP_VERSION);
+  const [liveBuildHash, setLiveBuildHash] = useState<string>(
+    () => CURRENT_BUILD_HASH || computeClientBundleHash()
+  );
   const [seenBuildHash, setSeenBuildHash] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
+    if (typeof window === 'undefined') return CURRENT_BUILD_HASH;
     try {
-      return localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY) || '';
+      return localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY) || CURRENT_BUILD_HASH;
     } catch {
-      return '';
+      return CURRENT_BUILD_HASH;
     }
   });
 
@@ -994,7 +998,7 @@ function AppContent() {
     await handleInstallApp(true);
   };
 
-  // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (Real Service Worker Waiting Sync) ---
+  // --- IN-APP 1-TAP OTA UPDATE MANAGER STATE (Real Deploy + SW Waiting Sync) ---
   const [installedAppVersion, setInstalledAppVersion] = useState<string>(() => {
     if (typeof window === 'undefined') return LATEST_APP_VERSION;
     try {
@@ -1009,8 +1013,13 @@ function AppContent() {
   const [appUpdateProgress, setAppUpdateProgress] = useState<number>(0);
   const [appUpdateStepText, setAppUpdateStepText] = useState<string>('');
   const [appUpdateDone, setAppUpdateDone] = useState<boolean>(false);
-  const hasAppUpdate = hasSwWaitingUpdate;
-  const autoPromptedUpdateRef = useRef<boolean>(false);
+  const hasVersionUpdate = Boolean(
+    liveBuildHash &&
+      ((seenBuildHash && liveBuildHash !== seenBuildHash) ||
+        (liveAppVersion && installedAppVersion && liveAppVersion !== installedAppVersion))
+  );
+  const hasAppUpdate = hasSwWaitingUpdate || hasVersionUpdate;
+  const autoPromptedHashRef = useRef<string>('');
 
   useEffect(() => {
     const unsubscribe = subscribeServiceWorkerUpdate((waiting) => {
@@ -1018,43 +1027,89 @@ function AppContent() {
     });
 
     let active = true;
-    void fetchLiveDeploymentMeta().then((meta) => {
+    const syncRemoteDeploymentStatus = async () => {
+      if ('serviceWorker' in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.getRegistration();
+          reg?.update().catch(() => {});
+        } catch {
+          // ignore SW update check error
+        }
+      }
+
+      const meta = await fetchLiveDeploymentMeta();
       if (!active) return;
+      setLiveAppVersion(meta.version);
       setLiveBuildHash(meta.buildHash);
+
       try {
-        const stored = localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY);
-        if (!stored) {
-          localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, meta.buildHash);
-          setSeenBuildHash(meta.buildHash);
+        const storedHash = localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY);
+        const storedVersion = localStorage.getItem(APP_VERSION_STORAGE_KEY);
+        const runningBundleMatchesRemote =
+          Boolean(CURRENT_BUILD_HASH) && meta.buildHash === CURRENT_BUILD_HASH;
+
+        if (runningBundleMatchesRemote) {
+          // User is actively executing the exact latest bundle -> baseline is up to date
+          if (storedHash !== CURRENT_BUILD_HASH) {
+            localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, CURRENT_BUILD_HASH);
+          }
+          if (storedVersion !== LATEST_APP_VERSION) {
+            localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+          }
+          setSeenBuildHash(CURRENT_BUILD_HASH);
+          setInstalledAppVersion(LATEST_APP_VERSION);
+        } else if (!storedHash) {
+          // Initial load on an older cached bundle: save installed bundle as baseline, NOT remote meta.buildHash
+          localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, CURRENT_BUILD_HASH);
+          localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+          setSeenBuildHash(CURRENT_BUILD_HASH);
+          setInstalledAppVersion(LATEST_APP_VERSION);
         } else {
-          setSeenBuildHash(stored);
+          setSeenBuildHash(storedHash);
+          if (storedVersion) setInstalledAppVersion(storedVersion);
         }
       } catch {
         // ignore storage restrictions
       }
-    });
+    };
+
+    void syncRemoteDeploymentStatus();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncRemoteDeploymentStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const intervalId = window.setInterval(() => {
+      void syncRemoteDeploymentStatus();
+    }, 90_000);
 
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(intervalId);
       unsubscribe();
     };
   }, []);
 
-  // Mandatory "New Update Available!" auto-popup once per session ONLY when real SW waiting exists (never on /install)
+  // Auto "New Update Available!" popup once per new buildHash session in Installed App mode (never on /install)
   useEffect(() => {
-    if (checkIsInstallRoute() || showAppSplash || !hasAppUpdate || autoPromptedUpdateRef.current) return;
+    if (!isInstalledApp || checkIsInstallRoute() || showAppSplash || !hasAppUpdate) return;
+    const promptKey = `asiaflix_ota_prompt_shown_${liveBuildHash || liveAppVersion || 'sw'}`;
+    if (autoPromptedHashRef.current === promptKey) return;
     try {
-      if (sessionStorage.getItem('asiaflix_ota_prompt_shown') === '1') {
-        autoPromptedUpdateRef.current = true;
+      if (sessionStorage.getItem(promptKey) === '1') {
+        autoPromptedHashRef.current = promptKey;
         return;
       }
     } catch {
       // ignore sessionStorage restrictions
     }
     const timer = window.setTimeout(() => {
-      autoPromptedUpdateRef.current = true;
+      autoPromptedHashRef.current = promptKey;
       try {
-        sessionStorage.setItem('asiaflix_ota_prompt_shown', '1');
+        sessionStorage.setItem(promptKey, '1');
       } catch {
         // ignore sessionStorage restrictions
       }
@@ -1064,7 +1119,7 @@ function AppContent() {
       setIsAppUpdateModalOpen(true);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [showAppSplash, hasAppUpdate]);
+  }, [isInstalledApp, showAppSplash, hasAppUpdate, liveBuildHash, liveAppVersion]);
 
   const handleOpenAppUpdateModal = () => {
     setAppUpdateProgress(0);
@@ -1097,9 +1152,21 @@ function AppContent() {
       setAppUpdateProgress(Math.min(100, Math.max(1, Math.round(floatPct))));
     }, 50);
 
+    const triggerCleanCacheBustReload = () => {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('_ota', String(Date.now()));
+        window.location.replace(nextUrl.toString());
+      } catch {
+        window.location.reload();
+      }
+    };
+
     try {
       setAppUpdateStepText('Checking latest AsiaFlix Prime deployment...');
       const latestMeta = await fetchLiveDeploymentMeta();
+      const targetVersion = latestMeta.version || liveAppVersion || LATEST_APP_VERSION;
+      setLiveAppVersion(targetVersion);
       setLiveBuildHash(latestMeta.buildHash);
 
       setAppUpdateStepText('Refreshing offline service worker & assets...');
@@ -1117,7 +1184,7 @@ function AppContent() {
       await fetchGoogleSheetData();
 
       try {
-        localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+        localStorage.setItem(APP_VERSION_STORAGE_KEY, targetVersion);
         localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, latestMeta.buildHash);
       } catch {
         // ignore storage errors
@@ -1138,24 +1205,30 @@ function AppContent() {
       });
 
       window.clearInterval(tickTimer);
-      setInstalledAppVersion(LATEST_APP_VERSION);
+      setInstalledAppVersion(targetVersion);
       setSeenBuildHash(latestMeta.buildHash);
       setHasSwWaitingUpdate(false);
       setAppUpdateProgress(100);
-      setAppUpdateStepText(`Updated to ${LATEST_APP_VERSION}. Restarting AsiaFlix Prime...`);
+      setAppUpdateStepText(`Updated to ${targetVersion}. Restarting AsiaFlix Prime...`);
       setAppUpdateDone(true);
 
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 650);
+      window.setTimeout(triggerCleanCacheBustReload, 650);
     } catch {
+      const targetVersion = liveAppVersion || LATEST_APP_VERSION;
+      try {
+        localStorage.setItem(APP_VERSION_STORAGE_KEY, targetVersion);
+        if (liveBuildHash) localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, liveBuildHash);
+      } catch {
+        // ignore storage errors
+      }
       window.clearInterval(tickTimer);
+      setInstalledAppVersion(targetVersion);
+      if (liveBuildHash) setSeenBuildHash(liveBuildHash);
+      setHasSwWaitingUpdate(false);
       setAppUpdateProgress(100);
-      setAppUpdateStepText(`Updated to ${LATEST_APP_VERSION}. Restarting AsiaFlix Prime...`);
+      setAppUpdateStepText(`Updated to ${targetVersion}. Restarting AsiaFlix Prime...`);
       setAppUpdateDone(true);
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 650);
+      window.setTimeout(triggerCleanCacheBustReload, 650);
     }
   };
 
@@ -7765,6 +7838,10 @@ function AppContent() {
             {hasAppUpdate || isAppUpdating || appUpdateDone ? (
               <>
                 <div className="space-y-2">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs font-extrabold">
+                    <RefreshCw className={`w-3.5 h-3.5 text-amber-300 ${isAppUpdating && !appUpdateDone ? 'animate-spin' : ''}`} />
+                    <span>{installedAppVersion} → {liveAppVersion || LATEST_APP_VERSION}</span>
+                  </div>
                   <h3 className="text-xl font-black text-white tracking-tight">
                     {appUpdateDone ? 'Update Installed!' : 'New Update Available!'}
                   </h3>

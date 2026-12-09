@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { isMovieContent } from '../services/urlHelper';
 import { TRANSPARENT_PIXEL_DATA_URI } from './AnimatedChannelLogo';
+import { resolvePermanentImageUrl } from '../services/imageVaultService';
 
 interface AppRequiredGateProps {
   logoUrl: string;
@@ -30,6 +31,7 @@ interface AppRequiredGateProps {
   onInstallOfficialApp: () => void;
   onBackToPortal?: () => void;
   onSecretAdminTap?: () => void;
+  onOpenAsiaFlixUse?: () => void;
   installHintToast?: string | null;
 }
 
@@ -54,6 +56,7 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   onInstallOfficialApp,
   onBackToPortal,
   onSecretAdminTap,
+  onOpenAsiaFlixUse,
   installHintToast,
 }) => {
   const [showIosGuide, setShowIosGuide] = useState(false);
@@ -89,11 +92,13 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   const isCleanLogo = Boolean(logoUrl && logoUrl.startsWith('data:image/png'));
   const hasDeepLink = Boolean(clickedDrama || deepLinkSlug);
   const poster16x9 = clickedDrama
-    ? clickedDrama.heroBanner2 ||
-      clickedDrama.thumbnailUrl ||
-      clickedDrama.heroBanner ||
-      clickedDrama.backdrop ||
-      clickedDrama.poster
+    ? resolvePermanentImageUrl(
+        clickedDrama.heroBanner2 ||
+          clickedDrama.thumbnailUrl ||
+          clickedDrama.heroBanner ||
+          clickedDrama.backdrop ||
+          clickedDrama.poster
+      )
     : '';
   const displayTitle =
     clickedDrama?.title || formatReadableSlug(deepLinkSlug) || 'AsiaFlix Prime Official App';
@@ -442,6 +447,17 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
                   <strong>AsiaFlix Prime</strong> icon.
                 </p>
               </div>
+            )}
+
+            {onOpenAsiaFlixUse && (
+              <button
+                type="button"
+                onClick={onOpenAsiaFlixUse}
+                className="w-full py-3 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <Film className="w-4 h-4 shrink-0 text-amber-300" />
+                <span>🎬 Watch How to Install &amp; Use Guide</span>
+              </button>
             )}
           </div>
         </aside>

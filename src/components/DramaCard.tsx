@@ -10,6 +10,11 @@ import {
   TIMESTAMPS_UPDATED_EVENT,
   WatchTimestampEntry,
 } from '../services/vipPlayerHelper';
+import {
+  resolvePermanentImageUrl,
+  mirrorExternalImageInBackground,
+  POSTER_MIRROR_UPDATED_EVENT,
+} from '../services/imageVaultService';
 
 const detectPhoneOrPortrait = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -62,10 +67,21 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
     getWatchTimestampForDrama(drama.id)
   );
   const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2>(0);
+  const [mirrorTick, setMirrorTick] = useState(0);
 
   useEffect(() => {
     setPosterErrorStage(0);
+    if (drama.poster) {
+      mirrorExternalImageInBackground(drama.poster);
+    }
   }, [drama.id, drama.poster]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMirror = () => setMirrorTick((n) => n + 1);
+    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
+    return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
+  }, []);
 
   useEffect(() => {
     setSavedProgress(getWatchTimestampForDrama(drama.id));
@@ -273,10 +289,13 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   })();
 
   const resolvedPosterSrc = (() => {
+    void mirrorTick;
     const raw = (drama.poster || '').trim();
-    if (posterErrorStage === 0 && raw) return raw;
+    const vaulted = resolvePermanentImageUrl(raw);
+    if (posterErrorStage === 0 && vaulted) return vaulted;
     if (posterErrorStage === 1) {
-      const candidate = raw || drama.thumbnailUrl || drama.heroBanner2 || '';
+      if (vaulted && vaulted !== raw) return vaulted;
+      const candidate = vaulted || raw || drama.thumbnailUrl || drama.heroBanner2 || '';
       if (candidate && /^https?:\/\//i.test(candidate)) {
         return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
       }

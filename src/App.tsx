@@ -126,6 +126,12 @@ import {
   verifyAppLockPin,
   setAppLockUnlockedInSession,
 } from './services/videoEditsService';
+import {
+  hydratePosterMirrorCache,
+  mirrorCatalogImagesInBackground,
+  resolvePermanentImageUrl,
+  POSTER_MIRROR_UPDATED_EVENT,
+} from './services/imageVaultService';
 
 export const OFFICIAL_SITE_URL = 'https://asiaflixprime.pages.dev';
 const DEFAULT_DOC_TITLE = 'AsiaFlix Prime — K-Drama & Movies VIP Portal';
@@ -922,6 +928,8 @@ function AppContent() {
   const lockLogoTapRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
   const [birthdayClockTick, setBirthdayClockTick] = useState<number>(() => Date.now());
   const [isBirthdayModalOpen, setIsBirthdayModalOpen] = useState<boolean>(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
+  const [mirrorVaultTick, setMirrorVaultTick] = useState<number>(0);
 
   const [isAppDownloadModalOpen, setIsAppDownloadModalOpen] = useState<boolean>(false);
 
@@ -2460,7 +2468,45 @@ function AppContent() {
       });
     }
 
+    void hydratePosterMirrorCache();
     syncCatalogAndNotifs();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMirrorUpdated = () => setMirrorVaultTick((n) => n + 1);
+    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+    return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+  }, []);
+
+  useEffect(() => {
+    const urls: Array<string | undefined> = [];
+    dramas.forEach((d) => {
+      urls.push(d.poster, d.backdrop, d.heroBanner, d.heroBanner2, d.thumbnailUrl);
+    });
+    heroBanners.forEach((b) => {
+      urls.push(b.backdropUrl, b.backdropUrl2, b.posterUrl);
+    });
+    if (urls.length > 0) {
+      mirrorCatalogImagesInBackground(urls);
+    }
+  }, [dramas, heroBanners]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFullscreen = () => {
+      const fsEl =
+        document.fullscreenElement ||
+        (document as unknown as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+      setIsNativeFullscreen(Boolean(fsEl));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
   }, []);
 
   // Register background Service Worker & auto-request OS notification permission on first interaction
@@ -5671,6 +5717,21 @@ function AppContent() {
     };
   }, [hasBlockingModalOpen]);
 
+  const shouldShowInstalledBottomNav = Boolean(
+    isInstalledApp &&
+      !isInstallRoute &&
+      !appLockState.isLocked &&
+      Boolean(vipProfile) &&
+      !isFirstTimeProfileGateOpen &&
+      !isAdminOpen &&
+      !isNativeFullscreen
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.setAttribute('data-afp-nav-hidden', shouldShowInstalledBottomNav ? 'false' : 'true');
+  }, [shouldShowInstalledBottomNav]);
+
   return (
     <div
       className={`min-h-screen bg-transparent text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full ${
@@ -5792,6 +5853,7 @@ function AppContent() {
               }
             }}
             onSecretAdminTap={handleAdminEntryTrigger}
+            onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
             installHintToast={installGuideToast}
           />
         </div>
@@ -6071,7 +6133,12 @@ function AppContent() {
                                 className="relative w-full md:w-72 lg:w-80 aspect-video shrink-0 self-start rounded-xl overflow-hidden bg-black border border-white/10 cursor-pointer group"
                               >
                                 <img
-                                  src={d.thumbnailUrl || d.backdrop || d.heroBanner2 || d.poster}
+                                  src={resolvePermanentImageUrl(
+                                    (() => {
+                                      void mirrorVaultTick;
+                                      return d.thumbnailUrl || d.backdrop || d.heroBanner2 || d.poster;
+                                    })()
+                                  )}
                                   alt={d.title}
                                   referrerPolicy="no-referrer"
                                   loading="lazy"
@@ -6871,11 +6938,11 @@ function AppContent() {
         <div 
           onClick={() => setIsInstantSearchOpen(false)}
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[99999] flex items-start justify-center p-4 sm:p-6 pt-16 sm:pt-20 bg-black/85 backdrop-blur-md overscroll-contain animate-fade-in"
+          className="afp-app-modal-frame fixed inset-0 z-[99999] flex items-start justify-center p-4 sm:p-6 pt-16 sm:pt-20 bg-black/85 backdrop-blur-md overscroll-contain animate-fade-in"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-white/[0.07] backdrop-blur-2xl rounded-2xl border border-white/15 shadow-[0_25px_60px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col max-h-[85vh] animate-slide-down"
+            className="w-full max-w-2xl bg-white/[0.07] backdrop-blur-2xl rounded-2xl border border-white/15 shadow-[0_25px_60px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col max-h-full sm:max-h-[85vh] animate-slide-down"
           >
             {/* Search Input Bar */}
             <div className="p-4 border-b border-white/10 flex items-center gap-3 bg-white/[0.03]">
@@ -7475,7 +7542,7 @@ function AppContent() {
       />
 
       {/* 17C. GLOBAL NATIVE BOTTOM NAV FOR INSTALLED APP (1-Tap Switching Across Every Screen & Modal) */}
-      {isInstalledApp && !isAdminOpen && (
+      {shouldShowInstalledBottomNav && (
         <MobileBottomNav
           isInstalledApp={true}
           activeAppTab={activeAppTab}

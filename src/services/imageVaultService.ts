@@ -1,0 +1,306 @@
+import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from '../lib/supabase';
+
+const MIRROR_STORAGE_KEY = 'asiaflix_poster_mirror_map_v1';
+export const POSTER_MIRROR_UPDATED_EVENT = 'asiaflix:poster-mirror-updated';
+
+const MEMORY_MAP = new Map<string, string>();
+const IN_FLIGHT = new Set<string>();
+const FAILED_ONCE = new Set<string>();
+const MIRROR_QUEUE: string[] = [];
+let activeWorkers = 0;
+let hydratedFromStorage = false;
+let hydratedFromSupabase = false;
+let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+function ensureLocalStorageHydrated(): void {
+  if (hydratedFromStorage || typeof window === 'undefined') return;
+  hydratedFromStorage = true;
+  try {
+    const raw = window.localStorage.getItem(MIRROR_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([src, perm]) => {
+        if (src && perm && typeof perm === 'string' && perm.startsWith('http')) {
+          MEMORY_MAP.set(src, perm);
+        }
+      });
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+function persistLocalStorageMap(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const entries = Array.from(MEMORY_MAP.entries()).slice(-600);
+    window.localStorage.setItem(MIRROR_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function scheduleUpdatedDispatch(): void {
+  if (typeof window === 'undefined') return;
+  if (notifyTimer) return;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    window.dispatchEvent(new CustomEvent(POSTER_MIRROR_UPDATED_EVENT));
+  }, 220);
+}
+
+export function isPermanentVaultUrl(url?: string): boolean {
+  const clean = (url || '').trim();
+  return clean.includes('.supabase.co/storage/v1/object/public/media-posters/');
+}
+
+export function shouldMirrorImageUrl(url?: string): boolean {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  if (!/^https?:\/\//i.test(clean)) return false;
+  if (isPermanentVaultUrl(clean)) return false;
+  if (clean.includes('raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png')) return false;
+  return true;
+}
+
+/**
+ * Synchronous lookup so React cards & HeroBanner never flicker during render.
+ */
+export function resolvePermanentImageUrl(url?: string): string {
+  const clean = (url || '').trim();
+  if (!clean) return '';
+  ensureLocalStorageHydrated();
+  if (isPermanentVaultUrl(clean)) return clean;
+  return MEMORY_MAP.get(clean) || clean;
+}
+
+/**
+ * Load existing permanent mappings from Supabase table 'poster_mirror_cache'.
+ */
+export async function hydratePosterMirrorCache(force = false): Promise<number> {
+  ensureLocalStorageHydrated();
+  if (hydratedFromSupabase && !force) return MEMORY_MAP.size;
+
+  try {
+    const { data, error } = await supabase
+      .from('poster_mirror_cache')
+      .select('source_url, permanent_url')
+      .limit(2000);
+
+    if (!error && Array.isArray(data)) {
+      let added = 0;
+      for (const row of data) {
+        const src = typeof row.source_url === 'string' ? row.source_url.trim() : '';
+        const perm = typeof row.permanent_url === 'string' ? row.permanent_url.trim() : '';
+        if (src && perm && perm.startsWith('http')) {
+          if (MEMORY_MAP.get(src) !== perm) {
+            MEMORY_MAP.set(src, perm);
+            added++;
+          }
+        }
+      }
+      hydratedFromSupabase = true;
+      if (added > 0) {
+        persistLocalStorageMap();
+        scheduleUpdatedDispatch();
+      }
+    }
+  } catch {
+    // Keep existing local cache gracefully
+  }
+
+  return MEMORY_MAP.size;
+}
+
+async function mirrorSingleUrlRequest(sourceUrl: string): Promise<string> {
+  try {
+    const resp = await fetch('/api/mirror-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceUrl }),
+    });
+    if (!resp.ok) return sourceUrl;
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      permanentUrl?: string;
+      fallback?: boolean;
+    };
+    const perm = (data.permanentUrl || '').trim();
+    if (data.ok && perm && !data.fallback && isPermanentVaultUrl(perm)) {
+      MEMORY_MAP.set(sourceUrl, perm);
+      persistLocalStorageMap();
+      scheduleUpdatedDispatch();
+      return perm;
+    }
+    return sourceUrl;
+  } catch {
+    return sourceUrl;
+  }
+}
+
+function drainMirrorQueue(): void {
+  while (activeWorkers < 3 && MIRROR_QUEUE.length > 0) {
+    const nextUrl = MIRROR_QUEUE.shift();
+    if (!nextUrl) continue;
+    if (!shouldMirrorImageUrl(nextUrl) || MEMORY_MAP.has(nextUrl) || IN_FLIGHT.has(nextUrl)) {
+      continue;
+    }
+
+    activeWorkers++;
+    IN_FLIGHT.add(nextUrl);
+
+    void mirrorSingleUrlRequest(nextUrl)
+      .then((resolved) => {
+        if (!isPermanentVaultUrl(resolved)) {
+          FAILED_ONCE.add(nextUrl);
+        }
+      })
+      .finally(() => {
+        IN_FLIGHT.delete(nextUrl);
+        activeWorkers = Math.max(0, activeWorkers - 1);
+        drainMirrorQueue();
+      });
+  }
+}
+
+/**
+ * Queue external image (e.g., ImgBB poster/banner) for background mirroring.
+ */
+export function mirrorExternalImageInBackground(url?: string): void {
+  const clean = (url || '').trim();
+  ensureLocalStorageHydrated();
+  if (!shouldMirrorImageUrl(clean)) return;
+  if (MEMORY_MAP.has(clean) || IN_FLIGHT.has(clean) || FAILED_ONCE.has(clean)) return;
+  if (!MIRROR_QUEUE.includes(clean)) {
+    MIRROR_QUEUE.push(clean);
+  }
+  drainMirrorQueue();
+}
+
+export function mirrorCatalogImagesInBackground(urls: Array<string | undefined>): void {
+  ensureLocalStorageHydrated();
+  const unique = new Set<string>();
+  for (const raw of urls) {
+    const clean = (raw || '').trim();
+    if (shouldMirrorImageUrl(clean) && !MEMORY_MAP.has(clean) && !FAILED_ONCE.has(clean)) {
+      unique.add(clean);
+    }
+  }
+  unique.forEach((u) => {
+    if (!MIRROR_QUEUE.includes(u)) MIRROR_QUEUE.push(u);
+  });
+  drainMirrorQueue();
+}
+
+/**
+ * Awaited mirror for Admin save & bulk vault backup button.
+ */
+export async function mirrorExternalImageNow(url?: string): Promise<string> {
+  const clean = (url || '').trim();
+  if (!clean) return '';
+  ensureLocalStorageHydrated();
+  if (isPermanentVaultUrl(clean)) return clean;
+  const cached = MEMORY_MAP.get(clean);
+  if (cached && isPermanentVaultUrl(cached)) return cached;
+  if (!shouldMirrorImageUrl(clean)) return clean;
+  return await mirrorSingleUrlRequest(clean);
+}
+
+export async function mirrorExternalUrlsBatch(
+  urls: string[],
+  onProgress?: (completed: number, total: number, mirroredCount: number) => void
+): Promise<{ total: number; mirroredCount: number }> {
+  ensureLocalStorageHydrated();
+  const targets = Array.from(
+    new Set(
+      urls
+        .map((u) => (u || '').trim())
+        .filter((u) => shouldMirrorImageUrl(u))
+    )
+  );
+
+  const total = targets.length;
+  let completed = 0;
+  let mirroredCount = 0;
+  onProgress?.(0, total, 0);
+
+  for (let i = 0; i < targets.length; i += 3) {
+    const chunk = targets.slice(i, i + 3);
+    await Promise.all(
+      chunk.map(async (u) => {
+        const result = await mirrorExternalImageNow(u);
+        if (isPermanentVaultUrl(result)) mirroredCount++;
+        completed++;
+        onProgress?.(completed, total, mirroredCount);
+      })
+    );
+  }
+
+  return { total, mirroredCount };
+}
+
+/**
+ * Admin direct file upload into Supabase Storage 'media-posters' bucket.
+ */
+export async function uploadDirectImageToVault(
+  file: File
+): Promise<{ ok: boolean; url?: string; error?: string }> {
+  if (!file) return { ok: false, error: 'No image file selected.' };
+  const validMime = file.type && file.type.startsWith('image/') && !file.type.includes('svg');
+  if (!validMime) {
+    return { ok: false, error: 'Please select a PNG, JPG, WEBP, GIF, or AVIF image.' };
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    return { ok: false, error: 'Image must be 8 MB or smaller.' };
+  }
+
+  const ext =
+    file.type.includes('png')
+      ? 'png'
+      : file.type.includes('webp')
+        ? 'webp'
+        : file.type.includes('gif')
+          ? 'gif'
+          : file.type.includes('avif')
+            ? 'avif'
+            : 'jpg';
+
+  const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(12)))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const objectPath = `direct/${Date.now()}-${randomHex}.${ext}`;
+
+  try {
+    const cleanBase = SUPABASE_URL.replace(/\/+$/, '');
+    const uploadEndpoint = `${cleanBase}/storage/v1/object/media-posters/${objectPath}`;
+    const resp = await fetch(uploadEndpoint, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        'Content-Type': file.type || 'image/jpeg',
+        'x-upsert': 'true',
+        'Cache-Control': '31536000',
+      },
+      body: file,
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      return {
+        ok: false,
+        error: errText.includes('Bucket') || resp.status === 404
+          ? 'Storage bucket "media-posters" missing. Run updated supabase-schema.sql in Supabase SQL Editor.'
+          : `Upload failed (${resp.status}).`,
+      };
+    }
+
+    const publicUrl = `${cleanBase}/storage/v1/object/public/media-posters/${objectPath}`;
+    MEMORY_MAP.set(publicUrl, publicUrl);
+    persistLocalStorageMap();
+    return { ok: true, url: publicUrl };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Direct upload failed.' };
+  }
+}

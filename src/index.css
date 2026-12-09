@@ -105,6 +105,13 @@
     -webkit-user-select: text;
   }
 
+  /* Permanent Installed App 6-Button Bottom Nav Spacing (Never overlaps or clips modal content) */
+  html.installed-app-mode:not([data-afp-nav-hidden="true"]) .afp-app-modal-frame {
+    bottom: calc(64px + env(safe-area-inset-bottom)) !important;
+    height: auto !important;
+    max-height: calc(100dvh - 64px - env(safe-area-inset-bottom)) !important;
+  }
+
   /* Strip native browser video controls, grey overlays, and built-in black spinners */
   video::-webkit-media-controls,
   video::-webkit-media-controls-enclosure,

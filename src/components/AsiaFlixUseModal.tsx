@@ -129,11 +129,11 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="AsiaFlix Use — Official App and Website Guide"
-      className="fixed inset-0 z-[92] bg-black/85 backdrop-blur-lg flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="afp-app-modal-frame fixed inset-0 z-[99990] bg-black/85 backdrop-blur-lg flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[#0b0c14] border border-white/15 shadow-[0_30px_90px_rgba(0,0,0,0.95)] flex flex-col"
+        className="w-full max-w-4xl max-h-full sm:max-h-[92vh] overflow-y-auto rounded-3xl bg-[#0b0c14] border border-white/15 shadow-[0_30px_90px_rgba(0,0,0,0.95)] flex flex-col"
       >
         {/* Sticky Header */}
         <div className="sticky top-0 z-30 px-4 sm:px-6 py-4 bg-[#0b0c14]/95 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-3">
@@ -166,7 +166,7 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-7">
+        <div className="p-4 sm:p-6 space-y-7 pb-10">
           {/* SECTION 1: Official Video Guides */}
           <section className="space-y-3.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -221,7 +221,6 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
                         allow="autoplay; fullscreen; encrypted-media"
                         allowFullScreen
                         referrerPolicy="no-referrer"
-                        style={{ transform: 'scale(1.2)', transformOrigin: 'center center' }}
                         className="w-full h-full border-0"
                       />
                     </div>

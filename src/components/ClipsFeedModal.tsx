@@ -1598,7 +1598,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
           e.preventDefault();
         }
       }}
-      className="afp-keep-dark fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden"
+      className="afp-app-modal-frame afp-keep-dark fixed inset-0 z-[95] bg-black flex flex-col overflow-hidden"
     >
       <style>{`
         @keyframes afpClipLogoGlide {

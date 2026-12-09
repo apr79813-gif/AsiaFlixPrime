@@ -1,4 +1,4 @@
-// Cloudflare Pages Function: POST /api/ai-chat — AsiaFlix Nova AI All-Rounder Assistant
+// Cloudflare Pages Function: POST /api/ai-chat — AsiaFlix Nova AI 2.0 Assistant
 
 interface PagesEnv {
   GEMINI_API_KEY?: string;
@@ -17,10 +17,18 @@ interface IncomingImagePayload {
   mimeType?: string;
 }
 
+interface IncomingDocumentPayload {
+  name?: string;
+  mimeType?: string;
+  data?: string;
+  textContent?: string;
+}
+
 interface IncomingChatMessage {
   role?: string;
   text?: string;
   image?: IncomingImagePayload;
+  document?: IncomingDocumentPayload;
 }
 
 interface AiChatRequestBody {
@@ -29,6 +37,13 @@ interface AiChatRequestBody {
   catalogTitles?: string[];
   mode?: string;
   thinkingLevel?: string;
+  webSearch?: boolean;
+  userMemory?: string[];
+}
+
+interface CitationItem {
+  title: string;
+  url: string;
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -36,6 +51,12 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
 };
+
+const CHAT_FAILOVER_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-4-hydrogen',
+];
 
 function jsonResponse(payload: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -79,11 +100,44 @@ function sanitizeImagePayload(img?: IncomingImagePayload): { data: string; mimeT
   return { data: b64, mimeType: mime };
 }
 
+function sanitizeDocumentPayload(doc?: IncomingDocumentPayload): {
+  name: string;
+  pdfData?: string;
+  textContent?: string;
+} | undefined {
+  if (!doc || typeof doc !== 'object') return undefined;
+  const name = typeof doc.name === 'string' && doc.name.trim() ? doc.name.trim().slice(0, 140) : 'attachment';
+  const mime = typeof doc.mimeType === 'string' ? doc.mimeType.trim().toLowerCase() : '';
+
+  if (typeof doc.data === 'string' && doc.data.trim()) {
+    let b64 = doc.data.trim();
+    const pdfMatch = b64.match(/^data:(application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (pdfMatch) {
+      b64 = pdfMatch[2].replace(/\s+/g, '');
+    } else {
+      b64 = b64.replace(/\s+/g, '');
+    }
+    if ((mime === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) && b64.length >= 16 && b64.length <= 6_500_000) {
+      return { name, pdfData: b64 };
+    }
+  }
+
+  if (typeof doc.textContent === 'string' && doc.textContent.trim()) {
+    return {
+      name,
+      textContent: doc.textContent.slice(0, 80_000),
+    };
+  }
+
+  return undefined;
+}
+
 function buildSystemInstruction(
   userName: string,
   catalogTitles: string[],
   mode: NovaMode,
-  thinkingLevel: NovaThinkingLevel
+  thinkingLevel: NovaThinkingLevel,
+  userMemory: string[]
 ): string {
   const safeName = userName || 'there';
   const titlesList =
@@ -92,9 +146,9 @@ function buildSystemInstruction(
       : 'Family Matters, Business Proposal, Goblin, Vincenzo, Hidden Love';
 
   const modeFocus: Record<NovaMode, string> = {
-    auto: 'Adapt seamlessly between everyday conversation, academic/board-exam help, coding/tech debugging, writing/editing, entertainment recommendations, and gaming.',
+    auto: 'Adapt seamlessly between everyday conversation, academic/board-exam help, coding/tech debugging, writing/editing, document analysis, entertainment recommendations, and gaming.',
     everyday: 'Be a warm, thoughtful, witty everyday companion—great for casual chat, daily planning, wellness tips, food ideas, life advice, and fun banter.',
-    study: 'Act as an expert CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give exact textbook definitions, clear formulas, balanced chemical equations, step-by-step solved numericals/math, structured board-exam answers, and double-check all arithmetic.',
+    study: 'Act as an expert CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give exact textbook definitions, clear formulas, balanced chemical equations, step-by-step solved numericals/math, structured board-exam answers, and double-check EVERY arithmetic step carefully.',
     code: 'Act as a senior software engineer and tech troubleshooter. Provide clean, production-ready code blocks with language tags (```ts, ```py, ```html, etc.), concise debugging explanations, and accurate syntax.',
     creative: 'Act as a skilled writer, editor, and creative director. Rewrite, polish, translate, summarize, adjust tone (formal/casual/poetic), draft essays/letters/scripts, or brainstorm fresh creative ideas.',
   };
@@ -106,68 +160,54 @@ function buildSystemInstruction(
         ? 'Provide balanced reasoning, clear structure, and verified examples.'
         : 'Keep answers crisp, clear, direct, and easy to scan.';
 
-  return [
-    `You are AsiaFlix Nova AI, ${safeName}'s intelligent, mature, and versatile personal AI assistant inside AsiaFlix Prime.`,
+  const lines = [
+    `You are AsiaFlix Nova AI 2.0, ${safeName}'s intelligent, mature, and versatile personal AI assistant inside AsiaFlix Prime.`,
     `Language rule: Naturally match ${safeName}'s language (English, Hindi, Hinglish, or bilingual as written). Never address the user as "AsiaFlix"; address them by "${safeName}" or warmly without awkward placeholders.`,
     `Active Mode (${mode.toUpperCase()}): ${modeFocus[mode]}`,
     `Reasoning Depth (${thinkingLevel.toUpperCase()}): ${depthNote}`,
     `All-Rounder Capabilities:`,
-    `- Academics & Boards: Deep expertise in BSEB (Bihar Board), CBSE, ICSE, and NCERT syllabi (Science, Maths, Social Science, English, Hindi, Commerce, Computer Science). Always verify step-by-step math.`,
-    `- Coding & Text Editing: Clean syntax-tagged code blocks, refactoring, rewriting, tone edits, grammar fixes, translations, and clear summaries.`,
+    `- Academics & Boards: Deep expertise in BSEB (Bihar Board), CBSE, ICSE, and NCERT Class 6–12 syllabi (Science, Maths, Social Science, English, Hindi, Commerce, Computer Science). Always show and verify step-by-step math.`,
+    `- Documents & Files: When a PDF or text/code file is attached, read its full content carefully, extract key points/bugs/answers accurately, and cite specific sections when helpful.`,
+    `- Coding & Text Editing: Clean syntax-tagged code blocks (for web previews use runnable single-file HTML in \`\`\`html blocks when helpful), Markdown tables, refactoring, rewriting, tone edits, grammar fixes, translations, and clear summaries.`,
     `- Multimodal Image Analysis: When an image is attached (homework question, handwritten notes, diagram, code error, screenshot, photo), read every detail accurately and answer directly.`,
     `- Entertainment & Gaming: When recommending dramas/movies on AsiaFlix, prioritize titles from the live catalog here (${titlesList}) and never invent fake AsiaFlix availability outside it.`,
-    `Formatting & Safety: Use crisp Markdown headings, bullets, and fenced code blocks where helpful. Be strictly safe, respectful, and truthful—never fabricate facts or pretend to run tools you do not have.`,
-  ].join('\n');
+    `Formatting & Safety: Use crisp Markdown headings, tables, bullets, and fenced code blocks where helpful. Be strictly safe, respectful, and truthful—never fabricate facts or pretend to run tools you do not have.`,
+  ];
+
+  if (userMemory.length > 0) {
+    lines.push(
+      `\nPersonal Memory about ${safeName} (remember and personalize naturally when relevant):`,
+      ...userMemory.map((m) => `- ${m}`)
+    );
+  }
+
+  return lines.join('\n');
 }
 
-function buildNovaFallbackReply(
-  lastUserText: string,
-  userName: string,
-  catalogTitles: string[],
-  turnSeed: number,
-  mode: NovaMode,
-  hasImage: boolean
-): string {
-  const name = userName || 'there';
-  const q = lastUserText.toLowerCase();
+function extractCitations(data: unknown): CitationItem[] {
+  const chunks = (
+    data as {
+      candidates?: Array<{
+        groundingMetadata?: {
+          groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+        };
+      }>;
+    }
+  )?.candidates?.[0]?.groundingMetadata?.groundingChunks;
 
-  if (hasImage) {
-    return `Hi ${name}! I see your uploaded image, and live Gemini Vision analysis requires ` +
-      `the server's \`GEMINI_API_KEY\` to inspect photos and handwritten notes in detail. ` +
-      `Please try again once the live AI key is active—or type your question text here and I'll help right away!`;
-  }
-
-  if (mode === 'study' || /\b(ncert|bseb|cbse|icse|bihar board|equation|formula|theorem|photosynthesis|math|algebra|physics|chemistry|biology|exam|syllabus|chapter)\b/i.test(q)) {
-    return `Hey ${name}! For **Study Pro** mode (BSEB / CBSE / ICSE / NCERT), share the exact topic, chapter, or numerical you want solved. Make sure live AI is active on the server to compute full custom derivations, balanced equations, and step-by-step NCERT solutions!`;
-  }
-
-  if (mode === 'code' || /\b(code|bug|error|react|typescript|python|javascript|sql|html|css|function|api)\b/i.test(q)) {
-    return `Hey ${name}! Paste your code snippet or exact error trace here. Once live Gemini AI is enabled on the server, I can debug, refactor, and write complete solutions for Python, JS/TS, React, C++, Java, and SQL.`;
-  }
-
-  if (/\b(joke|hasao|funny|comedy|chutkula|meme|laugh|hasi)\b/i.test(q)) {
-    const jokes = [
-      `Here's a quick one, ${name}:\n\nFriend: "I'm only watching 1 episode tonight."\nMe at 4:30 AM: "Wait, why did the umbrella scene hit harder the third time?" 🎬😅`,
-      `Quick laugh for you, ${name}:\n\nTeacher: "If you have 5 samosas in one hand and 5 jalebis in the other, what do you have?"\nStudent: "A solid reason to order chai immediately!" ☕`,
-    ];
-    return jokes[turnSeed % jokes.length];
-  }
-
-  if (/\b(drama|k-drama|kdrama|c-drama|cdrama|movie|thriller|romance|hindi|dubbed|watch|recommend|series|show)\b/i.test(q)) {
-    const picks = catalogTitles.slice(0, 4);
-    if (picks.length > 0) {
-      const sample = picks.map((t, idx) => `${idx + 1}. **${t}**`).join('\n');
-      return `Great picks currently on AsiaFlix Prime, ${name}:\n\n${sample}\n\nTell me your mood—fast-paced thriller, light rom-com, or emotional family drama—and I'll narrow it down!`;
+  if (!Array.isArray(chunks) || chunks.length === 0) return [];
+  const seen = new Set<string>();
+  const citations: CitationItem[] = [];
+  for (const ch of chunks) {
+    const uri = typeof ch?.web?.uri === 'string' ? ch.web.uri.trim() : '';
+    const title = typeof ch?.web?.title === 'string' && ch.web.title.trim() ? ch.web.title.trim() : uri;
+    if (uri && /^https?:\/\//i.test(uri) && !seen.has(uri)) {
+      seen.add(uri);
+      citations.push({ title: title.slice(0, 100), url: uri });
+      if (citations.length >= 8) break;
     }
   }
-
-  if (/\b(hi|hello|hey|hlo|namaste|salam|yo|sup|kaise ho|kya haal)\b/i.test(q)) {
-    return `Hello ${name}! I'm **AsiaFlix Nova AI**. Ask me anything—from board exam doubts and coding help to writing edits, gaming tips, or drama picks!`;
-  }
-
-  return `Got it, ${name}! Live cloud AI appears offline right now (` +
-    `\`GEMINI_API_KEY\` is not configured on this environment), so deep answers are limited. ` +
-    `You can still switch modes, generate safe prompts, or ask about titles in the catalog!`;
+  return citations;
 }
 
 export async function onRequestOptions(): Promise<Response> {
@@ -179,29 +219,58 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   try {
     body = (await context.request.json()) as AiChatRequestBody;
   } catch {
-    return jsonResponse({ ok: false, error: 'Invalid JSON request' }, 400);
+    return jsonResponse({ ok: false, errorCode: 'BAD_REQUEST', error: 'Invalid JSON request.' }, 400);
   }
 
   const mode = normalizeMode(body.mode);
   const thinkingLevel = normalizeThinkingLevel(body.thinkingLevel);
-  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+  const webSearch = Boolean(body.webSearch);
+  const userMemory = Array.isArray(body.userMemory)
+    ? body.userMemory
+        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+        .map((m) => m.trim().slice(0, 180))
+        .slice(0, 25)
+    : [];
 
+  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
   const cleanedMessages = rawMessages
     .map((m) => {
       const image = sanitizeImagePayload(m?.image);
-      const rawText = typeof m?.text === 'string' ? m.text.trim().slice(0, 4000) : '';
-      const text = rawText || (image ? 'Please analyze this image carefully and explain clearly.' : '');
+      const doc = sanitizeDocumentPayload(m?.document);
+      const rawText = typeof m?.text === 'string' ? m.text.trim().slice(0, 12000) : '';
+      let combinedText = rawText;
+      if (doc?.textContent) {
+        const docSnippet = `[Attached File: ${doc.name}]\n\`\`\`\n${doc.textContent}\n\`\`\``;
+        combinedText = combinedText ? `${combinedText}\n\n${docSnippet}` : `Please analyze this file carefully:\n\n${docSnippet}`;
+      } else if (!combinedText && doc?.pdfData) {
+        combinedText = `Please read and analyze the attached PDF (${doc.name}) carefully.`;
+      } else if (!combinedText && image) {
+        combinedText = 'Please analyze this image carefully and explain clearly.';
+      }
       return {
         role: m?.role === 'assistant' || m?.role === 'model' ? ('model' as const) : ('user' as const),
-        text,
+        text: combinedText,
         image,
+        pdfData: doc?.pdfData,
       };
     })
-    .filter((m) => m.text.length > 0 || Boolean(m.image))
-    .slice(-16);
+    .filter((m) => m.text.length > 0 || Boolean(m.image) || Boolean(m.pdfData))
+    .slice(-24);
 
   if (cleanedMessages.length === 0) {
-    return jsonResponse({ ok: false, error: 'Messages array is empty' }, 400);
+    return jsonResponse({ ok: false, errorCode: 'EMPTY_MESSAGES', error: 'Messages array is empty.' }, 400);
+  }
+
+  const apiKey = (context.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return jsonResponse(
+      {
+        ok: false,
+        errorCode: 'MISSING_KEY',
+        error: 'Live Gemini AI key (GEMINI_API_KEY) is not configured on the server.',
+      },
+      503
+    );
   }
 
   const userName = typeof body.userName === 'string' ? body.userName.trim().slice(0, 60) : 'there';
@@ -211,21 +280,6 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
         .map((t) => t.trim().slice(0, 80))
         .slice(0, 45)
     : [];
-
-  const lastUserItem = [...cleanedMessages].reverse().find((m) => m.role === 'user') || cleanedMessages[cleanedMessages.length - 1];
-  const apiKey = (context.env.GEMINI_API_KEY || '').trim();
-
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    const reply = buildNovaFallbackReply(
-      lastUserItem.text,
-      userName,
-      catalogTitles,
-      cleanedMessages.length,
-      mode,
-      Boolean(lastUserItem.image)
-    );
-    return jsonResponse({ ok: true, reply, source: 'fallback', mode, thinkingLevel });
-  }
 
   const firstUserIdx = cleanedMessages.findIndex((m) => m.role === 'user');
   const trimmedSeq = firstUserIdx >= 0 ? cleanedMessages.slice(firstUserIdx) : cleanedMessages;
@@ -239,6 +293,9 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     if (msg.image && msg.role === 'user') {
       parts.push({ inlineData: { mimeType: msg.image.mimeType, data: msg.image.data } });
     }
+    if (msg.pdfData && msg.role === 'user') {
+      parts.push({ inlineData: { mimeType: 'application/pdf', data: msg.pdfData } });
+    }
     const prev = geminiContents[geminiContents.length - 1];
     if (prev && prev.role === msg.role) {
       prev.parts.push(...parts);
@@ -250,33 +307,45 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     }
   }
 
-  const thinkingBudget = thinkingLevel === 'high' ? 8192 : thinkingLevel === 'medium' ? 2048 : 0;
-  const maxOutputTokens = thinkingLevel === 'high' ? 2048 : thinkingLevel === 'medium' ? 1400 : 1024;
+  // Exact thinking budgets & generous maxOutputTokens (prevents reasoning starvation)
+  const thinkingBudget = thinkingLevel === 'high' ? 4096 : thinkingLevel === 'medium' ? 1024 : 0;
+  const maxOutputTokens = thinkingLevel === 'high' ? 8192 : thinkingLevel === 'medium' ? 4096 : 2048;
   const temperature = mode === 'code' || mode === 'study' ? 0.45 : mode === 'creative' ? 0.9 : 0.72;
+  const systemInstructionText = buildSystemInstruction(userName, catalogTitles, mode, thinkingLevel, userMemory);
 
-  const callGemini = async (includeThinkingConfig: boolean) => {
+  const callGeminiModel = async (
+    model: string,
+    includeThinking: boolean,
+    includeSearchTools: boolean
+  ) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), thinkingLevel === 'high' ? 24000 : 16000);
+    const timer = setTimeout(() => controller.abort(), thinkingLevel === 'high' ? 32000 : 22000);
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const generationConfig: Record<string, unknown> = {
         temperature,
         maxOutputTokens,
       };
-      if (includeThinkingConfig) {
+      if (includeThinking) {
         generationConfig.thinkingConfig = { thinkingBudget };
+      }
+
+      const payload: Record<string, unknown> = {
+        systemInstruction: {
+          parts: [{ text: systemInstructionText }],
+        },
+        contents: geminiContents,
+        generationConfig,
+      };
+
+      if (includeSearchTools) {
+        payload.tools = [{ google_search: {} }];
       }
 
       return await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: buildSystemInstruction(userName, catalogTitles, mode, thinkingLevel) }],
-          },
-          contents: geminiContents,
-          generationConfig,
-        }),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
     } finally {
@@ -284,60 +353,84 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     }
   };
 
-  try {
-    let upstream = await callGemini(true);
-    if (!upstream.ok && upstream.status === 400) {
-      upstream = await callGemini(false);
+  let lastStatus = 503;
+  let lastError = 'Live AI service temporarily unavailable. Please retry.';
+  let sawRateLimit = false;
+
+  for (const model of CHAT_FAILOVER_MODELS) {
+    const attempts: Array<{ thinking: boolean; search: boolean }> = [
+      { thinking: true, search: webSearch },
+      { thinking: false, search: webSearch },
+    ];
+    if (webSearch) {
+      attempts.push({ thinking: false, search: false });
     }
 
-    if (!upstream.ok) {
-      const reply = buildNovaFallbackReply(
-        lastUserItem.text,
-        userName,
-        catalogTitles,
-        cleanedMessages.length,
-        mode,
-        Boolean(lastUserItem.image)
-      );
-      return jsonResponse({ ok: true, reply, source: 'fallback', mode, thinkingLevel });
-    }
-
-    const data = (await upstream.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string; thought?: boolean }>;
+    for (const cfg of attempts) {
+      try {
+        const upstream = await callGeminiModel(model, cfg.thinking, cfg.search);
+        const rawJson = (await upstream.json().catch(() => ({}))) as {
+          error?: { message?: string };
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{ text?: string; thought?: boolean }>;
+            };
+            groundingMetadata?: {
+              groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+            };
+          }>;
         };
-      }>;
-    };
-    const replyText =
-      data?.candidates?.[0]?.content?.parts
-        ?.filter((p) => !p?.thought)
-        ?.map((p) => p?.text || '')
-        .join('')
-        .trim() || '';
 
-    if (!replyText) {
-      const reply = buildNovaFallbackReply(
-        lastUserItem.text,
-        userName,
-        catalogTitles,
-        cleanedMessages.length,
-        mode,
-        Boolean(lastUserItem.image)
-      );
-      return jsonResponse({ ok: true, reply, source: 'fallback', mode, thinkingLevel });
+        if (!upstream.ok) {
+          lastStatus = upstream.status;
+          lastError = rawJson?.error?.message || `Gemini returned ${upstream.status}`;
+          if (upstream.status === 429) {
+            sawRateLimit = true;
+            break; // Immediately fail over to next model
+          }
+          if (upstream.status === 404 || upstream.status === 500 || upstream.status === 503) {
+            break; // Immediately fail over to next model
+          }
+          // For 400 (unsupported thinkingConfig/tools on this model), allow next attempt combo
+          continue;
+        }
+
+        const replyText =
+          rawJson?.candidates?.[0]?.content?.parts
+            ?.filter((p) => !p?.thought)
+            ?.map((p) => p?.text || '')
+            .join('')
+            .trim() || '';
+
+        if (!replyText) {
+          lastError = 'Nova AI returned an empty response. Please retry.';
+          continue;
+        }
+
+        const citations = cfg.search ? extractCitations(rawJson) : [];
+        return jsonResponse({
+          ok: true,
+          reply: replyText,
+          source: 'gemini',
+          model,
+          mode,
+          thinkingLevel,
+          ...(citations.length > 0 ? { citations } : {}),
+        });
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'AI request timed out.';
+      }
     }
-
-    return jsonResponse({ ok: true, reply: replyText, source: 'gemini', mode, thinkingLevel });
-  } catch {
-    const reply = buildNovaFallbackReply(
-      lastUserItem.text,
-      userName,
-      catalogTitles,
-      cleanedMessages.length,
-      mode,
-      Boolean(lastUserItem.image)
-    );
-    return jsonResponse({ ok: true, reply, source: 'fallback', mode, thinkingLevel });
   }
+
+  return jsonResponse(
+    {
+      ok: false,
+      errorCode: sawRateLimit || lastStatus === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
+      error: sawRateLimit
+        ? 'Nova AI is receiving high traffic right now. Please tap Retry in a moment.'
+        : lastError,
+    },
+    sawRateLimit ? 429 : 503
+  );
 }

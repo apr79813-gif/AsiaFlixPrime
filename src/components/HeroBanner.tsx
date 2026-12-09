@@ -16,6 +16,11 @@ import {
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { useAppTranslation } from '../services/i18nEngine';
 import { getPosterTitleStyleClass } from '../services/vipPlayerHelper';
+import {
+  resolvePermanentImageUrl,
+  mirrorExternalImageInBackground,
+  POSTER_MIRROR_UPDATED_EVENT,
+} from '../services/imageVaultService';
 
 interface HeroBannerProps {
   featuredDramas: DramaItem[];
@@ -41,10 +46,18 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const { t } = useAppTranslation();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [mirrorTick, setMirrorTick] = useState(0);
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
   const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMirrorUpdated = () => setMirrorTick((n) => n + 1);
+    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+    return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -111,7 +124,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const inWatchlist = associatedDrama ? isWatchlisted(associatedDrama.id) : false;
   const isTopOne = currentIndex === 0 || currentSlide.badge?.includes('TOP 1');
 
-  const phoneBannerUrl =
+  const rawPhoneBannerUrl =
     currentSlide.backdropUrl2?.trim() ||
     associatedDrama?.heroBanner2?.trim() ||
     currentSlide.backdropUrl?.trim() ||
@@ -121,7 +134,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
     currentSlide.posterUrl?.trim() ||
     '';
 
-  const laptopBannerUrl =
+  const rawLaptopBannerUrl =
     currentSlide.backdropUrl?.trim() ||
     associatedDrama?.heroBanner?.trim() ||
     currentSlide.backdropUrl2?.trim() ||
@@ -131,7 +144,13 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
     currentSlide.posterUrl?.trim() ||
     '';
 
-  const resolvedBannerImg = isPhoneViewport ? phoneBannerUrl : laptopBannerUrl;
+  useEffect(() => {
+    if (rawPhoneBannerUrl) mirrorExternalImageInBackground(rawPhoneBannerUrl);
+    if (rawLaptopBannerUrl) mirrorExternalImageInBackground(rawLaptopBannerUrl);
+  }, [rawPhoneBannerUrl, rawLaptopBannerUrl]);
+
+  void mirrorTick;
+  const resolvedBannerImg = resolvePermanentImageUrl(isPhoneViewport ? rawPhoneBannerUrl : rawLaptopBannerUrl);
 
   return (
     <div className={isWebPortal ? 'w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-2 sm:pt-3' : 'w-full'}>

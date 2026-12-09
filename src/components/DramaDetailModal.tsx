@@ -8072,7 +8072,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       const subJsx = (
         <div
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[99999] overflow-y-auto overscroll-contain touch-pan-y bg-[#07070c] text-white flex flex-col pb-28 animate-fade-in"
+          className="afp-app-modal-frame fixed inset-0 z-[99999] overflow-y-auto overscroll-contain touch-pan-y bg-[#07070c] text-white flex flex-col pb-28 animate-fade-in"
         >
           <header className="sticky top-0 z-40 px-4 sm:px-8 h-14 bg-[#0b0d17]/70 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-3">
             <button
@@ -8194,7 +8194,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       const actorJsx = (
         <div
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[99999] overflow-y-auto overscroll-contain touch-pan-y bg-[#07070c] text-white flex flex-col pb-28 animate-fade-in"
+          className="afp-app-modal-frame fixed inset-0 z-[99999] overflow-y-auto overscroll-contain touch-pan-y bg-[#07070c] text-white flex flex-col pb-28 animate-fade-in"
         >
           <header className="sticky top-0 z-40 px-4 sm:px-8 h-14 bg-[#0b0d17]/70 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-3">
             <button
@@ -8371,7 +8371,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const dirJsx = (
       <div
         onWheel={(e) => e.stopPropagation()}
-        className="fixed inset-0 z-[99999] overflow-y-auto overscroll-contain touch-pan-y bg-[#07070c] text-white flex flex-col pb-28 animate-fade-in"
+        className="afp-app-modal-frame fixed inset-0 z-[99999] overflow-y-auto overscroll-contain touch-pan-y bg-[#07070c] text-white flex flex-col pb-28 animate-fade-in"
       >
         <header className="sticky top-0 z-40 px-4 sm:px-8 h-14 bg-[#0b0d17]/70 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-3">
           <button
@@ -9248,7 +9248,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       <div
         ref={modalScrollRef}
         onWheel={(e) => e.stopPropagation()}
-        className={`fixed inset-0 z-[99999] w-full text-white max-md:h-[100dvh] max-md:overflow-hidden max-md:flex max-md:flex-col md:block md:h-screen md:overflow-y-auto overscroll-contain touch-pan-y pb-4 md:pb-24 animate-fade-in transition-colors duration-300 ${
+        className={`afp-app-modal-frame fixed inset-0 z-[99999] w-full text-white max-md:h-[100dvh] max-md:overflow-hidden max-md:flex max-md:flex-col md:block md:h-screen md:overflow-y-auto overscroll-contain touch-pan-y pb-4 md:pb-24 animate-fade-in transition-colors duration-300 ${
           isLightsOff && isPlayerActive ? 'bg-black' : 'bg-[#07070c]'
         }`}
       >
@@ -9638,7 +9638,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       className={
         isMiniPlayer
           ? 'fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-[99990] w-60 sm:w-72 rounded-2xl border-2 border-[#e50914] bg-[#0b0d17]/65 backdrop-blur-2xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden text-white touch-none'
-          : `fixed inset-0 z-[99999] max-md:h-[100dvh] max-md:overflow-hidden max-md:flex max-md:flex-col md:block md:h-screen md:overflow-y-auto overscroll-contain touch-pan-y text-white pb-24 animate-fade-in transition-colors duration-300 ${
+          : `afp-app-modal-frame fixed inset-0 z-[99999] max-md:h-[100dvh] max-md:overflow-hidden max-md:flex max-md:flex-col md:block md:h-screen md:overflow-y-auto overscroll-contain touch-pan-y text-white pb-24 animate-fade-in transition-colors duration-300 ${
               isLightsOff && isPlayerActive ? 'bg-black' : 'bg-[#07070c]'
             }`
       }

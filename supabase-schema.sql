@@ -98,6 +98,21 @@ CREATE TABLE IF NOT EXISTS app_install_events (
 CREATE INDEX IF NOT EXISTS idx_app_install_events_installed_at ON app_install_events (installed_at DESC);
 
 -- ------------------------------------------------------------------------------
+-- 6C. Create 'poster_mirror_cache' table (Permanent ImgBB-Proof Poster Mirror Vault)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS poster_mirror_cache (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_url TEXT UNIQUE NOT NULL,
+  permanent_url TEXT NOT NULL,
+  content_type TEXT DEFAULT 'image/jpeg',
+  byte_size INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_poster_mirror_cache_source ON poster_mirror_cache (source_url);
+
+-- ------------------------------------------------------------------------------
 -- 7. Configure Row Level Security (RLS) & Access Policies
 -- ------------------------------------------------------------------------------
 ALTER TABLE titles ENABLE ROW LEVEL SECURITY;
@@ -105,6 +120,7 @@ ALTER TABLE audio_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE uploads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE release_notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app_install_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE poster_mirror_cache ENABLE ROW LEVEL SECURITY;
 
 -- Allow everyone (anon and authenticated users) to read published titles
 DROP POLICY IF EXISTS "Public read titles" ON titles;
@@ -152,6 +168,34 @@ DROP POLICY IF EXISTS "Allow write app_install_events" ON app_install_events;
 CREATE POLICY "Allow write app_install_events" ON app_install_events
   FOR ALL USING (TRUE) WITH CHECK (TRUE);
 
+-- Poster mirror cache policies
+DROP POLICY IF EXISTS "Public read poster_mirror_cache" ON poster_mirror_cache;
+CREATE POLICY "Public read poster_mirror_cache" ON poster_mirror_cache
+  FOR SELECT USING (TRUE);
+
+DROP POLICY IF EXISTS "Allow write poster_mirror_cache" ON poster_mirror_cache;
+CREATE POLICY "Allow write poster_mirror_cache" ON poster_mirror_cache
+  FOR ALL USING (TRUE) WITH CHECK (TRUE);
+
+-- ------------------------------------------------------------------------------
+-- 7B. Supabase Storage Bucket ('media-posters') for Permanent Poster & Banner Vault
+-- ------------------------------------------------------------------------------
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('media-posters', 'media-posters', TRUE)
+ON CONFLICT (id) DO UPDATE SET public = TRUE;
+
+DROP POLICY IF EXISTS "Public read media-posters" ON storage.objects;
+CREATE POLICY "Public read media-posters" ON storage.objects
+  FOR SELECT USING (bucket_id = 'media-posters');
+
+DROP POLICY IF EXISTS "Allow upload media-posters" ON storage.objects;
+CREATE POLICY "Allow upload media-posters" ON storage.objects
+  FOR INSERT WITH CHECK (bucket_id = 'media-posters');
+
+DROP POLICY IF EXISTS "Allow update media-posters" ON storage.objects;
+CREATE POLICY "Allow update media-posters" ON storage.objects
+  FOR UPDATE USING (bucket_id = 'media-posters') WITH CHECK (bucket_id = 'media-posters');
+
 -- ------------------------------------------------------------------------------
 -- 8. Explicit Role Privileges (CRITICAL: Grants API access to anon and authenticated roles)
 -- ------------------------------------------------------------------------------
@@ -161,10 +205,11 @@ GRANT ALL ON TABLE public.audio_versions TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.uploads TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.release_notifications TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.app_install_events TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.poster_mirror_cache TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
 
 -- ==============================================================================
--- DONE! Your Supabase database is now 100% ready for AsiaFlix Prime!
+-- DONE! Your Supabase database & Storage Vault are now 100% ready for AsiaFlix Prime!
 -- Next step: Open Admin Studio -> Database Sync -> Click "Sync Master Catalog"
 -- ==============================================================================

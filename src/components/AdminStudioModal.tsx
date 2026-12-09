@@ -119,6 +119,12 @@ import {
   ProfileId,
 } from '../services/subtitleVoiceEngine';
 import { INITIAL_DRAMAS } from '../data/initialCatalog';
+import {
+  uploadDirectImageToVault,
+  mirrorExternalImageNow,
+  mirrorExternalUrlsBatch,
+  isPermanentVaultUrl,
+} from '../services/imageVaultService';
 
 // Secure SHA-256 Hashing using Native Web Crypto API
 async function sha256Hex(text: string): Promise<string> {
@@ -288,6 +294,18 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [apkUrlDraft, setApkUrlDraft] = useState<string>(customApkUrl);
   const [apkSaveFeedback, setApkSaveFeedback] = useState<string | null>(null);
   const [installLinkCopied, setInstallLinkCopied] = useState<boolean>(false);
+  const [isUploadingBannerVault, setIsUploadingBannerVault] = useState<boolean>(false);
+  const [isUploadingPosterVault, setIsUploadingPosterVault] = useState<boolean>(false);
+  const [vaultUploadStatus, setVaultUploadStatus] = useState<string | null>(null);
+  const [vaultBackupProgress, setVaultBackupProgress] = useState<{
+    running: boolean;
+    completed: number;
+    total: number;
+    mirroredCount: number;
+    message?: string;
+  } | null>(null);
+  const bannerVaultFileInputRef = useRef<HTMLInputElement | null>(null);
+  const posterVaultFileInputRef = useRef<HTMLInputElement | null>(null);
   const [installAnalytics, setInstallAnalytics] = useState<AppInstallAnalyticsSummary | null>(null);
   const [isLoadingInstallAnalytics, setIsLoadingInstallAnalytics] = useState<boolean>(false);
   const [installChartTab, setInstallChartTab] = useState<'daily' | 'weekly' | 'monthly'>('daily');
@@ -1821,19 +1839,103 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   // --- HOMEPAGE BACKGROUND POSTER / BANNER ACTIONS ---
-  const handleSaveBanner = (e: React.FormEvent) => {
+  const handleDirectUploadBannerVault = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingBannerVault(true);
+    setVaultUploadStatus(null);
+    const res = await uploadDirectImageToVault(file);
+    setIsUploadingBannerVault(false);
+    if (res.ok && res.url) {
+      setBannerBackdropUrl(res.url);
+      setVaultUploadStatus('✅ Banner uploaded permanently to Supabase Vault!');
+    } else {
+      setVaultUploadStatus(`⚠️ ${res.error || 'Upload failed'}`);
+    }
+  };
+
+  const handleDirectUploadPosterVault = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingPosterVault(true);
+    setVaultUploadStatus(null);
+    const res = await uploadDirectImageToVault(file);
+    setIsUploadingPosterVault(false);
+    if (res.ok && res.url) {
+      setPoster(res.url);
+      setVaultUploadStatus('✅ Poster uploaded permanently to Supabase Vault!');
+    } else {
+      setVaultUploadStatus(`⚠️ ${res.error || 'Upload failed'}`);
+    }
+  };
+
+  const handleBackupAllSheetPostersToVault = async () => {
+    const urlSet = new Set<string>();
+    localDramas.forEach((d) => {
+      [d.poster, d.backdrop, d.heroBanner, d.heroBanner2, d.thumbnailUrl].forEach((u) => {
+        if (u && /^https?:\/\//i.test(u.trim())) urlSet.add(u.trim());
+      });
+    });
+    localBanners.forEach((b) => {
+      [b.backdropUrl, b.backdropUrl2, b.posterUrl].forEach((u) => {
+        if (u && /^https?:\/\//i.test(u.trim())) urlSet.add(u.trim());
+      });
+    });
+    const urls = Array.from(urlSet);
+    if (urls.length === 0) {
+      setVaultBackupProgress({
+        running: false,
+        completed: 0,
+        total: 0,
+        mirroredCount: 0,
+        message: 'No external posters or banners found to mirror.',
+      });
+      return;
+    }
+
+    setVaultBackupProgress({
+      running: true,
+      completed: 0,
+      total: urls.length,
+      mirroredCount: 0,
+    });
+
+    const summary = await mirrorExternalUrlsBatch(urls, (completed, total, mirroredCount) => {
+      setVaultBackupProgress({
+        running: true,
+        completed,
+        total,
+        mirroredCount,
+      });
+    });
+
+    setVaultBackupProgress({
+      running: false,
+      completed: summary.total,
+      total: summary.total,
+      mirroredCount: summary.mirroredCount,
+      message: `🛡️ Backup Complete: Mirrored ${summary.mirroredCount} / ${summary.total} images permanently to Supabase Vault!`,
+    });
+  };
+
+  const handleSaveBanner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bannerTitle.trim() || !bannerBackdropUrl.trim()) {
       setSuccessMessage('Please provide at least a Title and Backdrop image URL.');
       return;
     }
 
+    const rawUrl = bannerBackdropUrl.trim();
+    const resolvedUrl = isPermanentVaultUrl(rawUrl) ? rawUrl : await mirrorExternalImageNow(rawUrl);
+
     if (bannerFormMode === 'create') {
       const newSlide: HeroBannerSlide = {
         id: `banner-${Date.now()}`,
         title: bannerTitle.trim(),
-        backdropUrl: bannerBackdropUrl.trim(),
-        posterUrl: bannerBackdropUrl.trim(),
+        backdropUrl: resolvedUrl,
+        posterUrl: resolvedUrl,
         audio: bannerAudio,
         category: bannerCategory,
         releaseYear: parseInt(bannerYear) || 2026,
@@ -1860,7 +1962,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         return {
           ...b,
           title: bannerTitle.trim(),
-          backdropUrl: bannerBackdropUrl.trim(),
+          backdropUrl: resolvedUrl,
           audio: bannerAudio,
           category: bannerCategory,
           releaseYear: parseInt(bannerYear) || 2026,
@@ -2134,6 +2236,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     setIsSavingSupabase(true);
 
+    const rawPosterInput = poster.trim();
+    const resolvedPosterUrl = rawPosterInput
+      ? isPermanentVaultUrl(rawPosterInput)
+        ? rawPosterInput
+        : await mirrorExternalImageNow(rawPosterInput)
+      : 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700';
+
     const newDrama: DramaItem = {
       id: `custom-${Date.now()}`,
       title: title.trim(),
@@ -2141,8 +2250,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       releaseYear: parseInt(year) || 2026,
       status: 'Now Streaming (Ongoing)',
       rating: 9.3,
-      poster: poster.trim() || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700',
-      backdrop: poster.trim() || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1400',
+      poster: resolvedPosterUrl,
+      backdrop: resolvedPosterUrl,
       synopsis: synopsis.trim() || 'Uploaded directly to AsiaFlix Prime VIP Private Channel.',
       cast: ['AsiaFlix Exclusive'],
       tags: [category, audio],
@@ -2174,7 +2283,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       category,
       releaseYear: parseInt(year) || 2026,
       description: synopsis.trim() || 'AsiaFlix Prime VIP upload',
-      posterUrl: poster.trim() || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700',
+      posterUrl: resolvedPosterUrl,
       status: 'Ongoing',
       audio,
       telegramUrl: telegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
@@ -2195,7 +2304,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         title: title.trim(),
         category,
         audio,
-        poster: poster.trim(),
+        poster: resolvedPosterUrl,
         telegramUrl: telegramUrl.trim(),
         status: 'Now Streaming (Ongoing)',
         schedule: `${episodesCount} Episodes`,
@@ -3444,9 +3553,26 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                        Background Poster Image URL (Backdrop) *
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-[11px] font-bold text-zinc-300">
+                          Background Poster Image URL (Backdrop) *
+                        </label>
+                        <input
+                          ref={bannerVaultFileInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={handleDirectUploadBannerVault}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => bannerVaultFileInputRef.current?.click()}
+                          disabled={isUploadingBannerVault}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[10px] font-black transition-all cursor-pointer disabled:opacity-60"
+                        >
+                          {isUploadingBannerVault ? 'Uploading...' : '📤 Upload Direct (Permanent)'}
+                        </button>
+                      </div>
                       <input
                         type="url"
                         required
@@ -3455,6 +3581,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         placeholder="https://... (horizontal high-res poster image)"
                         className="w-full py-2 px-3 rounded-xl bg-white/[0.05] border border-white/10 text-xs text-white outline-none focus:border-[#e50914]"
                       />
+                      {vaultUploadStatus && (
+                        <p className="text-[10px] text-emerald-300 font-semibold mt-1">{vaultUploadStatus}</p>
+                      )}
                     </div>
                   </div>
 
@@ -4297,7 +4426,24 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">Poster Image URL</label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-[11px] font-bold text-zinc-400">Poster Image URL</label>
+                    <input
+                      ref={posterVaultFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleDirectUploadPosterVault}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => posterVaultFileInputRef.current?.click()}
+                      disabled={isUploadingPosterVault}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[10px] font-black transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      {isUploadingPosterVault ? 'Uploading...' : '📤 Upload Direct (Permanent)'}
+                    </button>
+                  </div>
                   <input
                     type="url"
                     value={poster}
@@ -4305,6 +4451,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     placeholder="https://..."
                     className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs outline-none focus:border-[#e50914]"
                   />
+                  {vaultUploadStatus && (
+                    <p className="text-[10px] text-emerald-300 font-semibold mt-1">{vaultUploadStatus}</p>
+                  )}
                 </div>
 
                 <div>
@@ -6217,7 +6366,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
                       onClick={handleSaveAndSyncSheet}
@@ -6226,6 +6375,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
                       <span>{isSyncingSheet ? 'Syncing Catalog...' : '⚡ Save & Sync Google Sheet Now'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleBackupAllSheetPostersToVault()}
+                      disabled={Boolean(vaultBackupProgress?.running)}
+                      className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-lg transition-all flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>
+                        {vaultBackupProgress?.running
+                          ? `Mirrored ${vaultBackupProgress.completed} / ${vaultBackupProgress.total}...`
+                          : '🛡️ Backup All Sheet Posters to Vault'}
+                      </span>
                     </button>
 
                     <a
@@ -6238,6 +6401,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       <span>View Live Sheet CSV</span>
                     </a>
                   </div>
+
+                  {vaultBackupProgress && (
+                    <div className="p-2.5 rounded-lg bg-indigo-500/15 border border-indigo-400/35 text-[11px] font-bold text-indigo-200">
+                      {vaultBackupProgress.running
+                        ? `⏳ Backing up external posters & banners into Supabase Vault: ${vaultBackupProgress.completed} / ${vaultBackupProgress.total} (Mirrored ${vaultBackupProgress.mirroredCount})...`
+                        : vaultBackupProgress.message}
+                    </div>
+                  )}
                 </div>
 
                 {/* Direct 1-Click App Install Link (?install=app) & Custom .APK Download URL */}

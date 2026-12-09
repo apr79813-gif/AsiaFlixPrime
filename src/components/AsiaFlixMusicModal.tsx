@@ -846,7 +846,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       aria-modal="true"
       aria-label="AsiaFlix Music Studio"
       onWheel={(e) => e.stopPropagation()}
-      className={`fixed inset-0 z-[99999] text-white flex flex-col overflow-y-auto overscroll-contain touch-pan-y ${
+      className={`afp-app-modal-frame fixed inset-0 z-[99999] text-white flex flex-col overflow-y-auto overscroll-contain touch-pan-y ${
         viewMode === 'watch' && activeTrack && allMusicVideos.length > 0
           ? 'bg-[#070811]'
           : 'bg-[#070811]/90 backdrop-blur-2xl'

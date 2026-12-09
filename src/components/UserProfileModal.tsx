@@ -2567,7 +2567,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       aria-modal="true"
       aria-label="AsiaFlix Prime Profile Hub"
       onWheel={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-[99999] bg-black/55 backdrop-blur-2xl overflow-y-auto overscroll-contain touch-pan-y pt-0 pb-32"
+      className="afp-app-modal-frame fixed inset-0 z-[99999] bg-black/55 backdrop-blur-2xl overflow-y-auto overscroll-contain touch-pan-y pt-0 pb-[calc(84px+env(safe-area-inset-bottom))]"
     >
       <input
         ref={photoInputRef}

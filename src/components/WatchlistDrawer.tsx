@@ -101,7 +101,7 @@ export const WatchlistDrawer: React.FC<WatchlistDrawerProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/80 backdrop-blur-sm animate-fade-in">
+    <div className="afp-app-modal-frame fixed inset-0 z-50 flex justify-end bg-black/80 backdrop-blur-sm animate-fade-in">
       <div 
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md bg-[#111218] border-l border-white/10 h-full flex flex-col shadow-2xl animate-slide-left"

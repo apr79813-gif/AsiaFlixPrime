@@ -11,7 +11,6 @@ import net from 'node:net';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { WebSocket } from 'ws';
-import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer, ViteDevServer } from 'vite';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -2991,6 +2990,158 @@ async function startServer(): Promise<void> {
   app.get('/api/okru-proxy', handleOkruProxy);
   app.head('/api/okru-proxy', handleOkruProxy);
 
+  // 2C-bis. Permanent Image & Poster Auto-Mirror Vault Into Supabase Storage (/api/mirror-image)
+  app.post('/api/mirror-image', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { sourceUrl?: unknown };
+    const sourceUrl = typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : '';
+    if (!sourceUrl || sourceUrl.length > 2500) {
+      res.status(400).json({ ok: false, error: 'Invalid sourceUrl' });
+      return;
+    }
+
+    if (
+      sourceUrl.startsWith('/') ||
+      sourceUrl.startsWith('data:') ||
+      sourceUrl.startsWith('blob:') ||
+      sourceUrl.includes('.supabase.co/storage/v1/object/public/media-posters/')
+    ) {
+      res.json({ ok: true, permanentUrl: sourceUrl, skipped: true });
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = await assertSafePublicUrl(sourceUrl);
+    } catch {
+      res.json({ ok: true, permanentUrl: sourceUrl, fallback: true });
+      return;
+    }
+
+    const supabaseUrl = (
+      process.env.SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      'https://wzkipjjgbszldkvwkydv.supabase.co'
+    ).replace(/\/+$/, '');
+    const supabaseKey =
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      'sb_publishable_JndNcOb-db3xo84Me6FEXA_QqUn2ocY';
+
+    const sbHeaders = {
+      apikey: supabaseKey,
+      Authorization: `Bearer ${supabaseKey}`,
+    };
+
+    try {
+      const lookupUrl = `${supabaseUrl}/rest/v1/poster_mirror_cache?source_url=eq.${encodeURIComponent(
+        sourceUrl
+      )}&select=permanent_url&limit=1`;
+      const lookupResp = await fetch(lookupUrl, {
+        headers: { ...sbHeaders, Accept: 'application/json' },
+      });
+      if (lookupResp.ok) {
+        const rows = (await lookupResp.json().catch(() => [])) as Array<{ permanent_url?: string }>;
+        const cached = rows?.[0]?.permanent_url;
+        if (cached && cached.startsWith('http')) {
+          res.json({ ok: true, permanentUrl: cached, cached: true });
+          return;
+        }
+      }
+    } catch {
+      // Proceed to fetch & upload
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
+    try {
+      const imgResp = await fetch(parsed.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.1',
+          'User-Agent': 'Mozilla/5.0 (compatible; AsiaFlixImageVault/1.0)',
+        },
+        signal: controller.signal,
+      });
+      if (!imgResp.ok) {
+        res.json({ ok: true, permanentUrl: sourceUrl, fallback: true });
+        return;
+      }
+
+      const contentType = (imgResp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+      if (!contentType.startsWith('image/') || contentType.includes('svg')) {
+        res.json({ ok: true, permanentUrl: sourceUrl, fallback: true });
+        return;
+      }
+
+      const maxBytes = 8 * 1024 * 1024;
+      const contentLen = Number(imgResp.headers.get('content-length') || 0);
+      if (contentLen > maxBytes) {
+        res.json({ ok: true, permanentUrl: sourceUrl, fallback: true });
+        return;
+      }
+
+      const buf = Buffer.from(await imgResp.arrayBuffer());
+      if (buf.length < 64 || buf.length > maxBytes) {
+        res.json({ ok: true, permanentUrl: sourceUrl, fallback: true });
+        return;
+      }
+
+      const hash = crypto.createHash('sha256').update(sourceUrl).digest('hex');
+      const cleanPath = sourceUrl.split('?')[0].split('#')[0].toLowerCase();
+      const ext = contentType.includes('png') || cleanPath.endsWith('.png')
+        ? 'png'
+        : contentType.includes('webp') || cleanPath.endsWith('.webp')
+          ? 'webp'
+          : contentType.includes('gif') || cleanPath.endsWith('.gif')
+            ? 'gif'
+            : contentType.includes('avif') || cleanPath.endsWith('.avif')
+              ? 'avif'
+              : 'jpg';
+      const objectPath = `posters/${hash}.${ext}`;
+
+      const uploadResp = await fetch(`${supabaseUrl}/storage/v1/object/media-posters/${objectPath}`, {
+        method: 'POST',
+        headers: {
+          ...sbHeaders,
+          'Content-Type': contentType,
+          'x-upsert': 'true',
+          'Cache-Control': '31536000',
+        },
+        body: buf,
+      });
+
+      if (!uploadResp.ok) {
+        res.json({ ok: true, permanentUrl: sourceUrl, fallback: true });
+        return;
+      }
+
+      const permanentUrl = `${supabaseUrl}/storage/v1/object/public/media-posters/${objectPath}`;
+      await fetch(`${supabaseUrl}/rest/v1/poster_mirror_cache?on_conflict=source_url`, {
+        method: 'POST',
+        headers: {
+          ...sbHeaders,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          source_url: sourceUrl,
+          permanent_url: permanentUrl,
+          content_type: contentType,
+          byte_size: buf.length,
+          updated_at: new Date().toISOString(),
+        }),
+      }).catch(() => undefined);
+
+      res.json({ ok: true, permanentUrl, mirrored: true });
+    } catch {
+      res.json({ ok: true, permanentUrl: sourceUrl, fallback: true });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // 2D. Dynamic Live Deployment Version & Auto-Updating APK Bridge
   app.get('/api/version', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -3049,9 +3200,15 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // 2C. AsiaFlix Nova AI All-Rounder Assistant & Safe Image Generation (/api/ai-chat, /api/ai-image)
+  // 2C. AsiaFlix Nova AI 2.0 Assistant & 3-Tier Safe Image/Diagram Engine (/api/ai-chat, /api/ai-image)
   type ServerNovaMode = 'auto' | 'everyday' | 'study' | 'code' | 'creative';
   type ServerNovaThinking = 'low' | 'medium' | 'high';
+
+  const SERVER_CHAT_FAILOVER_MODELS = [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-4-hydrogen',
+  ];
 
   const normalizeNovaMode = (raw?: unknown): ServerNovaMode => {
     const m = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -3082,11 +3239,50 @@ async function startServer(): Promise<void> {
     return { data: b64, mimeType: mime };
   };
 
+  const sanitizeNovaDocumentPayload = (doc?: {
+    name?: unknown;
+    mimeType?: unknown;
+    data?: unknown;
+    textContent?: unknown;
+  }): { name: string; pdfData?: string; textContent?: string } | undefined => {
+    if (!doc || typeof doc !== 'object') return undefined;
+    const name =
+      typeof doc.name === 'string' && doc.name.trim() ? doc.name.trim().slice(0, 140) : 'attachment';
+    const mime = typeof doc.mimeType === 'string' ? doc.mimeType.trim().toLowerCase() : '';
+
+    if (typeof doc.data === 'string' && doc.data.trim()) {
+      let b64 = doc.data.trim();
+      const pdfMatch = b64.match(/^data:(application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/i);
+      if (pdfMatch) {
+        b64 = pdfMatch[2].replace(/\s+/g, '');
+      } else {
+        b64 = b64.replace(/\s+/g, '');
+      }
+      if (
+        (mime === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) &&
+        b64.length >= 16 &&
+        b64.length <= 6_500_000
+      ) {
+        return { name, pdfData: b64 };
+      }
+    }
+
+    if (typeof doc.textContent === 'string' && doc.textContent.trim()) {
+      return {
+        name,
+        textContent: doc.textContent.slice(0, 80_000),
+      };
+    }
+
+    return undefined;
+  };
+
   const buildNovaSystemInstruction = (
     userName: string,
     catalogTitles: string[],
     mode: ServerNovaMode,
-    thinkingLevel: ServerNovaThinking
+    thinkingLevel: ServerNovaThinking,
+    userMemory: string[]
   ) => {
     const safeName = userName || 'there';
     const titlesList =
@@ -3095,11 +3291,11 @@ async function startServer(): Promise<void> {
         : 'Family Matters, Business Proposal, Goblin, Vincenzo, Hidden Love';
 
     const modeFocus: Record<ServerNovaMode, string> = {
-      auto: 'Adapt seamlessly between everyday conversation, academic/board-exam help, coding/tech debugging, writing/editing, entertainment recommendations, and gaming.',
+      auto: 'Adapt seamlessly between everyday conversation, academic/board-exam help, coding/tech debugging, writing/editing, document analysis, entertainment recommendations, and gaming.',
       everyday:
         'Be a warm, thoughtful, witty everyday companion—great for casual chat, daily planning, wellness tips, food ideas, life advice, and fun banter.',
       study:
-        'Act as an expert CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give exact textbook definitions, clear formulas, balanced chemical equations, step-by-step solved numericals/math, structured board-exam answers, and double-check all arithmetic.',
+        'Act as an expert CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give exact textbook definitions, clear formulas, balanced chemical equations, step-by-step solved numericals/math, structured board-exam answers, and double-check EVERY arithmetic step carefully.',
       code:
         'Act as a senior software engineer and tech troubleshooter. Provide clean, production-ready code blocks with language tags (```ts, ```py, ```html, etc.), concise debugging explanations, and accurate syntax.',
       creative:
@@ -3113,94 +3309,121 @@ async function startServer(): Promise<void> {
           ? 'Provide balanced reasoning, clear structure, and verified examples.'
           : 'Keep answers crisp, clear, direct, and easy to scan.';
 
-    return [
-      `You are AsiaFlix Nova AI, ${safeName}'s intelligent, mature, and versatile personal AI assistant inside AsiaFlix Prime.`,
-      `Language rule: Naturally match ${safeName}'s language (English, Hindi, Hinglish, or bilingual as written). Never address the user as "AsiaFlix"; address them by "${safeName}" cleanly.`,
+    const lines = [
+      `You are AsiaFlix Nova AI 2.0, ${safeName}'s intelligent, mature, and versatile personal AI assistant inside AsiaFlix Prime.`,
+      `Language rule: Naturally match ${safeName}'s language (English, Hindi, Hinglish, or bilingual as written). Never address the user as "AsiaFlix"; address them by "${safeName}" or warmly without awkward placeholders.`,
       `Active Mode (${mode.toUpperCase()}): ${modeFocus[mode]}`,
       `Reasoning Depth (${thinkingLevel.toUpperCase()}): ${depthNote}`,
       `All-Rounder Capabilities:`,
-      `- Academics & Boards: Deep expertise in BSEB (Bihar Board), CBSE, ICSE, and NCERT syllabi (Science, Maths, Social Science, English, Hindi, Commerce, Computer Science). Always verify step-by-step math.`,
-      `- Coding & Text Editing: Clean syntax-tagged code blocks, refactoring, rewriting, tone edits, grammar fixes, translations, and clear summaries.`,
+      `- Academics & Boards: Deep expertise in BSEB (Bihar Board), CBSE, ICSE, and NCERT Class 6–12 syllabi (Science, Maths, Social Science, English, Hindi, Commerce, Computer Science). Always show and verify step-by-step math.`,
+      `- Documents & Files: When a PDF or text/code file is attached, read its full content carefully, extract key points/bugs/answers accurately, and cite specific sections when helpful.`,
+      `- Coding & Text Editing: Clean syntax-tagged code blocks (for web previews use runnable single-file HTML in \`\`\`html blocks when helpful), Markdown tables, refactoring, rewriting, tone edits, grammar fixes, translations, and clear summaries.`,
       `- Multimodal Image Analysis: When an image is attached (homework question, handwritten notes, diagram, code error, screenshot, photo), read every detail accurately and answer directly.`,
       `- Entertainment & Gaming: When recommending dramas/movies on AsiaFlix, prioritize titles from the live catalog here (${titlesList}) and never invent fake AsiaFlix availability outside it.`,
-      `Formatting & Safety: Use crisp Markdown headings, bullets, and fenced code blocks where helpful. Be strictly safe, respectful, and truthful—never fabricate facts.`,
-    ].join('\n');
+      `Formatting & Safety: Use crisp Markdown headings, tables, bullets, and fenced code blocks where helpful. Be strictly safe, respectful, and truthful—never fabricate facts or pretend to run tools you do not have.`,
+    ];
+
+    if (userMemory.length > 0) {
+      lines.push(
+        `\nPersonal Memory about ${safeName} (remember and personalize naturally when relevant):`,
+        ...userMemory.map((m) => `- ${m}`)
+      );
+    }
+
+    return lines.join('\n');
   };
 
-  const buildNovaFallbackReply = (
-    lastUserText: string,
-    userName: string,
-    catalogTitles: string[],
-    turnSeed: number,
-    mode: ServerNovaMode,
-    hasImage: boolean
-  ) => {
-    const name = userName || 'there';
-    const q = lastUserText.toLowerCase();
+  const extractServerCitations = (data: unknown): Array<{ title: string; url: string }> => {
+    const chunks = (
+      data as {
+        candidates?: Array<{
+          groundingMetadata?: {
+            groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+          };
+        }>;
+      }
+    )?.candidates?.[0]?.groundingMetadata?.groundingChunks;
 
-    if (hasImage) {
-      return `Hi ${name}! I received your image, and live Gemini Vision analysis requires \`GEMINI_API_KEY\` on the server to inspect photos, handwritten notes, or screenshots. Please configure the API key or type your question in text!`;
-    }
-    if (
-      mode === 'study' ||
-      /\b(ncert|bseb|cbse|icse|bihar board|equation|formula|theorem|photosynthesis|math|algebra|physics|chemistry|biology|exam|syllabus|chapter)\b/i.test(
-        q
-      )
-    ) {
-      return `Hey ${name}! For **Study Pro** mode (BSEB / CBSE / ICSE / NCERT), share the exact topic, chapter, or numerical you want solved. Make sure live AI is active on the server to compute full derivations and step-by-step NCERT solutions!`;
-    }
-    if (mode === 'code' || /\b(code|bug|error|react|typescript|python|javascript|sql|html|css|function|api)\b/i.test(q)) {
-      return `Hey ${name}! Paste your code snippet or error trace here. Once live Gemini AI is active on the server, I can debug, refactor, and write complete solutions cleanly.`;
-    }
-    if (/\b(joke|hasao|funny|comedy|chutkula|meme|laugh|hasi)\b/i.test(q)) {
-      const jokes = [
-        `Here's a quick one, ${name}:\n\nFriend: "I'm only watching 1 episode tonight."\nMe at 4:30 AM: "Wait, why did the umbrella scene hit harder the third time?" 🎬😅`,
-        `Quick laugh for you, ${name}:\n\nTeacher: "If you have 5 samosas in one hand and 5 jalebis in the other, what do you have?"\nStudent: "A solid reason to order chai immediately!" ☕`,
-      ];
-      return jokes[turnSeed % jokes.length];
-    }
-    if (/\b(drama|k-drama|kdrama|c-drama|cdrama|movie|thriller|romance|hindi|dubbed|watch|recommend|series|show)\b/i.test(q)) {
-      const picks = catalogTitles.slice(0, 4);
-      if (picks.length > 0) {
-        const sample = picks.map((t, idx) => `${idx + 1}. **${t}**`).join('\n');
-        return `Great picks currently on AsiaFlix Prime, ${name}:\n\n${sample}\n\nTell me your mood—fast-paced thriller, light rom-com, or emotional family drama—and I'll narrow it down!`;
+    if (!Array.isArray(chunks) || chunks.length === 0) return [];
+    const seen = new Set<string>();
+    const citations: Array<{ title: string; url: string }> = [];
+    for (const ch of chunks) {
+      const uri = typeof ch?.web?.uri === 'string' ? ch.web.uri.trim() : '';
+      const title = typeof ch?.web?.title === 'string' && ch.web.title.trim() ? ch.web.title.trim() : uri;
+      if (uri && /^https?:\/\//i.test(uri) && !seen.has(uri)) {
+        seen.add(uri);
+        citations.push({ title: title.slice(0, 100), url: uri });
+        if (citations.length >= 8) break;
       }
     }
-    if (/\b(hi|hello|hey|hlo|namaste|salam|yo|sup|kaise ho|kya haal)\b/i.test(q)) {
-      return `Hello ${name}! I'm **AsiaFlix Nova AI**. Ask me anything—from board exam doubts and coding help to writing edits, gaming tips, or drama picks!`;
-    }
-    return `Got it, ${name}! Live cloud AI appears offline right now (\`GEMINI_API_KEY\` is not set on this server), so deep answers are limited. Once enabled, I can solve board questions, analyze images, debug code, and chat naturally!`;
+    return citations;
   };
 
   app.post('/api/ai-chat', async (req: Request, res: Response) => {
     const body = (req.body || {}) as {
-      messages?: Array<{ role?: string; text?: string; image?: { data?: unknown; mimeType?: unknown } }>;
+      messages?: Array<{
+        role?: string;
+        text?: string;
+        image?: { data?: unknown; mimeType?: unknown };
+        document?: { name?: unknown; mimeType?: unknown; data?: unknown; textContent?: unknown };
+      }>;
       userName?: string;
       catalogTitles?: string[];
       mode?: string;
       thinkingLevel?: string;
+      webSearch?: boolean;
+      userMemory?: string[];
     };
 
     const mode = normalizeNovaMode(body.mode);
     const thinkingLevel = normalizeNovaThinking(body.thinkingLevel);
+    const webSearch = Boolean(body.webSearch);
+    const userMemory = Array.isArray(body.userMemory)
+      ? body.userMemory
+          .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+          .map((m) => m.trim().slice(0, 180))
+          .slice(0, 25)
+      : [];
 
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
     const cleanedMessages = rawMessages
       .map((m) => {
         const image = sanitizeNovaImagePayload(m?.image);
-        const rawText = typeof m?.text === 'string' ? m.text.trim().slice(0, 4000) : '';
-        const text = rawText || (image ? 'Please analyze this image carefully and explain clearly.' : '');
+        const doc = sanitizeNovaDocumentPayload(m?.document);
+        const rawText = typeof m?.text === 'string' ? m.text.trim().slice(0, 12000) : '';
+        let combinedText = rawText;
+        if (doc?.textContent) {
+          const docSnippet = `[Attached File: ${doc.name}]\n\`\`\`\n${doc.textContent}\n\`\`\``;
+          combinedText = combinedText
+            ? `${combinedText}\n\n${docSnippet}`
+            : `Please analyze this file carefully:\n\n${docSnippet}`;
+        } else if (!combinedText && doc?.pdfData) {
+          combinedText = `Please read and analyze the attached PDF (${doc.name}) carefully.`;
+        } else if (!combinedText && image) {
+          combinedText = 'Please analyze this image carefully and explain clearly.';
+        }
         return {
           role: m?.role === 'assistant' || m?.role === 'model' ? ('model' as const) : ('user' as const),
-          text,
+          text: combinedText,
           image,
+          pdfData: doc?.pdfData,
         };
       })
-      .filter((m) => m.text.length > 0 || Boolean(m.image))
-      .slice(-16);
+      .filter((m) => m.text.length > 0 || Boolean(m.image) || Boolean(m.pdfData))
+      .slice(-24);
 
     if (cleanedMessages.length === 0) {
-      res.status(400).json({ ok: false, error: 'Messages array is empty' });
+      res.status(400).json({ ok: false, errorCode: 'EMPTY_MESSAGES', error: 'Messages array is empty.' });
+      return;
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      res.status(503).json({
+        ok: false,
+        errorCode: 'MISSING_KEY',
+        error: 'Live Gemini AI key (GEMINI_API_KEY) is not configured on the server.',
+      });
       return;
     }
 
@@ -3212,24 +3435,6 @@ async function startServer(): Promise<void> {
           .slice(0, 45)
       : [];
 
-    const lastUserItem =
-      [...cleanedMessages].reverse().find((m) => m.role === 'user') ||
-      cleanedMessages[cleanedMessages.length - 1];
-
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-      const reply = buildNovaFallbackReply(
-        lastUserItem.text,
-        userName,
-        catalogTitles,
-        cleanedMessages.length,
-        mode,
-        Boolean(lastUserItem.image)
-      );
-      res.status(200).json({ ok: true, reply, source: 'fallback', mode, thinkingLevel });
-      return;
-    }
-
     const firstUserIdx = cleanedMessages.findIndex((m) => m.role === 'user');
     const trimmedSeq = firstUserIdx >= 0 ? cleanedMessages.slice(firstUserIdx) : cleanedMessages;
     type ServerGeminiPart = { text?: string; inlineData?: { mimeType: string; data: string } };
@@ -3240,6 +3445,9 @@ async function startServer(): Promise<void> {
       if (msg.image && msg.role === 'user') {
         parts.push({ inlineData: { mimeType: msg.image.mimeType, data: msg.image.data } });
       }
+      if (msg.pdfData && msg.role === 'user') {
+        parts.push({ inlineData: { mimeType: 'application/pdf', data: msg.pdfData } });
+      }
       const prev = contents[contents.length - 1];
       if (prev && prev.role === msg.role) {
         prev.parts.push(...parts);
@@ -3248,74 +3456,182 @@ async function startServer(): Promise<void> {
       }
     }
 
-    const thinkingBudget = thinkingLevel === 'high' ? 8192 : thinkingLevel === 'medium' ? 2048 : 0;
-    const maxOutputTokens = thinkingLevel === 'high' ? 2048 : thinkingLevel === 'medium' ? 1400 : 1024;
+    const thinkingBudget = thinkingLevel === 'high' ? 4096 : thinkingLevel === 'medium' ? 1024 : 0;
+    const maxOutputTokens = thinkingLevel === 'high' ? 8192 : thinkingLevel === 'medium' ? 4096 : 2048;
     const temperature = mode === 'code' || mode === 'study' ? 0.45 : mode === 'creative' ? 0.9 : 0.72;
+    const systemInstructionText = buildNovaSystemInstruction(
+      userName,
+      catalogTitles,
+      mode,
+      thinkingLevel,
+      userMemory
+    );
 
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
-      const runChatRequest = (withThinkingConfig: boolean) =>
-        Promise.race([
-          ai.models.generateContent({
-            model: 'gemini-2.5-flash',
-            contents,
-            config: {
-              systemInstruction: buildNovaSystemInstruction(userName, catalogTitles, mode, thinkingLevel),
-              temperature,
-              maxOutputTokens,
-              ...(withThinkingConfig ? { thinkingConfig: { thinkingBudget } } : {}),
-            },
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Gemini timeout')), thinkingLevel === 'high' ? 24000 : 16000)
-          ),
-        ]);
-
-      let response;
+    const callGeminiModel = async (
+      model: string,
+      includeThinking: boolean,
+      includeSearchTools: boolean
+    ) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), thinkingLevel === 'high' ? 32000 : 22000);
       try {
-        response = await runChatRequest(true);
-      } catch {
-        response = await runChatRequest(false);
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const generationConfig: Record<string, unknown> = {
+          temperature,
+          maxOutputTokens,
+        };
+        if (includeThinking) {
+          generationConfig.thinkingConfig = { thinkingBudget };
+        }
+
+        const payload: Record<string, unknown> = {
+          systemInstruction: {
+            parts: [{ text: systemInstructionText }],
+          },
+          contents,
+          generationConfig,
+        };
+
+        if (includeSearchTools) {
+          payload.tools = [{ google_search: {} }];
+        }
+
+        return await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'aistudio-build',
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let lastStatus = 503;
+    let lastError = 'Live AI service temporarily unavailable. Please retry.';
+    let sawRateLimit = false;
+
+    for (const model of SERVER_CHAT_FAILOVER_MODELS) {
+      const attempts: Array<{ thinking: boolean; search: boolean }> = [
+        { thinking: true, search: webSearch },
+        { thinking: false, search: webSearch },
+      ];
+      if (webSearch) {
+        attempts.push({ thinking: false, search: false });
       }
 
-      const replyText = (response?.text || '').trim();
-      if (!replyText) {
-        const reply = buildNovaFallbackReply(
-          lastUserItem.text,
-          userName,
-          catalogTitles,
-          cleanedMessages.length,
-          mode,
-          Boolean(lastUserItem.image)
-        );
-        res.status(200).json({ ok: true, reply, source: 'fallback', mode, thinkingLevel });
-        return;
-      }
+      for (const cfg of attempts) {
+        try {
+          const upstream = await callGeminiModel(model, cfg.thinking, cfg.search);
+          const rawJson = (await upstream.json().catch(() => ({}))) as {
+            error?: { message?: string };
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ text?: string; thought?: boolean }>;
+              };
+              groundingMetadata?: {
+                groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+              };
+            }>;
+          };
 
-      res.status(200).json({ ok: true, reply: replyText, source: 'gemini', mode, thinkingLevel });
-    } catch {
-      const reply = buildNovaFallbackReply(
-        lastUserItem.text,
-        userName,
-        catalogTitles,
-        cleanedMessages.length,
-        mode,
-        Boolean(lastUserItem.image)
-      );
-      res.status(200).json({ ok: true, reply, source: 'fallback', mode, thinkingLevel });
+          if (!upstream.ok) {
+            lastStatus = upstream.status;
+            lastError = rawJson?.error?.message || `Gemini returned ${upstream.status}`;
+            if (upstream.status === 429) {
+              sawRateLimit = true;
+              break;
+            }
+            if (upstream.status === 404 || upstream.status === 500 || upstream.status === 503) {
+              break;
+            }
+            continue;
+          }
+
+          const replyText =
+            rawJson?.candidates?.[0]?.content?.parts
+              ?.filter((p) => !p?.thought)
+              ?.map((p) => p?.text || '')
+              .join('')
+              .trim() || '';
+
+          if (!replyText) {
+            lastError = 'Nova AI returned an empty response. Please retry.';
+            continue;
+          }
+
+          const citations = cfg.search ? extractServerCitations(rawJson) : [];
+          res.status(200).json({
+            ok: true,
+            reply: replyText,
+            source: 'gemini',
+            model,
+            mode,
+            thinkingLevel,
+            ...(citations.length > 0 ? { citations } : {}),
+          });
+          return;
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : 'AI request timed out.';
+        }
+      }
     }
+
+    res.status(sawRateLimit ? 429 : 503).json({
+      ok: false,
+      errorCode: sawRateLimit || lastStatus === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
+      error: sawRateLimit
+        ? 'Nova AI is receiving high traffic right now. Please tap Retry in a moment.'
+        : lastError,
+    });
   });
 
-  // Safe AI Image Generation Endpoint (/api/ai-image)
+  // Safe 3-Tier AI Image & Smart Labelled SVG Diagram Engine (/api/ai-image)
   const SERVER_STRICT_EXPLICIT_REGEX =
     /\b(porn|porno|pornography|hentai|nsfw|xxx|nude|naked|nudity|strip|stripping|erotic|erotica|fetish|bdsm|lingerie|bikini|cleavage|topless|bottomless|boobs|breasts|nipples|genitals|penis|vagina|pussy|dick|cock|asshole|buttocks|orgasm|masturbat|intercourse|sex|sexual|seductive|sensual|gore|behead|dismember|mutilat|suicide|self[- ]?harm|bloodbath|torture|terrorist|bomb\s+making)\b/i;
 
   const SERVER_EDU_DIAGRAM_REGEX =
-    /\b(plant\s*cell|animal\s*cell|human\s*heart|digestive\s*system|respiratory\s*system|nervous\s*system|excretory\s*system|nephron|neuron|photosynthesis|mitochondria|chloroplast|nucleus|dna|chromosome|skeleton|flower\s*parts|leaf\s*cross|water\s*cycle|carbon\s*cycle|solar\s*system|ncert|bseb|cbse|icse|biology|anatomy|diagram|labelled|labeled)\b/i;
+    /\b(diagram|labelled|labeled|neuron|nerve\s*cell|heart|human\s*heart|cell|plant\s*cell|animal\s*cell|dna|circuit|optics|ray\s*diagram|prism|lens|mirror|digestive|respiratory|excretory|nervous|nephron|photosynthesis|mitochondria|chloroplast|nucleus|chromosome|skeleton|flower|leaf|water\s*cycle|carbon\s*cycle|nitrogen\s*cycle|solar\s*system|biology|physics|chemistry|anatomy|ncert|bseb|cbse|icse|structure\s*of)\b/i;
+
+  const sanitizeServerSvgMarkup = (rawText: string): string | null => {
+    const cleaned = rawText
+      .replace(/```(?:svg|xml|html)?/gi, '')
+      .replace(/```/g, '')
+      .trim();
+    const match = cleaned.match(/<svg[\s\S]*?<\/svg>/i);
+    if (!match) return null;
+    let svg = match[0];
+    svg = svg
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/javascript:/gi, '');
+    if (!/viewBox\s*=/i.test(svg)) {
+      svg = svg.replace(/<svg/i, '<svg viewBox="0 0 800 600"');
+    }
+    if (!svg.includes('xmlns=')) {
+      svg = svg.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    return svg;
+  };
+
+  const getServerDimensionsForRatio = (ratio: string): { width: number; height: number } => {
+    switch (ratio) {
+      case '16:9':
+        return { width: 1280, height: 720 };
+      case '9:16':
+        return { width: 720, height: 1280 };
+      case '4:3':
+        return { width: 1024, height: 768 };
+      case '3:4':
+        return { width: 768, height: 1024 };
+      default:
+        return { width: 1024, height: 1024 };
+    }
+  };
 
   app.post('/api/ai-image', async (req: Request, res: Response) => {
     try {
@@ -3334,16 +3650,8 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-        res.status(503).json({
-          ok: false,
-          error: 'AI image generation service is not configured on the server (`GEMINI_API_KEY` missing).',
-        });
-        return;
-      }
-
-      const sanitizedPrompt = SERVER_EDU_DIAGRAM_REGEX.test(rawPrompt)
+      const isDiagram = SERVER_EDU_DIAGRAM_REGEX.test(rawPrompt);
+      const sanitizedPrompt = isDiagram
         ? `${rawPrompt} — clean educational school textbook scientific diagram illustration, clear labels, tidy light background, strictly non-explicit and classroom safe.`
         : `${rawPrompt} — high quality, tasteful, family-safe illustration.`;
 
@@ -3352,82 +3660,185 @@ async function startServer(): Promise<void> {
           ? body.aspectRatio.trim()
           : '1:1';
 
-      const modelsToTry = ['gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
-      let lastError = 'Image generation failed. Please refine your prompt and try again.';
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+      let lastError = 'Image generation service temporarily busy. Please try again.';
 
-      for (const model of modelsToTry) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 32000);
-        try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const upstream = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: sanitizedPrompt }] }],
-              generationConfig: {
-                responseModalities: ['TEXT', 'IMAGE'],
-                imageConfig: { aspectRatio },
+      // TIER 1: Gemini Image Models
+      if (hasGeminiKey) {
+        const tier1Models = ['gemini-2.5-flash-image', 'gemini-3.1-flash-lite-image'];
+        for (const model of tier1Models) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 28000);
+          try {
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const upstream = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'User-Agent': 'aistudio-build',
               },
-            }),
-            signal: controller.signal,
-          });
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: sanitizedPrompt }] }],
+                generationConfig: {
+                  responseModalities: ['TEXT', 'IMAGE'],
+                  imageConfig: { aspectRatio },
+                },
+              }),
+              signal: controller.signal,
+            });
 
-          const data = (await upstream.json().catch(() => ({}))) as {
-            error?: { message?: string };
-            candidates?: Array<{
-              finishReason?: string;
-              content?: {
-                parts?: Array<{
-                  thought?: boolean;
-                  text?: string;
-                  inlineData?: { mimeType?: string; data?: string };
-                }>;
-              };
-            }>;
-          };
+            const data = (await upstream.json().catch(() => ({}))) as {
+              error?: { message?: string };
+              candidates?: Array<{
+                finishReason?: string;
+                content?: {
+                  parts?: Array<{
+                    thought?: boolean;
+                    text?: string;
+                    inlineData?: { mimeType?: string; data?: string };
+                  }>;
+                };
+              }>;
+            };
 
-          if (!upstream.ok) {
-            const msg = data?.error?.message || `Upstream returned ${upstream.status}`;
-            if (upstream.status === 404 || /not found/i.test(msg)) {
-              lastError = msg;
+            if (!upstream.ok) {
+              lastError = data?.error?.message || `Upstream returned ${upstream.status}`;
               continue;
             }
-            res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({
-              ok: false,
-              error: msg,
-            });
-            return;
-          }
 
-          const parts = data?.candidates?.[0]?.content?.parts || [];
-          const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-          if (imgPart?.inlineData?.data) {
-            const mime = imgPart.inlineData.mimeType || 'image/png';
-            const caption = parts
-              .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-              .map((p) => p.text!.trim())
-              .join('\n');
-            res.status(200).json({
-              ok: true,
-              imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-              caption: caption || undefined,
-              model,
-            });
-            return;
-          }
+            if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
+              res.status(400).json({
+                ok: false,
+                blocked: true,
+                error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
+              });
+              return;
+            }
 
-          if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
-            res.status(400).json({
-              ok: false,
-              blocked: true,
-              error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
-            });
-            return;
+            const parts = data?.candidates?.[0]?.content?.parts || [];
+            const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+            if (imgPart?.inlineData?.data) {
+              const mime = imgPart.inlineData.mimeType || 'image/png';
+              const caption = parts
+                .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+                .map((p) => p.text!.trim())
+                .join('\n');
+              res.status(200).json({
+                ok: true,
+                format: 'raster',
+                imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+                caption: caption || undefined,
+                model,
+              });
+              return;
+            }
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : 'Tier 1 image generation timed out.';
+          } finally {
+            clearTimeout(timer);
           }
-          lastError = 'No image was returned for that prompt. Try describing it clearly.';
+        }
+      }
+
+      // TIER 2: Smart Labelled SVG Diagram Engine
+      if (isDiagram && hasGeminiKey) {
+        const diagramModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-4-hydrogen'];
+        const svgSystemPrompt = [
+          'You are an NCERT / CBSE textbook illustrator.',
+          'Return ONLY a clean, publication-grade 800x600 SVG (<svg viewBox="0 0 800 600" width="800" height="600" xmlns="http://www.w3.org/2000/svg">...</svg>).',
+          'Rules:',
+          '- Crisp light textbook background (<rect width="800" height="600" fill="#f8fafc" />).',
+          '- Clear dark title at top center, tidy outer card border.',
+          '- Scientifically accurate shapes, gradients or clean colors, thin leader lines pointing precisely to structures, and bold dark legible <text> labels that never overlap.',
+          '- Strictly NO markdown fences, NO explanations outside <svg>...</svg>, NO <script>, NO event attributes.',
+        ].join('\n');
+
+        for (const textModel of diagramModels) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 24000);
+          try {
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${textModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const resp = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'User-Agent': 'aistudio-build',
+              },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: svgSystemPrompt }] },
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [{ text: `Draw a clear, neatly labelled NCERT-style scientific diagram of: ${rawPrompt}` }],
+                  },
+                ],
+                generationConfig: {
+                  temperature: 0.3,
+                  maxOutputTokens: 4096,
+                },
+              }),
+              signal: controller.signal,
+            });
+            if (!resp.ok) continue;
+            const data = (await resp.json().catch(() => ({}))) as {
+              candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+            };
+            const rawSvgText =
+              data?.candidates?.[0]?.content?.parts
+                ?.filter((p) => !p?.thought)
+                ?.map((p) => p?.text || '')
+                .join('\n') || '';
+            const cleanSvg = sanitizeServerSvgMarkup(rawSvgText);
+            if (cleanSvg) {
+              res.status(200).json({
+                ok: true,
+                format: 'svg',
+                svgMarkup: cleanSvg,
+                caption: `Educational NCERT-style diagram generated for "${rawPrompt.slice(0, 70)}"`,
+                model: 'nova-diagram-svg',
+              });
+              return;
+            }
+          } catch {
+            // Try next model
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      }
+
+      // TIER 3: Free Creative Image Fallback
+      {
+        const { width, height } = getServerDimensionsForRatio(aspectRatio);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+        try {
+          const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+            sanitizedPrompt
+          )}?width=${width}&height=${height}&nologo=true&safe=true`;
+          const imgResp = await fetch(fallbackUrl, {
+            method: 'GET',
+            headers: { Accept: 'image/png,image/jpeg,image/webp,image/*;q=0.9' },
+            signal: controller.signal,
+          });
+          if (imgResp.ok) {
+            const ct = (imgResp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+            if (ct.startsWith('image/')) {
+              const buf = Buffer.from(await imgResp.arrayBuffer());
+              if (buf.byteLength > 256 && buf.byteLength <= 10 * 1024 * 1024) {
+                res.status(200).json({
+                  ok: true,
+                  format: 'raster',
+                  imageDataUrl: `data:${ct};base64,${buf.toString('base64')}`,
+                  model: 'nova-creative-fallback',
+                });
+                return;
+              }
+            }
+          }
         } catch (err) {
-          lastError = err instanceof Error ? err.message : 'Image generation timed out.';
+          lastError = err instanceof Error ? err.message : lastError;
         } finally {
           clearTimeout(timer);
         }

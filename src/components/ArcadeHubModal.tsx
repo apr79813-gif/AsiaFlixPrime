@@ -153,7 +153,7 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
+    <div className="afp-app-modal-frame fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
       <div 
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md bg-[#14151b] border border-white/10 rounded-2xl p-6 shadow-2xl relative"

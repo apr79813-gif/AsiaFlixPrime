@@ -70,6 +70,14 @@ import {
   EPISODE_REMINDERS_UPDATED_EVENT,
 } from '../services/scheduleHelper';
 import { getAgeRatingMeta, isUnder18User } from '../services/ageRatingHelper';
+import {
+  recordScreenTimeSeconds,
+  getScreenTimeStatus,
+  consumeMonthlyScreenTimePass,
+  formatMinutesReadable,
+  SCREEN_TIME_UPDATED_EVENT,
+  ScreenTimeStatus,
+} from '../services/screenTimeService';
 import { createDramaSlug, getDramaWatchPath, isMovieContent } from '../services/urlHelper';
 import {
   SubtitleVoiceEngine,
@@ -224,6 +232,8 @@ interface DramaDetailModalProps {
   onRequestInstallApp?: () => void;
   canBypassCaptureProtection?: boolean;
   isUnder18?: boolean;
+  vipProfileId?: string | null;
+  vipDob?: string | null;
 }
 
 export interface VideoMirrorOption {
@@ -424,6 +434,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   onRequestInstallApp,
   canBypassCaptureProtection = false,
   isUnder18,
+  vipProfileId = null,
+  vipDob = null,
 }) => {
   const { t } = useAppTranslation();
   const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
@@ -461,6 +473,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const prevInitialEpisodeRef = useRef<number | null>(initialEpisode);
   const lastSavedTsWallRef = useRef<number>(0);
   const watchSecondsAccRef = useRef<number>(0);
+  const screenTimeAccRef = useRef<number>(0);
   const lastPlaybackTickMsRef = useRef<number | null>(null);
   const preloadedNextUrlRef = useRef<string | null>(null);
   const lastTapLeftRef = useRef<number>(0);
@@ -734,6 +747,33 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [selectedEmbeddedTrackIdx, setSelectedEmbeddedTrackIdx] = useState<number | null>(null);
   const [proxyAudioTrackParam, setProxyAudioTrackParam] = useState<string | null>(null);
   const [stereoChannelMode, setStereoChannelMode] = useState<'stereo' | 'left' | 'right'>('stereo');
+  const [screenTimeStatus, setScreenTimeStatus] = useState<ScreenTimeStatus>(() =>
+    getScreenTimeStatus(vipProfileId, vipDob)
+  );
+  const [screenTimePassMessage, setScreenTimePassMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncScreenTime = () => {
+      setScreenTimeStatus(getScreenTimeStatus(vipProfileId, vipDob));
+    };
+    syncScreenTime();
+    window.addEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
+    return () => window.removeEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
+  }, [vipProfileId, vipDob]);
+
+  useEffect(() => {
+    if (!screenTimeStatus.isLimitReached) return;
+    try {
+      if (videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+    } catch {
+      // ignore pause errors
+    }
+  }, [screenTimeStatus.isLimitReached]);
 
   useEffect(() => {
     autoSwitchAttemptRef.current = 0;
@@ -1742,6 +1782,39 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     activeStreamEp !== null
       ? activeTrackStreamables.find((item) => item.epNum === activeStreamEp) || activeTrackStreamables[0] || null
       : null;
+
+  // Track active embedded iframe playback every 5 seconds for screen-time analytics & limits
+  useEffect(() => {
+    if (
+      !drama ||
+      !isStreamUnlocked ||
+      isCinematicIntroPlaying ||
+      screenTimeStatus.isLimitReached
+    ) {
+      return;
+    }
+    const streamObj = currentPlayingStream;
+    const isEmbed = Boolean(
+      streamObj &&
+        resolveVideoPlayerSource(streamObj.streamUrl, activeMirrorIndex).type === 'iframe'
+    );
+    if (!isEmbed) return;
+
+    const timer = window.setInterval(() => {
+      recordScreenTimeSeconds(vipProfileId, 5);
+      setScreenTimeStatus(getScreenTimeStatus(vipProfileId, vipDob));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [
+    drama,
+    isStreamUnlocked,
+    isCinematicIntroPlaying,
+    screenTimeStatus.isLimitReached,
+    currentPlayingStream,
+    activeMirrorIndex,
+    vipProfileId,
+    vipDob,
+  ]);
 
   const currentEpObj =
     drama.episodes.find(
@@ -5858,6 +5931,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           watchSecondsAccRef.current = 0;
                           recordWatchSeconds(flush);
                         }
+                        screenTimeAccRef.current += dt;
+                        if (screenTimeAccRef.current >= 5) {
+                          const flushScreen = screenTimeAccRef.current;
+                          screenTimeAccRef.current = 0;
+                          recordScreenTimeSeconds(vipProfileId, flushScreen);
+                          const updatedLimit = getScreenTimeStatus(vipProfileId, vipDob);
+                          setScreenTimeStatus(updatedLimit);
+                          if (updatedLimit.isLimitReached) {
+                            try {
+                              vid.pause();
+                              audioRef.current?.pause();
+                            } catch {}
+                          }
+                        }
                       }
                     }
                     lastPlaybackTickMsRef.current = nowWall;
@@ -6377,6 +6464,90 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               onComplete={finishOrSkipCinematicIntro}
               onSkip={finishOrSkipCinematicIntro}
             />
+          )}
+
+          {/* Age-Based Daily Screen Time Limit Reached Calm Overlay */}
+          {isStreamUnlocked && screenTimeStatus.isLimitReached && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute inset-0 z-[75] bg-[#0B0D14]/95 backdrop-blur-xl flex flex-col items-center justify-center p-4 sm:p-6 text-center overflow-y-auto"
+            >
+              <div className="max-w-md w-full rounded-2xl bg-[#131724] border border-white/10 p-5 sm:p-6 shadow-2xl space-y-3.5">
+                <div className="w-11 h-11 rounded-full bg-amber-500/15 border border-amber-400/30 flex items-center justify-center mx-auto">
+                  <Clock className="w-5 h-5 text-amber-300" />
+                </div>
+
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-white">
+                    Daily Screen Time Limit Reached
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Today&apos;s watch time:{' '}
+                    <span className="text-white font-semibold">
+                      {formatMinutesReadable(screenTimeStatus.todayMinutes)}
+                    </span>{' '}
+                    /{' '}
+                    <span className="text-amber-300 font-semibold">
+                      {formatMinutesReadable(screenTimeStatus.dailyLimitMinutes)}
+                    </span>{' '}
+                    ({screenTimeStatus.ageGroupLabel})
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-[#0B0D14] border border-white/10 p-3 text-[11.5px] text-zinc-300 leading-relaxed">
+                  <p className="font-semibold text-emerald-300">
+                    Unlimited Watch Holidays: Every Wednesday &amp; Sunday
+                  </p>
+                  <p className="text-zinc-400 mt-0.5">
+                    Next unlimited watch holiday: <strong className="text-white">{screenTimeStatus.nextHolidayLabel}</strong>. Take a quick break for your eyes!
+                  </p>
+                </div>
+
+                {screenTimePassMessage && (
+                  <p className="text-[11px] font-semibold text-amber-300">
+                    {screenTimePassMessage}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-2 pt-1">
+                  {screenTimeStatus.passesRemaining > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const result = consumeMonthlyScreenTimePass(vipProfileId);
+                        if (result.success) {
+                          setScreenTimeStatus(getScreenTimeStatus(vipProfileId, vipDob));
+                          setScreenTimePassMessage(null);
+                          try {
+                            videoRef.current?.play().catch(() => {});
+                          } catch {}
+                        } else {
+                          setScreenTimePassMessage(
+                            'All 3 Monthly Binge Passes used this month.'
+                          );
+                        }
+                      }}
+                      className="w-full px-4 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-[#0B0D14] text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      🎬 Ignore Limit &amp; Finish Today (Monthly Pass:{' '}
+                      {screenTimeStatus.passesRemaining}/{screenTimeStatus.maxPassesPerMonth} left)
+                    </button>
+                  ) : (
+                    <p className="text-xs font-semibold text-amber-200 bg-amber-500/10 border border-amber-400/25 rounded-xl px-3 py-2">
+                      All 3 Monthly Binge Passes used this month. Resets next month or watch unlimited on {screenTimeStatus.nextHolidayLabel}!
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-full px-4 py-2 rounded-xl bg-[#1A1F30] hover:bg-[#232940] border border-white/10 text-xs font-semibold text-zinc-200 cursor-pointer transition-colors"
+                  >
+                    Take a Break (Close Player)
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       </div>

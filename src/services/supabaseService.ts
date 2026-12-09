@@ -1328,3 +1328,251 @@ export async function seedCatalogToSupabase(
   return { seeded, errors, lastError };
 }
 
+export type InstallPlatformType = 'Android' | 'iOS' | 'Desktop';
+
+export interface AppInstallEventRecord {
+  device_install_id: string;
+  platform: InstallPlatformType;
+  user_agent: string;
+  installed_at: string;
+}
+
+export interface InstallAnalyticsBarPoint {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface AppInstallAnalyticsSummary {
+  todayCount: number;
+  weekCount: number;
+  monthCount: number;
+  allTimeCount: number;
+  platformSplit: {
+    Android: number;
+    iOS: number;
+    Desktop: number;
+  };
+  dailySeries: InstallAnalyticsBarPoint[];
+  weeklySeries: InstallAnalyticsBarPoint[];
+  monthlySeries: InstallAnalyticsBarPoint[];
+  source: 'supabase' | 'local';
+}
+
+const DEVICE_INSTALL_ID_KEY = 'asiaflix_device_install_id';
+const INSTALL_EVENT_RECORDED_KEY = 'asiaflix_install_event_recorded_v1';
+const LOCAL_INSTALL_EVENTS_KEY = 'asiaflix_local_install_events_v1';
+
+export function detectInstallPlatform(): InstallPlatformType {
+  if (typeof navigator === 'undefined') return 'Desktop';
+  const ua = navigator.userAgent || '';
+  if (/android/i.test(ua)) return 'Android';
+  if (/iphone|ipad|ipod/i.test(ua)) return 'iOS';
+  return 'Desktop';
+}
+
+function getOrCreateDeviceInstallId(): string {
+  if (typeof window === 'undefined') return 'device-ssr';
+  try {
+    const existing = localStorage.getItem(DEVICE_INSTALL_ID_KEY);
+    if (existing && existing.trim()) return existing.trim();
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `afp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(DEVICE_INSTALL_ID_KEY, generated);
+    return generated;
+  } catch {
+    return `afp-${Date.now()}`;
+  }
+}
+
+function loadLocalInstallEvents(): AppInstallEventRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_INSTALL_EVENTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((r) => r && typeof r.device_install_id === 'string' && typeof r.installed_at === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalInstallEvent(record: AppInstallEventRecord): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = loadLocalInstallEvents().filter(
+      (r) => r.device_install_id !== record.device_install_id
+    );
+    localStorage.setItem(LOCAL_INSTALL_EVENTS_KEY, JSON.stringify([record, ...existing].slice(0, 500)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function recordAppInstallEvent(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (localStorage.getItem(INSTALL_EVENT_RECORDED_KEY) === '1') {
+      return;
+    }
+  } catch {
+    // ignore localStorage restrictions
+  }
+
+  const deviceInstallId = getOrCreateDeviceInstallId();
+  const platform = detectInstallPlatform();
+  const userAgent = (navigator.userAgent || '').slice(0, 280);
+  const installedAt = new Date().toISOString();
+
+  const record: AppInstallEventRecord = {
+    device_install_id: deviceInstallId,
+    platform,
+    user_agent: userAgent,
+    installed_at: installedAt,
+  };
+
+  saveLocalInstallEvent(record);
+  try {
+    localStorage.setItem(INSTALL_EVENT_RECORDED_KEY, '1');
+  } catch {
+    // ignore
+  }
+
+  try {
+    await supabase
+      .from('app_install_events')
+      .upsert(record, { onConflict: 'device_install_id', ignoreDuplicates: true });
+  } catch {
+    // Offline fallback already saved in localStorage
+  }
+}
+
+function toLocalDateStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSummary> {
+  let rows: AppInstallEventRecord[] = [];
+  let source: 'supabase' | 'local' = 'local';
+
+  try {
+    const { data, error } = await supabase
+      .from('app_install_events')
+      .select('device_install_id, platform, user_agent, installed_at')
+      .order('installed_at', { ascending: false })
+      .limit(2000);
+
+    if (!error && Array.isArray(data)) {
+      source = 'supabase';
+      rows = data as AppInstallEventRecord[];
+    }
+  } catch {
+    // use local fallback below
+  }
+
+  const localRows = loadLocalInstallEvents();
+  const mergedMap = new Map<string, AppInstallEventRecord>();
+  for (const r of [...rows, ...localRows]) {
+    if (r?.device_install_id && !mergedMap.has(r.device_install_id)) {
+      mergedMap.set(r.device_install_id, r);
+    }
+  }
+  const allEvents = Array.from(mergedMap.values());
+
+  const now = new Date();
+  const todayStr = toLocalDateStr(now);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const weekCutoff = startOfToday - 6 * 86400000;
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+  let todayCount = 0;
+  let weekCount = 0;
+  let monthCount = 0;
+  const platformSplit = { Android: 0, iOS: 0, Desktop: 0 };
+
+  const dayCounts = new Map<string, number>();
+  const monthCounts = new Map<string, number>();
+
+  for (const evt of allEvents) {
+    const dt = new Date(evt.installed_at);
+    if (Number.isNaN(dt.getTime())) continue;
+    const ms = dt.getTime();
+    const dStr = toLocalDateStr(dt);
+    const mStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+
+    dayCounts.set(dStr, (dayCounts.get(dStr) || 0) + 1);
+    monthCounts.set(mStr, (monthCounts.get(mStr) || 0) + 1);
+
+    if (dStr === todayStr) todayCount += 1;
+    if (ms >= weekCutoff) weekCount += 1;
+    if (ms >= startOfMonth) monthCount += 1;
+
+    const p = (evt.platform || '').toLowerCase();
+    if (p === 'android') platformSplit.Android += 1;
+    else if (p === 'ios') platformSplit.iOS += 1;
+    else platformSplit.Desktop += 1;
+  }
+
+  const weekdayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dailySeries: InstallAnalyticsBarPoint[] = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const k = toLocalDateStr(d);
+    dailySeries.push({
+      key: k,
+      label: i === 0 ? 'Today' : weekdayShort[d.getDay()],
+      count: dayCounts.get(k) || 0,
+    });
+  }
+
+  const weeklySeries: InstallAnalyticsBarPoint[] = [];
+  for (let w = 3; w >= 0; w -= 1) {
+    const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() - w * 7);
+    const startDay = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() - 6);
+    const startMs = startDay.getTime();
+    const endMs = endDay.getTime() + 86399999;
+    let count = 0;
+    for (const evt of allEvents) {
+      const ms = new Date(evt.installed_at).getTime();
+      if (ms >= startMs && ms <= endMs) count += 1;
+    }
+    weeklySeries.push({
+      key: `w-${w}`,
+      label: w === 0 ? 'This Wk' : `-${w}w`,
+      count,
+    });
+  }
+
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthlySeries: InstallAnalyticsBarPoint[] = [];
+  for (let mOff = 5; mOff >= 0; mOff -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - mOff, 1);
+    const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    monthlySeries.push({
+      key: k,
+      label: monthNames[d.getMonth()],
+      count: monthCounts.get(k) || 0,
+    });
+  }
+
+  return {
+    todayCount,
+    weekCount,
+    monthCount,
+    allTimeCount: allEvents.length,
+    platformSplit,
+    dailySeries,
+    weeklySeries,
+    monthlySeries,
+    source,
+  };
+}
+
+

@@ -117,6 +117,7 @@ import {
   loadCachedCatalog,
   saveCachedCatalog,
   withTimeout,
+  recordAppInstallEvent,
 } from './services/supabaseService';
 import {
   isAppInstallEnabled,
@@ -1269,6 +1270,9 @@ function AppContent() {
     const syncTimestamps = () => setWatchTimestampsVersion((v) => v + 1);
     const syncDisplayMode = () => setIsInstalledApp(detectInstalledAppMode());
     syncDisplayMode();
+    if (detectInstalledAppMode()) {
+      void recordAppInstallEvent();
+    }
 
     const navWithRelated = navigator as unknown as {
       getInstalledRelatedApps?: () => Promise<Array<{ platform?: string; url?: string; id?: string }>>;
@@ -1328,6 +1332,7 @@ function AppContent() {
       setLiveInstallProgress(100);
       setLiveInstallStepText('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
       setInstallGuideToast('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
+      void recordAppInstallEvent();
       window.setTimeout(() => setInstallGuideToast(null), 5000);
     };
 
@@ -5814,6 +5819,8 @@ function AppContent() {
             isAdminAuthenticated={effectiveAdminUi}
             canBypassCaptureProtection={isAdminAuthenticated}
             isUnder18={isUnder18User(vipProfile)}
+            vipProfileId={vipProfile?.id}
+            vipDob={vipProfile?.dob}
             isInstalledApp={isInstalledApp}
             onRequestInstallApp={() => {
               if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
@@ -7504,7 +7511,7 @@ function AppContent() {
         />
       )}
 
-      {/* 17D. ASIAFLIX NOVA — FLOATING CUTE BOY AVATAR AI CHAT LAUNCHER (INSTALLED APP ONLY) */}
+      {/* 17D. ASIAFLIX NOVA — FLOATING AI ASSISTANT LAUNCHER (INSTALLED APP ONLY) */}
       {isInstalledApp &&
         !isInstallRoute &&
         !appLockState.isLocked &&
@@ -7512,22 +7519,29 @@ function AppContent() {
         !isAdminOpen &&
         !isClipsOpen &&
         !isMusicOpen &&
-        !isAiChatOpen && (
-          <button
-            type="button"
-            onClick={() => setIsAiChatOpen(true)}
-            aria-label="Open AsiaFlix Nova AI Friend"
-            title="Chat with AsiaFlix Nova (AI Friend)"
-            className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-40 group p-1 rounded-full bg-gradient-to-tr from-[#e50914] via-purple-500 to-pink-500 shadow-[0_0_26px_rgba(168,85,247,0.55)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
-          >
-            <div className="relative rounded-full bg-[#0b0c16] p-0.5">
-              <NovaBoyAvatar size="md" showOnlineDot />
-              <span className="absolute -top-1.5 -left-1.5 px-1.5 py-0.5 rounded-full bg-gradient-to-r from-[#e50914] to-purple-600 border border-white/25 text-[9px] font-black tracking-wider text-white shadow-md">
-                AI
-              </span>
-            </div>
-          </button>
-        )}
+        !isAiChatOpen && (() => {
+          const hasFloatingContinueBar = Boolean(latestResumeItem && !isResumeBarDismissed);
+          return (
+            <button
+              type="button"
+              onClick={() => setIsAiChatOpen(true)}
+              aria-label="Open AsiaFlix Nova AI Assistant"
+              title="Chat with AsiaFlix Nova AI"
+              className={`fixed right-4 md:right-6 z-40 group p-1 rounded-full bg-[#141722] border border-white/15 shadow-lg hover:border-white/30 hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                hasFloatingContinueBar
+                  ? 'bottom-[142px] md:bottom-[152px]'
+                  : 'bottom-20 md:bottom-24'
+              }`}
+            >
+              <div className="relative rounded-full">
+                <NovaBoyAvatar size="md" showOnlineDot />
+                <span className="absolute -top-1 -left-1 px-1.5 py-0.5 rounded-full bg-[#1A1F30] border border-white/20 text-[9px] font-bold tracking-wider text-sky-300 shadow">
+                  AI
+                </span>
+              </div>
+            </button>
+          );
+        })()}
 
       {/* 17E. ASIAFLIX NOVA — PERSONAL AI CHAT COMPANION MODAL */}
       <AsiaFlixAiChatModal

@@ -64,6 +64,8 @@ import {
   fetchDramasFromSupabase,
   fetchSupabaseStats,
   seedCatalogToSupabase,
+  fetchAppInstallAnalytics,
+  AppInstallAnalyticsSummary,
   AdConfig,
   DEFAULT_AD_CONFIG
 } from '../services/supabaseService';
@@ -286,6 +288,25 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [apkUrlDraft, setApkUrlDraft] = useState<string>(customApkUrl);
   const [apkSaveFeedback, setApkSaveFeedback] = useState<string | null>(null);
   const [installLinkCopied, setInstallLinkCopied] = useState<boolean>(false);
+  const [installAnalytics, setInstallAnalytics] = useState<AppInstallAnalyticsSummary | null>(null);
+  const [isLoadingInstallAnalytics, setIsLoadingInstallAnalytics] = useState<boolean>(false);
+  const [installChartTab, setInstallChartTab] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+
+  const loadInstallAnalytics = async () => {
+    setIsLoadingInstallAnalytics(true);
+    try {
+      const summary = await fetchAppInstallAnalytics();
+      setInstallAnalytics(summary);
+    } finally {
+      setIsLoadingInstallAnalytics(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'install_controller') {
+      void loadInstallAnalytics();
+    }
+  }, [isOpen, activeTab]);
 
   // Telegram Bot Local State (Official Stream Release Groups & Admin Support -1004303101631)
   const [botDraft, setBotDraft] = useState<TelegramBotSettings>(() => {
@@ -2948,6 +2969,158 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+
+                {/* App Install Analytics Card */}
+                <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-black text-white flex items-center gap-2">
+                        <span>📲 App Install Analytics</span>
+                        {installAnalytics && (
+                          <span className="px-2 py-0.5 rounded-md bg-white/10 text-[10px] font-bold text-zinc-300">
+                            {installAnalytics.source === 'supabase' ? 'Live Cloud' : 'Local Cache'}
+                          </span>
+                        )}
+                      </h4>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Deduplicated per-device installs across Android, iOS &amp; Desktop
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadInstallAnalytics()}
+                      disabled={isLoadingInstallAnalytics}
+                      className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${isLoadingInstallAnalytics ? 'animate-spin' : ''}`}
+                      />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+
+                  {/* 4 KPI Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-3 rounded-xl bg-[#0B0D14] border border-white/10">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        Today
+                      </p>
+                      <p className="text-lg font-black text-emerald-300 mt-0.5 tabular-nums">
+                        {installAnalytics?.todayCount ?? 0}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0B0D14] border border-white/10">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        This Week
+                      </p>
+                      <p className="text-lg font-black text-sky-300 mt-0.5 tabular-nums">
+                        {installAnalytics?.weekCount ?? 0}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0B0D14] border border-white/10">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        This Month
+                      </p>
+                      <p className="text-lg font-black text-amber-300 mt-0.5 tabular-nums">
+                        {installAnalytics?.monthCount ?? 0}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0B0D14] border border-white/10">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        All-Time Installs
+                      </p>
+                      <p className="text-lg font-black text-white mt-0.5 tabular-nums">
+                        {installAnalytics?.allTimeCount ?? 0}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Chart Tabs */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'daily', label: 'Daily (7D)' },
+                          { id: 'weekly', label: 'Weekly (4W)' },
+                          { id: 'monthly', label: 'Monthly (6M)' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setInstallChartTab(tab.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                            installChartTab === tab.id
+                              ? 'bg-white text-[#0B0D14] border-white'
+                              : 'bg-[#0B0D14] hover:bg-white/10 text-zinc-300 border-white/10'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Platform Breakdown */}
+                    <div className="flex items-center gap-3 text-[11px] font-semibold text-zinc-300">
+                      <span>🤖 Android: {installAnalytics?.platformSplit.Android ?? 0}</span>
+                      <span>🍎 iOS: {installAnalytics?.platformSplit.iOS ?? 0}</span>
+                      <span>💻 Desktop: {installAnalytics?.platformSplit.Desktop ?? 0}</span>
+                    </div>
+                  </div>
+
+                  {/* Interactive Install Chart */}
+                  {(() => {
+                    const activeSeries =
+                      installChartTab === 'daily'
+                        ? installAnalytics?.dailySeries || []
+                        : installChartTab === 'weekly'
+                          ? installAnalytics?.weeklySeries || []
+                          : installAnalytics?.monthlySeries || [];
+                    const maxVal = Math.max(1, ...activeSeries.map((pt) => pt.count));
+
+                    return (
+                      <div className="rounded-xl bg-[#0B0D14] border border-white/10 p-3">
+                        {activeSeries.length === 0 ? (
+                          <div className="h-28 flex items-center justify-center text-xs text-zinc-500">
+                            No install events recorded yet.
+                          </div>
+                        ) : (
+                          <div className="h-32 flex items-end gap-2">
+                            {activeSeries.map((pt, idx) => {
+                              const pct =
+                                pt.count > 0
+                                  ? Math.max(10, Math.round((pt.count / maxVal) * 100))
+                                  : 4;
+                              return (
+                                <div
+                                  key={`${installChartTab}-${pt.label}-${idx}`}
+                                  className="flex-1 h-full flex flex-col items-center justify-end gap-1 min-w-0"
+                                >
+                                  <span className="text-[10px] font-bold text-zinc-300 tabular-nums">
+                                    {pt.count}
+                                  </span>
+                                  <div className="w-full flex-1 flex items-end justify-center">
+                                    <div
+                                      style={{ height: `${pct}%` }}
+                                      className={`w-full max-w-[32px] rounded-t-lg transition-all ${
+                                        pt.count > 0
+                                          ? 'bg-gradient-to-t from-[#e50914] to-[#ff1e56]'
+                                          : 'bg-white/10'
+                                      }`}
+                                    />
+                                  </div>
+                                  <span className="text-[10px] text-zinc-400 truncate max-w-full">
+                                    {pt.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}

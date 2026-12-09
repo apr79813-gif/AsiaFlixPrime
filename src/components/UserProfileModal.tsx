@@ -100,6 +100,13 @@ import {
   setSavedAppLanguage,
   useAppTranslation,
 } from '../services/i18nEngine';
+import {
+  SCREEN_TIME_UPDATED_EVENT,
+  ScreenTimeChartRange,
+  formatMinutesReadable,
+  getScreenTimeChartData,
+  getScreenTimeStatus,
+} from '../services/screenTimeService';
 
 export const VIP_PROFILE_STORAGE_KEY = 'asiaflix_vip_profile';
 export const VIP_ACCOUNTS_REGISTRY_KEY = 'asiaflix_vip_accounts_v1';
@@ -782,6 +789,30 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const storageBreakdown = useMemo(
     () => getAppStorageBreakdown(offlineItems),
     [offlineItems, storageTick]
+  );
+
+  const [screenTimeRange, setScreenTimeRange] = useState<ScreenTimeChartRange>('today');
+  const [screenTimeTick, setScreenTimeTick] = useState(0);
+
+  useEffect(() => {
+    const syncScreenTime = () => setScreenTimeTick((t) => t + 1);
+    window.addEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
+    return () => window.removeEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
+  }, []);
+
+  const screenTimeStatus = useMemo(
+    () => getScreenTimeStatus(profile?.id, profile?.dob),
+    [profile?.id, profile?.dob, screenTimeTick, isOpen]
+  );
+
+  const screenTimeChart = useMemo(
+    () => getScreenTimeChartData(profile?.id, screenTimeRange),
+    [profile?.id, screenTimeRange, screenTimeTick, isOpen]
+  );
+
+  const screenTimeMaxMin = useMemo(
+    () => Math.max(10, ...screenTimeChart.bars.map((b) => b.minutes)),
+    [screenTimeChart.bars]
   );
 
   const handleRunCleanStorage = async (mode: 'cache' | 'full') => {
@@ -3180,6 +3211,158 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* SECTION 3C: SCREEN TIME & WATCH ANALYTICS */}
+              <div className="p-4 rounded-2xl bg-[#131724] border border-white/10 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-bold text-white flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-sky-400" />
+                      <span>⏱️ Screen Time &amp; Watch Analytics</span>
+                    </h4>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      {screenTimeStatus.ageGroupLabel} • Unlimited Holidays: Wed &amp; Sun
+                    </p>
+                  </div>
+
+                  {screenTimeStatus.isHoliday ? (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-bold text-emerald-300">
+                      🎉 Unlimited Watch Holiday Today!
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-[#0B0D14] border border-white/10 text-[11px] font-bold text-zinc-200 tabular-nums">
+                      {formatMinutesReadable(screenTimeStatus.todayMinutes)} /{' '}
+                      {formatMinutesReadable(screenTimeStatus.dailyLimitMinutes)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Daily Progress Bar */}
+                {!screenTimeStatus.isHoliday && (
+                  <div className="space-y-1.5">
+                    <div className="h-2 w-full rounded-full bg-[#0B0D14] border border-white/10 overflow-hidden">
+                      <div
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (screenTimeStatus.todayMinutes /
+                                Math.max(1, screenTimeStatus.dailyLimitMinutes)) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          screenTimeStatus.isLimitReached
+                            ? 'bg-red-500'
+                            : screenTimeStatus.todayMinutes >=
+                                screenTimeStatus.dailyLimitMinutes * 0.8
+                              ? 'bg-amber-400'
+                              : 'bg-sky-400'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
+                      <span>
+                        Monthly Binge Passes:{' '}
+                        <strong className="text-white">
+                          {screenTimeStatus.passesRemaining}/
+                          {screenTimeStatus.maxPassesPerMonth} left
+                        </strong>
+                      </span>
+                      <span>Next Holiday: {screenTimeStatus.nextHolidayLabel}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* 5-Range Filter Tabs */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {(
+                    [
+                      { id: 'today', label: 'Today' },
+                      { id: 'yesterday', label: 'Yesterday' },
+                      { id: 'this_week', label: 'This Week' },
+                      { id: 'last_week', label: 'Last Week' },
+                      { id: 'monthly', label: 'Monthly' },
+                    ] as Array<{ id: ScreenTimeChartRange; label: string }>
+                  ).map((tab) => {
+                    const active = screenTimeRange === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setScreenTimeRange(tab.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-white text-[#0B0D14] border-white'
+                            : 'bg-[#0B0D14] hover:bg-[#1A1F30] text-zinc-300 border-white/10'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Responsive Watch Time Bar Chart */}
+                <div className="rounded-xl bg-[#0B0D14] border border-white/10 p-3">
+                  <div className="h-28 flex items-end gap-1">
+                    {screenTimeChart.bars.map((bar) => {
+                      const heightPct =
+                        bar.minutes > 0
+                          ? Math.max(8, Math.round((bar.minutes / screenTimeMaxMin) * 100))
+                          : 3;
+                      return (
+                        <div
+                          key={bar.key}
+                          title={`${bar.sublabel || bar.label || 'Time'}: ${formatMinutesReadable(
+                            bar.minutes
+                          )}`}
+                          className="flex-1 h-full flex flex-col items-center justify-end gap-1 min-w-0 group"
+                        >
+                          <div className="w-full flex-1 flex items-end justify-center">
+                            <div
+                              style={{ height: `${heightPct}%` }}
+                              className={`w-full max-w-[18px] rounded-t-md transition-all ${
+                                bar.minutes === 0
+                                  ? 'bg-white/10'
+                                  : bar.isToday
+                                    ? 'bg-sky-400'
+                                    : bar.isHoliday
+                                      ? 'bg-emerald-400/80'
+                                      : 'bg-zinc-400/75 group-hover:bg-sky-300'
+                              }`}
+                            />
+                          </div>
+                          <span className="text-[9px] text-zinc-500 h-3 leading-none truncate max-w-full">
+                            {bar.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Totals Row */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-[#0B0D14] border border-white/10 px-3 py-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Total Watch Time
+                    </p>
+                    <p className="text-sm font-bold text-white mt-0.5 tabular-nums">
+                      {formatMinutesReadable(screenTimeChart.totalMinutes)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#0B0D14] border border-white/10 px-3 py-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Daily Average
+                    </p>
+                    <p className="text-sm font-bold text-sky-300 mt-0.5 tabular-nums">
+                      {formatMinutesReadable(screenTimeChart.dailyAvgMinutes)}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
               {/* SECTION 4: ACCOUNT OPTIONS (CRIMSON-PINK-GOLD ONLY) */}
               <div className="space-y-2.5">

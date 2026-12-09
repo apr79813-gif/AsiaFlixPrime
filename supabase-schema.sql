@@ -85,12 +85,26 @@ CREATE TABLE IF NOT EXISTS release_notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_published ON release_notifications (is_published, created_at DESC);
 
 -- ------------------------------------------------------------------------------
+-- 6B. Create 'app_install_events' table (PWA / Standalone Install Analytics)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS app_install_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  device_install_id TEXT UNIQUE NOT NULL,
+  platform TEXT,
+  user_agent TEXT,
+  installed_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_install_events_installed_at ON app_install_events (installed_at DESC);
+
+-- ------------------------------------------------------------------------------
 -- 7. Configure Row Level Security (RLS) & Access Policies
 -- ------------------------------------------------------------------------------
 ALTER TABLE titles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audio_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE uploads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE release_notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_install_events ENABLE ROW LEVEL SECURITY;
 
 -- Allow everyone (anon and authenticated users) to read published titles
 DROP POLICY IF EXISTS "Public read titles" ON titles;
@@ -129,6 +143,15 @@ DROP POLICY IF EXISTS "Allow write release_notifications" ON release_notificatio
 CREATE POLICY "Allow write release_notifications" ON release_notifications
   FOR ALL USING (TRUE) WITH CHECK (TRUE);
 
+-- App install analytics policies
+DROP POLICY IF EXISTS "Allow read app_install_events" ON app_install_events;
+CREATE POLICY "Allow read app_install_events" ON app_install_events
+  FOR SELECT USING (TRUE);
+
+DROP POLICY IF EXISTS "Allow write app_install_events" ON app_install_events;
+CREATE POLICY "Allow write app_install_events" ON app_install_events
+  FOR ALL USING (TRUE) WITH CHECK (TRUE);
+
 -- ------------------------------------------------------------------------------
 -- 8. Explicit Role Privileges (CRITICAL: Grants API access to anon and authenticated roles)
 -- ------------------------------------------------------------------------------
@@ -137,6 +160,7 @@ GRANT ALL ON TABLE public.titles TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.audio_versions TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.uploads TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.release_notifications TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.app_install_events TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
 

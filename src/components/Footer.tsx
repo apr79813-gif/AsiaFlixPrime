@@ -45,13 +45,22 @@ export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest }) 
             <span>Request Drama</span>
           </button>
           <a
-            href="https://t.me/+kdsMdfdfnSA1Zjll"
+            href="https://t.me/asiaflixprimeofficial"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-[#e50914] transition-colors flex items-center gap-1.5"
           >
             <Send className="w-4 h-4" />
-            <span>Official Telegram VIP</span>
+            <span>Official Telegram Channel</span>
+          </a>
+          <a
+            href="https://t.me/+kdsMdfdfnSA1Zjll"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-amber-400 transition-colors flex items-center gap-1.5"
+          >
+            <Send className="w-4 h-4 text-amber-400" />
+            <span>Backup / VIP Group</span>
           </a>
           <button
             onClick={handleCopyInvite}

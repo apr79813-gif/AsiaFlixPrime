@@ -95,7 +95,7 @@ import {
   setupTelegramWebhook,
   TelegramSentMessageEntry,
 } from '../services/notificationService';
-import { createDramaSlug } from '../services/urlHelper';
+import { createDramaSlug, getDramaWatchPath } from '../services/urlHelper';
 import {
   parseSrtOrVttContent,
   normalizeSubtitleUrl,
@@ -4057,7 +4057,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               const origin =
                                 typeof window !== 'undefined' ? window.location.origin : 'https://asiaflixprime.pages.dev';
                               const slug = createDramaSlug(drama);
-                              const watchUrl = `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum || 1}&track=${encodeURIComponent(audioLabel)}`;
+                              const watchUrl = `${origin}${getDramaWatchPath(drama, isMovie ? null : epNum || 1)}`;
                               const poster16x9 =
                                 drama.thumbnailUrl ||
                                 (drama as { groupPostImage?: string }).groupPostImage ||
@@ -5225,13 +5225,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
                     >
                       <option value="ALL_OFFICIAL">
-                        All Official ({OFFICIAL_STREAM_GROUP_ID}, {OFFICIAL_MAIN_CHANNEL_ID})
-                      </option>
-                      <option value={OFFICIAL_STREAM_GROUP_ID}>
-                        Stream Group ({OFFICIAL_STREAM_GROUP_ID})
+                        All Official ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} + Backup Channel)
                       </option>
                       <option value={OFFICIAL_MAIN_CHANNEL_ID}>
-                        Official Main Channel ({OFFICIAL_MAIN_CHANNEL_ID})
+                        Official Public Channel ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} • {OFFICIAL_MAIN_CHANNEL_ID})
+                      </option>
+                      <option value={OFFICIAL_STREAM_GROUP_ID}>
+                        Backup Channel / Stream Archive ({OFFICIAL_STREAM_GROUP_ID})
                       </option>
                       <option value="CUSTOM">
                         Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
@@ -5478,10 +5478,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               ? chatId || `${OFFICIAL_STREAM_GROUP_ID},${OFFICIAL_MAIN_CHANNEL_ID}`
                               : tgTargetScope;
                           const slug = createDramaSlug(target);
-                          const watchUrl = `${window.location.origin}/?app_mode=1&series=${encodeURIComponent(
-                            slug
-                          )}&ep=${encodeURIComponent(String(resolvedDeepLinkEp))}&track=${encodeURIComponent(
-                            tgControllerAudio
+                          const watchUrl = `${window.location.origin}${getDramaWatchPath(
+                            target,
+                            isFilmMode ? null : isCompleteMode ? null : resolvedDeepLinkEp
                           )}`;
                           const totalEps = target.totalEpisodes || target.episodes.length || 1;
                           const poster16x9 =
@@ -5973,7 +5972,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
 
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Episodes, Final Episodes, aur Full Movies strictly <strong>Official Stream Targets ({OFFICIAL_STREAM_GROUP_ID}, {DEFAULT_STREAM_RELEASE_ID}, {OFFICIAL_MAIN_CHANNEL_ID})</strong> ko route hote hain, jabki Drama Requests, Support Tickets aur Help pings strictly <strong>{CHAT_SUPPORT_BOT_NAME} Private Admin Group ({DEFAULT_CHAT_SUPPORT_ID})</strong> ko jaate hain. Server par <code>TELEGRAM_BOT_TOKEN</code> + <code>TELEGRAM_BACKUP_BOT_TOKEN</code> multi-bot failover auto-apply hota hai.
+                    Episodes, Final Episodes, aur Full Movies strictly <strong>Official Public Channel ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} • {OFFICIAL_MAIN_CHANNEL_ID})</strong> aur <strong>Backup Channel ({OFFICIAL_STREAM_GROUP_ID})</strong> ko route hote hain, jabki Drama Requests, Support Tickets aur Help pings strictly <strong>{CHAT_SUPPORT_BOT_NAME} Private Admin Group ({DEFAULT_CHAT_SUPPORT_ID})</strong> ko jaate hain. Server par <code>TELEGRAM_BOT_TOKEN</code> + <code>TELEGRAM_BACKUP_BOT_TOKEN</code> multi-bot failover auto-apply hota hai.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

@@ -648,9 +648,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             {linkCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
           </button>
 
-          {/* VIP Telegram Join Primary CTA */}
+          {/* Official Telegram Channel Primary CTA */}
           <a
-            href="https://t.me/+kdsMdfdfnSA1Zjll"
+            href="https://t.me/asiaflixprimeofficial"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white text-xs md:text-[13px] font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.45)] hover:shadow-[0_0_28px_rgba(229,9,20,0.7)] hover:scale-[1.02] active:scale-[0.98] transition-all whitespace-nowrap shrink-0"

@@ -365,7 +365,7 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
               </button>
             )}
             <a
-              href="https://t.me/+yJH68LvfrT9hZDVl"
+              href="https://t.me/asiaflixprimeofficial"
               target="_blank"
               rel="noopener noreferrer"
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white text-xs font-black flex items-center gap-1.5 shadow-[0_0_15px_rgba(229,9,20,0.4)] hover:scale-105 active:scale-95 transition-all cursor-pointer"

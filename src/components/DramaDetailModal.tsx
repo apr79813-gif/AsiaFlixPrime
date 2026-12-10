@@ -109,6 +109,7 @@ import {
 } from '../services/videoEditsService';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import {
+  isPixeldrainListUrl,
   isPixeldrainUrl,
   mapVideoMediaErrorForPixeldrain,
   validateAndResolvePixeldrainStream,
@@ -2325,6 +2326,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     ) {
       return pixeldrainProxyOverride.url;
     }
+    if (baseSrc && isPixeldrainListUrl(baseSrc)) {
+      return '';
+    }
     return baseSrc;
   }, [
     resolvedPlayerSource,
@@ -2335,8 +2339,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     pixeldrainProxyOverride,
   ]);
 
-  // Lightweight 64-byte Range probe for Pixeldrain URLs: auto-switches to CORS Range proxy if direct fails,
-  // or shows clean user-friendly error immediately (403/404/416/429/non-video) without hanging spinner.
+  // Lightweight 64-byte Range probe for Pixeldrain URLs: resolves /l/ lists, prefers official API endpoint,
+  // and maps CORS/403/404/429/non-video errors cleanly without hanging spinner or proxy bypasses.
   useEffect(() => {
     const rawCandidate =
       resolvedPlayerSource?.type === 'video' && !resolvedPlayerSource.asyncProvider
@@ -2353,11 +2357,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     validateAndResolvePixeldrainStream(rawCandidate, forceProbe).then((probe) => {
       if (cancelled) return;
       if (probe.ok) {
-        if (probe.usedProxy && probe.proxiedUrl) {
+        if (probe.playableUrl && probe.playableUrl !== rawCandidate) {
           setPixeldrainProxyOverride((prev) =>
-            prev?.rawKey === rawCandidate && prev.url === probe.proxiedUrl
+            prev?.rawKey === rawCandidate && prev.url === probe.playableUrl
               ? prev
-              : { rawKey: rawCandidate, url: probe.proxiedUrl }
+              : { rawKey: rawCandidate, url: probe.playableUrl }
           );
         }
         return;
@@ -2384,7 +2388,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         !forceBuiltinAudio &&
         !(activeAudio === 'Hindi Dubbed' && (!trackCustomAudio || !isAudioOnlyFileUrl(trackCustomAudio)))
     );
-    if (proxyAudioTrackParam !== null && !looksHls && !hasCustomExternalDub) {
+    if (proxyAudioTrackParam !== null && !looksHls && !hasCustomExternalDub && !isPixeldrainUrl(baseSrc)) {
       if (baseSrc.includes('/api/okru-proxy')) {
         const cleaned = baseSrc.replace(/[&?]audio_track=[^&]*/gi, '');
         return `${cleaned}${cleaned.includes('?') ? '&' : '?'}audio_track=${proxyAudioTrackParam}`;
@@ -3098,10 +3102,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     if (activeAudibleUrl.startsWith('/')) {
       setAudibleCorsSupported(true);
-      return;
-    }
-    if (isPixeldrainUrl(activeAudibleUrl)) {
-      setAudibleCorsSupported(false);
       return;
     }
     if (!/^https?:\/\//i.test(activeAudibleUrl)) {
@@ -5723,11 +5723,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     const wasPlaying = vidEl ? !vidEl.paused : true;
                     setIsVideoLoading(true);
                     validateAndResolvePixeldrainStream(rawDirectSrc, true).then((probe) => {
-                      if (probe.ok && probe.proxiedUrl) {
+                      if (probe.ok && probe.playableUrl && probe.playableUrl !== effectiveVideoSrc) {
                         pendingRestoreTimeRef.current = { time: curTime, shouldPlay: wasPlaying };
                         setIsVideoFrameReady(false);
                         setVideoPlaybackError(null);
-                        setPixeldrainProxyOverride({ rawKey: rawDirectSrc, url: probe.proxiedUrl });
+                        setPixeldrainProxyOverride({ rawKey: rawDirectSrc, url: probe.playableUrl });
                         return;
                       }
                       setIsVideoLoading(false);

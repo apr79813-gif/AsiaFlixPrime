@@ -349,7 +349,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           </button>
 
           <a
-            href="https://t.me/+yJH68LvfrT9hZDVl"
+            href="https://t.me/asiaflixprimeofficial"
             target="_blank"
             rel="noopener noreferrer"
             onClick={onClose}

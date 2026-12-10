@@ -51,7 +51,7 @@ interface CitationItem {
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
@@ -61,6 +61,25 @@ const CHAT_FAILOVER_MODELS = [
   'gemini-2.0-flash',
   'gemini-2.0-flash-lite',
 ];
+
+const WORKERS_AI_FALLBACK_MODELS = [
+  '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  '@cf/meta/llama-3.1-8b-instruct',
+];
+
+const supportsThinkingConfig = (model: string): boolean =>
+  model === 'gemini-2.5-flash' || model === 'gemini-2.5-flash-lite';
+
+const CASUAL_GREETING_ONLY_REGEX =
+  /^(?:hi+|hii+|hey+|hlo+|hello+|yo+|sup|namaste|salam|hola|kaise\s+ho(?:\s+bhai|\s+bro|\s+nova)?|kya\s+haal(?:\s+hai)?|how\s+are\s+you|good\s+(?:morning|afternoon|evening|night)|gm|gn|thanks?|thank\s+you|thx|ok(?:ay)?|cool|nice|bye|tata)[\s!?.🙏❤️😊👍]*$/i;
+
+const shouldAttachGoogleSearch = (webSearchFlag: boolean, lastUserText: string): boolean => {
+  if (!webSearchFlag) return false;
+  const trimmed = (lastUserText || '').trim();
+  if (trimmed.length <= 12) return false;
+  if (CASUAL_GREETING_ONLY_REGEX.test(trimmed)) return false;
+  return true;
+};
 
 function jsonResponse(payload: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -217,6 +236,17 @@ export async function onRequestOptions(): Promise<Response> {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
+export async function onRequestGet(context: PagesContext): Promise<Response> {
+  const apiKey = (context.env.GEMINI_API_KEY || '').trim();
+  const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+  const hasWorkersAi = Boolean(context.env.AI && typeof context.env.AI.run === 'function');
+  return jsonResponse({
+    ok: true,
+    hasGeminiKey,
+    hasWorkersAi,
+  });
+}
+
 export async function onRequestPost(context: PagesContext): Promise<Response> {
   let body: AiChatRequestBody = {};
   try {
@@ -319,20 +349,23 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   const temperature = mode === 'code' || mode === 'study' ? 0.45 : mode === 'creative' ? 0.9 : 0.72;
   const systemInstructionText = buildSystemInstruction(userName, catalogTitles, mode, thinkingLevel, userMemory);
 
+  const lastUserMsg = [...trimmedSeq].reverse().find((m) => m.role === 'user');
+  const effectiveSearchEnabled = shouldAttachGoogleSearch(webSearch, lastUserMsg?.text || '');
+
   const callGeminiModel = async (
     model: string,
     includeThinking: boolean,
     includeSearchTools: boolean
   ) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), thinkingLevel === 'high' ? 32000 : 22000);
+    const timer = setTimeout(() => controller.abort(), thinkingLevel === 'high' ? 18000 : 14000);
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const generationConfig: Record<string, unknown> = {
         temperature,
         maxOutputTokens,
       };
-      if (includeThinking) {
+      if (includeThinking && supportsThinkingConfig(model)) {
         generationConfig.thinkingConfig = { thinkingBudget };
       }
 
@@ -361,22 +394,21 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
 
   let lastStatus = 503;
   let sawRateLimit = false;
+  let sawInvalidOrRestrictedKey = false;
 
   if (hasGeminiKey) {
     for (const model of CHAT_FAILOVER_MODELS) {
+      const useThinkingForModel = supportsThinkingConfig(model);
       const attempts: Array<{ thinking: boolean; search: boolean }> = [
-        { thinking: true, search: webSearch },
-        { thinking: false, search: webSearch },
+        { thinking: useThinkingForModel, search: effectiveSearchEnabled },
       ];
-      if (webSearch) {
-        attempts.push({ thinking: false, search: false });
-      }
 
-      for (const cfg of attempts) {
+      for (let idx = 0; idx < attempts.length; idx++) {
+        const cfg = attempts[idx];
         try {
           const upstream = await callGeminiModel(model, cfg.thinking, cfg.search);
           const rawJson = (await upstream.json().catch(() => ({}))) as {
-            error?: { message?: string };
+            error?: { message?: string; status?: string };
             candidates?: Array<{
               content?: {
                 parts?: Array<{ text?: string; thought?: boolean }>;
@@ -389,19 +421,27 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
 
           if (!upstream.ok) {
             lastStatus = upstream.status;
-            // If google_search tool failed (400/403/429), retry the SAME model without google_search before switching models
-            if (cfg.search && (upstream.status === 400 || upstream.status === 403 || upstream.status === 429)) {
+            const errMsg = String(rawJson?.error?.message || '');
+            const errStatusText = String(rawJson?.error?.status || '');
+            const isKeyError =
+              (upstream.status === 400 && /API_KEY_INVALID|API key not valid/i.test(`${errMsg} ${errStatusText}`)) ||
+              upstream.status === 403;
+
+            if (isKeyError && !(cfg.search && upstream.status === 403 && !/API_KEY|permission|referer/i.test(errMsg))) {
+              sawInvalidOrRestrictedKey = true;
+              break;
+            }
+
+            // Single retry without google_search ONLY if google_search caused 400/403 on this model
+            if (cfg.search && (upstream.status === 400 || upstream.status === 403) && attempts.length === 1) {
+              attempts.push({ thinking: useThinkingForModel, search: false });
               continue;
             }
+
             if (upstream.status === 429) {
               sawRateLimit = true;
-              break; // Fail over to next model
             }
-            if (upstream.status === 404 || upstream.status === 500 || upstream.status === 503) {
-              break; // Fail over to next model
-            }
-            // For 400 (unsupported thinkingConfig on this model), try next attempt combo
-            continue;
+            break; // 1 clean attempt per model, then fail over immediately
           }
 
           const replyText =
@@ -412,7 +452,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
               .trim() || '';
 
           if (!replyText) {
-            continue;
+            break;
           }
 
           const citations = cfg.search ? extractCitations(rawJson) : [];
@@ -426,56 +466,86 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
             ...(citations.length > 0 ? { citations } : {}),
           });
         } catch {
-          // Try next attempt / model
+          break; // Fast failover on timeout/network abort
         }
+      }
+      if (sawInvalidOrRestrictedKey) {
+        break;
       }
     }
   }
 
-  // Final Fallback: Cloudflare Workers AI Llama-3.1-8B-Instruct
+  // Final Fallback: Cloudflare Workers AI (Llama 3.3 70B fast -> Llama 3.1 8B Instruct)
   if (hasWorkersAi && context.env.AI) {
-    try {
-      const cfMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-        { role: 'system', content: systemInstructionText },
-        ...trimmedSeq.map((m) => ({
-          role: m.role === 'model' ? ('assistant' as const) : ('user' as const),
-          content: m.text || (m.image ? '[User attached an image]' : '[User attached a file]'),
-        })),
-      ];
-      const aiResult = (await context.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-        messages: cfMessages,
-        max_tokens: 1024,
-        temperature: mode === 'code' || mode === 'study' ? 0.45 : 0.72,
-      })) as { response?: string; result?: { response?: string } } | string | null;
+    const cfMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      { role: 'system', content: systemInstructionText },
+      ...trimmedSeq.map((m) => ({
+        role: m.role === 'model' ? ('assistant' as const) : ('user' as const),
+        content: m.text || (m.image ? '[User attached an image]' : '[User attached a file]'),
+      })),
+    ];
 
-      const fallbackReply = (
-        typeof aiResult === 'string'
-          ? aiResult
-          : aiResult?.response || aiResult?.result?.response || ''
-      ).trim();
+    for (const cfModel of WORKERS_AI_FALLBACK_MODELS) {
+      try {
+        const aiResult = (await context.env.AI.run(cfModel, {
+          messages: cfMessages,
+          max_tokens: 1024,
+          temperature: mode === 'code' || mode === 'study' ? 0.45 : 0.72,
+        })) as { response?: string; result?: { response?: string } } | string | null;
 
-      if (fallbackReply) {
-        return jsonResponse({
-          ok: true,
-          reply: fallbackReply,
-          source: 'workers-ai',
-          model: '@cf/meta/llama-3.1-8b-instruct',
-          mode,
-          thinkingLevel,
-        });
+        const fallbackReply = (
+          typeof aiResult === 'string'
+            ? aiResult
+            : aiResult?.response || aiResult?.result?.response || ''
+        ).trim();
+
+        if (fallbackReply) {
+          return jsonResponse({
+            ok: true,
+            reply: fallbackReply,
+            source: 'workers-ai',
+            model: cfModel,
+            mode,
+            thinkingLevel,
+          });
+        }
+      } catch {
+        // Try next Workers AI model
       }
-    } catch {
-      // Fall through to friendly busy message
     }
+  }
+
+  if (sawInvalidOrRestrictedKey) {
+    return jsonResponse(
+      {
+        ok: false,
+        errorCode: 'INVALID_API_KEY',
+        error: 'Gemini API key is invalid or restricted in Cloudflare Settings (GEMINI_API_KEY).',
+      },
+      403
+    );
+  }
+
+  if ((sawRateLimit || lastStatus === 429) && !hasWorkersAi) {
+    return jsonResponse(
+      {
+        ok: false,
+        errorCode: 'RATE_LIMITED_NO_WORKERS_AI',
+        error:
+          'Gemini free-tier limit reached. Add Cloudflare Workers AI binding (AI) in Settings for uninterrupted backup.',
+      },
+      429
+    );
   }
 
   return jsonResponse(
     {
       ok: false,
       errorCode: sawRateLimit || lastStatus === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
-      error: sawRateLimit || lastStatus === 429
-        ? 'Nova AI is receiving high traffic right now. Please tap Retry in a moment.'
-        : 'Nova AI is temporarily busy. Please tap Retry in a moment.',
+      error:
+        sawRateLimit || lastStatus === 429
+          ? 'Nova AI is receiving high traffic right now. Please tap Retry in a moment.'
+          : 'Nova AI is temporarily busy. Please tap Retry in a moment.',
     },
     sawRateLimit || lastStatus === 429 ? 429 : 503
   );

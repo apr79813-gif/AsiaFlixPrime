@@ -55,8 +55,10 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     const lowerChat = chatId.toLowerCase();
     if (
       lowerChat === '@aisaflixprime' ||
+      lowerChat === '@asiaflixprimeofficial' ||
       lowerChat === 'https://t.me/aisaflixprime' ||
-      lowerChat === 'https://t.me/+yjH68lvfrt9hzdvl' ||
+      lowerChat === 'https://t.me/asiaflixprimeofficial' ||
+      lowerChat === 'https://t.me/+yjh68lvfrt9hzdvl' ||
       chatId === '9127939787' ||
       chatId === '-1005623977250' ||
       chatId === '-1003730319875'

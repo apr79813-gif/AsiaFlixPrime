@@ -1,6 +1,5 @@
 import { AudioType, DramaItem, MusicVideoItem } from '../types/drama';
 import {
-  buildPixeldrainProxyUrl,
   isPixeldrainHostname,
   parsePixeldrainUrl,
 } from './pixeldrainHelper';
@@ -1250,7 +1249,8 @@ export function buildProxiedMediaUrl(rawUrl: string): string {
       'archive.org',
     ];
     if (isPixeldrainHostname(host)) {
-      return buildPixeldrainProxyUrl(trimmed);
+      const pd = parsePixeldrainUrl(trimmed);
+      return pd ? pd.directStreamUrl : trimmed;
     }
     if (proxyHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
       return `/api/okru-proxy?url=${encodeURIComponent(trimmed)}&ref=${encodeURIComponent(`${parsed.origin}/`)}`;

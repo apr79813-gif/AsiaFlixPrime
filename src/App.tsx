@@ -330,15 +330,25 @@ const checkIsInstallRoute = (): boolean => {
   return isInstallRouteActive() || safeSessionGet(INSTALL_INTENT_SESSION_KEY) === '1';
 };
 
-const buildAndroidInstalledAppIntentUrl = (slug?: string | null, ep?: number | null): string => {
+const buildAndroidInstalledAppIntentUrl = (
+  slug?: string | null,
+  ep?: number | null,
+  isMovie = false
+): string => {
   if (typeof window === 'undefined') return '/';
   const host = window.location.host;
   const scheme = window.location.protocol.replace(':', '') || 'https';
   const cleanSlug = (slug || '').trim();
-  const cleanEp = ep && ep > 0 ? ep : 1;
-  const targetPath = cleanSlug
-    ? `/?app_mode=1&series=${encodeURIComponent(cleanSlug)}&ep=${encodeURIComponent(String(cleanEp))}`
-    : '/?source=pwa';
+  let targetPath = '/?source=pwa';
+  if (cleanSlug) {
+    if (isMovie) {
+      targetPath = `/watch/${encodeURIComponent(cleanSlug)}/full-movie`;
+    } else if (ep && ep > 0) {
+      targetPath = `/watch/${encodeURIComponent(cleanSlug)}/ep-${encodeURIComponent(String(ep))}`;
+    } else {
+      targetPath = `/watch/${encodeURIComponent(cleanSlug)}`;
+    }
+  }
   const fallbackUrl = `${window.location.origin}${targetPath}`;
   return `intent://${host}${targetPath}#Intent;scheme=${scheme};action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;launchFlags=0x10000000;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
 };
@@ -1582,7 +1592,11 @@ function AppContent() {
     }
     const timer = window.setTimeout(() => {
       try {
-        window.location.href = buildAndroidInstalledAppIntentUrl(urlDeepLink.slug, urlDeepLink.epNum);
+        window.location.href = buildAndroidInstalledAppIntentUrl(
+          urlDeepLink.slug,
+          urlDeepLink.epNum,
+          Boolean(urlDeepLink.isFullMovie)
+        );
       } catch {
         // user stays on AppRequiredGate cleanly
       }
@@ -2232,18 +2246,31 @@ function AppContent() {
       if (matched) {
         pendingDeepLinkRef.current = null;
         clearPendingDeepLinkFromStorage();
+        const isMatchedMovie = isMovieContent(matched);
         const targetEp =
           pending.epNum && pending.epNum > 0
             ? pending.epNum
-            : pending.isFullMovie || (typeof window !== 'undefined' && window.location.search.includes('app_mode=1'))
-            ? 1
-            : null;
+            : isMatchedMovie ||
+                pending.isFullMovie ||
+                (typeof window !== 'undefined' && window.location.search.includes('app_mode=1'))
+              ? 1
+              : null;
         setDeepLinkEpisode(targetEp);
         setDeepLinkTime(pending.t ?? null);
         setDeepLinkParty(pending.party ?? null);
         setDeepLinkTrack(pending.track ?? null);
         setSelectedDrama(matched);
-        updateClientShareMetaTags(matched, targetEp);
+        updateClientShareMetaTags(matched, isMatchedMovie ? null : targetEp);
+        if (!checkIsInstallRoute() && !isHandlingPopStateRef.current) {
+          const canonicalPath = getDramaWatchPath(matched, isMatchedMovie ? null : targetEp);
+          if (window.location.pathname !== canonicalPath || window.location.search.includes('app_mode=1')) {
+            safeHistoryReplaceState(
+              { dramaSlug: createDramaSlug(matched), epNum: isMatchedMovie ? null : targetEp },
+              '',
+              canonicalPath
+            );
+          }
+        }
         return;
       }
     }
@@ -5914,7 +5941,10 @@ function AppContent() {
                 });
               }
               if (/Android/i.test(navigator.userAgent || '')) {
-                window.location.href = buildAndroidInstalledAppIntentUrl(targetSlug, targetEp);
+                const targetIsMovie = Boolean(
+                  webGateSelection ? isMovieContent(webGateSelection.drama) : gateDeepLink?.isFullMovie
+                );
+                window.location.href = buildAndroidInstalledAppIntentUrl(targetSlug, targetEp, targetIsMovie);
               } else {
                 setInstallGuideToast(
                   '📲 Open AsiaFlix Prime from your device Home Screen — your clicked episode will open automatically!'

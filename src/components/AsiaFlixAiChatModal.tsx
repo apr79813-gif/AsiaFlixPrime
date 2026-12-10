@@ -954,6 +954,8 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
     setInputText('');
     setPendingAttachment(null);
     setQuotaNotice(null);
+    setThinkingLevel('low');
+    setIsWebSearchActive(false);
   }, [userIdKey]);
 
   useEffect(() => {
@@ -1054,6 +1056,8 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
     NOVA_THINKING_OPTIONS.find((t) => t.id === thinkingLevel) || NOVA_THINKING_OPTIONS[0];
 
   const handleNewChat = () => {
+    setThinkingLevel('low');
+    setIsWebSearchActive(false);
     const existingEmpty = threads.find((t) => t.messages.length === 0);
     if (existingEmpty) {
       setActiveThreadId(existingEmpty.id);
@@ -1092,6 +1096,8 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
     setActiveThreadId(fresh.id);
     saveChatThreads(userIdKey, []);
     setIsHistoryOpen(false);
+    setThinkingLevel('low');
+    setIsWebSearchActive(false);
   };
 
   const handleExportActiveChat = () => {

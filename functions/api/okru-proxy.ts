@@ -109,16 +109,7 @@ const ALLOWED_HOST_SUFFIXES = [
   'telegram.org',
   'cdn-telegram.org',
   'telegram-cdn.org',
-  'pixeldrain.com',
-  'pixeldrain.dev',
-  'pixeldrain.net',
-  'pixeldrain.cc',
-  'pixeldrain.eu.cc',
-  'pixeldrain.org',
 ];
-
-const PIXELDRAIN_ALLOWED_HOST_REGEX =
-  /^(?:[a-z0-9-]+\.)*pixeldrain\.(?:com|dev|net|cc|eu\.cc|org|eu|in|co|to|me|io|bz|xyz)$/i;
 
 function isAllowedMediaHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -130,9 +121,6 @@ function isAllowedMediaHost(hostname: string): boolean {
     h === '::1'
   ) {
     return false;
-  }
-  if (PIXELDRAIN_ALLOWED_HOST_REGEX.test(h)) {
-    return true;
   }
   return ALLOWED_HOST_SUFFIXES.some((suffix) => h === suffix || h.endsWith(`.${suffix}`));
 }

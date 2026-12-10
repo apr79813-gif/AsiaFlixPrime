@@ -307,8 +307,9 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 export const DEFAULT_STREAM_RELEASE_ID = '-1005623977250';
 export const DEFAULT_CHAT_SUPPORT_ID = '-1004303101631';
 export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
-export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@aisaflixprime';
-export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/+yJH68LvfrT9hZDVl';
+export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@asiaflixprimeofficial';
+export const LEGACY_TELEGRAM_CHANNEL_HANDLES = ['@asiaflixprimeofficial', '@aisaflixprime'];
+export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/asiaflixprimeofficial';
 export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
 export const OFFICIAL_STREAM_GROUP_ID = '-1005623977250';
 export const OFFICIAL_MAIN_CHANNEL_ID = '-1003730319875';
@@ -382,12 +383,23 @@ function isEmptyOrSpamTelegramText(raw: string): boolean {
   return false;
 }
 
+const isPublicChannelHandleOrUrl = (val: string): boolean => {
+  const low = (val || '').trim().toLowerCase();
+  return (
+    low === '@asiaflixprimeofficial' ||
+    low === '@aisaflixprime' ||
+    low === 'https://t.me/asiaflixprimeofficial' ||
+    low === 'https://t.me/aisaflixprime' ||
+    low === 'https://t.me/+yjh68lvfrt9hzdvl'
+  );
+};
+
 export function resolveReleaseTargetChatIds(primaryChatId?: string): string[] {
   const raw = (primaryChatId || '').trim();
   if (
     !raw ||
     raw.toUpperCase() === 'ALL_OFFICIAL' ||
-    raw.toLowerCase() === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase() ||
+    isPublicChannelHandleOrUrl(raw) ||
     raw === OFFICIAL_STREAM_GROUP_ID
   ) {
     return [...OFFICIAL_RELEASE_CHAT_IDS];
@@ -400,7 +412,7 @@ export function resolveReleaseTargetChatIds(primaryChatId?: string): string[] {
         p &&
         p !== '9127939787' &&
         p !== DEFAULT_CHAT_SUPPORT_ID &&
-        p.toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase()
+        !isPublicChannelHandleOrUrl(p)
     );
   if (parts.length === 0) return [...OFFICIAL_RELEASE_CHAT_IDS];
   return Array.from(new Set(parts));
@@ -417,7 +429,7 @@ export function getResolvedStreamReleaseDestination(settings?: {
   const sanitized = rawChat
     .split(',')
     .map((s) => s.trim())
-    .filter((s) => s && s !== '9127939787' && s.toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase())
+    .filter((s) => s && s !== '9127939787' && !isPublicChannelHandleOrUrl(s))
     .join(',');
   const chatId = sanitized || OFFICIAL_STREAM_GROUP_ID;
   return { token, chatId, chatIds: resolveReleaseTargetChatIds(chatId) };
@@ -430,11 +442,9 @@ export function getResolvedChatSupportDestination(settings?: {
 }): { token: string; chatId: string; botLabel: string } {
   const token = (settings?.supportBotToken || settings?.botToken || '').trim();
   const rawChat = (settings?.adminSupportChatId || '').trim();
-  const lowChat = rawChat.toLowerCase();
   // Never route support/request messages into public stream channels or main channel
   const isBlockedPublicTarget =
-    lowChat === OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase() ||
-    lowChat === OFFICIAL_TELEGRAM_CHANNEL_URL.toLowerCase() ||
+    isPublicChannelHandleOrUrl(rawChat) ||
     rawChat === '9127939787' ||
     rawChat === OFFICIAL_STREAM_GROUP_ID ||
     rawChat === OFFICIAL_MAIN_CHANNEL_ID;
@@ -1063,9 +1073,40 @@ function formatTopTwoCastNames(cast?: string[]): string {
 }
 
 function buildCanonicalWatchInAppUrl(payload: BrandedEpisodePostPayload): string {
-  const fallbackSlug =
-    (payload.slug || '')
-      .trim() ||
+  const origin = 'https://asiaflixprime.pages.dev';
+  let parsedSlug = '';
+  let parsedEp = '';
+  let parsedFullMovie = false;
+
+  if (payload.watchUrl) {
+    try {
+      const parsed = new URL(payload.watchUrl, origin);
+      const watchPathMatch = parsed.pathname.match(/^\/watch\/([^/?#]+)(?:\/(full-movie|ep-\d+))?\/?$/i);
+      if (watchPathMatch) {
+        parsedSlug = decodeURIComponent(watchPathMatch[1]).trim();
+        const seg = (watchPathMatch[2] || '').toLowerCase();
+        if (seg === 'full-movie') {
+          parsedFullMovie = true;
+        } else if (seg.startsWith('ep-')) {
+          parsedEp = seg.replace(/^ep-/i, '');
+        }
+      } else {
+        parsedSlug = (parsed.searchParams.get('series') || parsed.searchParams.get('drama') || '').trim();
+        const rawEpParam = (parsed.searchParams.get('ep') || '').trim().toLowerCase();
+        if (rawEpParam === 'full-movie' || rawEpParam === 'movie') {
+          parsedFullMovie = true;
+        } else if (/^\d+$/.test(rawEpParam)) {
+          parsedEp = rawEpParam;
+        }
+      }
+    } catch {
+      // ignore invalid watchUrl
+    }
+  }
+
+  const cleanSlug =
+    (payload.slug || '').trim() ||
+    parsedSlug ||
     (stripRawMediaUrls(payload.title) || payload.title || 'series')
       .toLowerCase()
       .replace(/['’`]/g, '')
@@ -1073,18 +1114,27 @@ function buildCanonicalWatchInAppUrl(payload: BrandedEpisodePostPayload): string
       .replace(/^-+|-+$/g, '') ||
     'series';
 
-  const rawEp = String(payload.episodeRangeLabel || payload.episodeNumber || '1');
-  const epMatch = rawEp.match(/(\d+)/);
-  const fallbackEp = epMatch ? epMatch[1] : '1';
+  const rawEpText = String(payload.episodeRangeLabel || payload.episodeNumber || '').trim();
+  const isMoviePost =
+    Boolean(payload.isMovie) ||
+    parsedFullMovie ||
+    rawEpText.toLowerCase().includes('movie');
 
-  try {
-    const parsed = new URL(payload.watchUrl || 'https://asiaflixprime.pages.dev/');
-    const seriesParam = parsed.searchParams.get('series') || fallbackSlug;
-    const epParam = parsed.searchParams.get('ep') || fallbackEp;
-    return `https://asiaflixprime.pages.dev/?app_mode=1&series=${encodeURIComponent(seriesParam)}&ep=${encodeURIComponent(epParam)}`;
-  } catch {
-    return `https://asiaflixprime.pages.dev/?app_mode=1&series=${encodeURIComponent(fallbackSlug)}&ep=${encodeURIComponent(fallbackEp)}`;
+  if (isMoviePost) {
+    return `${origin}/watch/${encodeURIComponent(cleanSlug)}/full-movie`;
   }
+
+  const epMatch = rawEpText.match(/(\d+)/);
+  const resolvedEp = epMatch ? epMatch[1] : parsedEp;
+  const isComplete =
+    Boolean(payload.isCompleteSeries) ||
+    rawEpText.toLowerCase().includes('complete');
+
+  if (resolvedEp && !isComplete) {
+    return `${origin}/watch/${encodeURIComponent(cleanSlug)}/ep-${encodeURIComponent(String(parseInt(resolvedEp, 10) || 1))}`;
+  }
+
+  return `${origin}/watch/${encodeURIComponent(cleanSlug)}`;
 }
 
 function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload): {
@@ -1123,7 +1173,7 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
     '',
     `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
     '',
-    `📢 <a href="${escapeTelegramHtml(channelUrl)}">AsiaFlix Prime</a> • 👑 <a href="${escapeTelegramHtml(vipGroupUrl)}">VIP Group</a>`,
+    `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Public Channel (${OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</a> • 🛡️ <a href="${escapeTelegramHtml(vipGroupUrl)}">Backup Channel</a>`,
     '',
     'AsiaFlix Prime ✦',
   ].join('\n');
@@ -1132,7 +1182,7 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
     inline_keyboard: [
       [
         { text: '📲 Install App', url: installUrl },
-        { text: '📢 Join Official Channel', url: channelUrl },
+        { text: '📢 Official Channel', url: channelUrl },
       ],
     ],
   };
@@ -1684,7 +1734,7 @@ export function detectUnannouncedSheetStreams(
             statusText: d.statusText || 'Now Streaming',
             storyline: d.synopsis || '',
             imageUrl: poster16x9,
-            watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=${epNum}`,
+            watchUrl: `${origin}/watch/${encodeURIComponent(slug)}/ep-${epNum}`,
             cast: d.cast,
             hashtags: d.tags,
             slug,
@@ -1716,7 +1766,7 @@ export function detectUnannouncedSheetStreams(
           statusText: d.statusText || 'Full Movie 1080p HD',
           storyline: d.synopsis || '',
           imageUrl: poster16x9,
-          watchUrl: `${origin}/?app_mode=1&series=${encodeURIComponent(slug)}&ep=1`,
+          watchUrl: `${origin}/watch/${encodeURIComponent(slug)}/full-movie`,
           cast: d.cast,
           hashtags: d.tags,
           slug,

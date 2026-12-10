@@ -1768,20 +1768,10 @@ async function startServer(): Promise<void> {
     'i.imgur.com',
     'postimg.cc',
     'i.postimg.cc',
-    'pixeldrain.com',
-    'pixeldrain.dev',
-    'pixeldrain.net',
-    'pixeldrain.cc',
-    'pixeldrain.eu.cc',
-    'pixeldrain.org',
   ];
-
-  const SERVER_PIXELDRAIN_HOST_REGEX =
-    /^(?:[a-z0-9-]+\.)*pixeldrain\.(?:com|dev|net|cc|eu\.cc|org|eu|in|co|to|me|io|bz|xyz)$/i;
 
   const isAllowedMediaProxyHost = (hostname: string): boolean => {
     const h = hostname.toLowerCase();
-    if (SERVER_PIXELDRAIN_HOST_REGEX.test(h)) return true;
     return ALLOWED_VIDEO_PROXY_HOSTS.some((suffix) => h === suffix || h.endsWith(`.${suffix}`));
   };
 
@@ -3396,6 +3386,30 @@ async function startServer(): Promise<void> {
     return citations;
   };
 
+  const serverSupportsThinkingConfig = (model: string): boolean =>
+    model === 'gemini-2.5-flash' || model === 'gemini-2.5-flash-lite';
+
+  const SERVER_CASUAL_GREETING_REGEX =
+    /^(?:hi+|hii+|hey+|hlo+|hello+|yo+|sup|namaste|salam|hola|kaise\s+ho(?:\s+bhai|\s+bro|\s+nova)?|kya\s+haal(?:\s+hai)?|how\s+are\s+you|good\s+(?:morning|afternoon|evening|night)|gm|gn|thanks?|thank\s+you|thx|ok(?:ay)?|cool|nice|bye|tata)[\s!?.🙏❤️😊👍]*$/i;
+
+  const serverShouldAttachGoogleSearch = (webSearchFlag: boolean, lastUserText: string): boolean => {
+    if (!webSearchFlag) return false;
+    const trimmed = (lastUserText || '').trim();
+    if (trimmed.length <= 12) return false;
+    if (SERVER_CASUAL_GREETING_REGEX.test(trimmed)) return false;
+    return true;
+  };
+
+  app.get('/api/ai-chat', (_req: Request, res: Response) => {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+    res.status(200).json({
+      ok: true,
+      hasGeminiKey,
+      hasWorkersAi: false,
+    });
+  });
+
   app.post('/api/ai-chat', async (req: Request, res: Response) => {
     const body = (req.body || {}) as {
       messages?: Array<{
@@ -3504,20 +3518,23 @@ async function startServer(): Promise<void> {
       userMemory
     );
 
+    const lastUserMsg = [...trimmedSeq].reverse().find((m) => m.role === 'user');
+    const effectiveSearchEnabled = serverShouldAttachGoogleSearch(webSearch, lastUserMsg?.text || '');
+
     const callGeminiModel = async (
       model: string,
       includeThinking: boolean,
       includeSearchTools: boolean
     ) => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), thinkingLevel === 'high' ? 32000 : 22000);
+      const timer = setTimeout(() => controller.abort(), thinkingLevel === 'high' ? 18000 : 14000);
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const generationConfig: Record<string, unknown> = {
           temperature,
           maxOutputTokens,
         };
-        if (includeThinking) {
+        if (includeThinking && serverSupportsThinkingConfig(model)) {
           generationConfig.thinkingConfig = { thinkingBudget };
         }
 
@@ -3549,21 +3566,20 @@ async function startServer(): Promise<void> {
 
     let lastStatus = 503;
     let sawRateLimit = false;
+    let sawInvalidOrRestrictedKey = false;
 
     for (const model of SERVER_CHAT_FAILOVER_MODELS) {
+      const useThinkingForModel = serverSupportsThinkingConfig(model);
       const attempts: Array<{ thinking: boolean; search: boolean }> = [
-        { thinking: true, search: webSearch },
-        { thinking: false, search: webSearch },
+        { thinking: useThinkingForModel, search: effectiveSearchEnabled },
       ];
-      if (webSearch) {
-        attempts.push({ thinking: false, search: false });
-      }
 
-      for (const cfg of attempts) {
+      for (let idx = 0; idx < attempts.length; idx++) {
+        const cfg = attempts[idx];
         try {
           const upstream = await callGeminiModel(model, cfg.thinking, cfg.search);
           const rawJson = (await upstream.json().catch(() => ({}))) as {
-            error?: { message?: string };
+            error?: { message?: string; status?: string };
             candidates?: Array<{
               content?: {
                 parts?: Array<{ text?: string; thought?: boolean }>;
@@ -3576,17 +3592,26 @@ async function startServer(): Promise<void> {
 
           if (!upstream.ok) {
             lastStatus = upstream.status;
-            if (cfg.search && (upstream.status === 400 || upstream.status === 403 || upstream.status === 429)) {
+            const errMsg = String(rawJson?.error?.message || '');
+            const errStatusText = String(rawJson?.error?.status || '');
+            const isKeyError =
+              (upstream.status === 400 && /API_KEY_INVALID|API key not valid/i.test(`${errMsg} ${errStatusText}`)) ||
+              upstream.status === 403;
+
+            if (isKeyError && !(cfg.search && upstream.status === 403 && !/API_KEY|permission|referer/i.test(errMsg))) {
+              sawInvalidOrRestrictedKey = true;
+              break;
+            }
+
+            if (cfg.search && (upstream.status === 400 || upstream.status === 403) && attempts.length === 1) {
+              attempts.push({ thinking: useThinkingForModel, search: false });
               continue;
             }
+
             if (upstream.status === 429) {
               sawRateLimit = true;
-              break;
             }
-            if (upstream.status === 404 || upstream.status === 500 || upstream.status === 503) {
-              break;
-            }
-            continue;
+            break;
           }
 
           const replyText =
@@ -3597,7 +3622,7 @@ async function startServer(): Promise<void> {
               .trim() || '';
 
           if (!replyText) {
-            continue;
+            break;
           }
 
           const citations = cfg.search ? extractServerCitations(rawJson) : [];
@@ -3612,17 +3637,37 @@ async function startServer(): Promise<void> {
           });
           return;
         } catch {
-          // Try next attempt / model
+          break;
         }
+      }
+      if (sawInvalidOrRestrictedKey) {
+        break;
       }
     }
 
-    res.status(sawRateLimit || lastStatus === 429 ? 429 : 503).json({
+    if (sawInvalidOrRestrictedKey) {
+      res.status(403).json({
+        ok: false,
+        errorCode: 'INVALID_API_KEY',
+        error: 'Gemini API key is invalid or restricted in Cloudflare Settings (GEMINI_API_KEY).',
+      });
+      return;
+    }
+
+    if (sawRateLimit || lastStatus === 429) {
+      res.status(429).json({
+        ok: false,
+        errorCode: 'RATE_LIMITED_NO_WORKERS_AI',
+        error:
+          'Gemini free-tier limit reached. Add Cloudflare Workers AI binding (AI) in Settings for uninterrupted backup.',
+      });
+      return;
+    }
+
+    res.status(503).json({
       ok: false,
-      errorCode: sawRateLimit || lastStatus === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
-      error: sawRateLimit || lastStatus === 429
-        ? 'Nova AI is receiving high traffic right now. Please tap Retry in a moment.'
-        : 'Nova AI is temporarily busy. Please tap Retry in a moment.',
+      errorCode: 'UPSTREAM_ERROR',
+      error: 'Nova AI is temporarily busy. Please tap Retry in a moment.',
     });
   });
 

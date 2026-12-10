@@ -2648,8 +2648,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               <Lock className="w-7 h-7" />
             </div>
 
-            <h3 className="text-lg font-black text-white">Admin Control Studio</h3>
-            <p className="text-xs text-zinc-400 mt-0.5 mb-5">
+            <h3 className="text-lg font-black text-white px-8 sm:px-0">Admin Control Studio</h3>
+            <p className="text-xs text-zinc-400 mt-0.5 mb-5 px-4 sm:px-0">
               Curate Top Trending, Weekend Mega Lineup, Catalog & Notices
             </p>
 
@@ -2776,12 +2776,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
           /* AUTHENTICATED CONSOLE */
           <div className="flex-1 overflow-y-auto overflow-x-hidden space-y-4 pr-0.5 sm:pr-1">
             {/* Status Bar */}
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <div>
+            <div className="p-3 pr-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div className="min-w-0">
                   <span className="text-emerald-300 font-black">Admin Access Unlocked</span>
-                  <span className="text-[10px] text-zinc-400 ml-2">Live Portal Curate Mode</span>
+                  <span className="text-[10px] text-zinc-400 ml-2 hidden sm:inline">Live Portal Curate Mode</span>
                 </div>
               </div>
 
@@ -2792,7 +2792,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   sessionStorage.removeItem('asiaflix_admin_unlocked');
                   onAuthLogout?.();
                 }}
-                className="text-zinc-400 hover:text-white underline text-[11px]"
+                className="text-zinc-400 hover:text-white underline text-[11px] shrink-0"
               >
                 Lock Panel
               </button>
@@ -2808,7 +2808,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             {/* Line-by-Line Vertical Admin Menu List vs Active Sub-Panel Header */}
             {activeTab === 'menu' ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between px-1 pb-1">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 pr-10 pb-1">
                   <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
                     Admin Studio Control Menu (8 Modules)
                   </span>

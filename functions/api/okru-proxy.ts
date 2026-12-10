@@ -109,7 +109,16 @@ const ALLOWED_HOST_SUFFIXES = [
   'telegram.org',
   'cdn-telegram.org',
   'telegram-cdn.org',
+  'pixeldrain.com',
+  'pixeldrain.dev',
+  'pixeldrain.net',
+  'pixeldrain.cc',
+  'pixeldrain.eu.cc',
+  'pixeldrain.org',
 ];
+
+const PIXELDRAIN_ALLOWED_HOST_REGEX =
+  /^(?:[a-z0-9-]+\.)*pixeldrain\.(?:com|dev|net|cc|eu\.cc|org|eu|in|co|to|me|io|bz|xyz)$/i;
 
 function isAllowedMediaHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -121,6 +130,9 @@ function isAllowedMediaHost(hostname: string): boolean {
     h === '::1'
   ) {
     return false;
+  }
+  if (PIXELDRAIN_ALLOWED_HOST_REGEX.test(h)) {
+    return true;
   }
   return ALLOWED_HOST_SUFFIXES.some((suffix) => h === suffix || h.endsWith(`.${suffix}`));
 }
@@ -1375,7 +1387,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
     const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
     const ckToken = (reqUrl.searchParams.get('ck') || '').trim();
-    const refParam = (reqUrl.searchParams.get('ref') || 'https://ok.ru/').trim();
+    const explicitRefParam = (reqUrl.searchParams.get('ref') || '').trim();
 
     if (!rawTarget || rawTarget.length > 2500) {
       return new Response('Invalid url', { status: 400 });
@@ -1386,10 +1398,20 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       return new Response('Forbidden media host', { status: 403 });
     }
 
+    const targetHostLower = parsedTarget.hostname.toLowerCase();
+    const isOkOrVkHost =
+      targetHostLower.includes('ok.ru') ||
+      targetHostLower.includes('okcdn') ||
+      targetHostLower.includes('mycdn') ||
+      targetHostLower.includes('vk.com') ||
+      targetHostLower.includes('vkvideo') ||
+      targetHostLower.includes('vkuser');
+    const resolvedRef = explicitRefParam || (isOkOrVkHost ? 'https://ok.ru/' : '');
+
     const headers: Record<string, string> = {
       'User-Agent': DESKTOP_UA,
       Accept: '*/*',
-      Referer: refParam,
+      ...(resolvedRef ? { Referer: resolvedRef } : {}),
     };
 
     const cookieHeader = fromBase64Url(ckToken);
@@ -1428,15 +1450,49 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     });
 
     if (!upstream.ok && upstream.status !== 206) {
-      return new Response(`Upstream error (${upstream.status})`, {
-        status: upstream.status,
+      const mappedStatus = upstream.status === 416 ? 416 : upstream.status;
+      const errRespHeaders = new Headers({
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Type',
+      });
+      const errCr = upstream.headers.get('content-range');
+      if (errCr) errRespHeaders.set('Content-Range', errCr);
+      return new Response(
+        upstream.status === 404
+          ? 'Media link unavailable'
+          : upstream.status === 403 || upstream.status === 401
+            ? 'Media source access restricted'
+            : `Upstream media error (${upstream.status})`,
+        {
+          status: mappedStatus,
+          headers: errRespHeaders,
+        }
+      );
+    }
+
+    const rawCt = upstream.headers.get('content-type') || 'application/octet-stream';
+    const rawCtLower = rawCt.toLowerCase();
+    const isHlsPlaylist =
+      rawCtLower.includes('mpegurl') || parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
+
+    // Reject HTML or JSON error pages disguised as 200 responses on media URLs
+    if (!isHlsPlaylist && (rawCtLower.includes('text/html') || rawCtLower.includes('application/json'))) {
+      return new Response('Upstream returned non-media response', {
+        status: 502,
         headers: { 'Access-Control-Allow-Origin': '*' },
       });
     }
 
-    const ct = upstream.headers.get('content-type') || 'application/octet-stream';
-    const isHlsPlaylist =
-      ct.toLowerCase().includes('mpegurl') || parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
+    let ct = rawCt;
+    if (rawCtLower.startsWith('application/octet-stream') || rawCtLower.startsWith('binary/octet-stream')) {
+      const disp = upstream.headers.get('content-disposition') || '';
+      const fnMatch = disp.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+      const hintPath = fnMatch?.[1] || parsedTarget.pathname;
+      const inferred = inferTelegramMediaContentType(hintPath, rawCt);
+      if (inferred !== 'application/octet-stream') {
+        ct = inferred;
+      }
+    }
 
     const respHeaders = new Headers();
     respHeaders.set('Access-Control-Allow-Origin', '*');
@@ -1445,7 +1501,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
     if (isHlsPlaylist && context.request.method !== 'HEAD') {
       const text = await upstream.text();
-      const rewritten = rewriteHlsPlaylist(text, parsedTarget, ckToken, refParam);
+      const rewritten = rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef);
       respHeaders.set('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
       respHeaders.set('Cache-Control', 'no-store');
       return new Response(rewritten, { status: 200, headers: respHeaders });

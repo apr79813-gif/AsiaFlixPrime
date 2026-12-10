@@ -109,6 +109,11 @@ import {
 } from '../services/videoEditsService';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import {
+  isPixeldrainUrl,
+  mapVideoMediaErrorForPixeldrain,
+  validateAndResolvePixeldrainStream,
+} from '../services/pixeldrainHelper';
+import {
   AnimatedChannelLogo,
   AsiaFlixCinematicIntro,
   IntroAudioHandle,
@@ -781,7 +786,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setDetectedAudioTracks([]);
     setSelectedEmbeddedTrackIdx(null);
     setProxyAudioTrackParam(null);
-  }, [drama?.id, activeStreamEp, activeAudio]);
+    setPixeldrainProxyOverride(null);
+  }, [drama?.id, activeStreamEp, activeAudio, activeMirrorIndex]);
 
   const clearMidBufferTimer = () => {
     if (midBufferTimerRef.current !== null) {
@@ -909,6 +915,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     provider?: 'archive' | 'okru' | 'vk' | 'telegram';
     errorMsg?: string;
   }>({ key: '', status: 'idle', src: '' });
+  const [pixeldrainProxyOverride, setPixeldrainProxyOverride] = useState<{
+    rawKey: string;
+    url: string;
+  } | null>(null);
+  const pixeldrainForceProbeRef = useRef<boolean>(false);
   const [centerTapFlash, setCenterTapFlash] = useState<'play' | 'pause' | null>(null);
   const centerTapFlashTimerRef = useRef<number | null>(null);
   const [currentVideoTime, setCurrentVideoTime] = useState<number>(0);
@@ -2306,8 +2317,61 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     } else {
       baseSrc = resolvedPlayerSource.src;
     }
+    if (
+      baseSrc &&
+      pixeldrainProxyOverride &&
+      pixeldrainProxyOverride.rawKey === baseSrc &&
+      pixeldrainProxyOverride.url
+    ) {
+      return pixeldrainProxyOverride.url;
+    }
     return baseSrc;
-  }, [resolvedPlayerSource, asyncResolvedStream, asyncResolveKey, offlinePlayableUrls, activeOfflineKey]);
+  }, [
+    resolvedPlayerSource,
+    asyncResolvedStream,
+    asyncResolveKey,
+    offlinePlayableUrls,
+    activeOfflineKey,
+    pixeldrainProxyOverride,
+  ]);
+
+  // Lightweight 64-byte Range probe for Pixeldrain URLs: auto-switches to CORS Range proxy if direct fails,
+  // or shows clean user-friendly error immediately (403/404/416/429/non-video) without hanging spinner.
+  useEffect(() => {
+    const rawCandidate =
+      resolvedPlayerSource?.type === 'video' && !resolvedPlayerSource.asyncProvider
+        ? resolvedPlayerSource.src
+        : '';
+    if (!rawCandidate || !isPixeldrainUrl(rawCandidate) || !isStreamUnlocked) {
+      return;
+    }
+
+    let cancelled = false;
+    const forceProbe = pixeldrainForceProbeRef.current;
+    pixeldrainForceProbeRef.current = false;
+
+    validateAndResolvePixeldrainStream(rawCandidate, forceProbe).then((probe) => {
+      if (cancelled) return;
+      if (probe.ok) {
+        if (probe.usedProxy && probe.proxiedUrl) {
+          setPixeldrainProxyOverride((prev) =>
+            prev?.rawKey === rawCandidate && prev.url === probe.proxiedUrl
+              ? prev
+              : { rawKey: rawCandidate, url: probe.proxiedUrl }
+          );
+        }
+        return;
+      }
+      setIsVideoLoading(false);
+      setIsMidStreamBuffering(false);
+      setIsVideoPlaying(false);
+      setVideoPlaybackError(probe.userMessage || 'This video link is unavailable.');
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedPlayerSource?.type, resolvedPlayerSource?.src, resolvedPlayerSource?.asyncProvider, isStreamUnlocked, streamReloadNonce]);
 
   const effectiveVideoSrc = useMemo(() => {
     const baseSrc = baseVideoSrcWithoutTrack;
@@ -3036,7 +3100,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setAudibleCorsSupported(true);
       return;
     }
-    if (/pixeldrain\.(?:com|dev)\/api\/file\//i.test(activeAudibleUrl)) {
+    if (isPixeldrainUrl(activeAudibleUrl)) {
       setAudibleCorsSupported(false);
       return;
     }
@@ -4217,6 +4281,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoFrameReady(false);
     setVideoPlaybackError(null);
     setIsVideoLoading(true);
+    setPixeldrainProxyOverride(null);
+    pixeldrainForceProbeRef.current = true;
     setStreamReloadNonce((n) => n + 1);
     showHudFeedback('🔄 Stream Reloaded');
   };
@@ -4862,6 +4928,59 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return 'Cloud Partner';
     }
   }, [isIframeFallbackActive, asyncResolvedStream.src, resolvedPlayerSource?.src, currentPlayingStream?.streamUrl]);
+
+  // Standard OTT Desktop/Tablet Keyboard Shortcuts (Space/K Play-Pause, Left/Right/J/L Seek, M Mute, F Fullscreen)
+  useEffect(() => {
+    if (
+      !drama ||
+      activeStreamEp === null ||
+      !isStreamUnlocked ||
+      isMiniPlayer ||
+      isCinematicIntroPlaying
+    ) {
+      return;
+    }
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (isTouchLocked) return;
+      const targetEl = ev.target as HTMLElement | null;
+      const tag = targetEl?.tagName?.toUpperCase() || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || targetEl?.isContentEditable) {
+        return;
+      }
+      if (resolvedPlayerSource?.type !== 'video' || isIframeFallbackActive) return;
+
+      const key = ev.key.toLowerCase();
+      if (key === ' ' || key === 'k') {
+        ev.preventDefault();
+        handleTogglePlayPause();
+      } else if (ev.key === 'ArrowLeft' || key === 'j') {
+        ev.preventDefault();
+        handleSeek(-10, '-10s');
+      } else if (ev.key === 'ArrowRight' || key === 'l') {
+        ev.preventDefault();
+        handleSeek(10, '+10s');
+      } else if (key === 'm') {
+        ev.preventDefault();
+        handleToggleMute();
+      } else if (key === 'f') {
+        ev.preventDefault();
+        handleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    drama,
+    activeStreamEp,
+    isStreamUnlocked,
+    isMiniPlayer,
+    isCinematicIntroPlaying,
+    isTouchLocked,
+    resolvedPlayerSource?.type,
+    isIframeFallbackActive,
+    userMasterMuted,
+    userMasterVolume,
+  ]);
 
   const isDrama18Plus = getAgeRatingMeta(drama.ageRating).is18Plus;
   const isAgeRestrictedBlocked = isDrama18Plus && isBlockedUnder18User;
@@ -5593,10 +5712,46 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     });
                     return;
                   }
+                  const rawDirectSrc = resolvedPlayerSource?.src || '';
+                  if (
+                    isPixeldrainUrl(rawDirectSrc) &&
+                    !pixeldrainProxyOverride &&
+                    mediaErrorCode !== 3
+                  ) {
+                    const vidEl = videoRef.current;
+                    const curTime = vidEl && Number.isFinite(vidEl.currentTime) ? vidEl.currentTime : 0;
+                    const wasPlaying = vidEl ? !vidEl.paused : true;
+                    setIsVideoLoading(true);
+                    validateAndResolvePixeldrainStream(rawDirectSrc, true).then((probe) => {
+                      if (probe.ok && probe.proxiedUrl) {
+                        pendingRestoreTimeRef.current = { time: curTime, shouldPlay: wasPlaying };
+                        setIsVideoFrameReady(false);
+                        setVideoPlaybackError(null);
+                        setPixeldrainProxyOverride({ rawKey: rawDirectSrc, url: probe.proxiedUrl });
+                        return;
+                      }
+                      setIsVideoLoading(false);
+                      setIsMidStreamBuffering(false);
+                      setIsVideoPlaying(false);
+                      setVideoPlaybackError(
+                        probe.userMessage || mapVideoMediaErrorForPixeldrain(mediaErrorCode).message
+                      );
+                    });
+                    return;
+                  }
+
+                  if (isPixeldrainUrl(rawDirectSrc) || isPixeldrainUrl(effectiveVideoSrc)) {
+                    setIsVideoLoading(false);
+                    setIsMidStreamBuffering(false);
+                    setIsVideoPlaying(false);
+                    setVideoPlaybackError(mapVideoMediaErrorForPixeldrain(mediaErrorCode).message);
+                    return;
+                  }
+
                   const isCodecOrFormatUnsupported =
                     mediaErrorCode === 3 ||
                     mediaErrorCode === 4 ||
-                    /\.mkv(\?|#|$)|pixeldrain\.(?:com|dev)\/api\/file\//i.test(effectiveVideoSrc || '');
+                    /\.mkv(\?|#|$)/i.test(effectiveVideoSrc || '');
                   if (!isCodecOrFormatUnsupported && autoSwitchAttemptRef.current < 1) {
                     autoSwitchAttemptRef.current += 1;
                     window.setTimeout(() => handleSwitchBackupServer(), 80);
@@ -5604,7 +5759,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                   setIsVideoPlaying(false);
                   setVideoPlaybackError(
-                    'This video format/codec is not supported on your device browser. Use MP4 (H.264 + AAC) for universal playback.'
+                    isCodecOrFormatUnsupported
+                      ? 'This video format is not supported.'
+                      : 'Connection interrupted. Please retry.'
                   );
                 }}
                 onCanPlay={(e) => {

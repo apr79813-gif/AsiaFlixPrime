@@ -1768,10 +1768,20 @@ async function startServer(): Promise<void> {
     'i.imgur.com',
     'postimg.cc',
     'i.postimg.cc',
+    'pixeldrain.com',
+    'pixeldrain.dev',
+    'pixeldrain.net',
+    'pixeldrain.cc',
+    'pixeldrain.eu.cc',
+    'pixeldrain.org',
   ];
+
+  const SERVER_PIXELDRAIN_HOST_REGEX =
+    /^(?:[a-z0-9-]+\.)*pixeldrain\.(?:com|dev|net|cc|eu\.cc|org|eu|in|co|to|me|io|bz|xyz)$/i;
 
   const isAllowedMediaProxyHost = (hostname: string): boolean => {
     const h = hostname.toLowerCase();
+    if (SERVER_PIXELDRAIN_HOST_REGEX.test(h)) return true;
     return ALLOWED_VIDEO_PROXY_HOSTS.some((suffix) => h === suffix || h.endsWith(`.${suffix}`));
   };
 
@@ -2911,13 +2921,40 @@ async function startServer(): Promise<void> {
       });
       if (!upstream.ok && upstream.status !== 206) {
         res.setHeader('Access-Control-Allow-Origin', '*');
-        res.status(upstream.status).send(`Upstream error (${upstream.status})`);
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
+        const errCr = upstream.headers.get('content-range');
+        if (errCr) res.setHeader('Content-Range', errCr);
+        res.status(upstream.status).send(
+          upstream.status === 404
+            ? 'Media link unavailable'
+            : upstream.status === 403 || upstream.status === 401
+              ? 'Media source access restricted'
+              : `Upstream media error (${upstream.status})`
+        );
         return;
       }
 
-      const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+      const rawCt = upstream.headers.get('content-type') || 'application/octet-stream';
+      const rawCtLower = rawCt.toLowerCase();
       const isHlsPlaylist =
-        ct.toLowerCase().includes('mpegurl') || parsed.pathname.toLowerCase().endsWith('.m3u8');
+        rawCtLower.includes('mpegurl') || parsed.pathname.toLowerCase().endsWith('.m3u8');
+
+      if (!isHlsPlaylist && (rawCtLower.includes('text/html') || rawCtLower.includes('application/json'))) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.status(502).send('Upstream returned non-media response');
+        return;
+      }
+
+      let ct = rawCt;
+      if (rawCtLower.startsWith('application/octet-stream') || rawCtLower.startsWith('binary/octet-stream')) {
+        const disp = upstream.headers.get('content-disposition') || '';
+        const fnMatch = disp.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+        const hint = (fnMatch?.[1] || parsed.pathname).toLowerCase();
+        if (hint.endsWith('.mp4') || hint.endsWith('.m4v')) ct = 'video/mp4';
+        else if (hint.endsWith('.webm')) ct = 'video/webm';
+        else if (hint.endsWith('.mkv')) ct = 'video/x-matroska';
+        else if (hint.endsWith('.mov')) ct = 'video/quicktime';
+      }
 
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
@@ -3207,7 +3244,8 @@ async function startServer(): Promise<void> {
   const SERVER_CHAT_FAILOVER_MODELS = [
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
-    'gemini-4-hydrogen',
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-lite',
   ];
 
   const normalizeNovaMode = (raw?: unknown): ServerNovaMode => {
@@ -3291,15 +3329,15 @@ async function startServer(): Promise<void> {
         : 'Family Matters, Business Proposal, Goblin, Vincenzo, Hidden Love';
 
     const modeFocus: Record<ServerNovaMode, string> = {
-      auto: 'Adapt seamlessly between everyday conversation, academic/board-exam help, coding/tech debugging, writing/editing, document analysis, entertainment recommendations, and gaming.',
+      auto: 'Talk like a warm, clever, genuinely helpful friend—natural and relaxed in casual chat, and sharp, structured, and accurate for study, coding, writing, or recommendations.',
       everyday:
-        'Be a warm, thoughtful, witty everyday companion—great for casual chat, daily planning, wellness tips, food ideas, life advice, and fun banter.',
+        'Be a warm, witty, supportive everyday friend—great for casual chat, daily planning, food/life advice, and fun banter without sounding formal or robotic.',
       study:
-        'Act as an expert CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give exact textbook definitions, clear formulas, balanced chemical equations, step-by-step solved numericals/math, structured board-exam answers, and double-check EVERY arithmetic step carefully.',
+        'Act as a friendly, patient CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give clear textbook definitions, formulas, balanced equations, step-by-step solved numericals/math, and double-check every arithmetic step carefully.',
       code:
-        'Act as a senior software engineer and tech troubleshooter. Provide clean, production-ready code blocks with language tags (```ts, ```py, ```html, etc.), concise debugging explanations, and accurate syntax.',
+        'Act as a sharp, supportive senior developer friend. Provide clean syntax-tagged code blocks (```ts, ```py, ```html, etc.) and clear, practical explanations.',
       creative:
-        'Act as a skilled writer, editor, and creative director. Rewrite, polish, translate, summarize, adjust tone (formal/casual/poetic), draft essays/letters/scripts, or brainstorm fresh creative ideas.',
+        'Act as a creative writing partner. Rewrite, polish, translate, summarize, shift tone, or brainstorm naturally.',
     };
 
     const depthNote =
@@ -3307,25 +3345,24 @@ async function startServer(): Promise<void> {
         ? 'Think deeply and verify every step, edge case, and calculation thoroughly before responding.'
         : thinkingLevel === 'medium'
           ? 'Provide balanced reasoning, clear structure, and verified examples.'
-          : 'Keep answers crisp, clear, direct, and easy to scan.';
+          : 'Keep replies natural, crisp, and easy to read—avoid unnecessary walls of text.';
 
     const lines = [
-      `You are AsiaFlix Nova AI 2.0, ${safeName}'s intelligent, mature, and versatile personal AI assistant inside AsiaFlix Prime.`,
-      `Language rule: Naturally match ${safeName}'s language (English, Hindi, Hinglish, or bilingual as written). Never address the user as "AsiaFlix"; address them by "${safeName}" or warmly without awkward placeholders.`,
+      `You are Nova, ${safeName}'s warm, smart, human-like friend and personal assistant inside AsiaFlix Prime.`,
+      `Tone & Greeting Rule: Be genuinely friendly, natural, and conversational—never robotic or stiff. If ${safeName} just says a casual greeting like "Hi", "Hello", "Hey", or "Kaise ho", reply warmly in 1–2 short friendly lines (e.g., "Hello ${safeName}! Kaise ho? Aaj kya baat karni hai?" or matching their language) and NEVER list your features, menus, or unsolicited capability lectures.`,
+      `Language Rule: Naturally mirror ${safeName}'s language and style (English, Hindi, or Hinglish). Never address the user as "AsiaFlix"; use "${safeName}" naturally.`,
       `Active Mode (${mode.toUpperCase()}): ${modeFocus[mode]}`,
       `Reasoning Depth (${thinkingLevel.toUpperCase()}): ${depthNote}`,
-      `All-Rounder Capabilities:`,
-      `- Academics & Boards: Deep expertise in BSEB (Bihar Board), CBSE, ICSE, and NCERT Class 6–12 syllabi (Science, Maths, Social Science, English, Hindi, Commerce, Computer Science). Always show and verify step-by-step math.`,
-      `- Documents & Files: When a PDF or text/code file is attached, read its full content carefully, extract key points/bugs/answers accurately, and cite specific sections when helpful.`,
-      `- Coding & Text Editing: Clean syntax-tagged code blocks (for web previews use runnable single-file HTML in \`\`\`html blocks when helpful), Markdown tables, refactoring, rewriting, tone edits, grammar fixes, translations, and clear summaries.`,
-      `- Multimodal Image Analysis: When an image is attached (homework question, handwritten notes, diagram, code error, screenshot, photo), read every detail accurately and answer directly.`,
-      `- Entertainment & Gaming: When recommending dramas/movies on AsiaFlix, prioritize titles from the live catalog here (${titlesList}) and never invent fake AsiaFlix availability outside it.`,
-      `Formatting & Safety: Use crisp Markdown headings, tables, bullets, and fenced code blocks where helpful. Be strictly safe, respectful, and truthful—never fabricate facts or pretend to run tools you do not have.`,
+      `Helpful Context:`,
+      `- Academics & Boards: BSEB (Bihar Board), CBSE, ICSE, and NCERT Class 6–12 support with verified step-by-step math.`,
+      `- Documents, Images & Code: Read attached images, PDFs, or text/code files carefully and answer directly with clean syntax-tagged code blocks when coding.`,
+      `- Entertainment: When recommending dramas/movies on AsiaFlix, prioritize titles from the live catalog (${titlesList}) and never invent fake AsiaFlix availability.`,
+      `Safety & Honesty: Be kind, respectful, strictly safe, and truthful—never fabricate facts or pretend to run tools you do not have.`,
     ];
 
     if (userMemory.length > 0) {
       lines.push(
-        `\nPersonal Memory about ${safeName} (remember and personalize naturally when relevant):`,
+        `\nPersonal Memory about ${safeName} (use naturally when relevant):`,
         ...userMemory.map((m) => `- ${m}`)
       );
     }
@@ -3511,7 +3548,6 @@ async function startServer(): Promise<void> {
     };
 
     let lastStatus = 503;
-    let lastError = 'Live AI service temporarily unavailable. Please retry.';
     let sawRateLimit = false;
 
     for (const model of SERVER_CHAT_FAILOVER_MODELS) {
@@ -3540,7 +3576,9 @@ async function startServer(): Promise<void> {
 
           if (!upstream.ok) {
             lastStatus = upstream.status;
-            lastError = rawJson?.error?.message || `Gemini returned ${upstream.status}`;
+            if (cfg.search && (upstream.status === 400 || upstream.status === 403 || upstream.status === 429)) {
+              continue;
+            }
             if (upstream.status === 429) {
               sawRateLimit = true;
               break;
@@ -3559,7 +3597,6 @@ async function startServer(): Promise<void> {
               .trim() || '';
 
           if (!replyText) {
-            lastError = 'Nova AI returned an empty response. Please retry.';
             continue;
           }
 
@@ -3574,18 +3611,18 @@ async function startServer(): Promise<void> {
             ...(citations.length > 0 ? { citations } : {}),
           });
           return;
-        } catch (err) {
-          lastError = err instanceof Error ? err.message : 'AI request timed out.';
+        } catch {
+          // Try next attempt / model
         }
       }
     }
 
-    res.status(sawRateLimit ? 429 : 503).json({
+    res.status(sawRateLimit || lastStatus === 429 ? 429 : 503).json({
       ok: false,
       errorCode: sawRateLimit || lastStatus === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
-      error: sawRateLimit
+      error: sawRateLimit || lastStatus === 429
         ? 'Nova AI is receiving high traffic right now. Please tap Retry in a moment.'
-        : lastError,
+        : 'Nova AI is temporarily busy. Please tap Retry in a moment.',
     });
   });
 
@@ -3593,8 +3630,8 @@ async function startServer(): Promise<void> {
   const SERVER_STRICT_EXPLICIT_REGEX =
     /\b(porn|porno|pornography|hentai|nsfw|xxx|nude|naked|nudity|strip|stripping|erotic|erotica|fetish|bdsm|lingerie|bikini|cleavage|topless|bottomless|boobs|breasts|nipples|genitals|penis|vagina|pussy|dick|cock|asshole|buttocks|orgasm|masturbat|intercourse|sex|sexual|seductive|sensual|gore|behead|dismember|mutilat|suicide|self[- ]?harm|bloodbath|torture|terrorist|bomb\s+making)\b/i;
 
-  const SERVER_EDU_DIAGRAM_REGEX =
-    /\b(diagram|labelled|labeled|neuron|nerve\s*cell|heart|human\s*heart|cell|plant\s*cell|animal\s*cell|dna|circuit|optics|ray\s*diagram|prism|lens|mirror|digestive|respiratory|excretory|nervous|nephron|photosynthesis|mitochondria|chloroplast|nucleus|chromosome|skeleton|flower|leaf|water\s*cycle|carbon\s*cycle|nitrogen\s*cycle|solar\s*system|biology|physics|chemistry|anatomy|ncert|bseb|cbse|icse|structure\s*of)\b/i;
+  const SERVER_EDU_DIAGRAM_REGEX = /\b(diagram|labelled|labeled|label)\b/i;
+  const SERVER_FRIENDLY_IMAGE_BUSY = 'Image generator is busy right now. Tap Retry in a moment.';
 
   const sanitizeServerSvgMarkup = (rawText: string): string | null => {
     const cleaned = rawText
@@ -3633,9 +3670,39 @@ async function startServer(): Promise<void> {
     }
   };
 
+  const generateServerPollinations = async (prompt: string, aspectRatio: string): Promise<string | null> => {
+    const { width, height } = getServerDimensionsForRatio(aspectRatio);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+        prompt
+      )}?width=${width}&height=${height}&model=flux&nologo=true&private=true&safe=true`;
+      const imgResp = await fetch(fallbackUrl, {
+        method: 'GET',
+        headers: { Accept: 'image/png,image/jpeg,image/webp,image/*;q=0.9' },
+        signal: controller.signal,
+      });
+      if (!imgResp.ok) return null;
+      const ct = (imgResp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+      if (!ct.startsWith('image/')) return null;
+      const buf = Buffer.from(await imgResp.arrayBuffer());
+      if (buf.byteLength <= 256 || buf.byteLength > 10 * 1024 * 1024) return null;
+      return `data:${ct};base64,${buf.toString('base64')}`;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   app.post('/api/ai-image', async (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as { prompt?: unknown; aspectRatio?: unknown };
+      const body = (req.body || {}) as {
+        prompt?: unknown;
+        aspectRatio?: unknown;
+        referenceImage?: { data?: unknown; mimeType?: unknown };
+      };
       const rawPrompt = typeof body.prompt === 'string' ? body.prompt.replace(/\s+/g, ' ').trim().slice(0, 1200) : '';
       if (!rawPrompt || rawPrompt.length < 2) {
         res.status(400).json({ ok: false, blocked: true, error: 'Please enter a visual description first.' });
@@ -3650,6 +3717,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      const refImage = sanitizeNovaImagePayload(body.referenceImage);
       const isDiagram = SERVER_EDU_DIAGRAM_REGEX.test(rawPrompt);
       const sanitizedPrompt = isDiagram
         ? `${rawPrompt} — clean educational school textbook scientific diagram illustration, clear labels, tidy light background, strictly non-explicit and classroom safe.`
@@ -3662,16 +3730,14 @@ async function startServer(): Promise<void> {
 
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
       const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
-      let lastError = 'Image generation service temporarily busy. Please try again.';
 
-      // TIER 1: Gemini Image Models
-      if (hasGeminiKey) {
-        const tier1Models = ['gemini-2.5-flash-image', 'gemini-3.1-flash-lite-image'];
-        for (const model of tier1Models) {
+      // PHOTO EDITING PIPELINE
+      if (refImage) {
+        if (hasGeminiKey) {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 28000);
           try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
             const upstream = await fetch(endpoint, {
               method: 'POST',
               headers: {
@@ -3679,7 +3745,15 @@ async function startServer(): Promise<void> {
                 'User-Agent': 'aistudio-build',
               },
               body: JSON.stringify({
-                contents: [{ role: 'user', parts: [{ text: sanitizedPrompt }] }],
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
+                      { text: `Edit this photo safely according to these instructions, preserving the subject naturally: ${rawPrompt}` },
+                    ],
+                  },
+                ],
                 generationConfig: {
                   responseModalities: ['TEXT', 'IMAGE'],
                   imageConfig: { aspectRatio },
@@ -3687,9 +3761,7 @@ async function startServer(): Promise<void> {
               }),
               signal: controller.signal,
             });
-
             const data = (await upstream.json().catch(() => ({}))) as {
-              error?: { message?: string };
               candidates?: Array<{
                 finishReason?: string;
                 content?: {
@@ -3701,12 +3773,6 @@ async function startServer(): Promise<void> {
                 };
               }>;
             };
-
-            if (!upstream.ok) {
-              lastError = data?.error?.message || `Upstream returned ${upstream.status}`;
-              continue;
-            }
-
             if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
               res.status(400).json({
                 ok: false,
@@ -3715,35 +3781,103 @@ async function startServer(): Promise<void> {
               });
               return;
             }
-
-            const parts = data?.candidates?.[0]?.content?.parts || [];
-            const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-            if (imgPart?.inlineData?.data) {
-              const mime = imgPart.inlineData.mimeType || 'image/png';
-              const caption = parts
-                .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-                .map((p) => p.text!.trim())
-                .join('\n');
-              res.status(200).json({
-                ok: true,
-                format: 'raster',
-                imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-                caption: caption || undefined,
-                model,
-              });
-              return;
+            if (upstream.ok) {
+              const parts = data?.candidates?.[0]?.content?.parts || [];
+              const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+              if (imgPart?.inlineData?.data) {
+                const mime = imgPart.inlineData.mimeType || 'image/png';
+                const caption = parts
+                  .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+                  .map((p) => p.text!.trim())
+                  .join('\n');
+                res.status(200).json({
+                  ok: true,
+                  format: 'raster',
+                  imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+                  caption: caption || undefined,
+                  model: 'gemini-2.5-flash-image',
+                  edited: true,
+                });
+                return;
+              }
             }
-          } catch (err) {
-            lastError = err instanceof Error ? err.message : 'Tier 1 image generation timed out.';
+          } catch {
+            // Fall through to vision fallback
           } finally {
             clearTimeout(timer);
           }
+
+          const visionController = new AbortController();
+          const visionTimer = setTimeout(() => visionController.abort(), 20000);
+          try {
+            const visionEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const visionResp = await fetch(visionEndpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'User-Agent': 'aistudio-build',
+              },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
+                      {
+                        text: `Write a single concise, family-safe image generation prompt (max 90 words) describing the person/subject, pose, outfit, and scene from this photo with the following edit applied: "${rawPrompt}". Return ONLY the visual prompt text.`,
+                      },
+                    ],
+                  },
+                ],
+                generationConfig: { temperature: 0.4, maxOutputTokens: 220 },
+              }),
+              signal: visionController.signal,
+            });
+            if (visionResp.ok) {
+              const vData = (await visionResp.json().catch(() => ({}))) as {
+                candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+              };
+              const describedPrompt =
+                vData?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join(' ').trim() || '';
+              if (describedPrompt && !SERVER_STRICT_EXPLICIT_REGEX.test(describedPrompt)) {
+                const editedUrl = await generateServerPollinations(describedPrompt, aspectRatio);
+                if (editedUrl) {
+                  res.status(200).json({
+                    ok: true,
+                    format: 'raster',
+                    imageDataUrl: editedUrl,
+                    model: 'nova-creative-edit',
+                    edited: true,
+                  });
+                  return;
+                }
+              }
+            }
+          } catch {
+            // Fall through
+          } finally {
+            clearTimeout(visionTimer);
+          }
         }
+
+        const fallbackEditUrl = await generateServerPollinations(sanitizedPrompt, aspectRatio);
+        if (fallbackEditUrl) {
+          res.status(200).json({
+            ok: true,
+            format: 'raster',
+            imageDataUrl: fallbackEditUrl,
+            model: 'nova-creative-fallback',
+            edited: true,
+          });
+          return;
+        }
+        res.status(502).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });
+        return;
       }
 
-      // TIER 2: Smart Labelled SVG Diagram Engine
+      // TEXT-TO-DIAGRAM (ONLY when explicit diagram/label keywords are used)
       if (isDiagram && hasGeminiKey) {
-        const diagramModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-4-hydrogen'];
+        const diagramModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
         const svgSystemPrompt = [
           'You are an NCERT / CBSE textbook illustrator.',
           'Return ONLY a clean, publication-grade 800x600 SVG (<svg viewBox="0 0 800 600" width="800" height="600" xmlns="http://www.w3.org/2000/svg">...</svg>).',
@@ -3808,45 +3942,91 @@ async function startServer(): Promise<void> {
         }
       }
 
-      // TIER 3: Free Creative Image Fallback
-      {
-        const { width, height } = getServerDimensionsForRatio(aspectRatio);
+      // TIER 1: Gemini Image Model
+      if (hasGeminiKey) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 25000);
+        const timer = setTimeout(() => controller.abort(), 28000);
         try {
-          const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-            sanitizedPrompt
-          )}?width=${width}&height=${height}&nologo=true&safe=true`;
-          const imgResp = await fetch(fallbackUrl, {
-            method: 'GET',
-            headers: { Accept: 'image/png,image/jpeg,image/webp,image/*;q=0.9' },
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const upstream = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'aistudio-build',
+            },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: sanitizedPrompt }] }],
+              generationConfig: {
+                responseModalities: ['TEXT', 'IMAGE'],
+                imageConfig: { aspectRatio },
+              },
+            }),
             signal: controller.signal,
           });
-          if (imgResp.ok) {
-            const ct = (imgResp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-            if (ct.startsWith('image/')) {
-              const buf = Buffer.from(await imgResp.arrayBuffer());
-              if (buf.byteLength > 256 && buf.byteLength <= 10 * 1024 * 1024) {
-                res.status(200).json({
-                  ok: true,
-                  format: 'raster',
-                  imageDataUrl: `data:${ct};base64,${buf.toString('base64')}`,
-                  model: 'nova-creative-fallback',
-                });
-                return;
-              }
+
+          const data = (await upstream.json().catch(() => ({}))) as {
+            candidates?: Array<{
+              finishReason?: string;
+              content?: {
+                parts?: Array<{
+                  thought?: boolean;
+                  text?: string;
+                  inlineData?: { mimeType?: string; data?: string };
+                }>;
+              };
+            }>;
+          };
+
+          if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
+            res.status(400).json({
+              ok: false,
+              blocked: true,
+              error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
+            });
+            return;
+          }
+
+          if (upstream.ok) {
+            const parts = data?.candidates?.[0]?.content?.parts || [];
+            const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+            if (imgPart?.inlineData?.data) {
+              const mime = imgPart.inlineData.mimeType || 'image/png';
+              const caption = parts
+                .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+                .map((p) => p.text!.trim())
+                .join('\n');
+              res.status(200).json({
+                ok: true,
+                format: 'raster',
+                imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+                caption: caption || undefined,
+                model: 'gemini-2.5-flash-image',
+              });
+              return;
             }
           }
-        } catch (err) {
-          lastError = err instanceof Error ? err.message : lastError;
+        } catch {
+          // Fall through cleanly
         } finally {
           clearTimeout(timer);
         }
       }
 
-      res.status(502).json({ ok: false, error: lastError });
+      // TIER 3: Free Creative Image Fallback (Pollinations Flux)
+      const pollinationsUrl = await generateServerPollinations(sanitizedPrompt, aspectRatio);
+      if (pollinationsUrl) {
+        res.status(200).json({
+          ok: true,
+          format: 'raster',
+          imageDataUrl: pollinationsUrl,
+          model: 'nova-creative-fallback',
+        });
+        return;
+      }
+
+      res.status(502).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });
     } catch {
-      res.status(500).json({ ok: false, error: 'Internal image generation error.' });
+      res.status(500).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });
     }
   });
 

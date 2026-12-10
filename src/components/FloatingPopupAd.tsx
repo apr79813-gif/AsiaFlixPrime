@@ -116,23 +116,6 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
     doc.open();
     doc.write(adHtmlString);
     doc.close();
-
-    // Auto-close if ad creative is blocked or empty after 5s so no empty black box remains
-    const emptyCheckTimer = window.setTimeout(() => {
-      try {
-        const body = iframeRef.current?.contentWindow?.document?.body;
-        if (!body || body.querySelectorAll('iframe, img, a, ins, div, span, canvas').length === 0) {
-          setIsVisible(false);
-          setDismissedForThisVisit(true);
-        }
-      } catch {
-        // Cross-origin frame populated cleanly
-      }
-    }, 5000);
-
-    return () => {
-      window.clearTimeout(emptyCheckTimer);
-    };
   }, [isVisible, isEnabled, dismissedForThisVisit, renderCycle, adHtmlString]);
 
   const handleClose = () => {
@@ -188,7 +171,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
             </div>
 
             {/* Sleek Cinema Ad Stage */}
-            <div className="relative z-10 w-full flex flex-col items-center justify-center rounded-xl bg-black/50 border border-white/10 p-3 sm:p-4 overflow-hidden">
+            <div className="relative z-10 w-full flex flex-col items-center justify-center rounded-xl bg-black/50 border border-white/10 h-[54px] sm:h-auto p-1 sm:p-4 overflow-hidden">
               <iframe
                 key={`popup-center-${renderCycle}-${safeBannerKey}`}
                 ref={iframeRef}
@@ -197,7 +180,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
                 frameBorder={0}
                 width={728}
                 height={90}
-                className="mx-auto max-w-full overflow-hidden relative z-10 border-0 bg-transparent block transform scale-100 sm:scale-105"
+                className="mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.42] min-[400px]:scale-[0.50] sm:scale-[0.80] md:scale-100"
               />
             </div>
 
@@ -221,7 +204,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
   return (
     <aside
       aria-label="Floating Sponsored Widget"
-      className="fixed bottom-4 left-4 z-[65] max-w-[770px] w-[calc(100vw-240px)] min-w-[340px] animate-slide-up"
+      className="fixed bottom-4 left-4 z-[65] max-w-[770px] w-[calc(100vw-2rem)] sm:w-[calc(100vw-240px)] animate-slide-up"
     >
       <div className="p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_12px_40px_rgba(0,0,0,0.9)]">
         <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-3 relative overflow-hidden">
@@ -242,7 +225,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
             </button>
           </div>
 
-          <div className="relative z-10 w-full flex items-center justify-center overflow-hidden rounded-lg bg-black/40 p-1">
+          <div className="relative z-10 w-full flex items-center justify-center h-[52px] sm:h-auto overflow-hidden rounded-lg bg-black/40 p-1">
             <iframe
               key={`popup-floating-${renderCycle}-${safeBannerKey}`}
               ref={iframeRef}
@@ -251,7 +234,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
               frameBorder={0}
               width={728}
               height={90}
-              className="mx-auto max-w-full overflow-hidden relative z-10 border-0 bg-transparent block"
+              className="mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.42] min-[400px]:scale-[0.50] sm:scale-[0.80] md:scale-100"
             />
           </div>
         </div>

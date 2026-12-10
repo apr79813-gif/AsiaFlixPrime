@@ -886,11 +886,20 @@ function AppContent() {
     });
   }, [dramas, streamYearFilter]);
   const [installStatusFeedback, setInstallStatusFeedback] = useState<'idle' | 'installing' | 'adding' | 'installed'>('idle');
-  const [isInstallPage, setIsInstallPage] = useState<boolean>(() => checkIsInstallRoute());
-  const isInstallRoute = isInstallPage;
+  const [isInstallPage, setIsInstallPage] = useState<boolean>(
+    () => !detectInstalledAppMode() && checkIsInstallRoute()
+  );
+  const isInstallRoute = !isInstalledApp && isInstallPage;
   const [isAlreadyInstalledDevice, setIsAlreadyInstalledDevice] = useState<boolean>(() =>
     detectInstalledAppMode()
   );
+
+  useEffect(() => {
+    if (isInstalledApp && isInstallPage) {
+      safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
+      setIsInstallPage(false);
+    }
+  }, [isInstalledApp, isInstallPage]);
   const [webGateSelection, setWebGateSelection] = useState<{
     drama: DramaItem;
     epNum: number | null;
@@ -1045,28 +1054,26 @@ function AppContent() {
       try {
         const storedHash = localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY);
         const storedVersion = localStorage.getItem(APP_VERSION_STORAGE_KEY);
-        const runningBundleMatchesRemote =
-          Boolean(CURRENT_BUILD_HASH) && meta.buildHash === CURRENT_BUILD_HASH;
 
-        if (runningBundleMatchesRemote) {
-          // User is actively executing the exact latest bundle -> baseline is up to date
-          if (storedHash !== CURRENT_BUILD_HASH) {
-            localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, CURRENT_BUILD_HASH);
+        if (!storedHash || !storedVersion) {
+          // Initialize baseline ONLY on first run; never overwrite an existing older baseline until user clicks UPDATE NOW
+          const initHash = CURRENT_BUILD_HASH || computeClientBundleHash() || meta.buildHash;
+          const initVersion = LATEST_APP_VERSION;
+          if (!storedHash && initHash) {
+            localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, initHash);
+            setSeenBuildHash(initHash);
+          } else if (storedHash) {
+            setSeenBuildHash(storedHash);
           }
-          if (storedVersion !== LATEST_APP_VERSION) {
-            localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+          if (!storedVersion) {
+            localStorage.setItem(APP_VERSION_STORAGE_KEY, initVersion);
+            setInstalledAppVersion(initVersion);
+          } else {
+            setInstalledAppVersion(storedVersion);
           }
-          setSeenBuildHash(CURRENT_BUILD_HASH);
-          setInstalledAppVersion(LATEST_APP_VERSION);
-        } else if (!storedHash) {
-          // Initial load on an older cached bundle: save installed bundle as baseline, NOT remote meta.buildHash
-          localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, CURRENT_BUILD_HASH);
-          localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
-          setSeenBuildHash(CURRENT_BUILD_HASH);
-          setInstalledAppVersion(LATEST_APP_VERSION);
         } else {
           setSeenBuildHash(storedHash);
-          if (storedVersion) setInstalledAppVersion(storedVersion);
+          setInstalledAppVersion(storedVersion);
         }
       } catch {
         // ignore storage restrictions
@@ -1370,6 +1377,11 @@ function AppContent() {
     }
 
     const handleHashInstall = () => {
+      if (detectInstalledAppMode()) {
+        safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
+        setIsInstallPage(false);
+        return;
+      }
       if (isInstallRouteActive()) {
         safeSessionSet(INSTALL_INTENT_SESSION_KEY, '1');
         setIsInstallPage(true);

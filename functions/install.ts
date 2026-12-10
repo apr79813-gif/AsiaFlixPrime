@@ -15,14 +15,26 @@ interface PagesContext {
 
 export async function onRequestGet(context: PagesContext): Promise<Response> {
   const url = new URL(context.request.url);
-  const assetUrl = new URL('/index.html', url.origin);
-  const assetResp = await context.env.ASSETS.fetch(new Request(assetUrl.toString()));
-  const html = await assetResp.text();
+  const rootUrl = new URL('/', url.origin);
+  let assetResp = await context.env.ASSETS.fetch(new Request(rootUrl.toString(), { redirect: 'follow' }));
+  let html = assetResp.ok ? await assetResp.text() : '';
 
-  const headers = new Headers(assetResp.headers);
-  headers.set('Content-Type', 'text/html; charset=utf-8');
-  headers.set('Cache-Control', 'no-store');
-  return new Response(html, { status: 200, headers });
+  if (!html || !html.includes('<div id="root"')) {
+    const indexUrl = new URL('/index.html', url.origin);
+    const fallbackResp = await context.env.ASSETS.fetch(new Request(indexUrl.toString(), { redirect: 'follow' }));
+    if (fallbackResp.ok) {
+      assetResp = fallbackResp;
+      html = await fallbackResp.text();
+    }
+  }
+
+  return new Response(html, {
+    status: assetResp.ok ? 200 : assetResp.status || 500,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, max-age=0',
+    },
+  });
 }
 
 export async function onRequestHead(context: PagesContext): Promise<Response> {

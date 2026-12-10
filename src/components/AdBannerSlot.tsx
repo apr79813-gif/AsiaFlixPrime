@@ -200,26 +200,6 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     doc.open();
     doc.write(adHtmlString);
     doc.close();
-
-    const timer = window.setTimeout(() => {
-      try {
-        const body = iframeRef.current?.contentWindow?.document?.body;
-        if (!body) {
-          setAdUnavailable(true);
-          return;
-        }
-        const renderedNodes = body.querySelectorAll('iframe, img, a, ins, div, span, canvas');
-        if (renderedNodes.length === 0) {
-          setAdUnavailable(true);
-        }
-      } catch {
-        // Cross-origin frame populated cleanly — keep visible
-      }
-    }, 5000);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
   }, [isSlotVisible, adUnavailable, slot, adHtmlString]);
 
   // Execute Footer NativeBanner (with document.write iframe fallback if custom HTML uses document.write)
@@ -234,26 +214,13 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
       doc.open();
       doc.write(customNativeHtmlString);
       doc.close();
-
-      const timer = window.setTimeout(() => {
-        try {
-          const body = nativeIframeRef.current?.contentWindow?.document?.body;
-          if (!body || body.querySelectorAll('iframe, img, a, ins, div, span').length === 0) {
-            setAdUnavailable(true);
-          }
-        } catch {}
-      }, 5000);
-
-      return () => {
-        window.clearTimeout(timer);
-      };
+      return;
     }
 
     const host = nativeContainerRef.current;
     if (!host) return;
 
     host.replaceChildren();
-    let timerId: number | undefined;
 
     const customNative = adConfig?.customNativeHtml?.trim();
     if (customNative) {
@@ -279,16 +246,9 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
 
       host.appendChild(adScript);
       host.appendChild(containerDiv);
-
-      timerId = window.setTimeout(() => {
-        if (containerDiv.children.length === 0 && !containerDiv.textContent?.trim()) {
-          setAdUnavailable(true);
-        }
-      }, 5000);
     }
 
     return () => {
-      if (timerId !== undefined) window.clearTimeout(timerId);
       if (nativeContainerRef.current) {
         nativeContainerRef.current.replaceChildren();
       }
@@ -325,18 +285,18 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
           <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60%] h-24 rounded-full bg-[#a855f7]/[0.06] blur-3xl" />
 
           {/* VIP Neon Spotlight Header Bar */}
-          <div className="relative z-10 flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/[0.08]">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/[0.08]">
             <span
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_16px_rgba(229,9,20,0.45)] ${
-                isPhoneDevice ? 'text-[11px]' : 'text-[10px]'
+                isPhoneDevice ? 'text-[10px]' : 'text-[10px]'
               }`}
             >
               <span>🔥 VIP PARTNER SPOTLIGHT • SPECIAL OFFER</span>
             </span>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
               <span
                 className={`font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/[0.06] text-amber-300 border border-amber-400/25 ${
-                  isPhoneDevice ? 'text-[10px]' : 'text-[9px]'
+                  isPhoneDevice ? 'text-[9px]' : 'text-[9px]'
                 }`}
               >
                 SPONSORED SHOWCASE
@@ -370,7 +330,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               )}
 
               {/* Centered Scaled 728x90 Leaderboard Banner */}
-              <div className="shrink-0 flex items-center justify-center py-1.5 px-2 rounded-xl bg-black/40 border border-white/[0.07] shadow-inner">
+              <div className="w-full xl:w-auto min-w-0 flex items-center justify-center h-[54px] sm:h-auto overflow-hidden py-1 px-1 sm:px-2 rounded-xl bg-black/40 border border-white/[0.07] shadow-inner">
                 <iframe
                   key={`${slot}-${safeBannerKey}-${safeAdDomain}-${adConfig.customBannerHtml ? 'custom' : 'default'}`}
                   ref={iframeRef}
@@ -379,8 +339,8 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                   frameBorder={0}
                   width={728}
                   height={90}
-                  className={`mx-auto max-w-full overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center ${
-                    slot === 'modal' ? 'scale-100 sm:scale-105' : 'scale-105 sm:scale-110'
+                  className={`mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.44] min-[400px]:scale-[0.52] sm:scale-[0.82] md:scale-100 ${
+                    slot === 'modal' ? 'lg:scale-100' : 'lg:scale-105'
                   }`}
                 />
               </div>

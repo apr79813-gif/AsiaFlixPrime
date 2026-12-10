@@ -2,6 +2,9 @@
 
 interface PagesEnv {
   GEMINI_API_KEY?: string;
+  AI?: {
+    run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+  };
 }
 
 interface PagesContext {
@@ -55,7 +58,8 @@ const CORS_HEADERS: Record<string, string> = {
 const CHAT_FAILOVER_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-4-hydrogen',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
 ];
 
 function jsonResponse(payload: Record<string, unknown>, status = 200): Response {
@@ -146,11 +150,11 @@ function buildSystemInstruction(
       : 'Family Matters, Business Proposal, Goblin, Vincenzo, Hidden Love';
 
   const modeFocus: Record<NovaMode, string> = {
-    auto: 'Adapt seamlessly between everyday conversation, academic/board-exam help, coding/tech debugging, writing/editing, document analysis, entertainment recommendations, and gaming.',
-    everyday: 'Be a warm, thoughtful, witty everyday companion—great for casual chat, daily planning, wellness tips, food ideas, life advice, and fun banter.',
-    study: 'Act as an expert CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give exact textbook definitions, clear formulas, balanced chemical equations, step-by-step solved numericals/math, structured board-exam answers, and double-check EVERY arithmetic step carefully.',
-    code: 'Act as a senior software engineer and tech troubleshooter. Provide clean, production-ready code blocks with language tags (```ts, ```py, ```html, etc.), concise debugging explanations, and accurate syntax.',
-    creative: 'Act as a skilled writer, editor, and creative director. Rewrite, polish, translate, summarize, adjust tone (formal/casual/poetic), draft essays/letters/scripts, or brainstorm fresh creative ideas.',
+    auto: 'Talk like a warm, clever, genuinely helpful friend—natural and relaxed in casual chat, and sharp, structured, and accurate for study, coding, writing, or recommendations.',
+    everyday: 'Be a warm, witty, supportive everyday friend—great for casual chat, daily planning, food/life advice, and fun banter without sounding formal or robotic.',
+    study: 'Act as a friendly, patient CBSE, ICSE, BSEB (Bihar Board), and NCERT Class 6–12 tutor. Give clear textbook definitions, formulas, balanced equations, step-by-step solved numericals/math, and double-check every arithmetic step carefully.',
+    code: 'Act as a sharp, supportive senior developer friend. Provide clean syntax-tagged code blocks (```ts, ```py, ```html, etc.) and clear, practical explanations.',
+    creative: 'Act as a creative writing partner. Rewrite, polish, translate, summarize, shift tone, or brainstorm naturally.',
   };
 
   const depthNote =
@@ -158,25 +162,24 @@ function buildSystemInstruction(
       ? 'Think deeply and verify every step, edge case, and calculation thoroughly before responding.'
       : thinkingLevel === 'medium'
         ? 'Provide balanced reasoning, clear structure, and verified examples.'
-        : 'Keep answers crisp, clear, direct, and easy to scan.';
+        : 'Keep replies natural, crisp, and easy to read—avoid unnecessary walls of text.';
 
   const lines = [
-    `You are AsiaFlix Nova AI 2.0, ${safeName}'s intelligent, mature, and versatile personal AI assistant inside AsiaFlix Prime.`,
-    `Language rule: Naturally match ${safeName}'s language (English, Hindi, Hinglish, or bilingual as written). Never address the user as "AsiaFlix"; address them by "${safeName}" or warmly without awkward placeholders.`,
+    `You are Nova, ${safeName}'s warm, smart, human-like friend and personal assistant inside AsiaFlix Prime.`,
+    `Tone & Greeting Rule: Be genuinely friendly, natural, and conversational—never robotic or stiff. If ${safeName} just says a casual greeting like "Hi", "Hello", "Hey", or "Kaise ho", reply warmly in 1–2 short friendly lines (e.g., "Hello ${safeName}! Kaise ho? Aaj kya baat karni hai?" or matching their language) and NEVER list your features, menus, or unsolicited capability lectures.`,
+    `Language Rule: Naturally mirror ${safeName}'s language and style (English, Hindi, or Hinglish). Never address the user as "AsiaFlix"; use "${safeName}" naturally.`,
     `Active Mode (${mode.toUpperCase()}): ${modeFocus[mode]}`,
     `Reasoning Depth (${thinkingLevel.toUpperCase()}): ${depthNote}`,
-    `All-Rounder Capabilities:`,
-    `- Academics & Boards: Deep expertise in BSEB (Bihar Board), CBSE, ICSE, and NCERT Class 6–12 syllabi (Science, Maths, Social Science, English, Hindi, Commerce, Computer Science). Always show and verify step-by-step math.`,
-    `- Documents & Files: When a PDF or text/code file is attached, read its full content carefully, extract key points/bugs/answers accurately, and cite specific sections when helpful.`,
-    `- Coding & Text Editing: Clean syntax-tagged code blocks (for web previews use runnable single-file HTML in \`\`\`html blocks when helpful), Markdown tables, refactoring, rewriting, tone edits, grammar fixes, translations, and clear summaries.`,
-    `- Multimodal Image Analysis: When an image is attached (homework question, handwritten notes, diagram, code error, screenshot, photo), read every detail accurately and answer directly.`,
-    `- Entertainment & Gaming: When recommending dramas/movies on AsiaFlix, prioritize titles from the live catalog here (${titlesList}) and never invent fake AsiaFlix availability outside it.`,
-    `Formatting & Safety: Use crisp Markdown headings, tables, bullets, and fenced code blocks where helpful. Be strictly safe, respectful, and truthful—never fabricate facts or pretend to run tools you do not have.`,
+    `Helpful Context:`,
+    `- Academics & Boards: BSEB (Bihar Board), CBSE, ICSE, and NCERT Class 6–12 support with verified step-by-step math.`,
+    `- Documents, Images & Code: Read attached images, PDFs, or text/code files carefully and answer directly with clean syntax-tagged code blocks when coding.`,
+    `- Entertainment: When recommending dramas/movies on AsiaFlix, prioritize titles from the live catalog (${titlesList}) and never invent fake AsiaFlix availability.`,
+    `Safety & Honesty: Be kind, respectful, strictly safe, and truthful—never fabricate facts or pretend to run tools you do not have.`,
   ];
 
   if (userMemory.length > 0) {
     lines.push(
-      `\nPersonal Memory about ${safeName} (remember and personalize naturally when relevant):`,
+      `\nPersonal Memory about ${safeName} (use naturally when relevant):`,
       ...userMemory.map((m) => `- ${m}`)
     );
   }
@@ -262,12 +265,15 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   }
 
   const apiKey = (context.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+  const hasWorkersAi = Boolean(context.env.AI && typeof context.env.AI.run === 'function');
+
+  if (!hasGeminiKey && !hasWorkersAi) {
     return jsonResponse(
       {
         ok: false,
         errorCode: 'MISSING_KEY',
-        error: 'Live Gemini AI key (GEMINI_API_KEY) is not configured on the server.',
+        error: 'Live AI service is not configured on the server.',
       },
       503
     );
@@ -354,72 +360,112 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   };
 
   let lastStatus = 503;
-  let lastError = 'Live AI service temporarily unavailable. Please retry.';
   let sawRateLimit = false;
 
-  for (const model of CHAT_FAILOVER_MODELS) {
-    const attempts: Array<{ thinking: boolean; search: boolean }> = [
-      { thinking: true, search: webSearch },
-      { thinking: false, search: webSearch },
-    ];
-    if (webSearch) {
-      attempts.push({ thinking: false, search: false });
+  if (hasGeminiKey) {
+    for (const model of CHAT_FAILOVER_MODELS) {
+      const attempts: Array<{ thinking: boolean; search: boolean }> = [
+        { thinking: true, search: webSearch },
+        { thinking: false, search: webSearch },
+      ];
+      if (webSearch) {
+        attempts.push({ thinking: false, search: false });
+      }
+
+      for (const cfg of attempts) {
+        try {
+          const upstream = await callGeminiModel(model, cfg.thinking, cfg.search);
+          const rawJson = (await upstream.json().catch(() => ({}))) as {
+            error?: { message?: string };
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ text?: string; thought?: boolean }>;
+              };
+              groundingMetadata?: {
+                groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+              };
+            }>;
+          };
+
+          if (!upstream.ok) {
+            lastStatus = upstream.status;
+            // If google_search tool failed (400/403/429), retry the SAME model without google_search before switching models
+            if (cfg.search && (upstream.status === 400 || upstream.status === 403 || upstream.status === 429)) {
+              continue;
+            }
+            if (upstream.status === 429) {
+              sawRateLimit = true;
+              break; // Fail over to next model
+            }
+            if (upstream.status === 404 || upstream.status === 500 || upstream.status === 503) {
+              break; // Fail over to next model
+            }
+            // For 400 (unsupported thinkingConfig on this model), try next attempt combo
+            continue;
+          }
+
+          const replyText =
+            rawJson?.candidates?.[0]?.content?.parts
+              ?.filter((p) => !p?.thought)
+              ?.map((p) => p?.text || '')
+              .join('')
+              .trim() || '';
+
+          if (!replyText) {
+            continue;
+          }
+
+          const citations = cfg.search ? extractCitations(rawJson) : [];
+          return jsonResponse({
+            ok: true,
+            reply: replyText,
+            source: 'gemini',
+            model,
+            mode,
+            thinkingLevel,
+            ...(citations.length > 0 ? { citations } : {}),
+          });
+        } catch {
+          // Try next attempt / model
+        }
+      }
     }
+  }
 
-    for (const cfg of attempts) {
-      try {
-        const upstream = await callGeminiModel(model, cfg.thinking, cfg.search);
-        const rawJson = (await upstream.json().catch(() => ({}))) as {
-          error?: { message?: string };
-          candidates?: Array<{
-            content?: {
-              parts?: Array<{ text?: string; thought?: boolean }>;
-            };
-            groundingMetadata?: {
-              groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
-            };
-          }>;
-        };
+  // Final Fallback: Cloudflare Workers AI Llama-3.1-8B-Instruct
+  if (hasWorkersAi && context.env.AI) {
+    try {
+      const cfMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+        { role: 'system', content: systemInstructionText },
+        ...trimmedSeq.map((m) => ({
+          role: m.role === 'model' ? ('assistant' as const) : ('user' as const),
+          content: m.text || (m.image ? '[User attached an image]' : '[User attached a file]'),
+        })),
+      ];
+      const aiResult = (await context.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+        messages: cfMessages,
+        max_tokens: 1024,
+        temperature: mode === 'code' || mode === 'study' ? 0.45 : 0.72,
+      })) as { response?: string; result?: { response?: string } } | string | null;
 
-        if (!upstream.ok) {
-          lastStatus = upstream.status;
-          lastError = rawJson?.error?.message || `Gemini returned ${upstream.status}`;
-          if (upstream.status === 429) {
-            sawRateLimit = true;
-            break; // Immediately fail over to next model
-          }
-          if (upstream.status === 404 || upstream.status === 500 || upstream.status === 503) {
-            break; // Immediately fail over to next model
-          }
-          // For 400 (unsupported thinkingConfig/tools on this model), allow next attempt combo
-          continue;
-        }
+      const fallbackReply = (
+        typeof aiResult === 'string'
+          ? aiResult
+          : aiResult?.response || aiResult?.result?.response || ''
+      ).trim();
 
-        const replyText =
-          rawJson?.candidates?.[0]?.content?.parts
-            ?.filter((p) => !p?.thought)
-            ?.map((p) => p?.text || '')
-            .join('')
-            .trim() || '';
-
-        if (!replyText) {
-          lastError = 'Nova AI returned an empty response. Please retry.';
-          continue;
-        }
-
-        const citations = cfg.search ? extractCitations(rawJson) : [];
+      if (fallbackReply) {
         return jsonResponse({
           ok: true,
-          reply: replyText,
-          source: 'gemini',
-          model,
+          reply: fallbackReply,
+          source: 'workers-ai',
+          model: '@cf/meta/llama-3.1-8b-instruct',
           mode,
           thinkingLevel,
-          ...(citations.length > 0 ? { citations } : {}),
         });
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : 'AI request timed out.';
       }
+    } catch {
+      // Fall through to friendly busy message
     }
   }
 
@@ -427,10 +473,10 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     {
       ok: false,
       errorCode: sawRateLimit || lastStatus === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
-      error: sawRateLimit
+      error: sawRateLimit || lastStatus === 429
         ? 'Nova AI is receiving high traffic right now. Please tap Retry in a moment.'
-        : lastError,
+        : 'Nova AI is temporarily busy. Please tap Retry in a moment.',
     },
-    sawRateLimit ? 429 : 503
+    sawRateLimit || lastStatus === 429 ? 429 : 503
   );
 }

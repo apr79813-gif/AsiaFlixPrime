@@ -1275,7 +1275,9 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
         });
       }
 
-      setIsImageModeActive(false);
+      if (!isImage) {
+        setIsImageModeActive(false);
+      }
       setQuotaNotice(null);
       window.setTimeout(() => inputRef.current?.focus(), 50);
     } catch (err) {
@@ -1339,10 +1341,20 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
       }
 
       try {
+        const imageRequestBody: Record<string, unknown> = {
+          prompt: latestPromptText,
+          aspectRatio: '1:1',
+        };
+        if (attachmentForLatest?.kind === 'image' && attachmentForLatest.base64) {
+          imageRequestBody.referenceImage = {
+            data: attachmentForLatest.base64,
+            mimeType: attachmentForLatest.mimeType,
+          };
+        }
         const resp = await fetch('/api/ai-image', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: latestPromptText, aspectRatio: '1:1' }),
+          body: JSON.stringify(imageRequestBody),
         });
         const data = (await resp.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -1351,6 +1363,7 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
           svgMarkup?: string;
           caption?: string;
           error?: string;
+          edited?: boolean;
         };
 
         if (resp.ok && data.ok && data.format === 'svg' && data.svgMarkup) {
@@ -1371,10 +1384,11 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
           );
         } else if (resp.ok && data.ok && data.imageDataUrl) {
           const watermarked = await stampAsiaFlixCornerWatermark(data.imageDataUrl);
+          const isEdited = Boolean(data.edited || attachmentForLatest?.kind === 'image');
           const imgAssistantMsg: NovaChatMessage = {
             id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             role: 'assistant',
-            text: data.caption || `Generated image for: **${latestPromptText}**`,
+            text: data.caption || `${isEdited ? 'Edited' : 'Generated'} image for: **${latestPromptText}**`,
             createdAt: Date.now(),
             generatedImageDataUrl: watermarked,
           };
@@ -1605,7 +1619,8 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
           : '');
 
     const shouldGenerateImage =
-      !attached && (isImageModeActive || EXPLICIT_IMAGE_GEN_INTENT_REGEX.test(effectiveText));
+      (isImageModeActive && (!attached || attached.kind === 'image')) ||
+      (!attached && EXPLICIT_IMAGE_GEN_INTENT_REGEX.test(effectiveText));
 
     if (!shouldGenerateImage) {
       const currentQuota = loadDailyQuota(userIdKey);
@@ -1711,11 +1726,26 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
       )
     );
 
+    let retryAttachment: PendingAttachment | null = null;
+    if (shouldGenImage && lastUser.attachedImageDataUrl) {
+      const dataMatch = lastUser.attachedImageDataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+      if (dataMatch) {
+        retryAttachment = {
+          kind: 'image',
+          name: 'reference.jpg',
+          mimeType: dataMatch[1],
+          dataUrl: lastUser.attachedImageDataUrl,
+          base64: dataMatch[2],
+          sizeLabel: '',
+        };
+      }
+    }
+
     await executeAssistantPipeline(
       targetThreadId,
       historyUpToPrompt,
       lastUser.text,
-      null,
+      retryAttachment,
       shouldGenImage
     );
   };
@@ -1746,15 +1776,31 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
     );
 
     const shouldGenImage =
-      !updatedUserMsg.attachedImageDataUrl &&
-      !updatedUserMsg.attachedDocMeta &&
-      EXPLICIT_IMAGE_GEN_INTENT_REGEX.test(edited);
+      (isImageModeActive && !updatedUserMsg.attachedDocMeta) ||
+      (!updatedUserMsg.attachedImageDataUrl &&
+        !updatedUserMsg.attachedDocMeta &&
+        EXPLICIT_IMAGE_GEN_INTENT_REGEX.test(edited));
+
+    let editedImgAttachment: PendingAttachment | null = null;
+    if (shouldGenImage && updatedUserMsg.attachedImageDataUrl) {
+      const dataMatch = updatedUserMsg.attachedImageDataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+      if (dataMatch) {
+        editedImgAttachment = {
+          kind: 'image',
+          name: 'reference.jpg',
+          mimeType: dataMatch[1],
+          dataUrl: updatedUserMsg.attachedImageDataUrl,
+          base64: dataMatch[2],
+          sizeLabel: '',
+        };
+      }
+    }
 
     await executeAssistantPipeline(
       targetThreadId,
       truncatedHistory,
       edited,
-      null,
+      editedImgAttachment,
       shouldGenImage
     );
   };
@@ -1811,7 +1857,7 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
       {/* Top Dark-Slate Header */}
       <header className="relative z-20 shrink-0 bg-[#0B0D14]/95 backdrop-blur-xl border-b border-white/10 px-3 sm:px-5 py-2.5">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex flex-1 items-center gap-2 sm:gap-2.5 min-w-0 overflow-hidden">
             <button
               type="button"
               onClick={() => setIsHistoryOpen((prev) => !prev)}
@@ -1828,16 +1874,16 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
 
             <NovaBoyAvatar size="sm" showOnlineDot />
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h2 className="text-sm sm:text-[15px] font-bold tracking-tight text-white whitespace-nowrap">
+            <div className="flex-1 min-w-0 overflow-hidden">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h2 className="text-sm sm:text-[15px] font-bold tracking-tight text-white truncate">
                   AsiaFlix Nova AI
                 </h2>
-                <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/25 text-[9px] font-bold text-sky-300 uppercase">
+                <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/25 text-[9px] font-bold text-sky-300 uppercase shrink-0">
                   2.0
                 </span>
                 {savedHistoryThreads.length > 0 && (
-                  <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#131724] border border-white/10 text-[10px] font-semibold text-zinc-300">
+                  <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#131724] border border-white/10 text-[10px] font-semibold text-zinc-300 shrink-0">
                     <History className="w-2.5 h-2.5 text-zinc-400" />
                     {savedHistoryThreads.length}
                   </span>
@@ -2742,8 +2788,13 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setIsImageModeActive((prev) => !prev);
-                    if (!isImageModeActive) setPendingAttachment(null);
+                    setIsImageModeActive((prev) => {
+                      const next = !prev;
+                      if (next && pendingAttachment && pendingAttachment.kind !== 'image') {
+                        setPendingAttachment(null);
+                      }
+                      return next;
+                    });
                     window.setTimeout(() => inputRef.current?.focus(), 40);
                   }}
                   className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
@@ -2794,7 +2845,9 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
                   isListening
                     ? `Listening (${voiceLang === 'hi-IN' ? 'Hindi' : 'English'})...`
                     : isImageModeActive
-                      ? 'Describe a clean image or NCERT diagram to generate...'
+                      ? pendingAttachment?.kind === 'image'
+                        ? 'Describe how to edit this photo...'
+                        : 'Describe a clean image or NCERT diagram to generate...'
                       : activeModeMeta.placeholder
                 }
                 className="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none min-w-0 px-1"

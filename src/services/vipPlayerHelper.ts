@@ -1,4 +1,9 @@
 import { AudioType, DramaItem, MusicVideoItem } from '../types/drama';
+import {
+  buildPixeldrainProxyUrl,
+  isPixeldrainHostname,
+  parsePixeldrainUrl,
+} from './pixeldrainHelper';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -941,12 +946,10 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
     return `https://drive.google.com/uc?export=download&id=${gdriveDirectMatch[1]}`;
   }
 
-  // 5. Pixeldrain share/embed/api URL -> official direct file URL (never ?embed)
-  const pixeldrainDirectMatch = trimmed.match(
-    /https?:\/\/(www\.)?pixeldrain\.(com|dev)\/(u|api\/file)\/([a-zA-Z0-9_-]+)/i
-  );
-  if (pixeldrainDirectMatch) {
-    return `https://pixeldrain.com/api/file/${pixeldrainDirectMatch[4]}`;
+  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> preserve CDN host & query params
+  const pdParsed = parsePixeldrainUrl(trimmed);
+  if (pdParsed) {
+    return pdParsed.directStreamUrl;
   }
 
   return trimmed;
@@ -1246,6 +1249,9 @@ export function buildProxiedMediaUrl(rawUrl: string): string {
       'googleusercontent.com',
       'archive.org',
     ];
+    if (isPixeldrainHostname(host)) {
+      return buildPixeldrainProxyUrl(trimmed);
+    }
     if (proxyHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
       return `/api/okru-proxy?url=${encodeURIComponent(trimmed)}&ref=${encodeURIComponent(`${parsed.origin}/`)}`;
     }
@@ -1424,15 +1430,12 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
   }
 
-  // Official Pixeldrain direct file URL (.mkv / .mp4 / .webm) -> native HTML5 <video> (never ?embed)
-  const pixeldrainMatch = trimmed.match(
-    /https?:\/\/(www\.)?pixeldrain\.(com|dev)\/(u|api\/file)\/([a-zA-Z0-9_-]+)/i
-  );
-  if (pixeldrainMatch) {
-    const fileId = pixeldrainMatch[4];
+  // Pixeldrain multi-CDN direct API / share / filesystem URL -> native HTML5 <video> (never iframe)
+  const pdParsed = parsePixeldrainUrl(trimmed);
+  if (pdParsed) {
     return {
       type: 'video',
-      src: `https://pixeldrain.com/api/file/${fileId}`,
+      src: pdParsed.directStreamUrl,
       mirrors: [],
       isDirectVideo: true,
       isExternalEmbed: false,
@@ -1667,7 +1670,7 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     /\.(mp4|m3u8|webm|ogg|mkv|mov|mp3|m4a|wav|aac)$/i.test(pathWithoutQuery) ||
     (lowerUrl.includes('huggingface.co') && lowerUrl.includes('/resolve/')) ||
     (lowerUrl.includes('archive.org') && lowerUrl.includes('/download/')) ||
-    lowerUrl.includes('pixeldrain.com/api/file/') ||
+    Boolean(parsePixeldrainUrl(trimmed)) ||
     lowerUrl.includes('raw.githubusercontent.com') ||
     lowerUrl.includes('cdn.jsdelivr.net') ||
     lowerUrl.includes('r2.dev') ||

@@ -546,6 +546,8 @@ export interface AdConfig {
   showFooterNative: boolean;
   showPopupAd: boolean;
   popupIntervalSeconds: number;
+  showVideoAds?: boolean;
+  showMidCatalogBanners?: boolean;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -564,7 +566,23 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   showFooterNative: true,
   showPopupAd: true,
   popupIntervalSeconds: 90,
+  showVideoAds: true,
+  showMidCatalogBanners: true,
 };
+
+export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 60) return [];
+  if (durationSeconds < 75 * 60) {
+    // Under 75 minutes: 2 breaks at 33% and 66%
+    return [0.33, 0.66];
+  }
+  if (durationSeconds <= 145 * 60) {
+    // 75 to 145 minutes: 3 breaks at 25%, 50%, and 75%
+    return [0.25, 0.5, 0.75];
+  }
+  // Over 145 minutes: 4 breaks at 20%, 40%, 60%, and 80%
+  return [0.2, 0.4, 0.6, 0.8];
+}
 
 function normalizeAdConfig(raw: any): AdConfig {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_AD_CONFIG };
@@ -617,6 +635,9 @@ function normalizeAdConfig(raw: any): AdConfig {
         : true,
     showPopupAd: raw.showPopupAd !== undefined ? Boolean(raw.showPopupAd) : true,
     popupIntervalSeconds: safeInterval,
+    showVideoAds: raw.showVideoAds !== undefined ? Boolean(raw.showVideoAds) : true,
+    showMidCatalogBanners:
+      raw.showMidCatalogBanners !== undefined ? Boolean(raw.showMidCatalogBanners) : true,
   };
 }
 

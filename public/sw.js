@@ -275,6 +275,13 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname.startsWith('/api/')) return;
 
+  if (url.pathname === '/version.json' || url.pathname.endsWith('/version.json')) {
+    event.respondWith(
+      fetchWithTimeout(new Request(req, { cache: 'no-store' })).catch(() => Response.error())
+    );
+    return;
+  }
+
   if (req.mode === 'navigate') {
     event.respondWith(
       fetchWithTimeout(req)

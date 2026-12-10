@@ -319,7 +319,7 @@ const collectTargetChatIds = (body: Record<string, unknown>, env: Env): string[]
   }
   if (rawTargets.length === 0) {
     const envChat = (env.TELEGRAM_STREAM_CHAT_ID || '').trim();
-    const envMain = (env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
+    const envMain = (env.TELEGRAM_MAIN_CHANNEL_ID || '-1005611533450').trim();
     const defaults = envChat
       ? envChat
           .split(',')

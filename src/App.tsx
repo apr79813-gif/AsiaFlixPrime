@@ -2771,7 +2771,7 @@ function AppContent() {
       withTimeout(fetchAdConfigFromSupabase(), 5000),
       withTimeout(cleanupOldSpamNotificationsFromSupabase(), 5000),
       withTimeout(fetchNotificationsFromSupabase(), 5000),
-      withTimeout(fetchGoogleSheetData(), 8000),
+      withTimeout(fetchGoogleSheetData(), 18000),
       withTimeout(fetchDramasFromSupabase(), 5000),
     ]);
 
@@ -2794,7 +2794,30 @@ function AppContent() {
     }
 
     const sheetSucceeded = sheetRes.status === 'fulfilled' && Boolean(sheetRes.value?.success);
-    if (!sheetSucceeded && sbDramasRes.status === 'fulfilled' && sbDramasRes.value && sbDramasRes.value.length > 0) {
+    const hasLoadedDramas = dramasRef.current.length > 0;
+    const instantCached = loadCachedCatalog();
+    const hasInstantCached = Boolean(instantCached && instantCached.length > 0);
+    let hasLegacyCuratedCache = false;
+    try {
+      const rawCurated = safeStorageGet('asiaflix_curated_dramas_v4');
+      if (rawCurated) {
+        const parsedCurated = JSON.parse(rawCurated);
+        hasLegacyCuratedCache = Array.isArray(parsedCurated) && parsedCurated.length > 0;
+      }
+    } catch {
+      hasLegacyCuratedCache = false;
+    }
+
+    // Never let Supabase fallback rows overwrite an already-loaded or cached Google Sheet catalog
+    if (
+      !sheetSucceeded &&
+      !hasLoadedDramas &&
+      !hasInstantCached &&
+      !hasLegacyCuratedCache &&
+      sbDramasRes.status === 'fulfilled' &&
+      sbDramasRes.value &&
+      sbDramasRes.value.length > 0
+    ) {
       mergePreservingCuratedAndCustom(sbDramasRes.value);
     }
   };
@@ -3156,24 +3179,32 @@ function AppContent() {
     ];
 
     try {
-      let text = '';
-      for (const candidate of candidateUrls) {
-        const abortCtrl = new AbortController();
-        const timeoutId = window.setTimeout(() => abortCtrl.abort(), 5000);
-        try {
-          const res = await fetch(candidate, { cache: 'no-store', signal: abortCtrl.signal });
-          if (res.ok) {
-            const body = await res.text();
-            if (body && body.length >= 50 && !body.trim().startsWith('<!DOCTYPE') && !body.trim().startsWith('<html')) {
-              text = body;
-              break;
+      const tryFetchSheetCsv = async (perCandidateMs: number): Promise<string> => {
+        for (const candidate of candidateUrls) {
+          const abortCtrl = new AbortController();
+          const timeoutId = window.setTimeout(() => abortCtrl.abort(), perCandidateMs);
+          try {
+            const res = await fetch(candidate, { cache: 'no-store', signal: abortCtrl.signal });
+            if (res.ok) {
+              const body = await res.text();
+              if (body && body.length >= 50 && !body.trim().startsWith('<!DOCTYPE') && !body.trim().startsWith('<html')) {
+                return body;
+              }
             }
+          } catch {
+            // Silent fallback
+          } finally {
+            window.clearTimeout(timeoutId);
           }
-        } catch {
-          // Silent fallback
-        } finally {
-          window.clearTimeout(timeoutId);
         }
+        return '';
+      };
+
+      let text = await tryFetchSheetCsv(8000);
+      if (!text) {
+        // 1 automatic silent retry before giving up so transient slow connections preserve episodes & streams
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
+        text = await tryFetchSheetCsv(7500);
       }
 
       if (!text) {
@@ -4552,6 +4583,19 @@ function AppContent() {
 
       // Reverse catalog array so the bottom-most row of the Google Sheet appears FIRST (#1) everywhere
       const uniqueParsed = Array.from(parsedDramasMap.values()).reverse();
+      const prevValidCount = dramasRef.current.length || loadCachedCatalog()?.length || 0;
+      if (prevValidCount > 0 && uniqueParsed.length < Math.ceil(prevValidCount * 0.5)) {
+        setSheetSyncState((prev) => ({
+          ...prev,
+          isSyncing: false,
+          error: 'Ignored partial Sheet response to keep full catalog intact.',
+        }));
+        return {
+          success: false,
+          count: dramasRef.current.length,
+          error: 'Partial sheet response ignored to keep cached episodes & streams intact.',
+        };
+      }
       if (uniqueParsed.length > 0) {
         mergePreservingCuratedAndCustom(uniqueParsed);
 
@@ -6005,6 +6049,7 @@ function AppContent() {
             isTopOne={dramas[0]?.id === selectedDrama.id || selectedDrama.spotlightTag === 'TOP #1'}
             onSubscribeDubAlert={handleSubscribeDubAlert}
             customLogoUrl={customLogoUrl}
+            adConfig={adConfig}
             onReportIssue={() => {
               handleCloseDrama();
               setIsSupportOpen(true);
@@ -6847,6 +6892,9 @@ function AppContent() {
               isWebPortal={true}
             />
 
+            {/* AD SLOT MID 1: WEBSITE-ONLY RESPONSIVE LEADERBOARD BANNER */}
+            <AdBannerSlot slot="mid_1" adConfig={adConfig} isPhoneDevice={isPhoneDevice} />
+
             {/* 7. K-Dramas (Korean) */}
             <DramaRow
               id="sec-kdrama"
@@ -6918,6 +6966,9 @@ function AppContent() {
               isPhoneDevice={isPhoneDevice}
               isWebPortal={true}
             />
+
+            {/* AD SLOT MID 2: WEBSITE-ONLY RESPONSIVE LEADERBOARD BANNER */}
+            <AdBannerSlot slot="mid_2" adConfig={adConfig} isPhoneDevice={isPhoneDevice} />
 
             {/* 10. Completed Full Series (Binge Ready) */}
             <DramaRow

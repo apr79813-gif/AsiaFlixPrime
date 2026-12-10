@@ -736,7 +736,7 @@ async function startServer(): Promise<void> {
     }
     if (rawTargets.length === 0) {
       const envChat = (process.env.TELEGRAM_STREAM_CHAT_ID || '').trim();
-      const envMain = (process.env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
+      const envMain = (process.env.TELEGRAM_MAIN_CHANNEL_ID || '-1005611533450').trim();
       const defaults = envChat
         ? envChat
             .split(',')
@@ -811,7 +811,7 @@ async function startServer(): Promise<void> {
         lowerChat === 'https://t.me/+yjH68lvfrt9hzdvl' ||
         chatId === '9127939787' ||
         chatId === '-1005623977250' ||
-        chatId === '-1003730319875'
+        chatId === '-1005611533450'
       ) {
         res.status(403).json({ ok: false, error: 'Support messages cannot be posted to public stream channels.' });
         return;
@@ -1451,7 +1451,7 @@ async function startServer(): Promise<void> {
         body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
       }
       if (rawTargets.length === 0) {
-        rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1003730319875');
+        rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1005611533450');
       }
       const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
       if (targetChats.length === 0) {

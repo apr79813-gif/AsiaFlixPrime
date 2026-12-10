@@ -200,6 +200,11 @@ import {
 } from '../services/vipPlayerHelper';
 import { VideoEngagementBar } from './VideoEngagementBar';
 import { useAppTranslation } from '../services/i18nEngine';
+import {
+  AdConfig,
+  DEFAULT_AD_CONFIG,
+  getMidRollAdBreakThresholds,
+} from '../services/supabaseService';
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
 
@@ -240,6 +245,7 @@ interface DramaDetailModalProps {
   isUnder18?: boolean;
   vipProfileId?: string | null;
   vipDob?: string | null;
+  adConfig?: AdConfig;
 }
 
 export interface VideoMirrorOption {
@@ -442,6 +448,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   isUnder18,
   vipProfileId = null,
   vipDob = null,
+  adConfig = DEFAULT_AD_CONFIG,
 }) => {
   const { t } = useAppTranslation();
   const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
@@ -780,6 +787,133 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       // ignore pause errors
     }
   }, [screenTimeStatus.isLimitReached]);
+
+  const [activeMidRollAd, setActiveMidRollAd] = useState<{
+    breakIdx: number;
+    totalBreaks: number;
+    remainingSec: number;
+    resumeTime: number;
+  } | null>(null);
+  const activeMidRollAdRef = useRef<{
+    breakIdx: number;
+    totalBreaks: number;
+    remainingSec: number;
+    resumeTime: number;
+  } | null>(null);
+  const shownMidRollBreaksRef = useRef<Set<number>>(new Set());
+  const midRollIframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    activeMidRollAdRef.current = activeMidRollAd;
+  }, [activeMidRollAd]);
+
+  const finishOrSkipMidRollAd = () => {
+    const currentAd = activeMidRollAdRef.current;
+    if (!currentAd) return;
+    const resumeTarget = currentAd.resumeTime;
+    activeMidRollAdRef.current = null;
+    setActiveMidRollAd(null);
+    const vid = videoRef.current;
+    if (vid) {
+      if (
+        Number.isFinite(resumeTarget) &&
+        resumeTarget > 0 &&
+        Math.abs(vid.currentTime - resumeTarget) > 1.2
+      ) {
+        try {
+          vid.currentTime = resumeTarget;
+        } catch {
+          // Ignore seek restrictions
+        }
+      }
+      vid.play().catch(() => {
+        vid.muted = true;
+        vid.play().catch(() => {});
+      });
+      syncAudioToVideo(true, true);
+    }
+  };
+
+  useEffect(() => {
+    shownMidRollBreaksRef.current = new Set();
+    activeMidRollAdRef.current = null;
+    setActiveMidRollAd(null);
+  }, [drama?.id, activeStreamEp, activeAudio]);
+
+  useEffect(() => {
+    if (!isStreamUnlocked) {
+      activeMidRollAdRef.current = null;
+      setActiveMidRollAd(null);
+    }
+  }, [isStreamUnlocked]);
+
+  useEffect(() => {
+    if (!activeMidRollAd) return;
+    const timerId = window.setInterval(() => {
+      setActiveMidRollAd((prev) => {
+        if (!prev) return null;
+        if (prev.remainingSec <= 1) {
+          window.setTimeout(() => {
+            finishOrSkipMidRollAd();
+          }, 0);
+          return prev;
+        }
+        return { ...prev, remainingSec: prev.remainingSec - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [Boolean(activeMidRollAd), activeMidRollAd?.breakIdx]);
+
+  const midRollCreativeHtml = useMemo(() => {
+    const customHtml = adConfig?.customBannerHtml?.trim();
+    if (customHtml) {
+      return `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;display:flex;justify-content:center;align-items:center;overflow:hidden;}</style>
+  </head>
+  <body>${customHtml}</body>
+</html>`;
+    }
+    const safeKey =
+      (adConfig?.banner728Key || DEFAULT_AD_CONFIG.banner728Key).trim().replace(/[^a-zA-Z0-9_-]/g, '') ||
+      DEFAULT_AD_CONFIG.banner728Key;
+    const safeDomain =
+      (adConfig?.adDomain || DEFAULT_AD_CONFIG.adDomain)
+        .trim()
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/.*$/, '')
+        .replace(/[^a-zA-Z0-9.-]/g, '') || DEFAULT_AD_CONFIG.adDomain;
+    return `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;display:flex;justify-content:center;align-items:center;overflow:hidden;}</style>
+  </head>
+  <body>
+    <script type="text/javascript">
+      atOptions = {
+        'key' : '${safeKey}',
+        'format' : 'iframe',
+        'height' : 90,
+        'width' : 728,
+        'params' : {}
+      };
+    </script>
+    <script type="text/javascript" src="https://${safeDomain}/${safeKey}/invoke.js"></script>
+  </body>
+</html>`;
+  }, [adConfig?.customBannerHtml, adConfig?.banner728Key, adConfig?.adDomain]);
+
+  useEffect(() => {
+    if (!activeMidRollAd) return;
+    const doc = midRollIframeRef.current?.contentWindow?.document;
+    if (!doc) return;
+    doc.open();
+    doc.write(midRollCreativeHtml);
+    doc.close();
+  }, [activeMidRollAd?.breakIdx, midRollCreativeHtml]);
 
   useEffect(() => {
     autoSwitchAttemptRef.current = 0;
@@ -5984,6 +6118,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                     return;
                   }
+                  if (activeMidRollAdRef.current) {
+                    if (!vid.paused) vid.pause();
+                    if (audioRef.current && !audioRef.current.paused) audioRef.current.pause();
+                    return;
+                  }
                   const nowTimeTick = Date.now();
                   if (nowTimeTick - lastTimeCommitMsRef.current >= 250 || vid.paused) {
                     lastTimeCommitMsRef.current = nowTimeTick;
@@ -5994,6 +6133,51 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         try {
                           setBufferedEnd(vid.buffered.end(vid.buffered.length - 1));
                         } catch {}
+                      }
+                    }
+                  }
+                  // Duration-Based YouTube-Style Skippable Mid-Roll Video Ad Breaks
+                  if (
+                    adConfig?.enabled &&
+                    adConfig?.showVideoAds !== false &&
+                    isStreamUnlocked &&
+                    !videoPlaybackError &&
+                    !screenTimeStatus.isLimitReached &&
+                    !vid.paused &&
+                    !vid.ended &&
+                    Number.isFinite(vid.duration) &&
+                    vid.duration >= 60
+                  ) {
+                    const breakThresholds = getMidRollAdBreakThresholds(vid.duration);
+                    if (breakThresholds.length > 0) {
+                      const progressRatio = vid.currentTime / vid.duration;
+                      let triggerIdx = -1;
+                      for (let i = 0; i < breakThresholds.length; i++) {
+                        if (progressRatio >= breakThresholds[i] && !shownMidRollBreaksRef.current.has(i)) {
+                          triggerIdx = i;
+                        }
+                      }
+                      if (triggerIdx >= 0) {
+                        for (let j = 0; j <= triggerIdx; j++) {
+                          if (progressRatio >= breakThresholds[j]) {
+                            shownMidRollBreaksRef.current.add(j);
+                          }
+                        }
+                        const pauseTimestamp = vid.currentTime;
+                        try {
+                          vid.pause();
+                          if (audioRef.current && !audioRef.current.paused) audioRef.current.pause();
+                          voiceEngineRef.current?.onPausedOrEnded();
+                        } catch {}
+                        const nextBreak = {
+                          breakIdx: triggerIdx,
+                          totalBreaks: breakThresholds.length,
+                          remainingSec: 6,
+                          resumeTime: pauseTimestamp,
+                        };
+                        activeMidRollAdRef.current = nextBreak;
+                        setActiveMidRollAd(nextBreak);
+                        return;
                       }
                     }
                   }
@@ -6622,6 +6806,90 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               onSkip={finishOrSkipCinematicIntro}
             />
           )}
+
+          {/* YouTube-Style Skippable 16:9 In-Player Mid-Roll Video Ad Break Overlay */}
+          {isStreamUnlocked &&
+            !isCinematicIntroPlaying &&
+            !screenTimeStatus.isLimitReached &&
+            activeMidRollAd && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-0 z-[65] bg-[#07080f] flex flex-col justify-between p-3 sm:p-5 overflow-hidden select-none"
+                role="dialog"
+                aria-label="Sponsored Mid-Roll Ad Break"
+              >
+                {/* Ambient Cinema Backdrop Behind Ad Stage */}
+                <div
+                  aria-hidden="true"
+                  style={{
+                    backgroundImage: `url("${activeCustomThumbnail || effectiveHeroBanner2 || drama.poster || ''}")`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                  }}
+                  className="pointer-events-none absolute inset-0 opacity-15 blur-xl scale-105"
+                />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/75 to-black/85" />
+
+                {/* Top Subtle Partner Header */}
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 border border-white/15 text-[10px] sm:text-xs font-bold text-amber-300 tracking-wide uppercase">
+                    Partner Break • {activeMidRollAd.breakIdx + 1} of {activeMidRollAd.totalBreaks}
+                  </span>
+                  <span className="text-[10px] sm:text-xs font-medium text-zinc-400">
+                    Supporting Free 1080p Streaming
+                  </span>
+                </div>
+
+                {/* Centered 16:9 Ad Creative Showcase */}
+                <div className="relative z-10 flex-1 flex flex-col items-center justify-center my-2 min-h-0">
+                  <div className="w-full max-w-[740px] rounded-xl border border-white/15 bg-[#0e101a]/95 shadow-2xl p-2.5 sm:p-4 flex flex-col items-center justify-center gap-2 overflow-hidden">
+                    <div className="w-full flex items-center justify-center h-[56px] sm:h-[96px] overflow-hidden rounded-lg bg-black/50 border border-white/10">
+                      <iframe
+                        key={`midroll-${activeMidRollAd.breakIdx}-${adConfig?.banner728Key || 'default'}-${adConfig?.customBannerHtml ? 'custom' : 'std'}`}
+                        ref={midRollIframeRef}
+                        title="Sponsored Partner Creative"
+                        scrolling="no"
+                        frameBorder={0}
+                        width={728}
+                        height={90}
+                        className="w-[728px] h-[90px] shrink-0 border-0 bg-transparent block transform origin-center scale-[0.42] min-[400px]:scale-[0.52] sm:scale-[0.82] md:scale-95"
+                      />
+                    </div>
+                    <p className="text-[10.5px] sm:text-xs font-semibold text-zinc-300 text-center">
+                      Your stream resumes automatically from{' '}
+                      <span className="text-white font-bold tabular-nums">
+                        {formatTimeSeconds(activeMidRollAd.resumeTime)}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                {/* Bottom YouTube-Style Countdown Badge (Left) + Skip Control (Right) */}
+                <div className="relative z-10 flex items-center justify-between gap-3 pt-1">
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/80 border border-white/15 text-xs sm:text-sm font-bold text-amber-300 tabular-nums shadow-lg">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                    <span>Ad • 0:{String(Math.max(0, activeMidRollAd.remainingSec)).padStart(2, '0')}</span>
+                  </div>
+
+                  {activeMidRollAd.remainingSec > 3 ? (
+                    <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-black/85 border border-white/20 text-xs sm:text-sm font-bold text-zinc-200 tabular-nums shadow-lg">
+                      <span>Skip Ad in {activeMidRollAd.remainingSec - 3}s...</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        finishOrSkipMidRollAd();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white hover:bg-zinc-200 text-[#090b10] text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(255,255,255,0.3)] cursor-pointer transition-all active:scale-95"
+                    >
+                      <span>Skip Ad ⏭</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
           {/* Age-Based Daily Screen Time Limit Reached Calm Overlay */}
           {isStreamUnlocked && screenTimeStatus.isLimitReached && (

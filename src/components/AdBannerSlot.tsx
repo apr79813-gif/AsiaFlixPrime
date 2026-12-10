@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { AdConfig, DEFAULT_AD_CONFIG } from '../services/supabaseService';
 
 interface AdBannerSlotProps {
-  slot: 'home' | 'modal' | 'footer';
+  slot: 'home' | 'modal' | 'footer' | 'mid_1' | 'mid_2';
   adConfig: AdConfig;
   isPhoneDevice?: boolean;
 }
@@ -38,8 +38,14 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     if (slot === 'home' && !adConfig.showHomeBanner) return false;
     if (slot === 'modal' && !adConfig.showModalBanner) return false;
     if (slot === 'footer' && !adConfig.showFooterNative) return false;
+    if ((slot === 'mid_1' || slot === 'mid_2') && adConfig.showMidCatalogBanners === false) {
+      return false;
+    }
     return true;
   }, [isBannerClosed, adConfig, slot]);
+
+  const isLeaderboardBannerSlot =
+    slot === 'home' || slot === 'modal' || slot === 'mid_1' || slot === 'mid_2';
 
   const safeBannerKey = useMemo(() => {
     const raw = (adConfig?.banner728Key || DEFAULT_AD_CONFIG.banner728Key).trim();
@@ -191,7 +197,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
 
   // Execute 728x90 Leaderboard inside iframe via contentWindow.document.write (preserves real site origin)
   useEffect(() => {
-    if (!isSlotVisible || adUnavailable || (slot !== 'home' && slot !== 'modal')) return;
+    if (!isSlotVisible || adUnavailable || !isLeaderboardBannerSlot) return;
 
     const iframe = iframeRef.current;
     const doc = iframe?.contentWindow?.document;
@@ -200,7 +206,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     doc.open();
     doc.write(adHtmlString);
     doc.close();
-  }, [isSlotVisible, adUnavailable, slot, adHtmlString]);
+  }, [isSlotVisible, adUnavailable, isLeaderboardBannerSlot, adHtmlString]);
 
   // Execute Footer NativeBanner (with document.write iframe fallback if custom HTML uses document.write)
   useEffect(() => {
@@ -314,10 +320,10 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
           </div>
 
           {/* Ad Content Body */}
-          {slot === 'home' || slot === 'modal' ? (
+          {isLeaderboardBannerSlot ? (
             <div className="relative z-10 w-full flex items-center justify-center gap-4 py-1 overflow-hidden">
-              {/* Left VIP Flanking Card (Wide Screens on Home Slot) */}
-              {slot === 'home' && (
+              {/* Left VIP Flanking Card (Wide Screens on Home & Mid-Catalog Slots) */}
+              {(slot === 'home' || slot === 'mid_1' || slot === 'mid_2') && (
                 <div className="hidden xl:flex flex-col justify-center gap-1 flex-1 min-w-[200px] max-w-[280px] h-[96px] px-4 rounded-xl bg-gradient-to-br from-[#e50914]/15 via-[#14111d]/90 to-[#0e0f17] border border-red-500/30 shadow-[0_0_20px_rgba(229,9,20,0.14)]">
                   <div className="flex items-center gap-1.5 text-xs font-black text-amber-300">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -345,8 +351,8 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                 />
               </div>
 
-              {/* Right Pulsing Explore Offer Flanking Card (Wide Screens on Home Slot) */}
-              {slot === 'home' && (
+              {/* Right Pulsing Explore Offer Flanking Card (Wide Screens on Home & Mid-Catalog Slots) */}
+              {(slot === 'home' || slot === 'mid_1' || slot === 'mid_2') && (
                 <div className="hidden xl:flex flex-col items-center justify-center gap-1.5 flex-1 min-w-[200px] max-w-[280px] h-[96px] px-4 rounded-xl bg-gradient-to-br from-[#a855f7]/15 via-[#14111d]/90 to-[#f59e0b]/15 border border-amber-400/30 shadow-[0_0_20px_rgba(168,85,247,0.16)] text-center">
                   <span className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#e50914] via-[#ec4899] to-[#f59e0b] text-white text-xs font-black tracking-wide shadow-[0_0_18px_rgba(245,158,11,0.4)] animate-pulse">
                     Explore Offer ↗

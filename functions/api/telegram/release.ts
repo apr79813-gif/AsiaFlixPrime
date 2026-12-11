@@ -12,7 +12,7 @@ interface Env {
 
 const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@asiaflixprimeofficial';
 const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/asiaflixprimeofficial';
-const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
+const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+grgdiwbNL6owZWE1';
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
@@ -260,6 +260,7 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
 const replaceLegacyChannelLinksInText = (text: string): string =>
   text
     .replace(/https?:\/\/t\.me\/\+yJH68LvfrT9hZDVl\/?/gi, OFFICIAL_TELEGRAM_CHANNEL_URL)
+    .replace(/https?:\/\/t\.me\/\+kdsMdfdfnSA1Zjll\/?/gi, OFFICIAL_TELEGRAM_VIP_GROUP_URL)
     .replace(/https?:\/\/t\.me\/aisaflixprime\/?/gi, OFFICIAL_TELEGRAM_CHANNEL_URL);
 
 const normalizeReplyMarkupUrls = (markup: unknown): unknown => {
@@ -319,14 +320,14 @@ const collectTargetChatIds = (body: Record<string, unknown>, env: Env): string[]
   }
   if (rawTargets.length === 0) {
     const envChat = (env.TELEGRAM_STREAM_CHAT_ID || '').trim();
-    const envMain = (env.TELEGRAM_MAIN_CHANNEL_ID || '-1005611533450').trim();
+    const envMain = (env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
     const defaults = envChat
       ? envChat
           .split(',')
           .map((s) => s.trim())
           .filter((s) => s.toLowerCase() !== '@aisaflixprime' && s.toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase())
-      : ['-1005623977250', envMain];
-    rawTargets.push(...(defaults.length > 0 ? defaults : ['-1005623977250', envMain]));
+      : [envMain, '-1005611533450'];
+    rawTargets.push(...(defaults.length > 0 ? defaults : [envMain, '-1005611533450']));
   }
 
   const seen = new Set<string>();
@@ -348,11 +349,37 @@ const toWsrv16x9Url = (rawUrl: string): string => {
   return `https://wsrv.nl/?url=${encodeURIComponent(rawUrl)}&w=1280&h=720&fit=cover&output=jpg`;
 };
 
+const isPermanentTelegramError = (description?: string): boolean =>
+  /chat not found|not enough rights|need administrator rights|bot was kicked|forbidden|unauthorized/i.test(
+    description || ''
+  );
+
+const detectImageMimeAndExt = (
+  imageBase64: string,
+  imageBin: Uint8Array | null
+): { mime: string; ext: string } => {
+  const headerMatch = imageBase64.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,/i);
+  if (headerMatch) {
+    const mime = headerMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : headerMatch[1].toLowerCase();
+    const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+    return { mime, ext };
+  }
+  if (imageBin && imageBin.length >= 4) {
+    if (imageBin[0] === 0xff && imageBin[1] === 0xd8) return { mime: 'image/jpeg', ext: 'jpg' };
+    if (imageBin[0] === 0x52 && imageBin[1] === 0x49 && imageBin[2] === 0x46 && imageBin[3] === 0x46) {
+      return { mime: 'image/webp', ext: 'webp' };
+    }
+  }
+  return { mime: 'image/png', ext: 'png' };
+};
+
 async function postReleaseToSingleTarget(
   token: string,
   chatId: string,
   caption: string,
   imageBin: Uint8Array | null,
+  imageMime: string,
+  imageExt: string,
   imageUrl: string,
   replyMarkup: unknown
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
@@ -360,7 +387,11 @@ async function postReleaseToSingleTarget(
     try {
       const form = new FormData();
       form.append('chat_id', chatId);
-      form.append('photo', new Blob([Uint8Array.from(imageBin)], { type: 'image/png' }), 'asiaflix-stream-poster.png');
+      form.append(
+        'photo',
+        new Blob([Uint8Array.from(imageBin)], { type: imageMime }),
+        `asiaflix-stream-poster.${imageExt}`
+      );
       form.append('caption', caption.slice(0, 1024));
       form.append('parse_mode', 'HTML');
       if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
@@ -376,6 +407,9 @@ async function postReleaseToSingleTarget(
       };
       if (data.ok) {
         return { ok: true, messageId: data.result?.message_id };
+      }
+      if (isPermanentTelegramError(data.description)) {
+        return { ok: false, error: data.description || 'Telegram permission/chat error.' };
       }
     } catch {
       // fall through to wsrv.nl URL / text fallback
@@ -404,6 +438,9 @@ async function postReleaseToSingleTarget(
         };
         if (data.ok) {
           return { ok: true, messageId: data.result?.message_id };
+        }
+        if (isPermanentTelegramError(data.description)) {
+          return { ok: false, error: data.description || 'Telegram permission/chat error.' };
         }
       } catch {
         // try next URL variant
@@ -578,33 +615,38 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         : '';
 
     let imageBin: Uint8Array | null = multipartPhotoBin;
-    if (!imageBin && imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
+    if (!imageBin && imageBase64 && /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
       const b64 = imageBase64.split(',')[1] || '';
       const rawStr = atob(b64);
       imageBin = new Uint8Array(rawStr.length);
       for (let i = 0; i < rawStr.length; i++) imageBin[i] = rawStr.charCodeAt(i);
     }
 
-    const results: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }> = [];
-    for (const chatId of targetChatIds) {
-      let targetOutcome: { ok: boolean; messageId?: number; error?: string } = {
-        ok: false,
-        error: 'All configured bot tokens failed for target.',
-      };
-      for (const token of candidateTokens) {
-        const attempt = await postReleaseToSingleTarget(
-          token,
-          chatId,
-          caption,
-          imageBin,
-          imageUrl,
-          replyMarkup
-        );
-        targetOutcome = attempt;
-        if (attempt.ok) break;
-      }
-      results.push({ chatId, ...targetOutcome });
-    }
+    const { mime: imageMime, ext: imageExt } = detectImageMimeAndExt(imageBase64, imageBin);
+
+    const results = await Promise.all(
+      targetChatIds.map(async (chatId) => {
+        let targetOutcome: { ok: boolean; messageId?: number; error?: string } = {
+          ok: false,
+          error: 'All configured bot tokens failed for target.',
+        };
+        for (const token of candidateTokens) {
+          const attempt = await postReleaseToSingleTarget(
+            token,
+            chatId,
+            caption,
+            imageBin,
+            imageMime,
+            imageExt,
+            imageUrl,
+            replyMarkup
+          );
+          targetOutcome = attempt;
+          if (attempt.ok) break;
+        }
+        return { chatId, ...targetOutcome };
+      })
+    );
 
     const succeeded = results.filter((r) => r.ok);
     if (succeeded.length > 0) {

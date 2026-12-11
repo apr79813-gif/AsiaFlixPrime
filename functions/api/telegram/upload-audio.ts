@@ -51,7 +51,7 @@ const resolveAudioArchiveChatId = (requestedChatId: unknown, env: Env): string =
     .map((s) => s.trim())
     .find((s) => isValidChatIdFormat(s) && s.toLowerCase() !== '@aisaflixprime');
   if (envStream) return envStream;
-  return '-1005623977250';
+  return '-1005611533450';
 };
 
 const inferAudioMimeType = (fileName: string, fallbackType?: string): string => {

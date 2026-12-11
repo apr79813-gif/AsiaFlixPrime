@@ -736,14 +736,14 @@ async function startServer(): Promise<void> {
     }
     if (rawTargets.length === 0) {
       const envChat = (process.env.TELEGRAM_STREAM_CHAT_ID || '').trim();
-      const envMain = (process.env.TELEGRAM_MAIN_CHANNEL_ID || '-1005611533450').trim();
+      const envMain = (process.env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
       const defaults = envChat
         ? envChat
             .split(',')
             .map((s) => s.trim())
             .filter((s) => s.toLowerCase() !== '@aisaflixprime')
-        : ['-1005623977250', envMain];
-      rawTargets.push(...(defaults.length > 0 ? defaults : ['-1005623977250', envMain]));
+        : [envMain, '-1005611533450'];
+      rawTargets.push(...(defaults.length > 0 ? defaults : [envMain, '-1005611533450']));
     }
     const seen = new Set<string>();
     const valid: string[] = [];
@@ -807,11 +807,15 @@ async function startServer(): Promise<void> {
       const lowerChat = chatId.toLowerCase();
       if (
         lowerChat === '@aisaflixprime' ||
+        lowerChat === '@asiaflixprimeofficial' ||
         lowerChat === 'https://t.me/aisaflixprime' ||
-        lowerChat === 'https://t.me/+yjH68lvfrt9hzdvl' ||
+        lowerChat === 'https://t.me/asiaflixprimeofficial' ||
+        lowerChat === 'https://t.me/+yjh68lvfrt9hzdvl' ||
+        lowerChat === 'https://t.me/+grgdiwbnl6owzwe1' ||
         chatId === '9127939787' ||
-        chatId === '-1005623977250' ||
-        chatId === '-1005611533450'
+        chatId === '-1003730319875' ||
+        chatId === '-1005611533450' ||
+        chatId === '-1005623977250'
       ) {
         res.status(403).json({ ok: false, error: 'Support messages cannot be posted to public stream channels.' });
         return;
@@ -1132,9 +1136,13 @@ async function startServer(): Promise<void> {
       releaseDedupMap.set(dedupKey, nowMs);
 
       let imageBin: Buffer | null = null;
-      if (imageBase64 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageBase64)) {
-        const b64 = imageBase64.split(',')[1] || '';
-        imageBin = Buffer.from(b64, 'base64');
+      let imageMime = 'image/png';
+      let imageExt = 'png';
+      const dataUrlMatch = imageBase64.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
+      if (dataUrlMatch) {
+        imageMime = dataUrlMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : dataUrlMatch[1].toLowerCase();
+        imageExt = imageMime === 'image/jpeg' ? 'jpg' : imageMime === 'image/webp' ? 'webp' : 'png';
+        imageBin = Buffer.from(dataUrlMatch[2], 'base64');
       }
 
       let safeImageUrl = '';
@@ -1147,6 +1155,11 @@ async function startServer(): Promise<void> {
         }
       }
 
+      const isPermanentTelegramError = (desc?: string): boolean =>
+        /chat not found|not enough rights|need administrator rights|bot was kicked|forbidden|unauthorized/i.test(
+          desc || ''
+        );
+
       const postSingleTarget = async (
         token: string,
         chatId: string
@@ -1155,7 +1168,11 @@ async function startServer(): Promise<void> {
           try {
             const form = new FormData();
             form.append('chat_id', chatId);
-            form.append('photo', new Blob([Uint8Array.from(imageBin)], { type: 'image/png' }), 'asiaflix-stream-poster.png');
+            form.append(
+              'photo',
+              new Blob([Uint8Array.from(imageBin)], { type: imageMime }),
+              `asiaflix-stream-poster.${imageExt}`
+            );
             form.append('caption', caption.slice(0, 1024));
             form.append('parse_mode', 'HTML');
             if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
@@ -1171,6 +1188,9 @@ async function startServer(): Promise<void> {
             };
             if (data.ok) {
               return { ok: true, messageId: data.result?.message_id };
+            }
+            if (isPermanentTelegramError(data.description)) {
+              return { ok: false, error: data.description || 'Telegram permission/chat error.' };
             }
           } catch {
             // fall through to URL / text fallbacks
@@ -1197,6 +1217,9 @@ async function startServer(): Promise<void> {
             };
             if (data.ok) {
               return { ok: true, messageId: data.result?.message_id };
+            }
+            if (isPermanentTelegramError(data.description)) {
+              return { ok: false, error: data.description || 'Telegram permission/chat error.' };
             }
           } catch {
             // fall through to sendMessage fallback
@@ -1225,19 +1248,20 @@ async function startServer(): Promise<void> {
         return { ok: false, error: msgData.description || 'Telegram release post failed.' };
       };
 
-      const results: Array<{ chatId: string; ok: boolean; messageId?: number; error?: string }> = [];
-      for (const chatId of targetChatIds) {
-        let outcome: { ok: boolean; messageId?: number; error?: string } = {
-          ok: false,
-          error: 'All configured bot tokens failed for target.',
-        };
-        for (const token of candidateTokens) {
-          const attempt = await postSingleTarget(token, chatId);
-          outcome = attempt;
-          if (attempt.ok) break;
-        }
-        results.push({ chatId, ...outcome });
-      }
+      const results = await Promise.all(
+        targetChatIds.map(async (chatId) => {
+          let outcome: { ok: boolean; messageId?: number; error?: string } = {
+            ok: false,
+            error: 'All configured bot tokens failed for target.',
+          };
+          for (const token of candidateTokens) {
+            const attempt = await postSingleTarget(token, chatId);
+            outcome = attempt;
+            if (attempt.ok) break;
+          }
+          return { chatId, ...outcome };
+        })
+      );
 
       const succeeded = results.filter((r) => r.ok);
       if (succeeded.length > 0) {
@@ -1319,7 +1343,7 @@ async function startServer(): Promise<void> {
           .split(',')
           .map((s) => s.trim())
           .find((s) => isValidChatIdFormat(s) && s.toLowerCase() !== '@aisaflixprime');
-        const targetChatId = rawChat || (envArchive && isValidChatIdFormat(envArchive) ? envArchive : '') || envStream || '-1005623977250';
+        const targetChatId = rawChat || (envArchive && isValidChatIdFormat(envArchive) ? envArchive : '') || envStream || '-1005611533450';
 
         const safeFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || `episode-AD${epNum}.wav`;
         const mimeType = safeFileName.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav';
@@ -1451,7 +1475,7 @@ async function startServer(): Promise<void> {
         body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
       }
       if (rawTargets.length === 0) {
-        rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1005611533450');
+        rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1003730319875');
       }
       const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
       if (targetChats.length === 0) {
@@ -2639,7 +2663,7 @@ async function startServer(): Promise<void> {
           .map((s) => s.trim())
           .find((s) => isValidChatIdFormat(s) && s.toLowerCase() !== '@aisaflixprime');
         const targetChatId =
-          rawChat || (envArchive && isValidChatIdFormat(envArchive) ? envArchive : '') || envStream || '-1005623977250';
+          rawChat || (envArchive && isValidChatIdFormat(envArchive) ? envArchive : '') || envStream || '-1005611533450';
 
         const seriesTitle =
           typeof req.query.title === 'string' && req.query.title.trim()

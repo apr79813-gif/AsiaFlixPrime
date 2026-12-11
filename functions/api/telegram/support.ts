@@ -59,9 +59,11 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       lowerChat === 'https://t.me/aisaflixprime' ||
       lowerChat === 'https://t.me/asiaflixprimeofficial' ||
       lowerChat === 'https://t.me/+yjh68lvfrt9hzdvl' ||
+      lowerChat === 'https://t.me/+grgdiwbnl6owzwe1' ||
       chatId === '9127939787' ||
-      chatId === '-1005623977250' ||
-      chatId === '-1005611533450'
+      chatId === '-1003730319875' ||
+      chatId === '-1005611533450' ||
+      chatId === '-1005623977250'
     ) {
       return Response.json(
         { ok: false, error: 'Support messages cannot be posted to public stream channels.' },

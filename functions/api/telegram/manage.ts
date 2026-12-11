@@ -134,7 +134,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
     }
     if (rawTargets.length === 0) {
-      rawTargets.push('-1005623977250');
+      rawTargets.push('-1003730319875');
     }
     const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
     if (targetChats.length === 0) {

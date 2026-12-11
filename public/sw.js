@@ -1,12 +1,13 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-zip19-v2.9.0';
+const CACHE_NAME = 'asiaflix-prime-v3.1.0';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
 const SW_FETCH_TIMEOUT_MS = 4500;
+const SW_NAV_FETCH_TIMEOUT_MS = 12000;
 
 async function fetchWithTimeout(input, init = {}, timeoutMs = SW_FETCH_TIMEOUT_MS) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -230,7 +231,7 @@ self.addEventListener('install', (event) => {
       .then((cache) =>
         Promise.allSettled(
           CORE_PRECACHE_URLS.map((url) =>
-            fetchWithTimeout(url, { cache: 'reload' }).then((res) => {
+            fetchWithTimeout(url, { cache: 'reload' }, SW_NAV_FETCH_TIMEOUT_MS).then((res) => {
               if (res && res.ok) return cache.put(url, res);
               return undefined;
             })
@@ -284,7 +285,7 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetchWithTimeout(req)
+      fetchWithTimeout(req, {}, SW_NAV_FETCH_TIMEOUT_MS)
         .then((networkRes) => {
           if (networkRes && networkRes.ok && networkRes.status === 200 && !networkRes.redirected) {
             const clone = networkRes.clone();
@@ -296,11 +297,15 @@ self.addEventListener('fetch', (event) => {
           return networkRes;
         })
         .catch(async () => {
-          const cached = await caches.match(req);
+          const cached = await caches.match(req, { ignoreSearch: true });
           if (cached) return cached;
-          const fallback = await caches.match('/index.html');
-          if (fallback) return fallback;
-          return Response.error();
+          const rootFallback = (await caches.match('/')) || (await caches.match('/index.html'));
+          if (rootFallback) return rootFallback;
+          try {
+            return await fetch(req);
+          } catch {
+            return Response.error();
+          }
         })
     );
     return;

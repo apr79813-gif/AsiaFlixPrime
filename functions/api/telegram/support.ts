@@ -61,7 +61,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       lowerChat === 'https://t.me/+yjh68lvfrt9hzdvl' ||
       chatId === '9127939787' ||
       chatId === '-1005623977250' ||
-      chatId === '-1003730319875'
+      chatId === '-1005611533450'
     ) {
       return Response.json(
         { ok: false, error: 'Support messages cannot be posted to public stream channels.' },

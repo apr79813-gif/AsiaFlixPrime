@@ -3169,6 +3169,97 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // 2C-ter. CORS-Safe Image Proxy (GET /api/image-proxy?url=...) for Telegram Canvas Banner Rendering
+  app.options('/api/image-proxy', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
+  app.get('/api/image-proxy', async (req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 3000) {
+      res.status(400).json({ ok: false, error: 'Missing or invalid url parameter' });
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = await assertSafePublicUrl(rawUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Blocked or invalid image URL';
+      const status = /blocked|private|loopback|local/i.test(msg) ? 403 : 400;
+      res.status(status).json({ ok: false, error: msg });
+      return;
+    }
+
+    const maxBytes = 10 * 1024 * 1024;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.1',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 AsiaFlixImageProxy/1.0',
+        },
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok) {
+        res.status(upstream.status >= 400 ? upstream.status : 502).json({
+          ok: false,
+          error: `Upstream returned ${upstream.status}`,
+        });
+        return;
+      }
+
+      if (upstream.url) {
+        await assertSafePublicUrl(upstream.url);
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+      if (!contentType.startsWith('image/') || contentType.includes('svg')) {
+        res.status(415).json({ ok: false, error: 'Target URL did not return a valid image' });
+        return;
+      }
+
+      const contentLength = Number(upstream.headers.get('content-length') || 0);
+      if (contentLength > maxBytes) {
+        res.status(413).json({ ok: false, error: 'Image exceeds 10 MB limit' });
+        return;
+      }
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length === 0 || buf.length > maxBytes) {
+        res.status(buf.length > maxBytes ? 413 : 502).json({
+          ok: false,
+          error: 'Invalid or oversized image payload',
+        });
+        return;
+      }
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.status(200).send(buf);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Image proxy fetch failed',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // 2D. Dynamic Live Deployment Version & Auto-Updating APK Bridge
   app.get('/api/version', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, max-age=0');

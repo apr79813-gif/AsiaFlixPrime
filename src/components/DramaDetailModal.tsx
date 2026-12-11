@@ -1470,7 +1470,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   useEffect(() => {
     const onFsChange = () => {
-      const fs = Boolean(document.fullscreenElement);
+      const docWithWebkit = document as Document & { webkitFullscreenElement?: Element | null };
+      const fs = Boolean(document.fullscreenElement || docWithWebkit.webkitFullscreenElement);
       setIsFullscreenActive(fs);
       if (!fs) {
         try {
@@ -1479,7 +1480,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -4391,18 +4396,32 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleFullscreen = () => {
-    const target = playerContainerRef.current;
+    const target = playerContainerRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
     if (!target) return;
-    if (document.fullscreenElement) {
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (document.fullscreenElement || docWithWebkit.webkitFullscreenElement) {
       try {
         (screen.orientation as { unlock?: () => void })?.unlock?.();
       } catch {}
-      document.exitFullscreen().catch(() => {});
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      } else {
+        docWithWebkit.webkitExitFullscreen?.();
+      }
       return;
     }
-    target
-      .requestFullscreen?.()
-      .then(() => {
+    const enterFs = target.requestFullscreen
+      ? target.requestFullscreen()
+      : target.webkitRequestFullscreen
+      ? Promise.resolve(target.webkitRequestFullscreen())
+      : null;
+    enterFs
+      ?.then(() => {
         try {
           (screen.orientation as { lock?: (mode: string) => Promise<void> })
             ?.lock?.('landscape')
@@ -6993,9 +7012,91 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return null;
     }
 
-    // For external embeds (playdrive.vip / /e/ / /embed/ / iframe), hide native transport & settings bars
-    if (isExternalEmbedActive) {
-      return null;
+    // For external embeds / iframe players, render a compact clean single-row bar directly below the 16:9 frame
+    if (resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive) {
+      return (
+        <div
+          ref={hudControlDeckRef}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full bg-[#0b0b12] border-b border-white/10 px-3 sm:px-4 py-2 relative z-40"
+        >
+          <div className="flex flex-nowrap items-center justify-between gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap py-0.5">
+            <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+              {!isMovie && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) =>
+                      prevStreamItem &&
+                      handleOpenStream(prevStreamItem.epNum, activeAudio, prevStreamItem.episodeKey, e)
+                    }
+                    disabled={!prevStreamItem}
+                    className={`px-2.5 h-7 rounded-lg text-[10.5px] font-black border whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                      prevStreamItem
+                        ? 'bg-white/10 hover:bg-white/20 text-white border-white/15 cursor-pointer'
+                        : 'bg-white/[0.02] text-zinc-600 border-white/5 cursor-not-allowed'
+                    }`}
+                  >
+                    <SkipBack className="w-3 h-3" />
+                    <span>Prev Ep</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) =>
+                      nextStreamItem &&
+                      handleOpenStream(nextStreamItem.epNum, activeAudio, nextStreamItem.episodeKey, e)
+                    }
+                    disabled={!nextStreamItem}
+                    className={`px-2.5 h-7 rounded-lg text-[10.5px] font-black border whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                      nextStreamItem
+                        ? 'bg-[#e50914] hover:bg-[#f6121d] text-white border-red-400/40 cursor-pointer'
+                        : 'bg-white/[0.02] text-zinc-600 border-white/5 cursor-not-allowed'
+                    }`}
+                  >
+                    <span>Next Ep</span>
+                    <SkipForward className="w-3 h-3" />
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={handleReloadStream}
+                className="px-2.5 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 border border-white/15 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>Reload</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsLightsOff((prev) => !prev)}
+                className={`px-2.5 h-7 rounded-lg text-[10.5px] font-black border whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                  isLightsOff
+                    ? 'bg-amber-400 text-black border-amber-300'
+                    : 'bg-white/10 hover:bg-white/20 text-zinc-200 border-white/15'
+                }`}
+              >
+                <Lightbulb className="w-3 h-3" />
+                <span>{isLightsOff ? 'Lights On' : 'Lights Off'}</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                bumpPlayerControlsActivity();
+                handleFullscreen();
+              }}
+              className="px-2.5 h-7 rounded-lg bg-white/15 hover:bg-[#e50914] text-white border border-white/20 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-colors"
+              aria-label="Fullscreen"
+            >
+              <Maximize className="w-3 h-3" />
+              <span>{isFullscreenActive ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+            </button>
+          </div>
+        </div>
+      );
     }
 
     return (
@@ -7282,6 +7383,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <span>{isLightsOff ? 'Lights On' : 'Lights Off'}</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              bumpPlayerControlsActivity();
+              handleFullscreen();
+            }}
+            className="px-2.5 h-7 rounded-lg bg-white/15 hover:bg-[#e50914] text-white border border-white/20 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-colors"
+            aria-label="Fullscreen"
+          >
+            <Maximize className="w-3 h-3" />
+            <span>{isFullscreenActive ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+          </button>
+
           {isAdmin && (
             <button
               type="button"
@@ -7335,7 +7449,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
         {/* Inline Below-Bar Dropdown: Audio & Multi-Audio Track Isolation */}
         {activeHudPopover === 'audio' && (
-          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-red-400/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-3 text-xs animate-fade-in">
+          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-red-400/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-3 text-xs animate-fade-in max-md:max-h-[42dvh] max-md:overflow-y-auto overscroll-contain touch-pan-y pb-20">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="font-black text-white flex items-center gap-1.5">
                 <Headphones className="w-3.5 h-3.5 text-[#ff2a85]" />
@@ -7652,7 +7766,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
         {/* Inline Below-Bar Dropdown: Stream Quality Selection List */}
         {activeHudPopover === 'quality' && (
-          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-[#ff1e56]/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-2.5 text-xs animate-fade-in">
+          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-[#ff1e56]/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-2.5 text-xs animate-fade-in max-md:max-h-[42dvh] max-md:overflow-y-auto overscroll-contain touch-pan-y pb-20">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="font-black text-white flex items-center gap-1.5">
                 <Gem className="w-3.5 h-3.5 text-[#ff2a85]" />
@@ -7740,7 +7854,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
         {/* Inline Below-Bar Dropdown: Playback Speed */}
         {activeHudPopover === 'speed' && (
-          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-pink-400/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-2.5 text-xs animate-fade-in">
+          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-pink-400/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-2.5 text-xs animate-fade-in max-md:max-h-[42dvh] max-md:overflow-y-auto overscroll-contain touch-pan-y pb-20">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="font-black text-white flex items-center gap-1.5">
                 <Gauge className="w-3.5 h-3.5 text-[#ff2a85]" />
@@ -7782,7 +7896,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
         {/* Inline Below-Bar Dropdown: Sleep Timer */}
         {activeHudPopover === 'sleep' && (
-          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-amber-400/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-2.5 text-xs animate-fade-in">
+          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-amber-400/40 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-2.5 text-xs animate-fade-in max-md:max-h-[42dvh] max-md:overflow-y-auto overscroll-contain touch-pan-y pb-20">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="font-black text-white flex items-center gap-1.5">
                 <Moon className="w-3.5 h-3.5 text-amber-300" />
@@ -7831,7 +7945,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
         {/* Inline Below-Bar Dropdown: Captions & Voice Dub */}
         {isCaptionMenuOpen && (
-          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-cyan-400/35 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-3 text-xs animate-fade-in">
+          <div className="mt-2 w-full rounded-2xl bg-[#0e101c] border border-cyan-400/35 shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3.5 space-y-3 text-xs animate-fade-in max-md:max-h-[42dvh] max-md:overflow-y-auto overscroll-contain touch-pan-y pb-20">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="font-black text-white flex items-center gap-1.5">
                 <Captions className="w-3.5 h-3.5 text-[#00f2fe]" />
@@ -8009,7 +8123,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const renderStudioToolsDeck = () => (
-    <div className="rounded-2xl bg-white/[0.05] backdrop-blur-2xl border border-white/15 p-3.5 space-y-3 animate-fade-in">
+    <div className="rounded-2xl bg-white/[0.05] backdrop-blur-2xl border border-white/15 p-3.5 space-y-3 animate-fade-in max-md:max-h-[42dvh] max-md:overflow-y-auto overscroll-contain touch-pan-y pb-20">
       {/* Category Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-2.5">
         {(
@@ -9730,7 +9844,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         )}
 
         {!isPlayerActive || !currentPlayingStream ? (
-          <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-4 md:pb-16">
+          <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
             {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
             <div className="relative aspect-video w-full overflow-hidden bg-black shrink-0">
@@ -9933,7 +10047,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               {renderPlayerControlDeck()}
             </div>
 
-            <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-4 md:pb-16">
+            <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
             {!isTouchLocked && (
               <div className="px-2 py-1.5 bg-[#0b0d17]/65 backdrop-blur-xl border-t border-b border-white/10 space-y-1.5">
                 {/* Track & Cloud Server Pills (when available) */}
@@ -10491,7 +10605,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
 
             {/* LOWER STUDIO CONTROLS, EPISODES, ENGAGEMENT & DETAILS */}
-            <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-4 md:pb-24">
+            <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24">
               <div className={`mx-auto w-full space-y-6 p-3 sm:p-6 pt-3 ${isTheaterMode ? 'max-w-none' : 'max-w-[1600px]'}`}>
                 <div className="rounded-2xl border border-white/15 bg-[#0b0d17]/65 backdrop-blur-2xl shadow-[0_12px_40px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col">
                   {!isTouchLocked && (

@@ -681,28 +681,82 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
     return null;
   }
 
-  const tryLoad = (targetSrc: string): Promise<HTMLImageElement | null> =>
+  const loadElementFromSrc = (src: string, revokeObjectUrlOnFinish: boolean): Promise<HTMLImageElement | null> =>
     new Promise((resolve) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.referrerPolicy = 'no-referrer';
-      const timer = window.setTimeout(() => resolve(null), 4500);
+      if (!src.startsWith('blob:') && !src.startsWith('data:')) {
+        img.crossOrigin = 'anonymous';
+        img.referrerPolicy = 'no-referrer';
+      }
+      const timer = window.setTimeout(() => {
+        if (revokeObjectUrlOnFinish && src.startsWith('blob:')) {
+          URL.revokeObjectURL(src);
+        }
+        resolve(null);
+      }, 8000);
       img.onload = () => {
         window.clearTimeout(timer);
         if ((img.naturalWidth || img.width) > 0 && (img.naturalHeight || img.height) > 0) {
           resolve(img);
         } else {
+          if (revokeObjectUrlOnFinish && src.startsWith('blob:')) {
+            URL.revokeObjectURL(src);
+          }
           resolve(null);
         }
       };
       img.onerror = () => {
         window.clearTimeout(timer);
+        if (revokeObjectUrlOnFinish && src.startsWith('blob:')) {
+          URL.revokeObjectURL(src);
+        }
         resolve(null);
       };
-      img.src = targetSrc;
+      img.src = src;
     });
 
-  // Resolve through Supabase Permanent Poster Vault while prioritizing fast local /api/image-proxy first
+  const tryLoad = async (targetSrc: string): Promise<HTMLImageElement | null> => {
+    if (targetSrc.startsWith('data:')) {
+      return await loadElementFromSrc(targetSrc, false);
+    }
+
+    const controller = new AbortController();
+    const fetchTimer = window.setTimeout(() => controller.abort(), 8000);
+    let objUrl = '';
+    try {
+      const isRelativeOrSameOrigin =
+        targetSrc.startsWith('/') ||
+        (typeof window !== 'undefined' &&
+          Boolean(window.location?.origin) &&
+          targetSrc.startsWith(`${window.location.origin}/`));
+      const resp = await fetch(targetSrc, {
+        method: 'GET',
+        credentials: isRelativeOrSameOrigin ? 'same-origin' : 'omit',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      if (!blob || blob.size === 0) return null;
+      if (blob.type && blob.type.toLowerCase().includes('svg')) return null;
+
+      objUrl = URL.createObjectURL(blob);
+      const loaded = await loadElementFromSrc(objUrl, true);
+      if (!loaded && objUrl) {
+        URL.revokeObjectURL(objUrl);
+      }
+      return loaded;
+    } catch {
+      if (objUrl) {
+        URL.revokeObjectURL(objUrl);
+      }
+      return null;
+    } finally {
+      window.clearTimeout(fetchTimer);
+    }
+  };
+
+  // Resolve through Supabase Permanent Poster Vault while prioritizing CORS-proof /api/image-proxy first
   const vaultResolved = resolvePermanentImageUrl(rawInput) || rawInput;
   const cleanUrl = rawInput;
 
@@ -771,9 +825,18 @@ async function loadTransparentOfficialLogoCanvas(customUrl?: string): Promise<HT
   offscreen.width = img.naturalWidth || img.width;
   offscreen.height = img.naturalHeight || img.height;
   const octx = offscreen.getContext('2d', { willReadFrequently: true });
-  if (!octx) return null;
+  if (!octx) {
+    if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+    return null;
+  }
 
-  octx.drawImage(img, 0, 0, offscreen.width, offscreen.height);
+  try {
+    octx.drawImage(img, 0, 0, offscreen.width, offscreen.height);
+  } finally {
+    if (img.src.startsWith('blob:')) {
+      URL.revokeObjectURL(img.src);
+    }
+  }
 
   try {
     const imageData = octx.getImageData(0, 0, offscreen.width, offscreen.height);
@@ -1163,6 +1226,67 @@ function buildCanonicalWatchInAppUrl(payload: BrandedEpisodePostPayload): string
   return `${origin}/watch/${encodeURIComponent(cleanSlug)}`;
 }
 
+function buildSeriesEpisodeProgressLine(payload: BrandedEpisodePostPayload): string | null {
+  const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
+  const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
+  if (isMoviePost) return null;
+
+  const totalFromField =
+    typeof payload.totalEpisodesCount === 'number' && payload.totalEpisodesCount > 0
+      ? Math.floor(payload.totalEpisodesCount)
+      : 0;
+  const totalFromText = (() => {
+    const m = String(payload.totalEpisodesText || '').match(/(\d+)/);
+    return m ? parseInt(m[1], 10) : 0;
+  })();
+  const totalEps = totalFromField || totalFromText;
+
+  const rawRange = (payload.episodeRangeLabel || '').trim();
+  const rawEp = String(payload.episodeNumber ?? '').trim();
+  const combinedLower = `${rawRange} ${rawEp}`.toLowerCase();
+  const rangeMatch = (rawRange || rawEp).match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+  const singleMatch = (rawRange || rawEp).match(/(\d+)/);
+
+  const isComplete =
+    Boolean(payload.isCompleteSeries) ||
+    combinedLower.includes('complete') ||
+    (!rawRange && totalEps > 1 && Number(payload.episodeNumber) >= totalEps);
+
+  if (isComplete) {
+    if (totalEps > 0) {
+      const totalPad = String(totalEps).padStart(2, '0');
+      return `📺 Episodes: 01–${totalPad} • Total ${totalEps}/${totalEps} (Complete)`;
+    }
+    if (rangeMatch) {
+      const startPad = String(parseInt(rangeMatch[1], 10)).padStart(2, '0');
+      const endPad = String(parseInt(rangeMatch[2], 10)).padStart(2, '0');
+      return `📺 Episodes: ${startPad}–${endPad} (Complete)`;
+    }
+    return '📺 Episodes: Complete Series';
+  }
+
+  if (rangeMatch) {
+    const startNum = parseInt(rangeMatch[1], 10);
+    const endNum = parseInt(rangeMatch[2], 10);
+    const startPad = String(startNum).padStart(2, '0');
+    const endPad = String(endNum).padStart(2, '0');
+    const progressNum = Math.max(startNum, endNum);
+    return totalEps > 0
+      ? `📺 Episodes: ${startPad}–${endPad} • Total ${progressNum}/${totalEps}`
+      : `📺 Episodes: ${startPad}–${endPad}`;
+  }
+
+  if (singleMatch) {
+    const epNum = parseInt(singleMatch[1], 10);
+    const epPad = String(epNum).padStart(2, '0');
+    return totalEps > 0
+      ? `📺 Episode: ${epPad} • Total ${epNum}/${totalEps}`
+      : `📺 Episode: ${epPad}`;
+  }
+
+  return totalEps > 0 ? `📺 Episodes: Total ${totalEps}` : null;
+}
+
 function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload): {
   caption: string;
   replyMarkupObj: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
@@ -1175,6 +1299,7 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
   const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
 
   const audioLabel = stripRawMediaUrls(payload.audioLabel) || 'Hindi Dubbed';
+  const episodeProgressLine = isMoviePost ? null : buildSeriesEpisodeProgressLine(payload);
   const rawRatingStr = String(payload.rating ?? '8.5').replace(/\/10/g, '').trim() || '8.5';
   const ageRating = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
   const top2CastNames = formatTopTwoCastNames(payload.cast);
@@ -1185,11 +1310,12 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
 
   const caption = [
     `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
-    escapeTelegramHtml(spacedSeasonEpisodeLine),
+    `\u2003\u2003${escapeTelegramHtml(spacedSeasonEpisodeLine)}`,
     '',
     '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
     '',
     `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
+    ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
     `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
     `👥 ${escapeTelegramHtml(top2CastNames)}`,
     '',
@@ -1249,10 +1375,16 @@ export async function renderBrandedEpisodeBannerBlob(
     if (bgImg && bgImg.width > 0 && bgImg.height > 0) break;
   }
   if (bgImg && bgImg.width > 0 && bgImg.height > 0) {
-    const coverScale = Math.max(1280 / bgImg.width, 720 / bgImg.height);
-    const cw = bgImg.width * coverScale;
-    const ch = bgImg.height * coverScale;
-    ctx.drawImage(bgImg, (1280 - cw) / 2, (720 - ch) / 2, cw, ch);
+    try {
+      const coverScale = Math.max(1280 / bgImg.width, 720 / bgImg.height);
+      const cw = bgImg.width * coverScale;
+      const ch = bgImg.height * coverScale;
+      ctx.drawImage(bgImg, (1280 - cw) / 2, (720 - ch) / 2, cw, ch);
+    } finally {
+      if (bgImg.src.startsWith('blob:')) {
+        URL.revokeObjectURL(bgImg.src);
+      }
+    }
   }
 
   // 3. Smooth bottom dark gradient scrim + subtle top edge scrim
@@ -1660,6 +1792,7 @@ export interface UnannouncedStreamEntry {
   releaseYear: number;
   isMovie: boolean;
   epNum: number;
+  totalEpisodesCount?: number;
   audioLabel: string;
   genres: string;
   ageRating: string;
@@ -1715,6 +1848,7 @@ export function detectUnannouncedSheetStreams(
     backdrop?: string;
     poster?: string;
     isMovie?: boolean;
+    totalEpisodes?: number;
     movieStreamLink?: string;
     movieFanDubStreamLink?: string;
     movieEngSubStreamLink?: string;
@@ -1756,6 +1890,7 @@ export function detectUnannouncedSheetStreams(
       (cleanTagsForGenres.length > 0 ? cleanTagsForGenres.slice(0, 2).join(', ') : d.category) || 'Asian Drama';
 
     const eps = Array.isArray(d.episodes) ? d.episodes : [];
+    const resolvedTotalEps = (typeof d.totalEpisodes === 'number' && d.totalEpisodes > 0 ? d.totalEpisodes : eps.length) || undefined;
     for (const ep of eps) {
       const epMatch = String(ep.episodeNumber).match(/(\d+)/);
       const epNum = epMatch ? parseInt(epMatch[1], 10) : 1;
@@ -1775,6 +1910,7 @@ export function detectUnannouncedSheetStreams(
             releaseYear: d.releaseYear || 2026,
             isMovie: false,
             epNum,
+            totalEpisodesCount: resolvedTotalEps,
             audioLabel: t.label,
             genres,
             ageRating: d.ageRating || 'UA 13+',

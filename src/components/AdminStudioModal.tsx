@@ -6266,6 +6266,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             rating: item.rating,
                             isMovie: item.isMovie,
                             episodeNumber: item.isMovie ? undefined : item.epNum,
+                            totalEpisodesCount: item.totalEpisodesCount,
                             audioLabel: item.audioLabel,
                             statusText: item.statusText,
                             storyline: item.storyline,

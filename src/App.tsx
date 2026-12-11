@@ -419,11 +419,15 @@ function AppContent() {
           supportBotToken: '',
           ...parsed,
           channelId:
-            parsed?.channelId && parsed.channelId !== '9127939787'
+            parsed?.channelId &&
+            parsed.channelId !== '9127939787' &&
+            parsed.channelId !== '-1005623977250'
               ? parsed.channelId
               : DEFAULT_STREAM_RELEASE_ID,
           streamReleaseChatId:
-            parsed?.streamReleaseChatId && parsed.streamReleaseChatId !== '9127939787'
+            parsed?.streamReleaseChatId &&
+            parsed.streamReleaseChatId !== '9127939787' &&
+            parsed.streamReleaseChatId !== '-1005623977250'
               ? parsed.streamReleaseChatId
               : DEFAULT_STREAM_RELEASE_ID,
           adminSupportChatId:
@@ -2212,7 +2216,7 @@ function AppContent() {
             tags: ['VIP Stream'],
             cast: [],
             scheduleInfo: 'Now Streaming',
-            telegramUrl: 'https://t.me/+kdsMdfdfnSA1Zjll',
+            telegramUrl: 'https://t.me/+grgdiwbNL6owZWE1',
             qualityBadge: '1080p FHD',
             episodes: [],
             isMovie: true,
@@ -3653,7 +3657,7 @@ function AppContent() {
           ? extractFirstUrl(tFanDub)
           : hasOrigHttp
           ? extractFirstUrl(tOrig)
-          : 'https://t.me/+kdsMdfdfnSA1Zjll';
+          : 'https://t.me/+grgdiwbNL6owZWE1';
 
         const yearMatch = cleanTitle.match(/\b(20\d\d)\b/);
         const releaseYear = yearMatch ? parseInt(yearMatch[1], 10) : 2026;
@@ -4513,8 +4517,44 @@ function AppContent() {
         }
       }
 
-      // Normalize multi-season entries for dramas using inline S1/S2 episode prefixes or multiple consolidated rows
+      // Normalize multi-season entries and sync thumbnails across all audio tracks
       parsedDramasMap.forEach((dramaObj) => {
+        const sharedThumbByEpNum = new Map<number, string>();
+        if (dramaObj.episodeThumbnails) {
+          Object.entries(dramaObj.episodeThumbnails).forEach(([k, v]) => {
+            const n = parseInt(k, 10);
+            if (!Number.isNaN(n) && n > 0 && v) sharedThumbByEpNum.set(n, v);
+          });
+        }
+        dramaObj.episodes.forEach((ep) => {
+          const epNum =
+            typeof ep.episodeNumber === 'number'
+              ? ep.episodeNumber
+              : ep.episodeNumber === 'Full Movie'
+              ? 1
+              : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
+          if (epNum > 0 && ep.thumbnailUrl && !sharedThumbByEpNum.has(epNum)) {
+            sharedThumbByEpNum.set(epNum, ep.thumbnailUrl);
+          }
+        });
+        dramaObj.episodes.forEach((ep) => {
+          const epNum =
+            typeof ep.episodeNumber === 'number'
+              ? ep.episodeNumber
+              : ep.episodeNumber === 'Full Movie'
+              ? 1
+              : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
+          const resolvedThumb =
+            (epNum > 0 ? dramaObj.episodeThumbnails?.[epNum] || sharedThumbByEpNum.get(epNum) : undefined) ||
+            ep.thumbnailUrl ||
+            dramaObj.thumbnailUrl ||
+            dramaObj.backdrop ||
+            dramaObj.poster;
+          if (resolvedThumb) {
+            ep.thumbnailUrl = resolvedThumb;
+          }
+        });
+
         const epSeasonSet = new Set<number>();
         dramaObj.episodes.forEach((ep) => {
           epSeasonSet.add(ep.seasonNumber || 1);
@@ -4527,6 +4567,9 @@ function AppContent() {
           const existingS = existingSeasonsMap.get(sNum);
           if (existingS) {
             existingS.episodes = matchingEps.length > 0 ? matchingEps : existingS.episodes;
+            if (!existingS.thumbnailUrl && dramaObj.thumbnailUrl) {
+              existingS.thumbnailUrl = dramaObj.thumbnailUrl;
+            }
           } else {
             existingSeasonsMap.set(sNum, {
               seasonNumber: sNum,
@@ -4965,6 +5008,16 @@ function AppContent() {
                       rating: matchedDrama.rating,
                       releaseYear: matchedDrama.releaseYear,
                       imageUrl: bestPosterImg,
+                      fallbackImageUrls: [
+                        matchedDrama.thumbnailUrl,
+                        epNum ? matchedDrama.episodeThumbnails?.[epNum] : undefined,
+                        (matchedDrama as { groupPostImage?: string }).groupPostImage,
+                        matchedDrama.groupPostUrl,
+                        matchedDrama.heroBanner2,
+                        matchedDrama.heroBanner,
+                        matchedDrama.backdrop,
+                        matchedDrama.poster,
+                      ].filter((u): u is string => Boolean(u)),
                       watchUrl,
                     };
                     // Multi-target Vega-style release post across official channel/group targets via server failover

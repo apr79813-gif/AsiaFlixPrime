@@ -360,7 +360,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           </a>
 
           <a
-            href="https://t.me/+kdsMdfdfnSA1Zjll"
+            href="https://t.me/+grgdiwbNL6owZWE1"
             target="_blank"
             rel="noopener noreferrer"
             onClick={onClose}

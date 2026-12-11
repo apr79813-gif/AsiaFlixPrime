@@ -896,7 +896,7 @@ export function isExternalAudioFileUrl(rawUrl?: string): boolean {
 export function buildRawAudioFallbackUrl(rawUrl?: string): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';
-  if (/huggingface\.co/i.test(trimmed)) {
+  if (/(?:huggingface\.co|hf\.co)/i.test(trimmed)) {
     let next = trimmed.replace(/\/blob\//i, '/resolve/');
     if (!/[?&]download=true\b/i.test(next)) {
       next += (next.includes('?') ? '&' : '?') + 'download=true';
@@ -911,7 +911,7 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
   if (!trimmed) return '';
 
   // 1. Hugging Face /blob/ -> /resolve/ and strip ?download=true for direct HTTP 206 streaming
-  if (/huggingface\.co/i.test(trimmed)) {
+  if (/(?:huggingface\.co|hf\.co)/i.test(trimmed)) {
     if (/\/blob\//i.test(trimmed)) {
       trimmed = trimmed.replace(/\/blob\//i, '/resolve/');
     }
@@ -1415,7 +1415,7 @@ export function sanitizeExternalAudioUrl(rawUrl?: string): string | undefined {
 
 export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): UniversalResolvedVideo {
   let trimmed = (rawUrl || '').trim();
-  if (trimmed.includes('huggingface.co') && /\/blob\//i.test(trimmed)) {
+  if (/(?:huggingface\.co|hf\.co)/i.test(trimmed) && /\/blob\//i.test(trimmed)) {
     trimmed = trimmed.replace(/\/blob\//i, '/resolve/');
   }
 
@@ -1660,25 +1660,88 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
   const dmMatch = trimmed.match(/dailymotion\.com\/video\/([a-zA-Z0-9]+)/i);
   if (dmMatch) {
     const src = `https://www.dailymotion.com/embed/video/${dmMatch[1]}?autoplay=1`;
-    return { type: 'iframe', src, mirrors: [{ label: '🇮🇳 Main HD Server', url: src }] };
+    return { type: 'iframe', src, mirrors: [{ label: '🇮🇳 Main HD Server', url: src }], isDirectVideo: false, isExternalEmbed: false };
   }
 
-  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, Pixeldrain API File, GitHub Raw, jsDelivr, Cloudflare R2, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
+  // Vimeo -> clean DNT player iframe
+  const vimeoMatch = trimmed.match(
+    /^https?:\/\/(?:www\.|player\.)?vimeo\.com\/(?:(?:channels\/[^/]+|groups\/[^/]+\/videos|video)\/)?(\d+)(?:\/([a-zA-Z0-9]+))?/i
+  );
+  if (vimeoMatch) {
+    const vimeoId = vimeoMatch[1];
+    let hHash = vimeoMatch[2] || '';
+    if (!hHash) {
+      try {
+        hHash = new URL(trimmed).searchParams.get('h') || '';
+      } catch {
+        hHash = '';
+      }
+    }
+    const hParam = hHash ? `h=${encodeURIComponent(hHash)}&` : '';
+    const src = `https://player.vimeo.com/video/${vimeoId}?${hParam}dnt=1&title=0&byline=0&portrait=0&autoplay=1`;
+    return {
+      type: 'iframe',
+      src,
+      mirrors: [{ label: '🎬 Main HD Server (Vimeo)', url: src }],
+      isDirectVideo: false,
+      isExternalEmbed: false,
+    };
+  }
+
+  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, Pixeldrain API File, GitHub Raw, jsDelivr, Cloudflare R2, Hugging Face, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
   const lowerUrl = trimmed.toLowerCase();
   const pathWithoutQuery = trimmed.split(/[?#]/)[0].toLowerCase();
   if (
     /\.(mp4|m3u8|webm|ogg|mkv|mov|mp3|m4a|wav|aac)$/i.test(pathWithoutQuery) ||
-    (lowerUrl.includes('huggingface.co') && lowerUrl.includes('/resolve/')) ||
+    ((lowerUrl.includes('huggingface.co') || lowerUrl.includes('hf.co')) && lowerUrl.includes('/resolve/')) ||
     (lowerUrl.includes('archive.org') && lowerUrl.includes('/download/')) ||
     Boolean(parsePixeldrainUrl(trimmed)) ||
     lowerUrl.includes('raw.githubusercontent.com') ||
     lowerUrl.includes('cdn.jsdelivr.net') ||
     lowerUrl.includes('r2.dev') ||
+    lowerUrl.includes('r2.cloudflarestorage.com') ||
     lowerUrl.includes('workers.dev') ||
     lowerUrl.includes('backblazeb2.com') ||
-    lowerUrl.includes('b2cdn.com') ||
-    /\/(?:direct|stream|dl|watch)\//i.test(lowerUrl)
+    lowerUrl.includes('b2cdn.com')
   ) {
+    return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
+  }
+
+  // Odysee -> clean responsive $/embed/ iframe
+  const odyseeMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?odysee\.com\/(?!\$\/(?:download|api)\b)(?:\$\/embed\/)?([^?#]+)/i
+  );
+  if (odyseeMatch) {
+    const cleanPath = odyseeMatch[1].replace(/^\/+/, '');
+    const src = `https://odysee.com/$/embed/${cleanPath}`;
+    return {
+      type: 'iframe',
+      src,
+      mirrors: [{ label: '🎬 Main HD Server (Odysee)', url: src }],
+      isDirectVideo: false,
+      isExternalEmbed: false,
+    };
+  }
+
+  // PeerTube instances (checked after direct media extensions/CDNs, before generic /watch/ catch-all) -> /videos/embed/<id>
+  const peertubeMatch = trimmed.match(
+    /^(https?:\/\/[^/?#]+)\/(?:w|videos\/watch|videos\/embed)\/([a-zA-Z0-9_-]{6,64})(?:[/?#]|$)/i
+  );
+  if (peertubeMatch) {
+    const origin = peertubeMatch[1];
+    const videoId = peertubeMatch[2];
+    const src = `${origin}/videos/embed/${videoId}?autoplay=1&title=0&warningTitle=0`;
+    return {
+      type: 'iframe',
+      src,
+      mirrors: [{ label: '🎬 Main HD Server (PeerTube)', url: src }],
+      isDirectVideo: false,
+      isExternalEmbed: false,
+    };
+  }
+
+  // Generic direct-stream path conventions (/direct/, /stream/, /dl/, /watch/)
+  if (/\/(?:direct|stream|dl|watch)\//i.test(lowerUrl)) {
     return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
   }
 

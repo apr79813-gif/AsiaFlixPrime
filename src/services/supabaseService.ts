@@ -366,7 +366,7 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
       if (t.status === 'Completed' || t.status === 'Released') status = 'Completed (Full Series)';
       else if (t.status === 'Coming Soon') status = 'Coming Soon';
 
-      const mainTelegram = uploads[0]?.telegram_url || 'https://t.me/+kdsMdfdfnSA1Zjll';
+      const mainTelegram = uploads[0]?.telegram_url || 'https://t.me/+grgdiwbNL6owZWE1';
       const parsedGroupPost = parseGroupPostCell(
         (t as unknown as { group_post_image?: string; group_post?: string; group_post_url?: string }).group_post_image ||
           (t as unknown as { group_post?: string }).group_post ||
@@ -548,10 +548,12 @@ export interface AdConfig {
   popupIntervalSeconds: number;
   showVideoAds?: boolean;
   showMidCatalogBanners?: boolean;
+  hideTelegramSeriesLinks?: boolean;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
 export const AD_CONFIG_STORAGE_KEY = 'asiaflix_ad_config_v2';
+export const AD_CONFIG_UPDATED_EVENT = 'asiaflix_ad_config_updated';
 
 export const DEFAULT_AD_CONFIG: AdConfig = {
   enabled: true,
@@ -568,6 +570,7 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   popupIntervalSeconds: 90,
   showVideoAds: true,
   showMidCatalogBanners: true,
+  hideTelegramSeriesLinks: true,
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -638,6 +641,8 @@ function normalizeAdConfig(raw: any): AdConfig {
     showVideoAds: raw.showVideoAds !== undefined ? Boolean(raw.showVideoAds) : true,
     showMidCatalogBanners:
       raw.showMidCatalogBanners !== undefined ? Boolean(raw.showMidCatalogBanners) : true,
+    hideTelegramSeriesLinks:
+      raw.hideTelegramSeriesLinks !== undefined ? Boolean(raw.hideTelegramSeriesLinks) : true,
   };
 }
 
@@ -667,6 +672,9 @@ export async function fetchAdConfigFromSupabase(): Promise<AdConfig> {
       const parsed = normalizeAdConfig(JSON.parse(data[0].message));
       try {
         localStorage.setItem(AD_CONFIG_STORAGE_KEY, JSON.stringify(parsed));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event(AD_CONFIG_UPDATED_EVENT));
+        }
       } catch {}
       return parsed;
     }
@@ -681,6 +689,9 @@ export async function saveAdConfigToSupabase(config: AdConfig): Promise<{ succes
   const normalized = normalizeAdConfig(config);
   try {
     localStorage.setItem(AD_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(AD_CONFIG_UPDATED_EVENT));
+    }
   } catch {}
 
   try {
@@ -1334,7 +1345,7 @@ export async function seedCatalogToSupabase(
             audio_version_id: audioData ? audioData.id : null,
             upload_format: d.episodes.length > 1 ? 'single_episode' : 'complete_series',
             display_label: `${d.title} (${aud})`,
-            telegram_url: d.telegramUrl || 'https://t.me/+kdsMdfdfnSA1Zjll',
+            telegram_url: d.telegramUrl || 'https://t.me/+grgdiwbNL6owZWE1',
             sort_order: 1,
           });
       }

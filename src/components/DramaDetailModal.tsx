@@ -1902,7 +1902,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     ? Boolean(drama.activeTrackSchedules?.some((t) => isAiringToday(t.scheduleText)))
     : Boolean(drama.activeTrackSchedules === undefined && effectiveSeasonSchedule && isAiringToday(effectiveSeasonSchedule));
 
-  const currentAudioLink = audioLinkMap[activeAudio] || audioLinkMap[availableTrackList[0]];
+  const hideTelegramSeriesLinks = adConfig?.hideTelegramSeriesLinks !== false;
+  const currentAudioLink = hideTelegramSeriesLinks
+    ? undefined
+    : audioLinkMap[activeAudio] || audioLinkMap[availableTrackList[0]];
 
   const activeTrackStreamables =
     streamablesByTrack[
@@ -6651,7 +6654,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           ) : !isCinematicIntroPlaying ? (
             (() => {
               const baseIframeSrc = isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src;
-              const isExternalEmbed = /playdrive\.vip|\/e\/|\/embed\//i.test(baseIframeSrc || '');
+              const isCleanResponsiveEmbed =
+                /player\.vimeo\.com\/video\/|odysee\.com\/\$\/embed\/|\/videos\/embed\/|youtube-nocookie\.com\/embed\/|dailymotion\.com\/embed\//i.test(
+                  baseIframeSrc || ''
+                );
+              const isExternalEmbed =
+                !isCleanResponsiveEmbed && /playdrive\.vip|\/e\/|\/embed\//i.test(baseIframeSrc || '');
               const finalIframeSrc = (() => {
                 if (!isExternalAudioActive || !baseIframeSrc) return baseIframeSrc;
                 const sep = baseIframeSrc.includes('?') ? '&' : '?';
@@ -9335,7 +9343,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 const isWatched = watchedEpisodes.includes(ep.episodeNumber) || watchedEpisodes.includes('all');
                 const streamUrl = getStreamLinkForTrack(ep, activeAudio, drama);
                 const hasStreamLink = Boolean(streamUrl && /^https?:\/\//i.test(streamUrl));
-                const hasTelegramLink = Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl));
+                const hasTelegramLink =
+                  !hideTelegramSeriesLinks && Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl));
                 const numericEp = extractNumericEp(ep.episodeNumber);
                 const isCurrentlyPlaying = activeStreamEp === numericEp;
                 const epCustomThumbnail =
@@ -10641,7 +10650,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             <span>Fullscreen</span>
                           </button>
 
-                          {currentPlayingStream.telegramUrl && (
+                          {!hideTelegramSeriesLinks && currentPlayingStream.telegramUrl && (
                             <a
                               href={currentPlayingStream.telegramUrl}
                               target="_blank"

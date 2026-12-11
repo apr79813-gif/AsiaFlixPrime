@@ -21,6 +21,7 @@ import {
   mirrorExternalImageInBackground,
   POSTER_MIRROR_UPDATED_EVENT,
 } from '../services/imageVaultService';
+import { AD_CONFIG_UPDATED_EVENT, getLocalAdConfig } from '../services/supabaseService';
 
 interface HeroBannerProps {
   featuredDramas: DramaItem[];
@@ -47,6 +48,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [copied, setCopied] = useState(false);
   const [mirrorTick, setMirrorTick] = useState(0);
+  const [hideTelegramSeriesLinks, setHideTelegramSeriesLinks] = useState<boolean>(
+    () => getLocalAdConfig().hideTelegramSeriesLinks !== false
+  );
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
@@ -55,8 +59,18 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onMirrorUpdated = () => setMirrorTick((n) => n + 1);
+    const onAdConfigUpdated = () => {
+      setHideTelegramSeriesLinks(getLocalAdConfig().hideTelegramSeriesLinks !== false);
+    };
+    onAdConfigUpdated();
     window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
-    return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+    window.addEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
+    window.addEventListener('storage', onAdConfigUpdated);
+    return () => {
+      window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+      window.removeEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
+      window.removeEventListener('storage', onAdConfigUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -337,6 +351,17 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
                 <span>{t('play')}</span>
               </button>
+            ) : hideTelegramSeriesLinks && featuredDramas[0] ? (
+              <button
+                type="button"
+                onClick={() => onSelectDrama(featuredDramas[0])}
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer ${
+                  isWebPortal ? 'px-3 py-1.5 md:px-6 md:py-3 text-xs md:text-sm' : 'px-4 py-2 sm:px-6 sm:py-3 text-xs sm:text-sm'
+                }`}
+              >
+                <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
+                <span>{t('play')}</span>
+              </button>
             ) : (
               <a
                 href={currentSlide.telegramUrl}
@@ -351,18 +376,20 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
               </a>
             )}
 
-            <a
-              href={currentSlide.telegramUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-white/[0.12] sm:bg-white/[0.08] hover:bg-white/[0.16] text-white font-bold border border-white/15 backdrop-blur-md transition-all hover:scale-[1.02] ${
-                isWebPortal ? 'px-3 py-1.5 md:px-5 md:py-3 text-xs md:text-sm' : 'px-3 py-2 sm:px-5 sm:py-3 text-xs sm:text-sm'
-              }`}
-            >
-              <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-zinc-200" />
-              <span className="md:hidden">Telegram</span>
-              <span className="hidden md:inline">Open in Telegram</span>
-            </a>
+            {!hideTelegramSeriesLinks && currentSlide.telegramUrl && (
+              <a
+                href={currentSlide.telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-white/[0.12] sm:bg-white/[0.08] hover:bg-white/[0.16] text-white font-bold border border-white/15 backdrop-blur-md transition-all hover:scale-[1.02] ${
+                  isWebPortal ? 'px-3 py-1.5 md:px-5 md:py-3 text-xs md:text-sm' : 'px-3 py-2 sm:px-5 sm:py-3 text-xs sm:text-sm'
+                }`}
+              >
+                <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-zinc-200" />
+                <span className="md:hidden">Telegram</span>
+                <span className="hidden md:inline">Open in Telegram</span>
+              </a>
+            )}
 
             {associatedDrama && (
               <button

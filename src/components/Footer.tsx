@@ -54,7 +54,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest }) 
             <span>Official Telegram Channel</span>
           </a>
           <a
-            href="https://t.me/+kdsMdfdfnSA1Zjll"
+            href="https://t.me/+grgdiwbNL6owZWE1"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-amber-400 transition-colors flex items-center gap-1.5"

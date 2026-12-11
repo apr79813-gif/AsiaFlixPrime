@@ -67,7 +67,8 @@ import {
   fetchAppInstallAnalytics,
   AppInstallAnalyticsSummary,
   AdConfig,
-  DEFAULT_AD_CONFIG
+  DEFAULT_AD_CONFIG,
+  saveAdConfigToSupabase
 } from '../services/supabaseService';
 import {
   sendTelegramBroadcast,
@@ -1470,6 +1471,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         rating: targetDrama.rating,
         releaseYear: targetDrama.releaseYear,
         imageUrl: targetDrama.thumbnailUrl || (targetDrama as { groupPostImage?: string }).groupPostImage || targetDrama.groupPostUrl || targetDrama.episodeThumbnails?.[latestEpNum] || targetDrama.heroBanner2 || targetDrama.heroBanner || targetDrama.poster,
+        fallbackImageUrls: [
+          targetDrama.thumbnailUrl,
+          targetDrama.episodeThumbnails?.[latestEpNum],
+          targetDrama.backdrop,
+          targetDrama.heroBanner,
+          targetDrama.heroBanner2,
+          targetDrama.poster,
+        ].filter((u): u is string => Boolean(u)),
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${streamDest.chatId})!` : ` (Telegram: ${tgRes.error})`;
@@ -1942,7 +1951,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         rating: parseFloat(bannerRating) || 9.8,
         scheduleInfo: bannerScheduleInfo.trim() || '1080p FHD · Zero Ads',
         synopsis: bannerSynopsis.trim() || 'AsiaFlix Prime VIP Exclusive Stream.',
-        telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
+        telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+grgdiwbNL6owZWE1',
         badge: bannerSetAsFront ? '👑 TOP 1' : bannerBadge,
         isActive: true,
       };
@@ -1969,7 +1978,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
           rating: parseFloat(bannerRating) || 9.8,
           scheduleInfo: bannerScheduleInfo.trim(),
           synopsis: bannerSynopsis.trim(),
-          telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
+          telegramUrl: bannerTelegramUrl.trim() || 'https://t.me/+grgdiwbNL6owZWE1',
           badge: bannerBadge,
         };
       });
@@ -2263,14 +2272,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       isTrending: true,
       isWeekendLineup: makeWeekend,
       weekendSlot: makeWeekend ? 'Saturday Drop - 7:00 PM' : undefined,
-      telegramUrl: telegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
+      telegramUrl: telegramUrl.trim() || 'https://t.me/+grgdiwbNL6owZWE1',
       episodes: [
         {
           id: `ep-full-${Date.now()}`,
           episodeNumber: 'Full Pack',
           title: `${title} 1080p FHD Pack`,
           audio,
-          telegramUrl: telegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
+          telegramUrl: telegramUrl.trim() || 'https://t.me/+grgdiwbNL6owZWE1',
           duration: `${episodesCount} Episodes`,
           quality: '1080p FHD',
           isMerged: true,
@@ -2286,7 +2295,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       posterUrl: resolvedPosterUrl,
       status: 'Ongoing',
       audio,
-      telegramUrl: telegramUrl.trim() || 'https://t.me/+kdsMdfdfnSA1Zjll',
+      telegramUrl: telegramUrl.trim() || 'https://t.me/+grgdiwbNL6owZWE1',
       episodesCount,
     });
 
@@ -2351,6 +2360,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         rating: newDrama.rating,
         releaseYear: newDrama.releaseYear,
         imageUrl: newDrama.thumbnailUrl || (newDrama as { groupPostImage?: string }).groupPostImage || newDrama.groupPostUrl || newDrama.heroBanner2 || newDrama.heroBanner || newDrama.poster,
+        fallbackImageUrls: [
+          newDrama.thumbnailUrl,
+          newDrama.backdrop,
+          newDrama.heroBanner,
+          newDrama.heroBanner2,
+          newDrama.poster,
+        ].filter((u): u is string => Boolean(u)),
         watchUrl,
       });
       if (tgRes.success) tgPosted = true;
@@ -2385,7 +2401,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     const epNum = Math.max(1, parseInt(quickEpNumber, 10) || 1);
     const cleanStream = quickEpStreamUrl.trim();
     const cleanAudio = quickEpCustomAudioUrl.trim();
-    const cleanTg = quickEpTelegramUrl.trim() || targetDrama.telegramUrl || 'https://t.me/+kdsMdfdfnSA1Zjll';
+    const cleanTg = quickEpTelegramUrl.trim() || targetDrama.telegramUrl || 'https://t.me/+grgdiwbNL6owZWE1';
     if (!cleanStream && !cleanAudio && !quickEpTelegramUrl.trim()) {
       setSuccessMessage('❌ Kam se kam Stream Link, Audio Track URL, ya Telegram Link enter karein.');
       setTimeout(() => setSuccessMessage(null), 3000);
@@ -2463,6 +2479,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         rating: updatedDrama.rating,
         releaseYear: updatedDrama.releaseYear,
         imageUrl: updatedDrama.thumbnailUrl || updatedDrama.episodeThumbnails?.[epNum] || (updatedDrama as { groupPostImage?: string }).groupPostImage || updatedDrama.groupPostUrl || updatedDrama.heroBanner2 || updatedDrama.heroBanner || updatedDrama.poster,
+        fallbackImageUrls: [
+          updatedDrama.thumbnailUrl,
+          updatedDrama.episodeThumbnails?.[epNum],
+          updatedDrama.backdrop,
+          updatedDrama.heroBanner,
+          updatedDrama.heroBanner2,
+          updatedDrama.poster,
+        ].filter((u): u is string => Boolean(u)),
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${quickStreamDest.chatId})! 📣` : ` (Telegram: ${tgRes.error})`;
@@ -4094,6 +4118,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                     : 'Now Streaming',
                                   storyline: drama.synopsis,
                                   imageUrl: poster16x9,
+                                  fallbackImageUrls: [
+                                    drama.thumbnailUrl,
+                                    epNum ? drama.episodeThumbnails?.[epNum] : undefined,
+                                    drama.backdrop,
+                                    drama.heroBanner,
+                                    drama.heroBanner2,
+                                    drama.poster,
+                                  ].filter((u): u is string => Boolean(u)),
                                   watchUrl,
                                 });
 
@@ -5214,6 +5246,67 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
+                  {/* One-Click Cloud-Synced Sheet Telegram Link Visibility Toggle */}
+                  {(() => {
+                    const isSheetTgHidden = adDraft.hideTelegramSeriesLinks !== false;
+                    return (
+                      <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-black text-white block">
+                            🔒 Hide Sheet Telegram Links (Series &amp; Movies)
+                          </span>
+                          <span className="text-[10px] text-zinc-400 block">
+                            Google Sheet ke series/movie Telegram links users ko hide ya show karein (Live Supabase sync).
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextHidden = !isSheetTgHidden;
+                            const nextConfig: AdConfig = {
+                              ...adDraft,
+                              hideTelegramSeriesLinks: nextHidden,
+                            };
+                            setAdDraft(nextConfig);
+                            const res = onUpdateAdConfig
+                              ? await onUpdateAdConfig(nextConfig)
+                              : await saveAdConfigToSupabase(nextConfig);
+                            if (res.success) {
+                              setTgControllerFeedback({
+                                type: 'success',
+                                message: nextHidden
+                                  ? '🔒 Sheet Telegram Links HIDDEN — Users ko series/movies par Telegram buttons nahi dikhenge.'
+                                  : '👁️ Sheet Telegram Links VISIBLE — Users ko series/movies par Telegram buttons dikhenge.',
+                              });
+                            } else {
+                              setTgControllerFeedback({
+                                type: 'error',
+                                message: `❌ Failed saving toggle: ${res.error || 'Unknown error'}`,
+                              });
+                            }
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer shrink-0 transition-all flex items-center gap-1.5 ${
+                            isSheetTgHidden
+                              ? 'bg-red-500/20 border-red-400/50 text-red-200 hover:bg-red-500/30'
+                              : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/30'
+                          }`}
+                        >
+                          {isSheetTgHidden ? (
+                            <>
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>HIDDEN (Users ko nahi dikhenge)</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>VISIBLE (Users ko dikhenge)</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })()}
+
                   {/* Destination Target Selector */}
                   <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-black text-sky-200">
@@ -5527,6 +5620,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             storyline: target.synopsis || '',
                             synopsis: target.synopsis || '',
                             imageUrl: poster16x9,
+                            fallbackImageUrls: [
+                              target.thumbnailUrl,
+                              target.backdrop,
+                              target.heroBanner,
+                              target.heroBanner2,
+                              target.poster,
+                            ].filter((u): u is string => Boolean(u)),
                             watchUrl,
                           });
                           if (res.success && res.messageId) {
@@ -6170,6 +6270,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             statusText: item.statusText,
                             storyline: item.storyline,
                             imageUrl: item.imageUrl,
+                            fallbackImageUrls: item.fallbackImageUrls,
                             watchUrl: item.watchUrl,
                           });
                           if (res.success) {

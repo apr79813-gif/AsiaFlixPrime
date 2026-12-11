@@ -1,4 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
+import { isPermanentVaultUrl, resolvePermanentImageUrl } from './imageVaultService';
 
 // Browser Push & Telegram Bot Notification Service for AsiaFlix Prime
 const DEFAULT_LOGO_URL = 'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
@@ -304,20 +305,20 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerServiceWorker();
 }
 
-export const DEFAULT_STREAM_RELEASE_ID = '-1005623977250';
+export const DEFAULT_STREAM_RELEASE_ID = '-1003730319875';
 export const DEFAULT_CHAT_SUPPORT_ID = '-1004303101631';
 export const CHAT_SUPPORT_BOT_NAME = 'AsiaFlix Prime';
 export const OFFICIAL_TELEGRAM_CHANNEL_HANDLE = '@asiaflixprimeofficial';
 export const LEGACY_TELEGRAM_CHANNEL_HANDLES = ['@asiaflixprimeofficial', '@aisaflixprime'];
 export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/asiaflixprimeofficial';
-export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+kdsMdfdfnSA1Zjll';
-export const OFFICIAL_STREAM_GROUP_ID = '-1005623977250';
-export const OFFICIAL_MAIN_CHANNEL_ID = '-1005611533450';
+export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+grgdiwbNL6owZWE1';
+export const OFFICIAL_MAIN_CHANNEL_ID = '-1003730319875';
+export const OFFICIAL_STREAM_GROUP_ID = '-1005611533450';
 export const GOOGLE_SHEET_CSV_EXPORT_URL =
   'https://docs.google.com/spreadsheets/d/1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U/export?format=csv';
 export const OFFICIAL_RELEASE_CHAT_IDS = [
-  OFFICIAL_STREAM_GROUP_ID,
   OFFICIAL_MAIN_CHANNEL_ID,
+  OFFICIAL_STREAM_GROUP_ID,
 ];
 
 const CLIENT_RELEASE_DEDUP_CACHE = new Map<string, number>();
@@ -400,7 +401,8 @@ export function resolveReleaseTargetChatIds(primaryChatId?: string): string[] {
     !raw ||
     raw.toUpperCase() === 'ALL_OFFICIAL' ||
     isPublicChannelHandleOrUrl(raw) ||
-    raw === OFFICIAL_STREAM_GROUP_ID
+    raw === DEFAULT_STREAM_RELEASE_ID ||
+    raw === '-1005623977250'
   ) {
     return [...OFFICIAL_RELEASE_CHAT_IDS];
   }
@@ -411,6 +413,7 @@ export function resolveReleaseTargetChatIds(primaryChatId?: string): string[] {
       (p) =>
         p &&
         p !== '9127939787' &&
+        p !== '-1005623977250' &&
         p !== DEFAULT_CHAT_SUPPORT_ID &&
         !isPublicChannelHandleOrUrl(p)
     );
@@ -429,9 +432,9 @@ export function getResolvedStreamReleaseDestination(settings?: {
   const sanitized = rawChat
     .split(',')
     .map((s) => s.trim())
-    .filter((s) => s && s !== '9127939787' && !isPublicChannelHandleOrUrl(s))
+    .filter((s) => s && s !== '9127939787' && s !== '-1005623977250' && !isPublicChannelHandleOrUrl(s))
     .join(',');
-  const chatId = sanitized || OFFICIAL_STREAM_GROUP_ID;
+  const chatId = sanitized || DEFAULT_STREAM_RELEASE_ID;
   return { token, chatId, chatIds: resolveReleaseTargetChatIds(chatId) };
 }
 
@@ -446,6 +449,7 @@ export function getResolvedChatSupportDestination(settings?: {
   const isBlockedPublicTarget =
     isPublicChannelHandleOrUrl(rawChat) ||
     rawChat === '9127939787' ||
+    rawChat === '-1005623977250' ||
     rawChat === OFFICIAL_STREAM_GROUP_ID ||
     rawChat === OFFICIAL_MAIN_CHANNEL_ID;
   const chatId =
@@ -641,6 +645,7 @@ export interface BrandedEpisodePostPayload {
   rating?: number | string;
   releaseYear?: number | string;
   imageUrl?: string;
+  fallbackImageUrls?: string[];
   watchUrl: string;
   installUrl?: string;
   channelLink?: string;
@@ -668,8 +673,11 @@ function escapeTelegramHtml(str: string): string {
 }
 
 async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null> {
-  const cleanUrl = (url || '').trim();
-  if (!cleanUrl || (!/^https?:\/\//i.test(cleanUrl) && !cleanUrl.startsWith('/') && !cleanUrl.startsWith('data:'))) {
+  const rawInput = (url || '').trim();
+  if (
+    !rawInput ||
+    (!/^https?:\/\//i.test(rawInput) && !rawInput.startsWith('/') && !rawInput.startsWith('data:'))
+  ) {
     return null;
   }
 
@@ -678,10 +686,14 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.referrerPolicy = 'no-referrer';
-      const timer = window.setTimeout(() => resolve(null), 5500);
+      const timer = window.setTimeout(() => resolve(null), 4500);
       img.onload = () => {
         window.clearTimeout(timer);
-        resolve(img);
+        if ((img.naturalWidth || img.width) > 0 && (img.naturalHeight || img.height) > 0) {
+          resolve(img);
+        } else {
+          resolve(null);
+        }
       };
       img.onerror = () => {
         window.clearTimeout(timer);
@@ -690,22 +702,36 @@ async function loadImageForCanvas(url: string): Promise<HTMLImageElement | null>
       img.src = targetSrc;
     });
 
+  // Resolve through Supabase Permanent Poster Vault while prioritizing fast local /api/image-proxy first
+  const vaultResolved = resolvePermanentImageUrl(rawInput) || rawInput;
+  const cleanUrl = rawInput;
+
   const isLocalOrigin =
     typeof window !== 'undefined' &&
     Boolean(window.location?.origin) &&
-    cleanUrl.startsWith(`${window.location.origin}/`);
-  if (cleanUrl.startsWith('/') || cleanUrl.startsWith('data:') || isLocalOrigin) {
-    return await tryLoad(cleanUrl);
+    vaultResolved.startsWith(`${window.location.origin}/`);
+  if (vaultResolved.startsWith('/') || vaultResolved.startsWith('data:') || isLocalOrigin) {
+    return await tryLoad(vaultResolved);
   }
 
-  const candidates = [
-    `https://wsrv.nl/?url=${encodeURIComponent(cleanUrl)}&w=1280&h=720&fit=cover&output=jpg`,
-    `/api/image-proxy?url=${encodeURIComponent(cleanUrl)}`,
-    `/api/okru-proxy?url=${encodeURIComponent(cleanUrl)}`,
-    cleanUrl,
-  ];
+  const candidates: string[] = [];
+  if (/^https?:\/\//i.test(cleanUrl)) {
+    candidates.push(`/api/image-proxy?url=${encodeURIComponent(cleanUrl)}`);
+  }
+  if (isPermanentVaultUrl(vaultResolved)) {
+    candidates.push(vaultResolved);
+  }
+  if (/^https?:\/\//i.test(cleanUrl)) {
+    candidates.push(
+      `https://wsrv.nl/?url=${encodeURIComponent(cleanUrl)}&w=1280&h=720&fit=cover&output=jpg`
+    );
+    candidates.push(cleanUrl);
+  }
 
+  const seen = new Set<string>();
   for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
     try {
       const loaded = await tryLoad(candidate);
       if (loaded) return loaded;
@@ -1209,8 +1235,19 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, 1280, 720);
 
-  // 2. Always draw crisp full-bleed 16:9 widescreen frame (fit=cover)
-  const bgImg = payload.imageUrl ? await loadImageForCanvas(payload.imageUrl) : null;
+  // 2. Always draw crisp full-bleed 16:9 widescreen frame (fit=cover), trying fallbackImageUrls if primary fails
+  const imageCandidates = Array.from(
+    new Set(
+      [payload.imageUrl, ...(payload.fallbackImageUrls || [])]
+        .map((u) => (typeof u === 'string' ? u.trim() : ''))
+        .filter(Boolean)
+    )
+  );
+  let bgImg: HTMLImageElement | null = null;
+  for (const candidateImgUrl of imageCandidates) {
+    bgImg = await loadImageForCanvas(candidateImgUrl);
+    if (bgImg && bgImg.width > 0 && bgImg.height > 0) break;
+  }
   if (bgImg && bgImg.width > 0 && bgImg.height > 0) {
     const coverScale = Math.max(1280 / bgImg.width, 720 / bgImg.height);
     const cw = bgImg.width * coverScale;
@@ -1480,12 +1517,14 @@ export async function renderBrandedEpisodeBannerBlob(
 
   return await new Promise((resolve) => {
     try {
-      canvas.toBlob((blob) => resolve(blob), 'image/png');
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.86);
     } catch {
       resolve(null);
     }
   });
 }
+
+export const generateBranded16x9Banner = renderBrandedEpisodeBannerBlob;
 
 export async function sendBrandedTelegramEpisodePost(
   botToken: string,
@@ -1526,7 +1565,9 @@ export async function sendBrandedTelegramEpisodePost(
           chatIds: targetChatIds,
           caption,
           imageBase64,
-          imageUrl: toTelegram16x9ProxyUrl(payload.imageUrl) || payload.imageUrl,
+          imageUrl:
+            toTelegram16x9ProxyUrl(resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean))) ||
+            resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean)),
           replyMarkup: replyMarkupObj,
           ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
@@ -1561,7 +1602,7 @@ export async function sendBrandedTelegramEpisodePost(
     if (bannerBlob && cleanToken) {
       const formData = new FormData();
       formData.append('chat_id', primaryTarget);
-      formData.append('photo', bannerBlob, 'asiaflix-stream-poster.png');
+      formData.append('photo', bannerBlob, 'asiaflix-stream-poster.jpg');
       formData.append('caption', caption);
       formData.append('parse_mode', 'HTML');
       formData.append('reply_markup', replyMarkup);
@@ -1626,6 +1667,7 @@ export interface UnannouncedStreamEntry {
   statusText: string;
   storyline: string;
   imageUrl: string;
+  fallbackImageUrls?: string[];
   watchUrl: string;
   cast?: string[];
   hashtags?: string[];
@@ -1698,6 +1740,12 @@ export function detectUnannouncedSheetStreams(
       .replace(/^-+|-+$/g, '') || d.id;
     const poster16x9 =
       d.thumbnailUrl || d.groupPostImage || d.groupPostUrl || d.heroBanner2 || d.heroBanner || d.backdrop || d.poster || DEFAULT_LOGO_URL;
+    const fallbackImages = Array.from(
+      new Set(
+        [d.thumbnailUrl, d.backdrop, d.heroBanner, d.heroBanner2, d.groupPostImage, d.groupPostUrl, d.poster]
+          .filter((u): u is string => Boolean(u && u.trim()))
+      )
+    );
     const cleanTagsForGenres = (d.tags || []).filter(
       (t) =>
         t &&
@@ -1734,6 +1782,7 @@ export function detectUnannouncedSheetStreams(
             statusText: d.statusText || 'Now Streaming',
             storyline: d.synopsis || '',
             imageUrl: poster16x9,
+            fallbackImageUrls: fallbackImages,
             watchUrl: `${origin}/watch/${encodeURIComponent(slug)}/ep-${epNum}`,
             cast: d.cast,
             hashtags: d.tags,
@@ -1766,6 +1815,7 @@ export function detectUnannouncedSheetStreams(
           statusText: d.statusText || 'Full Movie 1080p HD',
           storyline: d.synopsis || '',
           imageUrl: poster16x9,
+          fallbackImageUrls: fallbackImages,
           watchUrl: `${origin}/watch/${encodeURIComponent(slug)}/full-movie`,
           cast: d.cast,
           hashtags: d.tags,
@@ -1817,7 +1867,9 @@ export async function sendVegaStyleTelegramReleasePost(
           chatIds: targetChatIds,
           caption,
           imageBase64,
-          imageUrl: toTelegram16x9ProxyUrl(payload.imageUrl) || payload.imageUrl,
+          imageUrl:
+            toTelegram16x9ProxyUrl(resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean))) ||
+            resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean)),
           replyMarkup: replyMarkupObj,
           ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
@@ -1849,7 +1901,7 @@ export async function sendVegaStyleTelegramReleasePost(
     if (bannerBlob && cleanToken) {
       const formData = new FormData();
       formData.append('chat_id', primaryTarget);
-      formData.append('photo', bannerBlob, 'asiaflix-vega-release.png');
+      formData.append('photo', bannerBlob, 'asiaflix-vega-release.jpg');
       formData.append('caption', caption);
       formData.append('parse_mode', 'HTML');
       formData.append('reply_markup', JSON.stringify(replyMarkupObj));

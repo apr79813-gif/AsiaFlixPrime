@@ -4525,7 +4525,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </a>
 
                   <a
-                    href="https://t.me/+kdsMdfdfnSA1Zjll"
+                    href="https://t.me/+grgdiwbNL6owZWE1"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full p-3 rounded-xl bg-[#07070c] border border-amber-400/30 text-amber-200 text-xs font-bold flex items-center justify-center gap-2"

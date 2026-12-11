@@ -15,6 +15,7 @@ import {
   mirrorExternalImageInBackground,
   POSTER_MIRROR_UPDATED_EVENT,
 } from '../services/imageVaultService';
+import { AD_CONFIG_UPDATED_EVENT, getLocalAdConfig } from '../services/supabaseService';
 
 const detectPhoneOrPortrait = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -68,6 +69,9 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   );
   const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2>(0);
   const [mirrorTick, setMirrorTick] = useState(0);
+  const [hideTelegramSeriesLinks, setHideTelegramSeriesLinks] = useState<boolean>(
+    () => getLocalAdConfig().hideTelegramSeriesLinks !== false
+  );
 
   useEffect(() => {
     setPosterErrorStage(0);
@@ -79,8 +83,18 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onMirror = () => setMirrorTick((n) => n + 1);
+    const onAdConfigUpdated = () => {
+      setHideTelegramSeriesLinks(getLocalAdConfig().hideTelegramSeriesLinks !== false);
+    };
+    onAdConfigUpdated();
     window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
-    return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
+    window.addEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
+    window.addEventListener('storage', onAdConfigUpdated);
+    return () => {
+      window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
+      window.removeEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
+      window.removeEventListener('storage', onAdConfigUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -207,16 +221,17 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
     return '';
   };
 
-  // Determine active telegram URL based on row context or available links
-  const primaryTelegram =
-    (effectiveRowAudio === 'fandub' && extractCleanTelegram(drama.telegramFanDub, 'fandub')) ||
-    (effectiveRowAudio === 'hindi' && extractCleanTelegram(drama.telegramHindi, 'hindi')) ||
-    (effectiveRowAudio === 'orig' && extractCleanTelegram(drama.telegramOrig, 'orig')) ||
-    extractCleanTelegram(drama.telegramHindi, 'hindi') ||
-    extractCleanTelegram(drama.telegramFanDub, 'fandub') ||
-    extractCleanTelegram(drama.telegramOrig, 'orig') ||
-    extractCleanTelegram(drama.telegramUrl) ||
-    (!hasOnlineStream ? 'https://t.me/+kdsMdfdfnSA1Zjll' : '');
+  // Determine active telegram URL based on row context or available links (hidden when hideTelegramSeriesLinks is true)
+  const primaryTelegram = hideTelegramSeriesLinks
+    ? ''
+    : (effectiveRowAudio === 'fandub' && extractCleanTelegram(drama.telegramFanDub, 'fandub')) ||
+      (effectiveRowAudio === 'hindi' && extractCleanTelegram(drama.telegramHindi, 'hindi')) ||
+      (effectiveRowAudio === 'orig' && extractCleanTelegram(drama.telegramOrig, 'orig')) ||
+      extractCleanTelegram(drama.telegramHindi, 'hindi') ||
+      extractCleanTelegram(drama.telegramFanDub, 'fandub') ||
+      extractCleanTelegram(drama.telegramOrig, 'orig') ||
+      extractCleanTelegram(drama.telegramUrl) ||
+      (!hasOnlineStream ? 'https://t.me/+grgdiwbNL6owZWE1' : '');
 
   // Top-left audio badge determination
   let displayAudio: 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' = 'Hindi Dubbed';

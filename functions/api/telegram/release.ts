@@ -206,6 +206,62 @@ const buildCanonicalWatchInAppUrl = (payload: StructuredReleaseFields): string =
   return `${origin}/watch/${encodeURIComponent(cleanSlug)}`;
 };
 
+const buildSeriesEpisodeProgressLine = (payload: StructuredReleaseFields): string | null => {
+  const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
+  const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
+  if (isMoviePost) return null;
+
+  const totalEps =
+    typeof payload.totalEpisodesCount === 'number' && payload.totalEpisodesCount > 0
+      ? Math.floor(payload.totalEpisodesCount)
+      : 0;
+
+  const rawRange = (payload.episodeRangeLabel || '').trim();
+  const rawEp = String(payload.episodeNumber ?? '').trim();
+  const combinedLower = `${rawRange} ${rawEp}`.toLowerCase();
+  const rangeMatch = (rawRange || rawEp).match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+  const singleMatch = (rawRange || rawEp).match(/(\d+)/);
+
+  const isComplete =
+    Boolean(payload.isCompleteSeries) ||
+    combinedLower.includes('complete') ||
+    (!rawRange && totalEps > 1 && Number(payload.episodeNumber) >= totalEps);
+
+  if (isComplete) {
+    if (totalEps > 0) {
+      const totalPad = String(totalEps).padStart(2, '0');
+      return `📺 Episodes: 01–${totalPad} • Total ${totalEps}/${totalEps} (Complete)`;
+    }
+    if (rangeMatch) {
+      const startPad = String(parseInt(rangeMatch[1], 10)).padStart(2, '0');
+      const endPad = String(parseInt(rangeMatch[2], 10)).padStart(2, '0');
+      return `📺 Episodes: ${startPad}–${endPad} (Complete)`;
+    }
+    return '📺 Episodes: Complete Series';
+  }
+
+  if (rangeMatch) {
+    const startNum = parseInt(rangeMatch[1], 10);
+    const endNum = parseInt(rangeMatch[2], 10);
+    const startPad = String(startNum).padStart(2, '0');
+    const endPad = String(endNum).padStart(2, '0');
+    const progressNum = Math.max(startNum, endNum);
+    return totalEps > 0
+      ? `📺 Episodes: ${startPad}–${endPad} • Total ${progressNum}/${totalEps}`
+      : `📺 Episodes: ${startPad}–${endPad}`;
+  }
+
+  if (singleMatch) {
+    const epNum = parseInt(singleMatch[1], 10);
+    const epPad = String(epNum).padStart(2, '0');
+    return totalEps > 0
+      ? `📺 Episode: ${epPad} • Total ${epNum}/${totalEps}`
+      : `📺 Episode: ${epPad}`;
+  }
+
+  return totalEps > 0 ? `📺 Episodes: Total ${totalEps}` : null;
+};
+
 const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
   caption: string;
   replyMarkup: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
@@ -216,6 +272,7 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
   const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
 
   const audioLabel = stripRawMediaUrls(payload.audioLabel) || 'Hindi Dubbed';
+  const episodeProgressLine = isMoviePost ? null : buildSeriesEpisodeProgressLine(payload);
   const rawRatingStr = String(payload.rating ?? '8.5').replace(/\/10/g, '').trim() || '8.5';
   const ageRating = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
   const top2CastNames = formatTopTwoCastNames(payload.cast);
@@ -226,11 +283,12 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
 
   const caption = [
     `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
-    escapeTelegramHtml(spacedSeasonEpisodeLine),
+    `\u2003\u2003${escapeTelegramHtml(spacedSeasonEpisodeLine)}`,
     '',
     '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
     '',
     `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
+    ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
     `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
     `👥 ${escapeTelegramHtml(top2CastNames)}`,
     '',

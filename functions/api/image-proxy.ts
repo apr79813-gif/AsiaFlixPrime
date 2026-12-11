@@ -39,6 +39,37 @@ function isBlockedHostOrIp(hostname: string): boolean {
   return false;
 }
 
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+function detectImageMimeFromMagicBytes(bytes: Uint8Array): string | null {
+  if (bytes.length < 4) return null;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return 'image/png';
+  }
+  // WEBP: 52 49 46 46 (RIFF) + WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    (bytes.length < 12 ||
+      (bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50))
+  ) {
+    return 'image/webp';
+  }
+  // GIF: 47 49 46 38
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+    return 'image/gif';
+  }
+  return null;
+}
+
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
@@ -80,16 +111,33 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const upstream = await fetch(target.toString(), {
+    let upstream = await fetch(target.toString(), {
       method: 'GET',
       redirect: 'follow',
       headers: {
         Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.1',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 AsiaFlixImageProxy/1.0',
+        'User-Agent': BROWSER_USER_AGENT,
       },
       signal: controller.signal,
     });
+
+    if (upstream.status === 403 || upstream.status === 401) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        // ignore body cancel error
+      }
+      upstream = await fetch(target.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          Referer: `${target.origin}/`,
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
+          'User-Agent': BROWSER_USER_AGENT,
+        },
+        signal: controller.signal,
+      });
+    }
 
     if (!upstream.ok) {
       return new Response(JSON.stringify({ ok: false, error: `Upstream returned ${upstream.status}` }), {
@@ -113,8 +161,8 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
     }
 
     const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-    if (!contentType.startsWith('image/') || contentType.includes('svg')) {
-      return new Response(JSON.stringify({ ok: false, error: 'Target URL did not return a valid image' }), {
+    if (contentType.includes('svg')) {
+      return new Response(JSON.stringify({ ok: false, error: 'SVG images are not allowed' }), {
         status: 415,
         headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
       });
@@ -136,10 +184,21 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
       });
     }
 
+    const magicMime = detectImageMimeFromMagicBytes(new Uint8Array(buffer));
+    const resolvedContentType =
+      magicMime || (contentType.startsWith('image/') && !contentType.includes('svg') ? contentType : '');
+
+    if (!resolvedContentType) {
+      return new Response(JSON.stringify({ ok: false, error: 'Target URL did not return a valid image' }), {
+        status: 415,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      });
+    }
+
     return new Response(buffer, {
       status: 200,
       headers: {
-        'Content-Type': contentType,
+        'Content-Type': resolvedContentType,
         'Content-Length': String(buffer.byteLength),
         'Cache-Control': 'public, max-age=86400',
         'X-Content-Type-Options': 'nosniff',

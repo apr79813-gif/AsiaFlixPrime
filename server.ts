@@ -1712,49 +1712,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // 2. SSRF-safe CORS Image Proxy for HTML5 Canvas Branded Telegram Banner generation
-  app.get('/api/image-proxy', async (req: Request, res: Response) => {
-    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-    if (!rawUrl || rawUrl.length > 1000) {
-      res.status(400).send('Invalid url');
-      return;
-    }
-
-    try {
-      const parsed = await assertSafePublicUrl(rawUrl);
-      const upstream = await fetch(parsed.toString(), {
-        headers: {
-          'User-Agent': 'AsiaFlixPrimeBot/1.0',
-          Accept: 'image/*,*/*;q=0.8',
-        },
-      });
-      if (!upstream.ok) {
-        res.status(upstream.status).send('Upstream image failed');
-        return;
-      }
-      const ct = upstream.headers.get('content-type') || '';
-      if (!ct.toLowerCase().startsWith('image/')) {
-        res.status(415).send('Non-image content');
-        return;
-      }
-      const len = Number(upstream.headers.get('content-length') || 0);
-      if (len > 8 * 1024 * 1024) {
-        res.status(413).send('Image too large');
-        return;
-      }
-      const arr = await upstream.arrayBuffer();
-      if (arr.byteLength > 8 * 1024 * 1024) {
-        res.status(413).send('Image too large');
-        return;
-      }
-      res.setHeader('Content-Type', ct);
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(Buffer.from(arr));
-    } catch {
-      res.status(400).send('Blocked or unreachable image URL');
-    }
-  });
+  // (/api/image-proxy handled below in Section 2C-ter with 10 MB limit, Referer retry & magic-byte MIME detection)
 
   // 2B. OK.ru & VK Native Video Extractor (/api/okru-stream)
   const OKRU_DESKTOP_UA =
@@ -3221,20 +3179,57 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const browserUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const detectImageMimeFromMagicBytes = (bytes: Uint8Array): string | null => {
+      if (bytes.length < 4) return null;
+      if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+      if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+      if (
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x46 &&
+        (bytes.length < 12 ||
+          (bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50))
+      ) {
+        return 'image/webp';
+      }
+      if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
+      return null;
+    };
+
     const maxBytes = 10 * 1024 * 1024;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
-      const upstream = await fetch(parsed.toString(), {
+      let upstream = await fetch(parsed.toString(), {
         method: 'GET',
         redirect: 'follow',
         headers: {
           Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.1',
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 AsiaFlixImageProxy/1.0',
+          'User-Agent': browserUa,
         },
         signal: controller.signal,
       });
+
+      if (upstream.status === 403 || upstream.status === 401) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore cancel error
+        }
+        upstream = await fetch(parsed.toString(), {
+          method: 'GET',
+          redirect: 'follow',
+          headers: {
+            Referer: `${parsed.origin}/`,
+            Accept: 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
+            'User-Agent': browserUa,
+          },
+          signal: controller.signal,
+        });
+      }
 
       if (!upstream.ok) {
         res.status(upstream.status >= 400 ? upstream.status : 502).json({
@@ -3249,8 +3244,8 @@ async function startServer(): Promise<void> {
       }
 
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-      if (!contentType.startsWith('image/') || contentType.includes('svg')) {
-        res.status(415).json({ ok: false, error: 'Target URL did not return a valid image' });
+      if (contentType.includes('svg')) {
+        res.status(415).json({ ok: false, error: 'SVG images are not allowed' });
         return;
       }
 
@@ -3269,7 +3264,16 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      res.setHeader('Content-Type', contentType);
+      const magicMime = detectImageMimeFromMagicBytes(buf);
+      const resolvedContentType =
+        magicMime || (contentType.startsWith('image/') && !contentType.includes('svg') ? contentType : '');
+
+      if (!resolvedContentType) {
+        res.status(415).json({ ok: false, error: 'Target URL did not return a valid image' });
+        return;
+      }
+
+      res.setHeader('Content-Type', resolvedContentType);
       res.setHeader('Content-Length', String(buf.length));
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.setHeader('X-Content-Type-Options', 'nosniff');

@@ -549,6 +549,12 @@ export interface AdConfig {
   showVideoAds?: boolean;
   showMidCatalogBanners?: boolean;
   hideTelegramSeriesLinks?: boolean;
+  videoAdUrls?: string[];
+  vastTagUrl?: string;
+  videoAdClickUrl?: string;
+  videoAdSkipAfterSec?: number;
+  defaultPartnerIframeScalePct?: number;
+  perSeriesIframeScaleMap?: Record<string, number>;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -571,6 +577,12 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   showVideoAds: true,
   showMidCatalogBanners: true,
   hideTelegramSeriesLinks: true,
+  videoAdUrls: [],
+  vastTagUrl: '',
+  videoAdClickUrl: '',
+  videoAdSkipAfterSec: 5,
+  defaultPartnerIframeScalePct: 1000,
+  perSeriesIframeScaleMap: {},
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -620,6 +632,52 @@ function normalizeAdConfig(raw: any): AdConfig {
       ? Math.max(15, Math.min(3600, Math.round(rawInterval)))
       : DEFAULT_AD_CONFIG.popupIntervalSeconds;
 
+  const rawVideoAdCandidates: string[] = Array.isArray(raw.videoAdUrls)
+    ? raw.videoAdUrls
+    : typeof raw.videoAdUrls === 'string'
+    ? raw.videoAdUrls.split(/[\n,]+/)
+    : [];
+  const cleanVideoAdUrls = Array.from(
+    new Set(
+      rawVideoAdCandidates
+        .map((u) => (typeof u === 'string' ? u.trim() : ''))
+        .filter((u) => /^https?:\/\//i.test(u))
+    )
+  ).slice(0, 30);
+
+  const cleanVastTagUrl =
+    typeof raw.vastTagUrl === 'string' && /^https?:\/\//i.test(raw.vastTagUrl.trim())
+      ? raw.vastTagUrl.trim()
+      : '';
+
+  const cleanVideoAdClickUrl =
+    typeof raw.videoAdClickUrl === 'string' && /^https?:\/\//i.test(raw.videoAdClickUrl.trim())
+      ? raw.videoAdClickUrl.trim()
+      : '';
+
+  const rawSkipSec = Number(raw.videoAdSkipAfterSec);
+  const safeSkipAfterSec =
+    Number.isFinite(rawSkipSec) && rawSkipSec > 0
+      ? Math.max(1, Math.min(30, Math.round(rawSkipSec)))
+      : 5;
+
+  const rawDefaultScale = Number(raw.defaultPartnerIframeScalePct);
+  const safeDefaultScalePct =
+    Number.isFinite(rawDefaultScale) && rawDefaultScale >= 100
+      ? Math.max(100, Math.min(1500, Math.round(rawDefaultScale)))
+      : 1000;
+
+  const cleanPerSeriesScaleMap: Record<string, number> = {};
+  if (raw.perSeriesIframeScaleMap && typeof raw.perSeriesIframeScaleMap === 'object' && !Array.isArray(raw.perSeriesIframeScaleMap)) {
+    for (const [k, v] of Object.entries(raw.perSeriesIframeScaleMap)) {
+      const key = typeof k === 'string' ? k.trim() : '';
+      const num = Number(v);
+      if (key && Number.isFinite(num) && num >= 100) {
+        cleanPerSeriesScaleMap[key] = Math.max(100, Math.min(1500, Math.round(num)));
+      }
+    }
+  }
+
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
     banner728Key: cleanKey || DEFAULT_AD_CONFIG.banner728Key,
@@ -643,6 +701,12 @@ function normalizeAdConfig(raw: any): AdConfig {
       raw.showMidCatalogBanners !== undefined ? Boolean(raw.showMidCatalogBanners) : true,
     hideTelegramSeriesLinks:
       raw.hideTelegramSeriesLinks !== undefined ? Boolean(raw.hideTelegramSeriesLinks) : true,
+    videoAdUrls: cleanVideoAdUrls,
+    vastTagUrl: cleanVastTagUrl,
+    videoAdClickUrl: cleanVideoAdClickUrl,
+    videoAdSkipAfterSec: safeSkipAfterSec,
+    defaultPartnerIframeScalePct: safeDefaultScalePct,
+    perSeriesIframeScaleMap: cleanPerSeriesScaleMap,
   };
 }
 
@@ -1375,6 +1439,14 @@ export interface InstallAnalyticsBarPoint {
   count: number;
 }
 
+export interface RecentInstallEventItem {
+  deviceInstallId: string;
+  shortHash: string;
+  platform: InstallPlatformType;
+  installedAt: string;
+  sourceTag?: 'pwa' | 'apk' | 'standalone';
+}
+
 export interface AppInstallAnalyticsSummary {
   todayCount: number;
   weekCount: number;
@@ -1388,11 +1460,15 @@ export interface AppInstallAnalyticsSummary {
   dailySeries: InstallAnalyticsBarPoint[];
   weeklySeries: InstallAnalyticsBarPoint[];
   monthlySeries: InstallAnalyticsBarPoint[];
+  recentInstalls: RecentInstallEventItem[];
   source: 'supabase' | 'local';
+  cloudError?: string;
 }
 
 const DEVICE_INSTALL_ID_KEY = 'asiaflix_device_install_id';
-const INSTALL_EVENT_RECORDED_KEY = 'asiaflix_install_event_recorded_v1';
+export const INSTALL_EVENT_RECORDED_KEY = 'asiaflix_install_event_recorded_v1';
+export const INSTALL_CLOUD_SYNCED_KEY = 'asiaflix_install_synced_cloud_v2';
+const INSTALL_APK_SYNCED_KEY = 'asiaflix_install_apk_synced_v2';
 const LOCAL_INSTALL_EVENTS_KEY = 'asiaflix_local_install_events_v1';
 
 export function detectInstallPlatform(): InstallPlatformType {
@@ -1445,11 +1521,23 @@ function saveLocalInstallEvent(record: AppInstallEventRecord): void {
   }
 }
 
-export async function recordAppInstallEvent(): Promise<void> {
-  if (typeof window === 'undefined') return;
+function parseSourceTagFromUserAgent(ua?: string): 'pwa' | 'apk' | 'standalone' | undefined {
+  if (!ua) return undefined;
+  const match = ua.match(/^\[(pwa|apk|standalone)\]/i);
+  if (!match) return undefined;
+  return match[1].toLowerCase() as 'pwa' | 'apk' | 'standalone';
+}
+
+export async function recordAppInstallEvent(
+  source: 'pwa' | 'apk' | 'standalone' = 'pwa'
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+
   try {
-    if (localStorage.getItem(INSTALL_EVENT_RECORDED_KEY) === '1') {
-      return;
+    const cloudSynced = localStorage.getItem(INSTALL_CLOUD_SYNCED_KEY) === '1';
+    const apkSynced = localStorage.getItem(INSTALL_APK_SYNCED_KEY) === '1';
+    if (cloudSynced && (source !== 'apk' || apkSynced)) {
+      return true;
     }
   } catch {
     // ignore localStorage restrictions
@@ -1457,7 +1545,8 @@ export async function recordAppInstallEvent(): Promise<void> {
 
   const deviceInstallId = getOrCreateDeviceInstallId();
   const platform = detectInstallPlatform();
-  const userAgent = (navigator.userAgent || '').slice(0, 280);
+  const rawUa = (navigator.userAgent || '').slice(0, 260);
+  const userAgent = `[${source}] ${rawUa}`.slice(0, 280);
   const installedAt = new Date().toISOString();
 
   const record: AppInstallEventRecord = {
@@ -1467,19 +1556,31 @@ export async function recordAppInstallEvent(): Promise<void> {
     installed_at: installedAt,
   };
 
+  // Always cache locally, but NEVER mark INSTALL_EVENT_RECORDED_KEY / INSTALL_CLOUD_SYNCED_KEY
+  // until Supabase confirms the upsert succeeded!
   saveLocalInstallEvent(record);
-  try {
-    localStorage.setItem(INSTALL_EVENT_RECORDED_KEY, '1');
-  } catch {
-    // ignore
-  }
 
   try {
-    await supabase
+    const { error } = await supabase
       .from('app_install_events')
       .upsert(record, { onConflict: 'device_install_id', ignoreDuplicates: true });
+
+    if (!error) {
+      try {
+        localStorage.setItem(INSTALL_CLOUD_SYNCED_KEY, '1');
+        localStorage.setItem(INSTALL_EVENT_RECORDED_KEY, '1');
+        if (source === 'apk') {
+          localStorage.setItem(INSTALL_APK_SYNCED_KEY, '1');
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+      return true;
+    }
+    return false;
   } catch {
-    // Offline fallback already saved in localStorage
+    // Offline fallback saved in localStorage; next launch will retry cloud upsert automatically
+    return false;
   }
 }
 
@@ -1491,22 +1592,44 @@ function toLocalDateStr(d: Date): string {
 }
 
 export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSummary> {
-  let rows: AppInstallEventRecord[] = [];
+  const rows: AppInstallEventRecord[] = [];
   let source: 'supabase' | 'local' = 'local';
+  let cloudError: string | undefined;
+  let exactTotalCount = 0;
 
   try {
-    const { data, error } = await supabase
-      .from('app_install_events')
-      .select('device_install_id, platform, user_agent, installed_at')
-      .order('installed_at', { ascending: false })
-      .limit(2000);
+    const pageSize = 1000;
+    const maxRows = 10000;
 
-    if (!error && Array.isArray(data)) {
+    for (let offset = 0; offset < maxRows; offset += pageSize) {
+      const { data, error, count } = await supabase
+        .from('app_install_events')
+        .select('device_install_id, platform, user_agent, installed_at', offset === 0 ? { count: 'exact' } : undefined)
+        .order('installed_at', { ascending: false })
+        .range(offset, offset + pageSize - 1);
+
+      if (error) {
+        cloudError = error.message || 'Failed to query app_install_events in Supabase';
+        break;
+      }
+
       source = 'supabase';
-      rows = data as AppInstallEventRecord[];
+      if (offset === 0 && typeof count === 'number') {
+        exactTotalCount = count;
+      }
+
+      if (!Array.isArray(data) || data.length === 0) {
+        break;
+      }
+
+      rows.push(...(data as AppInstallEventRecord[]));
+
+      if (data.length < pageSize) {
+        break;
+      }
     }
-  } catch {
-    // use local fallback below
+  } catch (err: any) {
+    cloudError = err?.message || 'Unable to connect to Supabase app_install_events';
   }
 
   const localRows = loadLocalInstallEvents();
@@ -1516,7 +1639,9 @@ export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSum
       mergedMap.set(r.device_install_id, r);
     }
   }
-  const allEvents = Array.from(mergedMap.values());
+  const allEvents = Array.from(mergedMap.values()).sort(
+    (a, b) => new Date(b.installed_at).getTime() - new Date(a.installed_at).getTime()
+  );
 
   const now = new Date();
   const todayStr = toLocalDateStr(now);
@@ -1594,16 +1719,30 @@ export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSum
     });
   }
 
+  const recentInstalls: RecentInstallEventItem[] = allEvents.slice(0, 30).map((evt) => {
+    const rawId = String(evt.device_install_id || '');
+    const cleanedHash = rawId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'UNKNOWN';
+    return {
+      deviceInstallId: rawId,
+      shortHash: cleanedHash,
+      platform: evt.platform || 'Desktop',
+      installedAt: evt.installed_at,
+      sourceTag: parseSourceTagFromUserAgent(evt.user_agent),
+    };
+  });
+
   return {
     todayCount,
     weekCount,
     monthCount,
-    allTimeCount: allEvents.length,
+    allTimeCount: source === 'supabase' ? Math.max(allEvents.length, exactTotalCount) : allEvents.length,
     platformSplit,
     dailySeries,
     weeklySeries,
     monthlySeries,
+    recentInstalls,
     source,
+    cloudError,
   };
 }
 

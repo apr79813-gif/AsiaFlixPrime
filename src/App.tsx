@@ -119,6 +119,8 @@ import {
   saveCachedCatalog,
   withTimeout,
   recordAppInstallEvent,
+  INSTALL_EVENT_RECORDED_KEY,
+  INSTALL_CLOUD_SYNCED_KEY,
 } from './services/supabaseService';
 import {
   isAppInstallEnabled,
@@ -1373,7 +1375,17 @@ function AppContent() {
     const syncDisplayMode = () => setIsInstalledApp(detectInstalledAppMode());
     syncDisplayMode();
     if (detectInstalledAppMode()) {
-      void recordAppInstallEvent();
+      void recordAppInstallEvent('standalone');
+    } else {
+      try {
+        const hadLegacyInstall = localStorage.getItem(INSTALL_EVENT_RECORDED_KEY) === '1';
+        const hadCloudSync = localStorage.getItem(INSTALL_CLOUD_SYNCED_KEY) === '1';
+        if (hadLegacyInstall && !hadCloudSync) {
+          void recordAppInstallEvent('pwa');
+        }
+      } catch {
+        // ignore storage access errors
+      }
     }
 
     const navWithRelated = navigator as unknown as {
@@ -1385,6 +1397,7 @@ function AppContent() {
         .then((apps) => {
           if (Array.isArray(apps) && apps.length > 0) {
             setIsAlreadyInstalledDevice(true);
+            void recordAppInstallEvent('standalone');
           }
         })
         .catch(() => {});
@@ -1439,7 +1452,7 @@ function AppContent() {
       setLiveInstallProgress(100);
       setLiveInstallStepText('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
       setInstallGuideToast('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
-      void recordAppInstallEvent();
+      void recordAppInstallEvent('pwa');
       window.setTimeout(() => setInstallGuideToast(null), 5000);
     };
 
@@ -1482,6 +1495,7 @@ function AppContent() {
         await promptEvt.prompt();
         const choice = await promptEvt.userChoice;
         if (choice?.outcome === 'accepted') {
+          void recordAppInstallEvent('pwa');
           deferredInstallPromptRef.current = null;
           winWithPrompt.__deferredInstallPrompt = null;
           setInstallStatusFeedback('adding');
@@ -6038,6 +6052,7 @@ function AppContent() {
                 });
               }
               if (/Android/i.test(navigator.userAgent || '')) {
+                void recordAppInstallEvent('standalone');
                 const targetIsMovie = Boolean(
                   webGateSelection ? isMovieContent(webGateSelection.drama) : gateDeepLink?.isFullMovie
                 );
@@ -7610,6 +7625,7 @@ function AppContent() {
                 {typeof window !== 'undefined' && (
                   <a
                     href={`intent://${window.location.host}/install#Intent;scheme=${window.location.protocol.replace(':', '') || 'https'};package=com.android.chrome;end`}
+                    onClick={() => void recordAppInstallEvent('apk')}
                     className="w-full py-2.5 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-zinc-200 hover:text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                   >
                     <span>🌐 Open in Chrome for 1-Tap Android Install</span>

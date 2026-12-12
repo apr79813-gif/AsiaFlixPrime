@@ -275,14 +275,59 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
   // Ads Manager Local Draft State
   const [adDraft, setAdDraft] = useState<AdConfig>(() => adConfig || { ...DEFAULT_AD_CONFIG });
+  const [videoAdUrlsDraftText, setVideoAdUrlsDraftText] = useState<string>(
+    () => (adConfig?.videoAdUrls || []).join('\n')
+  );
+  const [scaleSeriesSearch, setScaleSeriesSearch] = useState<string>('');
+  const [scaleSelectedDramaId, setScaleSelectedDramaId] = useState<string>('');
+  const [scaleOverrideInputPct, setScaleOverrideInputPct] = useState<number>(1000);
   const [isSavingAds, setIsSavingAds] = useState(false);
   const [adsSaveFeedback, setAdsSaveFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     if (adConfig) {
       setAdDraft(adConfig);
+      setVideoAdUrlsDraftText((adConfig.videoAdUrls || []).join('\n'));
     }
   }, [adConfig]);
+
+  const handlePublishAdConfigDraft = async (overrideDraft?: AdConfig) => {
+    const parsedVideoUrls = Array.from(
+      new Set(
+        videoAdUrlsDraftText
+          .split(/[\n,]+/)
+          .map((u) => u.trim())
+          .filter((u) => /^https?:\/\//i.test(u))
+      )
+    ).slice(0, 30);
+
+    const payload: AdConfig = {
+      ...(overrideDraft || adDraft),
+      videoAdUrls: parsedVideoUrls,
+    };
+    setAdDraft(payload);
+    setIsSavingAds(true);
+    setAdsSaveFeedback(null);
+    if (onUpdateAdConfig) {
+      const res = await onUpdateAdConfig(payload);
+      setIsSavingAds(false);
+      if (res.success) {
+        setAdsSaveFeedback({
+          type: 'success',
+          message: '✅ Ads, Video Mid-Roll & Player Scale settings saved & published live across all devices via Supabase!',
+        });
+        setSuccessMessage('💰 Ads & Player Scale Controller published live!');
+        setTimeout(() => setSuccessMessage(null), 3500);
+      } else {
+        setAdsSaveFeedback({
+          type: 'error',
+          message: `Saved locally, Supabase notice: ${res.error || 'Check database permissions'}`,
+        });
+      }
+    } else {
+      setIsSavingAds(false);
+    }
+  };
 
   // Google Sheets Local State
   const [sheetUrlDraft, setSheetUrlDraft] = useState(googleSheetUrl);
@@ -3108,17 +3153,30 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h4 className="text-sm font-black text-white flex items-center gap-2">
+                      <h4 className="text-sm font-black text-white flex items-center gap-2 flex-wrap">
                         <span>📲 App Install Analytics</span>
                         {installAnalytics && (
-                          <span className="px-2 py-0.5 rounded-md bg-white/10 text-[10px] font-bold text-zinc-300">
-                            {installAnalytics.source === 'supabase' ? 'Live Cloud' : 'Local Cache'}
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                              installAnalytics.source === 'supabase'
+                                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                                : 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                            }`}
+                          >
+                            {installAnalytics.source === 'supabase'
+                              ? '🟢 Live Cloud Sync'
+                              : '⚠️ Local Cache — Run SQL in Supabase'}
                           </span>
                         )}
                       </h4>
                       <p className="text-xs text-zinc-400 mt-0.5">
                         Deduplicated per-device installs across Android, iOS &amp; Desktop
                       </p>
+                      {installAnalytics?.cloudError && (
+                        <p className="text-[11px] text-amber-300 mt-1 font-semibold">
+                          Cloud Sync Notice: {installAnalytics.cloudError}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -3254,6 +3312,65 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </div>
                     );
                   })()}
+
+                  {/* Recent Installs List */}
+                  <div className="rounded-xl bg-[#0B0D14] border border-white/10 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h5 className="text-[11px] font-black uppercase tracking-wider text-zinc-300">
+                        Recent Device Installs (Latest {installAnalytics?.recentInstalls?.length ?? 0})
+                      </h5>
+                      <span className="text-[10px] text-zinc-500 font-mono">
+                        Unique Device Hash
+                      </span>
+                    </div>
+                    {!installAnalytics || installAnalytics.recentInstalls.length === 0 ? (
+                      <p className="text-xs text-zinc-500 py-2 text-center">
+                        No install events logged yet.
+                      </p>
+                    ) : (
+                      <div className="max-h-52 overflow-y-auto divide-y divide-white/5 pr-1">
+                        {installAnalytics.recentInstalls.map((item) => {
+                          const parsedDt = new Date(item.installedAt);
+                          const dateStr = Number.isNaN(parsedDt.getTime())
+                            ? item.installedAt
+                            : parsedDt.toLocaleString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              });
+                          const platformIcon =
+                            item.platform === 'Android'
+                              ? '🤖'
+                              : item.platform === 'iOS'
+                                ? '🍎'
+                                : '💻';
+                          return (
+                            <div
+                              key={item.deviceInstallId}
+                              className="py-2 flex items-center justify-between gap-2 text-[11px]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span>{platformIcon}</span>
+                                <span className="font-bold text-white">{item.platform}</span>
+                                {item.sourceTag && (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-black uppercase text-zinc-300">
+                                    {item.sourceTag}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span className="text-zinc-400">{dateStr}</span>
+                                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-emerald-300">
+                                  #{item.shortHash}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -7170,6 +7287,99 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                     </div>
                   </div>
 
+                  {/* Real Video Mid-Roll Ads (VAST Tag / Direct MP4 / HLS) */}
+                  <div className="p-4 rounded-xl bg-gradient-to-br from-[#e50914]/10 via-black/40 to-amber-500/10 border border-amber-500/25 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h5 className="text-xs font-black text-white flex items-center gap-1.5">
+                          <Film className="w-4 h-4 text-amber-300" />
+                          <span>🎬 Real Video Mid-Roll Ads (MP4 / VAST Tag)</span>
+                        </h5>
+                        <p className="text-[10.5px] text-zinc-400 mt-0.5">
+                          Plays real skippable 16:9 video ads during mid-roll breaks. If blank/unconfigured, the player auto-skips silently with zero black screens.
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/50 border border-white/15 text-xs font-bold text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={adDraft.showVideoAds !== false}
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({ ...prev, showVideoAds: e.target.checked }))
+                          }
+                          className="w-4 h-4 accent-[#e50914] cursor-pointer"
+                        />
+                        <span>Mid-Roll Video Ads ON</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          VAST 2.0 / 3.0 XML Tag URL (Optional)
+                        </label>
+                        <input
+                          type="url"
+                          value={adDraft.vastTagUrl || ''}
+                          onChange={(e) => setAdDraft((prev) => ({ ...prev, vastTagUrl: e.target.value }))}
+                          placeholder="https://example.com/vast.xml"
+                          className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          Sponsor Click-Through URL (Optional)
+                        </label>
+                        <input
+                          type="url"
+                          value={adDraft.videoAdClickUrl || ''}
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({ ...prev, videoAdClickUrl: e.target.value }))
+                          }
+                          placeholder="https://sponsor-landing-page.com"
+                          className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px] gap-3 items-start">
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          Direct MP4 / HLS Video Ad URLs (One URL per line)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={videoAdUrlsDraftText}
+                          onChange={(e) => setVideoAdUrlsDraftText(e.target.value)}
+                          placeholder="https://cdn.example.com/sponsor-ad-1.mp4"
+                          className="w-full p-2.5 rounded-xl bg-black/60 border border-white/15 text-amber-200 font-mono text-[11px] outline-none focus:border-amber-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          Skip Delay (Seconds)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={adDraft.videoAdSkipAfterSec ?? 5}
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({
+                              ...prev,
+                              videoAdSkipAfterSec: Math.max(
+                                1,
+                                Math.min(30, parseInt(e.target.value, 10) || 5)
+                              ),
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-white font-mono text-xs text-center outline-none focus:border-amber-400"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Optional Raw HTML Paste Overrides */}
                   <div className="space-y-3 pt-2 border-t border-white/10">
                     <div>
@@ -7223,6 +7433,211 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                     </div>
                   </div>
 
+                  {/* Partner / Iframe Player Scale Controller (Global & Per-Series) */}
+                  <div className="p-4 rounded-xl bg-gradient-to-br from-sky-500/10 via-black/40 to-purple-500/10 border border-sky-400/30 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h5 className="text-xs sm:text-sm font-black text-white">
+                          🎛️ Partner / Iframe Player Scale Controller
+                        </h5>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          Adjust desktop-to-viewport scaling for external iframe embeds (playdrive.vip, /e/, /embed/). Default is 1000%.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSavingAds}
+                        onClick={() => void handlePublishAdConfigDraft()}
+                        className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#090b10] text-xs font-black cursor-pointer disabled:opacity-60 transition-colors"
+                      >
+                        {isSavingAds ? 'Saving...' : 'Save & Publish Live'}
+                      </button>
+                    </div>
+
+                    {/* Global Default Scale */}
+                    <div className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-white">
+                          Global Default External Frame Scale (%)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={100}
+                            max={1500}
+                            value={adDraft.defaultPartnerIframeScalePct ?? 1000}
+                            onChange={(e) => {
+                              const nextVal = Math.max(
+                                100,
+                                Math.min(1500, parseInt(e.target.value, 10) || 100)
+                              );
+                              setAdDraft((prev) => ({ ...prev, defaultPartnerIframeScalePct: nextVal }));
+                            }}
+                            className="w-24 px-2.5 py-1.5 rounded-lg bg-black/70 border border-white/15 text-sky-300 font-mono text-xs text-center outline-none focus:border-sky-400"
+                          />
+                          <span className="text-xs font-bold text-zinc-400">%</span>
+                        </div>
+                      </div>
+
+                      <input
+                        type="range"
+                        min={100}
+                        max={1500}
+                        step={10}
+                        value={adDraft.defaultPartnerIframeScalePct ?? 1000}
+                        onChange={(e) =>
+                          setAdDraft((prev) => ({
+                            ...prev,
+                            defaultPartnerIframeScalePct: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-sky-400 cursor-pointer"
+                      />
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          Presets:
+                        </span>
+                        {[100, 200, 500, 1000].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              setAdDraft((prev) => ({ ...prev, defaultPartnerIframeScalePct: preset }))
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                              (adDraft.defaultPartnerIframeScalePct ?? 1000) === preset
+                                ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                            }`}
+                          >
+                            {preset}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Per-Series Override Selector */}
+                    <div className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-3">
+                      <div className="text-xs font-bold text-white">
+                        Per-Series / Movie Scale Override
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_110px_auto] gap-2 items-center">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={scaleSeriesSearch}
+                            onChange={(e) => setScaleSeriesSearch(e.target.value)}
+                            placeholder="Filter series/movies..."
+                            className="w-full pl-8 pr-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-white outline-none focus:border-sky-400"
+                          />
+                        </div>
+
+                        <select
+                          value={scaleSelectedDramaId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setScaleSelectedDramaId(id);
+                            const existing = adDraft.perSeriesIframeScaleMap?.[id];
+                            setScaleOverrideInputPct(
+                              existing ?? adDraft.defaultPartnerIframeScalePct ?? 1000
+                            );
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-white outline-none focus:border-sky-400"
+                        >
+                          <option value="">-- Select Series / Movie --</option>
+                          {dramas
+                            .filter((d) =>
+                              !scaleSeriesSearch.trim()
+                                ? true
+                                : d.title.toLowerCase().includes(scaleSeriesSearch.trim().toLowerCase())
+                            )
+                            .slice(0, 120)
+                            .map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.title}
+                              </option>
+                            ))}
+                        </select>
+
+                        <input
+                          type="number"
+                          min={100}
+                          max={1500}
+                          value={scaleOverrideInputPct}
+                          onChange={(e) =>
+                            setScaleOverrideInputPct(
+                              Math.max(100, Math.min(1500, parseInt(e.target.value, 10) || 100))
+                            )
+                          }
+                          className="w-full px-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-sky-300 font-mono text-center outline-none focus:border-sky-400"
+                        />
+
+                        <button
+                          type="button"
+                          disabled={!scaleSelectedDramaId}
+                          onClick={() => {
+                            if (!scaleSelectedDramaId) return;
+                            const clamped = Math.max(100, Math.min(1500, Math.round(scaleOverrideInputPct)));
+                            setAdDraft((prev) => ({
+                              ...prev,
+                              perSeriesIframeScaleMap: {
+                                ...(prev.perSeriesIframeScaleMap || {}),
+                                [scaleSelectedDramaId]: clamped,
+                              },
+                            }));
+                          }}
+                          className="px-3 py-2 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Apply
+                        </button>
+                      </div>
+
+                      {adDraft.perSeriesIframeScaleMap &&
+                        Object.keys(adDraft.perSeriesIframeScaleMap).length > 0 && (
+                          <div className="space-y-1.5 pt-2 border-t border-white/10">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              Active Per-Series Overrides
+                            </div>
+                            <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                              {Object.entries(adDraft.perSeriesIframeScaleMap).map(([dramaId, pct]) => {
+                                const matchDrama = dramas.find((d) => d.id === dramaId);
+                                return (
+                                  <div
+                                    key={dramaId}
+                                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2 text-xs"
+                                  >
+                                    <span className="text-white font-semibold truncate">
+                                      {matchDrama?.title || dramaId}
+                                    </span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="font-mono text-sky-300 font-bold">{pct}%</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAdDraft((prev) => {
+                                            const nextMap = { ...(prev.perSeriesIframeScaleMap || {}) };
+                                            delete nextMap[dramaId];
+                                            return { ...prev, perSeriesIframeScaleMap: nextMap };
+                                          });
+                                        }}
+                                        className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                        title="Reset to Global Default"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                    </div>
+                  </div>
+
                   {adsSaveFeedback && (
                     <div
                       className={`p-3 rounded-xl border text-xs font-bold ${
@@ -7238,30 +7653,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                   <button
                     type="button"
                     disabled={isSavingAds}
-                    onClick={async () => {
-                      setIsSavingAds(true);
-                      setAdsSaveFeedback(null);
-                      if (onUpdateAdConfig) {
-                        const res = await onUpdateAdConfig(adDraft);
-                        setIsSavingAds(false);
-                        if (res.success) {
-                          setAdsSaveFeedback({
-                            type: 'success',
-                            message:
-                              '✅ Adsterra configuration saved & published live across all devices via Supabase!',
-                          });
-                          setSuccessMessage('💰 Adsterra Monetization Slots published live!');
-                          setTimeout(() => setSuccessMessage(null), 3500);
-                        } else {
-                          setAdsSaveFeedback({
-                            type: 'error',
-                            message: `Saved locally, Supabase notice: ${res.error || 'Check database permissions'}`,
-                          });
-                        }
-                      } else {
-                        setIsSavingAds(false);
-                      }
-                    }}
+                    onClick={() => void handlePublishAdConfigDraft()}
                     className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white text-xs font-black shadow-[0_0_20px_rgba(229,9,20,0.4)] hover:scale-[1.01] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
                     <Check className="w-4 h-4" />

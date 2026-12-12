@@ -17,9 +17,9 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
   isAdminOpen = false,
   isPhoneDevice = false,
 }) => {
-  const [isVisible, setIsVisible] = useState(false);
+  const [isProbingAd, setIsProbingAd] = useState(false);
+  const [isAdVerifiedLoaded, setIsAdVerifiedLoaded] = useState(false);
   const [dismissedForThisVisit, setDismissedForThisVisit] = useState(false);
-  const [popupStyle, setPopupStyle] = useState<'center' | 'floating'>('center');
   const [renderCycle, setRenderCycle] = useState(0);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -82,11 +82,12 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
   // Hide immediately if disabled, dismissed, or while Drama Page / Player / Admin Studio is open
   useEffect(() => {
     if (!isEnabled || dismissedForThisVisit || isBlocked) {
-      setIsVisible(false);
+      setIsProbingAd(false);
+      setIsAdVerifiedLoaded(false);
     }
   }, [isEnabled, dismissedForThisVisit, isBlocked]);
 
-  // Trigger ONCE per page load after initial 8-second delay (never repeats once shown or closed until page refresh)
+  // Trigger ONCE per page load after initial 8-second delay (probe invisibly first!)
   useEffect(() => {
     if (!isEnabled || dismissedForThisVisit || hasShownThisVisitRef.current || isBlocked) return;
 
@@ -95,9 +96,9 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
         return;
       }
       hasShownThisVisitRef.current = true;
-      setPopupStyle('center');
+      setIsAdVerifiedLoaded(false);
       setRenderCycle((c) => c + 1);
-      setIsVisible(true);
+      setIsProbingAd(true);
     }, 8000);
 
     return () => {
@@ -105,85 +106,157 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
     };
   }, [isEnabled, dismissedForThisVisit, isBlocked]);
 
-  // Inject Adsterra HTML via contentWindow.document.write (preserves real site origin)
+  // Inject Adsterra HTML via contentWindow.document.write & verify non-empty creative before displaying modal
   useEffect(() => {
-    if (!isVisible || !isEnabled || dismissedForThisVisit) return;
+    if ((!isProbingAd && !isAdVerifiedLoaded) || !isEnabled || dismissedForThisVisit || isBlocked) return;
 
     const iframe = iframeRef.current;
     const doc = iframe?.contentWindow?.document;
     if (!doc) return;
 
-    doc.open();
-    doc.write(adHtmlString);
-    doc.close();
-  }, [isVisible, isEnabled, dismissedForThisVisit, renderCycle, adHtmlString]);
+    try {
+      doc.open();
+      doc.write(adHtmlString);
+      doc.close();
+    } catch {
+      setIsProbingAd(false);
+      setIsAdVerifiedLoaded(false);
+      setDismissedForThisVisit(true);
+      return;
+    }
+
+    const inspectRenderedCreative = (): boolean => {
+      try {
+        const body = iframeRef.current?.contentWindow?.document?.body;
+        if (!body) return false;
+
+        const imgs = Array.from(body.querySelectorAll('img'));
+        if (imgs.some((img) => img.complete && (img.naturalHeight > 10 || img.naturalWidth > 10))) {
+          return true;
+        }
+
+        const mediaOrFrame = Array.from(body.querySelectorAll('iframe, video, canvas, ins, a, object, embed'));
+        for (const el of mediaOrFrame) {
+          const rect = el.getBoundingClientRect();
+          if (rect.height > 15 && rect.width > 15) {
+            return true;
+          }
+        }
+
+        const blockChildren = Array.from(body.children).filter(
+          (child) => child.tagName !== 'SCRIPT' && child.tagName !== 'STYLE'
+        );
+        for (const child of blockChildren) {
+          const rect = child.getBoundingClientRect();
+          if (rect.height > 15 && rect.width > 15 && ((child as HTMLElement).innerText?.trim().length > 0 || child.querySelector('img,iframe,video,canvas,svg'))) {
+            return true;
+          }
+        }
+      } catch {
+        return false;
+      }
+      return false;
+    };
+
+    const startedAt = Date.now();
+    const checkTimer = window.setInterval(() => {
+      if (inspectRenderedCreative()) {
+        window.clearInterval(checkTimer);
+        setIsAdVerifiedLoaded(true);
+        setIsProbingAd(false);
+        return;
+      }
+      if (Date.now() - startedAt >= 2400) {
+        window.clearInterval(checkTimer);
+        setIsProbingAd(false);
+        setIsAdVerifiedLoaded(false);
+        setDismissedForThisVisit(true);
+      }
+    }, 250);
+
+    return () => {
+      window.clearInterval(checkTimer);
+    };
+  }, [isProbingAd, isEnabled, dismissedForThisVisit, isBlocked, renderCycle, adHtmlString]);
 
   const handleClose = () => {
-    setIsVisible(false);
+    setIsProbingAd(false);
+    setIsAdVerifiedLoaded(false);
     setDismissedForThisVisit(true);
   };
 
-  if (!isEnabled || dismissedForThisVisit || !isVisible || isBlocked) return null;
+  if (!isEnabled || dismissedForThisVisit || isBlocked || (!isProbingAd && !isAdVerifiedLoaded)) {
+    return null;
+  }
 
-  if (popupStyle === 'center') {
-    return (
+  return (
+    <div
+      onClick={isAdVerifiedLoaded ? handleClose : undefined}
+      className={
+        isAdVerifiedLoaded
+          ? 'fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in'
+          : 'fixed -left-[9999px] -top-[9999px] w-[760px] h-[140px] opacity-0 pointer-events-none overflow-hidden'
+      }
+      role={isAdVerifiedLoaded ? 'dialog' : undefined}
+      aria-modal={isAdVerifiedLoaded ? 'true' : undefined}
+      aria-hidden={!isAdVerifiedLoaded}
+      aria-label={isAdVerifiedLoaded ? 'Sponsored VIP Spotlight Offer' : undefined}
+    >
       <div
-        onClick={handleClose}
-        className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Sponsored VIP Spotlight Offer"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[820px] p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_55px_rgba(229,9,20,0.45)] animate-slide-up"
       >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-[820px] p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_55px_rgba(229,9,20,0.45)] animate-slide-up"
-        >
-          <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-4 sm:p-5 relative overflow-hidden">
-            {/* Neon Corner Orbs */}
-            <div className="pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full bg-[#e50914]/25 blur-3xl animate-pulse" />
-            <div className="pointer-events-none absolute -bottom-16 -right-16 w-48 h-48 rounded-full bg-[#a855f7]/25 blur-3xl animate-pulse" />
+        <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-4 sm:p-5 relative overflow-hidden">
+          {isAdVerifiedLoaded && (
+            <>
+              {/* Neon Corner Orbs */}
+              <div className="pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full bg-[#e50914]/25 blur-3xl animate-pulse" />
+              <div className="pointer-events-none absolute -bottom-16 -right-16 w-48 h-48 rounded-full bg-[#a855f7]/25 blur-3xl animate-pulse" />
 
-            {/* Header Row */}
-            <div className="relative z-10 flex items-center justify-between gap-3 pb-3 mb-3.5 border-b border-white/10">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_18px_rgba(229,9,20,0.6)] animate-pulse ${
-                    isPhoneDevice ? 'text-xs' : 'text-[11px]'
-                  }`}
+              {/* Header Row */}
+              <div className="relative z-10 flex items-center justify-between gap-3 pb-3 mb-3.5 border-b border-white/10">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_18px_rgba(229,9,20,0.6)] animate-pulse ${
+                      isPhoneDevice ? 'text-xs' : 'text-[11px]'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>⚡ SPONSORED VIP FLASH DEAL</span>
+                  </span>
+                  <span className="text-[11px] font-bold text-zinc-400">
+                    100% Free AsiaFlix Prime Support
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-[#e50914] text-white text-xs font-black border border-white/15 flex items-center gap-1 transition-all cursor-pointer shrink-0"
+                  aria-label="Close Sponsored Ad"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>⚡ SPONSORED VIP FLASH DEAL</span>
-                </span>
-                <span className="text-[11px] font-bold text-zinc-400">
-                  100% Free AsiaFlix Prime Support
-                </span>
+                  <X className="w-4 h-4" />
+                  <span>Close</span>
+                </button>
               </div>
+            </>
+          )}
 
-              <button
-                type="button"
-                onClick={handleClose}
-                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-[#e50914] text-white text-xs font-black border border-white/15 flex items-center gap-1 transition-all cursor-pointer shrink-0"
-                aria-label="Close Sponsored Ad"
-              >
-                <X className="w-4 h-4" />
-                <span>Close</span>
-              </button>
-            </div>
+          {/* Sleek Cinema Ad Stage (same single iframe kept mounted across probe -> verified!) */}
+          <div className="relative z-10 w-full flex flex-col items-center justify-center rounded-xl bg-black/50 border border-white/10 h-[54px] sm:h-auto p-1 sm:p-4 overflow-hidden">
+            <iframe
+              key={`popup-center-${renderCycle}-${safeBannerKey}`}
+              ref={iframeRef}
+              title="ad-popup-center"
+              scrolling="no"
+              frameBorder={0}
+              width={728}
+              height={90}
+              className="mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.42] min-[400px]:scale-[0.50] sm:scale-[0.80] md:scale-100"
+            />
+          </div>
 
-            {/* Sleek Cinema Ad Stage */}
-            <div className="relative z-10 w-full flex flex-col items-center justify-center rounded-xl bg-black/50 border border-white/10 h-[54px] sm:h-auto p-1 sm:p-4 overflow-hidden">
-              <iframe
-                key={`popup-center-${renderCycle}-${safeBannerKey}`}
-                ref={iframeRef}
-                title="ad-popup-center"
-                scrolling="no"
-                frameBorder={0}
-                width={728}
-                height={90}
-                className="mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.42] min-[400px]:scale-[0.50] sm:scale-[0.80] md:scale-100"
-              />
-            </div>
-
+          {isAdVerifiedLoaded && (
             <div className="relative z-10 mt-3 flex items-center justify-between text-[11px] text-zinc-400">
               <span>Sponsored VIP Partner Offer</span>
               <button
@@ -194,51 +267,9 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
                 Continue to AsiaFlix Prime →
               </button>
             </div>
-          </div>
+          )}
         </div>
       </div>
-    );
-  }
-
-  // Bottom-Left Floating Cyber-Glass Ad Widget
-  return (
-    <aside
-      aria-label="Floating Sponsored Widget"
-      className="fixed bottom-4 left-4 z-[65] max-w-[770px] w-[calc(100vw-2rem)] sm:w-[calc(100vw-240px)] animate-slide-up"
-    >
-      <div className="p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_12px_40px_rgba(0,0,0,0.9)]">
-        <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-3 relative overflow-hidden">
-          <div className="pointer-events-none absolute -top-10 -left-10 w-32 h-32 rounded-full bg-[#e50914]/20 blur-2xl animate-pulse" />
-
-          <div className="relative z-10 flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#e50914] to-[#a855f7] text-white text-[10px] font-black uppercase tracking-wider shadow-[0_0_12px_rgba(229,9,20,0.45)] animate-pulse">
-              <span>⚡ SPONSORED VIP FLASH DEAL</span>
-            </span>
-            <button
-              type="button"
-              onClick={handleClose}
-              className="p-1 rounded-lg bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white border border-white/15 transition-colors cursor-pointer"
-              aria-label="Dismiss Floating Ad"
-              title="Dismiss"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="relative z-10 w-full flex items-center justify-center h-[52px] sm:h-auto overflow-hidden rounded-lg bg-black/40 p-1">
-            <iframe
-              key={`popup-floating-${renderCycle}-${safeBannerKey}`}
-              ref={iframeRef}
-              title="ad-popup-floating"
-              scrolling="no"
-              frameBorder={0}
-              width={728}
-              height={90}
-              className="mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.42] min-[400px]:scale-[0.50] sm:scale-[0.80] md:scale-100"
-            />
-          </div>
-        </div>
-      </div>
-    </aside>
+    </div>
   );
 };

@@ -3288,6 +3288,79 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // 2C-quater. CORS-Safe VAST 2.0/3.0 XML Proxy (GET /api/vast-proxy?url=...) for Third-Party Video Ads
+  app.options('/api/vast-proxy', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
+  app.get('/api/vast-proxy', async (req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 3500) {
+      res.status(400).json({ ok: false, error: 'Missing or invalid url parameter' });
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = await assertSafePublicUrl(rawUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Blocked or invalid VAST URL';
+      const status = /blocked|private|loopback|local|internal/i.test(msg) ? 403 : 400;
+      res.status(status).json({ ok: false, error: msg });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          Accept: 'application/xml, text/xml, application/xhtml+xml, */*;q=0.8',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+        signal: controller.signal,
+      });
+
+      if (upstream.url) {
+        await assertSafePublicUrl(upstream.url);
+      }
+
+      if (!upstream.ok) {
+        res.status(upstream.status >= 400 ? upstream.status : 502).json({
+          ok: false,
+          error: `Upstream VAST returned ${upstream.status}`,
+        });
+        return;
+      }
+
+      const xmlText = await upstream.text();
+      if (xmlText.length > 2 * 1024 * 1024) {
+        res.status(413).json({ ok: false, error: 'VAST response exceeds size limit' });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).send(xmlText);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'VAST proxy fetch failed',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // 2D. Dynamic Live Deployment Version & Auto-Updating APK Bridge
   app.get('/api/version', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -3819,45 +3892,29 @@ async function startServer(): Promise<void> {
     return svg;
   };
 
-  const getServerDimensionsForRatio = (ratio: string): { width: number; height: number } => {
-    switch (ratio) {
-      case '16:9':
-        return { width: 1280, height: 720 };
-      case '9:16':
-        return { width: 720, height: 1280 };
-      case '4:3':
-        return { width: 1024, height: 768 };
-      case '3:4':
-        return { width: 768, height: 1024 };
-      default:
-        return { width: 1024, height: 1024 };
-    }
-  };
+  const SERVER_GEMINI_STRICT_SAFETY_SETTINGS = [
+    { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+    { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_LOW_AND_ABOVE' },
+    { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+    { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+  ];
 
-  const generateServerPollinations = async (prompt: string, aspectRatio: string): Promise<string | null> => {
-    const { width, height } = getServerDimensionsForRatio(aspectRatio);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
-    try {
-      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        prompt
-      )}?width=${width}&height=${height}&model=flux&nologo=true&private=true&safe=true`;
-      const imgResp = await fetch(fallbackUrl, {
-        method: 'GET',
-        headers: { Accept: 'image/png,image/jpeg,image/webp,image/*;q=0.9' },
-        signal: controller.signal,
-      });
-      if (!imgResp.ok) return null;
-      const ct = (imgResp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-      if (!ct.startsWith('image/')) return null;
-      const buf = Buffer.from(await imgResp.arrayBuffer());
-      if (buf.byteLength <= 256 || buf.byteLength > 10 * 1024 * 1024) return null;
-      return `data:${ct};base64,${buf.toString('base64')}`;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
+  const SERVER_SAFETY_BLOCKED_MSG = 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.';
+
+  const isServerGeminiBlockedResponse = (data: {
+    promptFeedback?: { blockReason?: string };
+    candidates?: Array<{ finishReason?: string }>;
+  }): boolean => {
+    if (!data) return false;
+    if (data.promptFeedback?.blockReason) return true;
+    const finishReason = (data.candidates?.[0]?.finishReason || '').toUpperCase();
+    return (
+      finishReason === 'SAFETY' ||
+      finishReason === 'IMAGE_SAFETY' ||
+      finishReason === 'PROHIBITED_CONTENT' ||
+      finishReason === 'BLOCKLIST' ||
+      finishReason === 'SPII'
+    );
   };
 
   app.post('/api/ai-image', async (req: Request, res: Response) => {
@@ -3876,7 +3933,7 @@ async function startServer(): Promise<void> {
         res.status(400).json({
           ok: false,
           blocked: true,
-          error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
+          error: SERVER_SAFETY_BLOCKED_MSG,
         });
         return;
       }
@@ -3884,8 +3941,8 @@ async function startServer(): Promise<void> {
       const refImage = sanitizeNovaImagePayload(body.referenceImage);
       const isDiagram = SERVER_EDU_DIAGRAM_REGEX.test(rawPrompt);
       const sanitizedPrompt = isDiagram
-        ? `${rawPrompt} — clean educational school textbook scientific diagram illustration, clear labels, tidy light background, strictly non-explicit and classroom safe.`
-        : `${rawPrompt} — high quality, tasteful, family-safe illustration.`;
+        ? `${rawPrompt} — clean educational school textbook scientific diagram illustration, clear labels, tidy light background, strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`
+        : `${rawPrompt} — high quality crisp artwork, strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`;
 
       const aspectRatio =
         typeof body.aspectRatio === 'string' && /^(1:1|16:9|9:16|4:3|3:4)$/.test(body.aspectRatio.trim())
@@ -3894,153 +3951,96 @@ async function startServer(): Promise<void> {
 
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
       const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+      if (!hasGeminiKey) {
+        res.status(503).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });
+        return;
+      }
 
-      // PHOTO EDITING PIPELINE
+      // PRIORITY 1: PHOTO EDITING PIPELINE via gemini-2.5-flash-image (strict family-safe settings)
       if (refImage) {
-        if (hasGeminiKey) {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 28000);
-          try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const upstream = await fetch(endpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'User-Agent': 'aistudio-build',
-              },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [
-                      { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
-                      { text: `Edit this photo safely according to these instructions, preserving the subject naturally: ${rawPrompt}` },
-                    ],
-                  },
-                ],
-                generationConfig: {
-                  responseModalities: ['TEXT', 'IMAGE'],
-                  imageConfig: { aspectRatio },
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
+        try {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const upstream = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'aistudio-build',
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
+                    {
+                      text: `Edit this photo safely preserving the subject naturally: ${rawPrompt}. Must remain strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
+                    },
+                  ],
                 },
-              }),
-              signal: controller.signal,
+              ],
+              safetySettings: SERVER_GEMINI_STRICT_SAFETY_SETTINGS,
+              generationConfig: {
+                responseModalities: ['TEXT', 'IMAGE'],
+                imageConfig: { aspectRatio },
+              },
+            }),
+            signal: controller.signal,
+          });
+          const data = (await upstream.json().catch(() => ({}))) as {
+            promptFeedback?: { blockReason?: string };
+            candidates?: Array<{
+              finishReason?: string;
+              content?: {
+                parts?: Array<{
+                  thought?: boolean;
+                  text?: string;
+                  inlineData?: { mimeType?: string; data?: string };
+                }>;
+              };
+            }>;
+          };
+          if (isServerGeminiBlockedResponse(data)) {
+            res.status(400).json({
+              ok: false,
+              blocked: true,
+              error: SERVER_SAFETY_BLOCKED_MSG,
             });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              candidates?: Array<{
-                finishReason?: string;
-                content?: {
-                  parts?: Array<{
-                    thought?: boolean;
-                    text?: string;
-                    inlineData?: { mimeType?: string; data?: string };
-                  }>;
-                };
-              }>;
-            };
-            if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
-              res.status(400).json({
-                ok: false,
-                blocked: true,
-                error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
+            return;
+          }
+          if (upstream.ok) {
+            const parts = data?.candidates?.[0]?.content?.parts || [];
+            const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+            if (imgPart?.inlineData?.data) {
+              const mime = imgPart.inlineData.mimeType || 'image/png';
+              const caption = parts
+                .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+                .map((p) => p.text!.trim())
+                .join('\n');
+              res.status(200).json({
+                ok: true,
+                format: 'raster',
+                imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+                caption: caption || undefined,
+                model: 'gemini-2.5-flash-image',
+                edited: true,
               });
               return;
             }
-            if (upstream.ok) {
-              const parts = data?.candidates?.[0]?.content?.parts || [];
-              const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-              if (imgPart?.inlineData?.data) {
-                const mime = imgPart.inlineData.mimeType || 'image/png';
-                const caption = parts
-                  .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-                  .map((p) => p.text!.trim())
-                  .join('\n');
-                res.status(200).json({
-                  ok: true,
-                  format: 'raster',
-                  imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-                  caption: caption || undefined,
-                  model: 'gemini-2.5-flash-image',
-                  edited: true,
-                });
-                return;
-              }
-            }
-          } catch {
-            // Fall through to vision fallback
-          } finally {
-            clearTimeout(timer);
           }
-
-          const visionController = new AbortController();
-          const visionTimer = setTimeout(() => visionController.abort(), 20000);
-          try {
-            const visionEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const visionResp = await fetch(visionEndpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'User-Agent': 'aistudio-build',
-              },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [
-                      { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
-                      {
-                        text: `Write a single concise, family-safe image generation prompt (max 90 words) describing the person/subject, pose, outfit, and scene from this photo with the following edit applied: "${rawPrompt}". Return ONLY the visual prompt text.`,
-                      },
-                    ],
-                  },
-                ],
-                generationConfig: { temperature: 0.4, maxOutputTokens: 220 },
-              }),
-              signal: visionController.signal,
-            });
-            if (visionResp.ok) {
-              const vData = (await visionResp.json().catch(() => ({}))) as {
-                candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-              };
-              const describedPrompt =
-                vData?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join(' ').trim() || '';
-              if (describedPrompt && !SERVER_STRICT_EXPLICIT_REGEX.test(describedPrompt)) {
-                const editedUrl = await generateServerPollinations(describedPrompt, aspectRatio);
-                if (editedUrl) {
-                  res.status(200).json({
-                    ok: true,
-                    format: 'raster',
-                    imageDataUrl: editedUrl,
-                    model: 'nova-creative-edit',
-                    edited: true,
-                  });
-                  return;
-                }
-              }
-            }
-          } catch {
-            // Fall through
-          } finally {
-            clearTimeout(visionTimer);
-          }
+        } catch {
+          // Do not fall back to unfiltered image providers
+        } finally {
+          clearTimeout(timer);
         }
 
-        const fallbackEditUrl = await generateServerPollinations(sanitizedPrompt, aspectRatio);
-        if (fallbackEditUrl) {
-          res.status(200).json({
-            ok: true,
-            format: 'raster',
-            imageDataUrl: fallbackEditUrl,
-            model: 'nova-creative-fallback',
-            edited: true,
-          });
-          return;
-        }
         res.status(502).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });
         return;
       }
 
-      // TEXT-TO-DIAGRAM (ONLY when explicit diagram/label keywords are used)
-      if (isDiagram && hasGeminiKey) {
+      // TEXT-TO-DIAGRAM (Strictly ONLY when explicit diagram/label keywords are used)
+      if (isDiagram) {
         const diagramModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
         const svgSystemPrompt = [
           'You are an NCERT / CBSE textbook illustrator.',
@@ -4049,7 +4049,7 @@ async function startServer(): Promise<void> {
           '- Crisp light textbook background (<rect width="800" height="600" fill="#f8fafc" />).',
           '- Clear dark title at top center, tidy outer card border.',
           '- Scientifically accurate shapes, gradients or clean colors, thin leader lines pointing precisely to structures, and bold dark legible <text> labels that never overlap.',
-          '- Strictly NO markdown fences, NO explanations outside <svg>...</svg>, NO <script>, NO event attributes.',
+          '- Strictly family-safe, classroom safe, no nudity, NO markdown fences, NO explanations outside <svg>...</svg>, NO <script>, NO event attributes.',
         ].join('\n');
 
         for (const textModel of diagramModels) {
@@ -4071,6 +4071,7 @@ async function startServer(): Promise<void> {
                     parts: [{ text: `Draw a clear, neatly labelled NCERT-style scientific diagram of: ${rawPrompt}` }],
                   },
                 ],
+                safetySettings: SERVER_GEMINI_STRICT_SAFETY_SETTINGS,
                 generationConfig: {
                   temperature: 0.3,
                   maxOutputTokens: 4096,
@@ -4078,10 +4079,22 @@ async function startServer(): Promise<void> {
               }),
               signal: controller.signal,
             });
-            if (!resp.ok) continue;
             const data = (await resp.json().catch(() => ({}))) as {
-              candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+              promptFeedback?: { blockReason?: string };
+              candidates?: Array<{
+                finishReason?: string;
+                content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+              }>;
             };
+            if (isServerGeminiBlockedResponse(data)) {
+              res.status(400).json({
+                ok: false,
+                blocked: true,
+                error: SERVER_SAFETY_BLOCKED_MSG,
+              });
+              return;
+            }
+            if (!resp.ok) continue;
             const rawSvgText =
               data?.candidates?.[0]?.content?.parts
                 ?.filter((p) => !p?.thought)
@@ -4106,86 +4119,74 @@ async function startServer(): Promise<void> {
         }
       }
 
-      // TIER 1: Gemini Image Model
-      if (hasGeminiKey) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 28000);
-        try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const upstream = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': 'aistudio-build',
+      // PRIORITY 1: SAFE RASTER GENERATION via gemini-2.5-flash-image
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'aistudio-build',
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: sanitizedPrompt }] }],
+            safetySettings: SERVER_GEMINI_STRICT_SAFETY_SETTINGS,
+            generationConfig: {
+              responseModalities: ['TEXT', 'IMAGE'],
+              imageConfig: { aspectRatio },
             },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: sanitizedPrompt }] }],
-              generationConfig: {
-                responseModalities: ['TEXT', 'IMAGE'],
-                imageConfig: { aspectRatio },
-              },
-            }),
-            signal: controller.signal,
+          }),
+          signal: controller.signal,
+        });
+
+        const data = (await upstream.json().catch(() => ({}))) as {
+          promptFeedback?: { blockReason?: string };
+          candidates?: Array<{
+            finishReason?: string;
+            content?: {
+              parts?: Array<{
+                thought?: boolean;
+                text?: string;
+                inlineData?: { mimeType?: string; data?: string };
+              }>;
+            };
+          }>;
+        };
+
+        if (isServerGeminiBlockedResponse(data)) {
+          res.status(400).json({
+            ok: false,
+            blocked: true,
+            error: SERVER_SAFETY_BLOCKED_MSG,
           });
+          return;
+        }
 
-          const data = (await upstream.json().catch(() => ({}))) as {
-            candidates?: Array<{
-              finishReason?: string;
-              content?: {
-                parts?: Array<{
-                  thought?: boolean;
-                  text?: string;
-                  inlineData?: { mimeType?: string; data?: string };
-                }>;
-              };
-            }>;
-          };
-
-          if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
-            res.status(400).json({
-              ok: false,
-              blocked: true,
-              error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
+        if (upstream.ok) {
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+          if (imgPart?.inlineData?.data) {
+            const mime = imgPart.inlineData.mimeType || 'image/png';
+            const caption = parts
+              .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+              .map((p) => p.text!.trim())
+              .join('\n');
+            res.status(200).json({
+              ok: true,
+              format: 'raster',
+              imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+              caption: caption || undefined,
+              model: 'gemini-2.5-flash-image',
             });
             return;
           }
-
-          if (upstream.ok) {
-            const parts = data?.candidates?.[0]?.content?.parts || [];
-            const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-            if (imgPart?.inlineData?.data) {
-              const mime = imgPart.inlineData.mimeType || 'image/png';
-              const caption = parts
-                .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-                .map((p) => p.text!.trim())
-                .join('\n');
-              res.status(200).json({
-                ok: true,
-                format: 'raster',
-                imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-                caption: caption || undefined,
-                model: 'gemini-2.5-flash-image',
-              });
-              return;
-            }
-          }
-        } catch {
-          // Fall through cleanly
-        } finally {
-          clearTimeout(timer);
         }
-      }
-
-      // TIER 3: Free Creative Image Fallback (Pollinations Flux)
-      const pollinationsUrl = await generateServerPollinations(sanitizedPrompt, aspectRatio);
-      if (pollinationsUrl) {
-        res.status(200).json({
-          ok: true,
-          format: 'raster',
-          imageDataUrl: pollinationsUrl,
-          model: 'nova-creative-fallback',
-        });
-        return;
+      } catch {
+        // Never fall back to unfiltered image providers
+      } finally {
+        clearTimeout(timer);
       }
 
       res.status(502).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });

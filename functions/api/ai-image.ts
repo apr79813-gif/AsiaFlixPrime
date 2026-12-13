@@ -1,10 +1,7 @@
-// Cloudflare Pages Function: POST /api/ai-image — Nova AI 2.0 Safe Unlimited Image, Photo Edit & Diagram Engine
+// Cloudflare Pages Function: POST /api/ai-image — Nova AI 2.0 Strictly Safe Image, Photo Edit & Diagram Engine
 
 interface PagesEnv {
   GEMINI_API_KEY?: string;
-  AI?: {
-    run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
-  };
 }
 
 interface PagesContext {
@@ -30,6 +27,14 @@ const CORS_HEADERS: Record<string, string> = {
 };
 
 const FRIENDLY_BUSY_ERROR = 'Image generator is busy right now. Tap Retry in a moment.';
+const SAFETY_BLOCKED_MESSAGE = 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.';
+
+const GEMINI_STRICT_SAFETY_SETTINGS = [
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_LOW_AND_ABOVE' },
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+];
 
 function jsonResponse(payload: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -67,66 +72,6 @@ function sanitizeReferenceImage(img?: IncomingReferenceImage): { data: string; m
   return { data: b64, mimeType: mime };
 }
 
-function arrayBufferToBase64(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const sub = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode(...sub);
-  }
-  return btoa(binary);
-}
-
-async function resolveWorkersAiImageDataUrl(result: unknown): Promise<string | null> {
-  if (!result) return null;
-  if (typeof result === 'object' && result !== null && 'image' in result && typeof (result as { image?: unknown }).image === 'string') {
-    const b64 = (result as { image: string }).image.trim();
-    if (b64.startsWith('data:image/')) return b64;
-    if (b64.length > 64) return `data:image/png;base64,${b64}`;
-  }
-  if (result instanceof ArrayBuffer && result.byteLength > 256) {
-    return `data:image/png;base64,${arrayBufferToBase64(result)}`;
-  }
-  if (ArrayBuffer.isView(result) && result.byteLength > 256) {
-    const view = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
-    const copy = new Uint8Array(view.byteLength);
-    copy.set(view);
-    return `data:image/png;base64,${arrayBufferToBase64(copy.buffer)}`;
-  }
-  if (result instanceof Response) {
-    const buf = await result.arrayBuffer();
-    if (buf.byteLength > 256) {
-      return `data:image/png;base64,${arrayBufferToBase64(buf)}`;
-    }
-    return null;
-  }
-  if (typeof (result as ReadableStream<Uint8Array>)?.getReader === 'function') {
-    const reader = (result as ReadableStream<Uint8Array>).getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        total += value.byteLength;
-        if (total > 10 * 1024 * 1024) break;
-      }
-    }
-    if (total > 256) {
-      const merged = new Uint8Array(total);
-      let offset = 0;
-      for (const c of chunks) {
-        merged.set(c, offset);
-        offset += c.byteLength;
-      }
-      return `data:image/png;base64,${arrayBufferToBase64(merged.buffer)}`;
-    }
-  }
-  return null;
-}
-
 function validateAndSanitizeImagePrompt(rawPrompt: string): {
   allowed: boolean;
   isDiagram: boolean;
@@ -142,7 +87,7 @@ function validateAndSanitizeImagePrompt(rawPrompt: string): {
       allowed: false,
       isDiagram: false,
       sanitizedPrompt: '',
-      reason: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
+      reason: SAFETY_BLOCKED_MESSAGE,
     };
   }
 
@@ -151,14 +96,14 @@ function validateAndSanitizeImagePrompt(rawPrompt: string): {
     return {
       allowed: true,
       isDiagram: true,
-      sanitizedPrompt: `${prompt} — clean educational school textbook scientific diagram illustration, clear labels, tidy light background, strictly non-explicit and classroom safe.`,
+      sanitizedPrompt: `${prompt} — clean educational school textbook scientific diagram illustration, clear labels, tidy light background, strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
     };
   }
 
   return {
     allowed: true,
     isDiagram: false,
-    sanitizedPrompt: `${prompt} — high quality, tasteful, family-safe illustration.`,
+    sanitizedPrompt: `${prompt} — high quality crisp artwork, strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
   };
 }
 
@@ -185,58 +130,31 @@ function sanitizeSvgMarkup(rawText: string): string | null {
   return svg;
 }
 
-function getDimensionsForRatio(ratio: string): { width: number; height: number } {
-  switch (ratio) {
-    case '16:9':
-      return { width: 1280, height: 720 };
-    case '9:16':
-      return { width: 720, height: 1280 };
-    case '4:3':
-      return { width: 1024, height: 768 };
-    case '3:4':
-      return { width: 768, height: 1024 };
-    default:
-      return { width: 1024, height: 1024 };
-  }
+interface GeminiGenerateResponse {
+  promptFeedback?: { blockReason?: string };
+  candidates?: Array<{
+    finishReason?: string;
+    content?: {
+      parts?: Array<{
+        thought?: boolean;
+        text?: string;
+        inlineData?: { mimeType?: string; data?: string };
+      }>;
+    };
+  }>;
 }
 
-async function generateViaWorkersAiFlux(env: PagesEnv, prompt: string): Promise<string | null> {
-  if (!env.AI || typeof env.AI.run !== 'function') return null;
-  try {
-    const output = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
-      prompt,
-      num_steps: 4,
-    });
-    return await resolveWorkersAiImageDataUrl(output);
-  } catch {
-    return null;
-  }
-}
-
-async function generateViaPollinations(prompt: string, aspectRatio: string): Promise<string | null> {
-  const { width, height } = getDimensionsForRatio(aspectRatio);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
-  try {
-    const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      prompt
-    )}?width=${width}&height=${height}&model=flux&nologo=true&private=true&safe=true`;
-    const imgResp = await fetch(fallbackUrl, {
-      method: 'GET',
-      headers: { Accept: 'image/png,image/jpeg,image/webp,image/*;q=0.9' },
-      signal: controller.signal,
-    });
-    if (!imgResp.ok) return null;
-    const ct = (imgResp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-    if (!ct.startsWith('image/')) return null;
-    const buf = await imgResp.arrayBuffer();
-    if (buf.byteLength <= 256 || buf.byteLength > 10 * 1024 * 1024) return null;
-    return `data:${ct};base64,${arrayBufferToBase64(buf)}`;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+function isGeminiBlockedResponse(data: GeminiGenerateResponse | undefined): boolean {
+  if (!data) return false;
+  if (data.promptFeedback?.blockReason) return true;
+  const finishReason = (data.candidates?.[0]?.finishReason || '').toUpperCase();
+  return (
+    finishReason === 'SAFETY' ||
+    finishReason === 'IMAGE_SAFETY' ||
+    finishReason === 'PROHIBITED_CONTENT' ||
+    finishReason === 'BLOCKLIST' ||
+    finishReason === 'SPII'
+  );
 }
 
 export async function onRequestOptions(): Promise<Response> {
@@ -255,7 +173,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   const safety = validateAndSanitizeImagePrompt(rawPrompt);
   if (!safety.allowed) {
     return jsonResponse(
-      { ok: false, blocked: true, error: safety.reason || 'Prompt blocked by safety filter.' },
+      { ok: false, blocked: true, error: safety.reason || SAFETY_BLOCKED_MESSAGE },
       400
     );
   }
@@ -268,167 +186,79 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
 
   const apiKey = (context.env.GEMINI_API_KEY || '').trim();
   const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+  if (!hasGeminiKey) {
+    return jsonResponse({ ok: false, error: FRIENDLY_BUSY_ERROR }, 503);
+  }
 
-  // PHOTO EDITING PIPELINE (when referenceImage is uploaded)
+  // PRIORITY 1: PHOTO EDITING PIPELINE via gemini-2.5-flash-image (strict family-safe settings)
   if (refImage) {
-    if (hasGeminiKey) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 28000);
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const upstream = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
-                  { text: `Edit this photo safely according to these instructions, preserving the subject naturally: ${rawPrompt}` },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio },
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const upstream = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
+                {
+                  text: `Edit this photo safely preserving the subject naturally: ${rawPrompt}. Must remain strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
+                },
+              ],
             },
-          }),
-          signal: controller.signal,
-        });
+          ],
+          safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
+          generationConfig: {
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: { aspectRatio },
+          },
+        }),
+        signal: controller.signal,
+      });
 
-        const data = (await upstream.json().catch(() => ({}))) as {
-          candidates?: Array<{
-            finishReason?: string;
-            content?: {
-              parts?: Array<{
-                thought?: boolean;
-                text?: string;
-                inlineData?: { mimeType?: string; data?: string };
-              }>;
-            };
-          }>;
-        };
+      const data = (await upstream.json().catch(() => ({}))) as GeminiGenerateResponse;
 
-        if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
-          return jsonResponse(
-            { ok: false, blocked: true, error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.' },
-            400
-          );
-        }
-
-        if (upstream.ok) {
-          const parts = data?.candidates?.[0]?.content?.parts || [];
-          const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-          if (imgPart?.inlineData?.data) {
-            const mime = imgPart.inlineData.mimeType || 'image/png';
-            const caption = parts
-              .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-              .map((p) => p.text!.trim())
-              .join('\n');
-            return jsonResponse({
-              ok: true,
-              format: 'raster',
-              imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-              caption: caption || undefined,
-              model: 'gemini-2.5-flash-image',
-              edited: true,
-            });
-          }
-        }
-      } catch {
-        // Fall through to Vision-guided re-render
-      } finally {
-        clearTimeout(timer);
+      if (isGeminiBlockedResponse(data)) {
+        return jsonResponse(
+          { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
+          400
+        );
       }
 
-      // Vision Fallback: Describe uploaded photo + edits -> render via Workers AI Flux or Pollinations
-      const visionController = new AbortController();
-      const visionTimer = setTimeout(() => visionController.abort(), 20000);
-      try {
-        const visionEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const visionResp = await fetch(visionEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
-                  {
-                    text: `Write a single concise, family-safe image generation prompt (max 90 words) describing the person/subject, pose, outfit, and scene from this photo with the following edit applied: "${rawPrompt}". Return ONLY the visual prompt text.`,
-                  },
-                ],
-              },
-            ],
-            generationConfig: { temperature: 0.4, maxOutputTokens: 220 },
-          }),
-          signal: visionController.signal,
-        });
-        if (visionResp.ok) {
-          const vData = (await visionResp.json().catch(() => ({}))) as {
-            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-          };
-          const describedPrompt =
-            vData?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join(' ').trim() || '';
-          if (describedPrompt && !STRICT_EXPLICIT_REGEX.test(describedPrompt)) {
-            const fluxUrl = await generateViaWorkersAiFlux(context.env, describedPrompt);
-            if (fluxUrl) {
-              return jsonResponse({
-                ok: true,
-                format: 'raster',
-                imageDataUrl: fluxUrl,
-                model: 'workers-ai-flux-edit',
-                edited: true,
-              });
-            }
-            const pollinationsUrl = await generateViaPollinations(describedPrompt, aspectRatio);
-            if (pollinationsUrl) {
-              return jsonResponse({
-                ok: true,
-                format: 'raster',
-                imageDataUrl: pollinationsUrl,
-                model: 'nova-creative-edit',
-                edited: true,
-              });
-            }
-          }
+      if (upstream.ok) {
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+        if (imgPart?.inlineData?.data) {
+          const mime = imgPart.inlineData.mimeType || 'image/png';
+          const caption = parts
+            .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+            .map((p) => p.text!.trim())
+            .join('\n');
+          return jsonResponse({
+            ok: true,
+            format: 'raster',
+            imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+            caption: caption || undefined,
+            model: 'gemini-2.5-flash-image',
+            edited: true,
+          });
         }
-      } catch {
-        // Fall through
-      } finally {
-        clearTimeout(visionTimer);
       }
-    }
-
-    // Final photo edit fallback if Gemini unavailable
-    const fallbackFlux = await generateViaWorkersAiFlux(context.env, safety.sanitizedPrompt);
-    if (fallbackFlux) {
-      return jsonResponse({
-        ok: true,
-        format: 'raster',
-        imageDataUrl: fallbackFlux,
-        model: 'workers-ai-flux',
-        edited: true,
-      });
-    }
-    const fallbackPollinations = await generateViaPollinations(safety.sanitizedPrompt, aspectRatio);
-    if (fallbackPollinations) {
-      return jsonResponse({
-        ok: true,
-        format: 'raster',
-        imageDataUrl: fallbackPollinations,
-        model: 'nova-creative-fallback',
-        edited: true,
-      });
+    } catch {
+      // No unfiltered fallback allowed
+    } finally {
+      clearTimeout(timer);
     }
 
     return jsonResponse({ ok: false, error: FRIENDLY_BUSY_ERROR }, 502);
   }
 
-  // TEXT-TO-DIAGRAM (ONLY when explicit diagram/label words are used)
-  if (safety.isDiagram && hasGeminiKey) {
+  // TEXT-TO-DIAGRAM (Strictly ONLY when explicit diagram/label words are used)
+  if (safety.isDiagram) {
     const diagramModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
     const svgSystemPrompt = [
       'You are an NCERT / CBSE textbook illustrator.',
@@ -437,7 +267,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
       '- Crisp light textbook background (<rect width="800" height="600" fill="#f8fafc" />).',
       '- Clear dark title at top center, tidy outer card border.',
       '- Scientifically accurate shapes, gradients or clean colors, thin leader lines pointing precisely to structures, and bold dark legible <text> labels that never overlap.',
-      '- Strictly NO markdown fences, NO explanations outside <svg>...</svg>, NO <script>, NO event attributes.',
+      '- Strictly family-safe, classroom safe, no nudity, NO markdown fences, NO explanations outside <svg>...</svg>, NO <script>, NO event attributes.',
     ].join('\n');
 
     for (const textModel of diagramModels) {
@@ -450,7 +280,13 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: svgSystemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: `Draw a clear, neatly labelled NCERT-style scientific diagram of: ${rawPrompt}` }] }],
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: `Draw a clear, neatly labelled NCERT-style scientific diagram of: ${rawPrompt}` }],
+              },
+            ],
+            safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
             generationConfig: {
               temperature: 0.3,
               maxOutputTokens: 4096,
@@ -458,10 +294,14 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
           }),
           signal: controller.signal,
         });
+        const data = (await resp.json().catch(() => ({}))) as GeminiGenerateResponse;
+        if (isGeminiBlockedResponse(data)) {
+          return jsonResponse(
+            { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
+            400
+          );
+        }
         if (!resp.ok) continue;
-        const data = (await resp.json().catch(() => ({}))) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-        };
         const rawSvgText =
           data?.candidates?.[0]?.content?.parts
             ?.filter((p) => !p?.thought)
@@ -485,94 +325,56 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     }
   }
 
-  // RASTER PRIORITY 1: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)
-  const workersAiImg = await generateViaWorkersAiFlux(context.env, safety.sanitizedPrompt);
-  if (workersAiImg) {
-    return jsonResponse({
-      ok: true,
-      format: 'raster',
-      imageDataUrl: workersAiImg,
-      model: '@cf/black-forest-labs/flux-1-schnell',
+  // PRIORITY 1: SAFE RASTER GENERATION via gemini-2.5-flash-image
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: safety.sanitizedPrompt }] }],
+        safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio },
+        },
+      }),
+      signal: controller.signal,
     });
-  }
 
-  // RASTER PRIORITY 2: Gemini Image Model
-  if (hasGeminiKey) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 28000);
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: safety.sanitizedPrompt }] }],
-          generationConfig: {
-            responseModalities: ['TEXT', 'IMAGE'],
-            imageConfig: { aspectRatio },
-          },
-        }),
-        signal: controller.signal,
-      });
+    const data = (await upstream.json().catch(() => ({}))) as GeminiGenerateResponse;
 
-      const data = (await upstream.json().catch(() => ({}))) as {
-        candidates?: Array<{
-          finishReason?: string;
-          content?: {
-            parts?: Array<{
-              thought?: boolean;
-              text?: string;
-              inlineData?: { mimeType?: string; data?: string };
-            }>;
-          };
-        }>;
-      };
-
-      if (data?.candidates?.[0]?.finishReason === 'SAFETY') {
-        return jsonResponse(
-          {
-            ok: false,
-            blocked: true,
-            error: 'Sorry, I cannot generate explicit, unsafe, or inappropriate images.',
-          },
-          400
-        );
-      }
-
-      if (upstream.ok) {
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-        if (imgPart?.inlineData?.data) {
-          const mime = imgPart.inlineData.mimeType || 'image/png';
-          const caption = parts
-            .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-            .map((p) => p.text!.trim())
-            .join('\n');
-          return jsonResponse({
-            ok: true,
-            format: 'raster',
-            imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-            caption: caption || undefined,
-            model: 'gemini-2.5-flash-image',
-          });
-        }
-      }
-    } catch {
-      // Fall through cleanly to Priority 3
-    } finally {
-      clearTimeout(timer);
+    if (isGeminiBlockedResponse(data)) {
+      return jsonResponse(
+        { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
+        400
+      );
     }
-  }
 
-  // RASTER PRIORITY 3: Free Creative Image Fallback (Pollinations Flux)
-  const pollinationsImg = await generateViaPollinations(safety.sanitizedPrompt, aspectRatio);
-  if (pollinationsImg) {
-    return jsonResponse({
-      ok: true,
-      format: 'raster',
-      imageDataUrl: pollinationsImg,
-      model: 'nova-creative-fallback',
-    });
+    if (upstream.ok) {
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+      if (imgPart?.inlineData?.data) {
+        const mime = imgPart.inlineData.mimeType || 'image/png';
+        const caption = parts
+          .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+          .map((p) => p.text!.trim())
+          .join('\n');
+        return jsonResponse({
+          ok: true,
+          format: 'raster',
+          imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+          caption: caption || undefined,
+          model: 'gemini-2.5-flash-image',
+        });
+      }
+    }
+  } catch {
+    // Do NOT fall back to unfiltered third-party image APIs
+  } finally {
+    clearTimeout(timer);
   }
 
   return jsonResponse({ ok: false, error: FRIENDLY_BUSY_ERROR }, 502);

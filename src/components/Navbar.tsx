@@ -118,8 +118,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { t } = useAppTranslation();
   const appInstallEnabled = useAppInstallEnabled();
   const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
-  const logoClicksRef = useRef(0);
-  const logoTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [showVipPopover, setShowVipPopover] = useState(false);
   const vipPopoverRef = useRef<HTMLDivElement>(null);
@@ -152,22 +150,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const handleOpenSearchAction = onOpenSearchModal || onOpenSearch;
 
-  const handleLogoClick = (e: React.MouseEvent) => {
-    logoClicksRef.current += 1;
-    if (logoTimerRef.current) clearTimeout(logoTimerRef.current);
-
-    if (logoClicksRef.current >= 3) {
-      e.preventDefault();
-      logoClicksRef.current = 0;
-      onOpenAdmin();
-      return;
-    }
-
-    logoTimerRef.current = setTimeout(() => {
-      logoClicksRef.current = 0;
-    }, 900);
-
-    if (onGoHome && !isInstalledApp) {
+  const handleLogoClick = () => {
+    if (onGoHome) {
       onGoHome();
     }
   };
@@ -192,10 +176,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Left: Official Brand Emblem + Title */}
           <button
             type="button"
-            onClick={(e) => {
-              if (onGoHome) onGoHome();
-              handleLogoClick(e);
-            }}
+            onClick={handleLogoClick}
             className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0 cursor-pointer select-none group"
           >
             <div className="relative shrink-0 bg-transparent border-none shadow-none">

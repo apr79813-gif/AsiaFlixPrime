@@ -562,7 +562,7 @@ export const AD_CONFIG_STORAGE_KEY = 'asiaflix_ad_config_v2';
 export const AD_CONFIG_UPDATED_EVENT = 'asiaflix_ad_config_updated';
 
 export const DEFAULT_AD_CONFIG: AdConfig = {
-  enabled: true,
+  enabled: false,
   banner728Key: 'feba36fe11182be18bd172b85f043722',
   adDomain: 'bancadeltempoidea.org',
   nativeScriptSrc: 'https://bancadeltempoidea.org/21/bb8e0cf142cc695370f42b82967f601b',
@@ -572,9 +572,9 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   showHomeBanner: true,
   showModalBanner: true,
   showFooterNative: true,
-  showPopupAd: true,
+  showPopupAd: false,
   popupIntervalSeconds: 90,
-  showVideoAds: true,
+  showVideoAds: false,
   showMidCatalogBanners: true,
   hideTelegramSeriesLinks: true,
   videoAdUrls: [],
@@ -679,7 +679,7 @@ function normalizeAdConfig(raw: any): AdConfig {
   }
 
   return {
-    enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
+    enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : false,
     banner728Key: cleanKey || DEFAULT_AD_CONFIG.banner728Key,
     adDomain: cleanDomain || DEFAULT_AD_CONFIG.adDomain,
     nativeScriptSrc: cleanNativeSrc || DEFAULT_AD_CONFIG.nativeScriptSrc,
@@ -694,9 +694,9 @@ function normalizeAdConfig(raw: any): AdConfig {
         : raw.showFooterBanner !== undefined
         ? Boolean(raw.showFooterBanner)
         : true,
-    showPopupAd: raw.showPopupAd !== undefined ? Boolean(raw.showPopupAd) : true,
+    showPopupAd: raw.showPopupAd !== undefined ? Boolean(raw.showPopupAd) : false,
     popupIntervalSeconds: safeInterval,
-    showVideoAds: raw.showVideoAds !== undefined ? Boolean(raw.showVideoAds) : true,
+    showVideoAds: raw.showVideoAds !== undefined ? Boolean(raw.showVideoAds) : false,
     showMidCatalogBanners:
       raw.showMidCatalogBanners !== undefined ? Boolean(raw.showMidCatalogBanners) : true,
     hideTelegramSeriesLinks:
@@ -1479,7 +1479,7 @@ export function detectInstallPlatform(): InstallPlatformType {
   return 'Desktop';
 }
 
-function getOrCreateDeviceInstallId(): string {
+export function getOrCreateDeviceInstallId(): string {
   if (typeof window === 'undefined') return 'device-ssr';
   try {
     const existing = localStorage.getItem(DEVICE_INSTALL_ID_KEY);
@@ -1744,6 +1744,316 @@ export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSum
     source,
     cloudError,
   };
+}
+
+// =====================================================================
+// CLOUD ALL-USERS DIRECTORY & IN-APP ACTIVITY TELEMETRY
+// =====================================================================
+export type UserInAppActivityType =
+  | 'app_install'
+  | 'app_open'
+  | 'sign_in'
+  | 'watch_start'
+  | 'watchlist_add'
+  | 'search';
+
+export interface AppUserDirectoryRow {
+  id?: string;
+  user_id: string;
+  device_install_id: string;
+  email: string;
+  username: string;
+  first_name: string;
+  last_name: string;
+  name: string;
+  dob: string;
+  avatar: string;
+  platform: InstallPlatformType;
+  is_installed: boolean;
+  total_watch_minutes: number;
+  last_active_at: string;
+  created_at?: string;
+}
+
+export interface UserActivityLogRow {
+  id?: string;
+  user_id: string;
+  device_install_id: string;
+  activity_type: UserInAppActivityType;
+  title: string;
+  episode_label: string;
+  details: string;
+  created_at: string;
+}
+
+const LOCAL_APP_USERS_CACHE_KEY = 'asiaflix_local_app_users_v1';
+const LOCAL_ACTIVITY_LOGS_CACHE_KEY = 'asiaflix_local_activity_logs_v1';
+
+function loadLocalAppUsersCache(): AppUserDirectoryRow[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_APP_USERS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((u) => u && typeof u.user_id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalAppUserCache(row: AppUserDirectoryRow): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = loadLocalAppUsersCache().filter((u) => u.user_id !== row.user_id);
+    localStorage.setItem(LOCAL_APP_USERS_CACHE_KEY, JSON.stringify([row, ...existing].slice(0, 500)));
+  } catch {
+    // ignore storage quota overflow
+  }
+}
+
+function loadLocalActivityLogsCache(): UserActivityLogRow[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_ACTIVITY_LOGS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((l) => l && typeof l.user_id === 'string' && typeof l.activity_type === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalActivityLogCache(row: UserActivityLogRow): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = loadLocalActivityLogsCache();
+    localStorage.setItem(LOCAL_ACTIVITY_LOGS_CACHE_KEY, JSON.stringify([row, ...existing].slice(0, 600)));
+  } catch {
+    // ignore storage quota overflow
+  }
+}
+
+export interface SyncAppUserPayload {
+  userId?: string;
+  email?: string;
+  username?: string;
+  firstName?: string;
+  lastName?: string;
+  name?: string;
+  dob?: string;
+  avatar?: string;
+  isInstalled?: boolean;
+  totalWatchMinutes?: number;
+}
+
+export async function syncAppUserProfileToSupabase(
+  payload: SyncAppUserPayload
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const deviceInstallId = getOrCreateDeviceInstallId();
+  const cleanEmail = (payload.email || '').trim().toLowerCase().slice(0, 140);
+  const cleanName = (payload.name || '').trim().slice(0, 120);
+  const nameParts = cleanName ? cleanName.split(/\s+/) : [];
+  const cleanFirst = (payload.firstName || nameParts[0] || (cleanEmail ? cleanEmail.split('@')[0] : 'Guest')).trim().slice(0, 60);
+  const cleanLast = (payload.lastName || nameParts.slice(1).join(' ') || (cleanName ? '' : 'Viewer')).trim().slice(0, 60);
+  const cleanUsername = (payload.username || (cleanEmail ? cleanEmail.split('@')[0] : '') || `guest-${deviceInstallId.slice(0, 6)}`)
+    .trim()
+    .replace(/^@+/, '')
+    .slice(0, 60);
+  const resolvedUserId = (payload.userId || deviceInstallId).trim().slice(0, 120);
+  const cleanAvatar =
+    payload.avatar && (payload.avatar.startsWith('http://') || payload.avatar.startsWith('https://'))
+      ? payload.avatar.slice(0, 500)
+      : '';
+  const nowIso = new Date().toISOString();
+
+  const row: AppUserDirectoryRow = {
+    user_id: resolvedUserId,
+    device_install_id: deviceInstallId,
+    email: cleanEmail,
+    username: cleanUsername,
+    first_name: cleanFirst,
+    last_name: cleanLast,
+    name: cleanName || `${cleanFirst} ${cleanLast}`.trim() || 'Guest Viewer',
+    dob: (payload.dob || '').trim().slice(0, 32),
+    avatar: cleanAvatar,
+    platform: detectInstallPlatform(),
+    is_installed: Boolean(payload.isInstalled),
+    total_watch_minutes: Math.max(0, Math.round(Number(payload.totalWatchMinutes) || 0)),
+    last_active_at: nowIso,
+  };
+
+  saveLocalAppUserCache(row);
+
+  try {
+    const { error } = await supabase
+      .from('app_users')
+      .upsert(row, { onConflict: 'user_id' });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export interface LogUserActivityPayload {
+  userId?: string;
+  activityType: UserInAppActivityType;
+  title?: string;
+  episodeLabel?: string;
+  details?: string;
+}
+
+export async function logUserInAppActivity(
+  payload: LogUserActivityPayload
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const deviceInstallId = getOrCreateDeviceInstallId();
+  const resolvedUserId = (payload.userId || deviceInstallId).trim().slice(0, 120);
+  const entry: UserActivityLogRow = {
+    user_id: resolvedUserId,
+    device_install_id: deviceInstallId,
+    activity_type: payload.activityType,
+    title: (payload.title || '').trim().slice(0, 160),
+    episode_label: (payload.episodeLabel || '').trim().slice(0, 80),
+    details: (payload.details || '').trim().slice(0, 260),
+    created_at: new Date().toISOString(),
+  };
+
+  saveLocalActivityLogCache(entry);
+
+  try {
+    const { error } = await supabase.from('user_activity_logs').insert(entry);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchAllAppUsersFromSupabase(): Promise<{
+  users: AppUserDirectoryRow[];
+  source: 'supabase' | 'local';
+  cloudError?: string;
+}> {
+  const localFallback = loadLocalAppUsersCache();
+  try {
+    const { data, error } = await supabase
+      .from('app_users')
+      .select('*')
+      .order('last_active_at', { ascending: false })
+      .limit(500);
+
+    if (!error && Array.isArray(data)) {
+      const cloudRows = data as AppUserDirectoryRow[];
+      const seen = new Set(cloudRows.map((u) => u.user_id));
+      const merged = [...cloudRows];
+      for (const localRow of localFallback) {
+        if (!seen.has(localRow.user_id)) {
+          merged.push(localRow);
+        }
+      }
+      merged.sort(
+        (a, b) => new Date(b.last_active_at || 0).getTime() - new Date(a.last_active_at || 0).getTime()
+      );
+      return { users: merged, source: 'supabase' };
+    }
+
+    return {
+      users: localFallback,
+      source: 'local',
+      cloudError: error?.message || 'Unable to query app_users table in Supabase.',
+    };
+  } catch (err: any) {
+    return {
+      users: localFallback,
+      source: 'local',
+      cloudError: err?.message || 'Network error reading app_users.',
+    };
+  }
+}
+
+export async function fetchUserActivityHistoryFromSupabase(
+  userId: string,
+  deviceInstallId?: string
+): Promise<{
+  logs: UserActivityLogRow[];
+  source: 'supabase' | 'local';
+  cloudError?: string;
+}> {
+  const cleanUserId = (userId || '').trim();
+  const cleanDeviceId = (deviceInstallId || '').trim();
+  const localLogs = loadLocalActivityLogsCache().filter(
+    (l) =>
+      (cleanUserId && l.user_id === cleanUserId) ||
+      (cleanDeviceId && l.device_install_id === cleanDeviceId)
+  );
+
+  try {
+    const queries = [];
+    if (cleanUserId) {
+      queries.push(
+        supabase
+          .from('user_activity_logs')
+          .select('*')
+          .eq('user_id', cleanUserId)
+          .order('created_at', { ascending: false })
+          .limit(200)
+      );
+    }
+    if (cleanDeviceId && cleanDeviceId !== cleanUserId) {
+      queries.push(
+        supabase
+          .from('user_activity_logs')
+          .select('*')
+          .eq('device_install_id', cleanDeviceId)
+          .order('created_at', { ascending: false })
+          .limit(200)
+      );
+    }
+
+    if (queries.length === 0) {
+      return { logs: localLogs, source: 'local' };
+    }
+
+    const results = await Promise.all(queries);
+    const anySuccess = results.some((r) => !r.error && Array.isArray(r.data));
+    const firstError = results.find((r) => r.error)?.error?.message;
+
+    if (anySuccess) {
+      const mergedMap = new Map<string, UserActivityLogRow>();
+      results.forEach((res) => {
+        if (!res.error && Array.isArray(res.data)) {
+          (res.data as UserActivityLogRow[]).forEach((row) => {
+            const key = row.id || `${row.created_at}|${row.activity_type}|${row.title}`;
+            if (!mergedMap.has(key)) mergedMap.set(key, row);
+          });
+        }
+      });
+      localLogs.forEach((row) => {
+        const key = row.id || `${row.created_at}|${row.activity_type}|${row.title}`;
+        if (!mergedMap.has(key)) mergedMap.set(key, row);
+      });
+      const sorted = Array.from(mergedMap.values())
+        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+        .slice(0, 200);
+      return { logs: sorted, source: 'supabase' };
+    }
+
+    return {
+      logs: localLogs,
+      source: 'local',
+      cloudError: firstError || 'Unable to query user_activity_logs table in Supabase.',
+    };
+  } catch (err: any) {
+    return {
+      logs: localLogs,
+      source: 'local',
+      cloudError: err?.message || 'Network error reading user_activity_logs.',
+    };
+  }
 }
 
 

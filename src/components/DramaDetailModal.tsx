@@ -205,6 +205,7 @@ import {
   AdConfig,
   DEFAULT_AD_CONFIG,
   getMidRollAdBreakThresholds,
+  logUserInAppActivity,
 } from '../services/supabaseService';
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
@@ -4414,6 +4415,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     setActiveStreamEp(epNum);
     onActiveEpisodeChange?.(epNum);
+    void logUserInAppActivity({
+      userId: vipProfileId || undefined,
+      activityType: 'watch_start',
+      title: drama.title,
+      episodeLabel: isMovie ? 'Full Movie' : `Ep ${epNum}`,
+      details: trackOverride || activeAudio || 'Hindi Dubbed',
+    });
     showHudFeedback(
       `▶ ${isMovie ? 'Full Movie' : `Episode ${epNum}`} • ${trackOverride || activeAudio}`
     );

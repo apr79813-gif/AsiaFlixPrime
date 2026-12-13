@@ -107,6 +107,13 @@ import {
   getScreenTimeChartData,
   getScreenTimeStatus,
 } from '../services/screenTimeService';
+import { ADMIN_EMAIL, ADMIN_EMAILS } from '../lib/supabase';
+import {
+  loginWithSupabaseAuth,
+  signOutFromSupabase,
+  syncAppUserProfileToSupabase,
+  logUserInAppActivity,
+} from '../services/supabaseService';
 
 export const VIP_PROFILE_STORAGE_KEY = 'asiaflix_vip_profile';
 export const VIP_ACCOUNTS_REGISTRY_KEY = 'asiaflix_vip_accounts_v1';
@@ -308,6 +315,7 @@ export function loadVipProfile(): VipProfile | null {
           .replace(/[^a-z0-9]+/g, '.')
           .replace(/^\.+|\.+$/g, '') ||
         'member',
+      dob: typeof parsed.dob === 'string' ? parsed.dob.trim() : '',
       contact: typeof parsed.contact === 'string' ? parsed.contact.trim() : '',
       pinOrPassword: typeof parsed.pinOrPassword === 'string' ? parsed.pinOrPassword : '',
       avatar:
@@ -523,6 +531,7 @@ interface UserProfileModalProps {
   onOpenAppDownloadModal?: () => void;
   isAppInstalled?: boolean;
   onOpenAdmin?: () => void;
+  onAdminAuthSuccess?: () => void;
   isAdminAuthenticated?: boolean;
   customLogoUrl?: string;
   onOpenAppUpdate?: () => void;
@@ -554,6 +563,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenAppDownloadModal,
   isAppInstalled = false,
   onOpenAdmin,
+  onAdminAuthSuccess,
   isAdminAuthenticated = false,
   customLogoUrl,
   onOpenAppUpdate,
@@ -564,7 +574,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const adminTapTrackerRef = useRef<{ count: number; lastTapMs: number }>({ count: 0, lastTapMs: 0 });
 
   // Screen A state
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
@@ -1066,6 +1075,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
   };
 
+  const isOfficialAdminProfile = Boolean(
+    profile &&
+      isAdminAuthenticated &&
+      (profile.contact?.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase() ||
+        profile.username?.trim().toLowerCase() === 'asiaflixprimeofficial')
+  );
+
+  const buildOfficialAdminProfile = (
+    userId?: string,
+    existingMeta?: VipProfile
+  ): VipProfile => ({
+    id: userId || existingMeta?.id || 'AFP-ADMIN-OFFICIAL',
+    name: 'AsiaFlix Prime Official',
+    username: 'asiaflixprimeofficial',
+    dob: '2007-08-30',
+    contact: ADMIN_EMAIL,
+    pinOrPassword: '',
+    avatar: existingMeta?.avatar || avatarPhotoInput || '',
+    coverBannerUrl: existingMeta?.coverBannerUrl || coverBannerInput || '',
+    defaultAudio: existingMeta?.defaultAudio || audioInput || 'Hindi Dubbed',
+    preferredSubLang: existingMeta?.preferredSubLang || subLangInput || 'off',
+    autoPlayNext: existingMeta?.autoPlayNext ?? autoPlayNextInput,
+    autoSkipIntro: existingMeta?.autoSkipIntro ?? autoSkipIntroInput,
+    dataSaverDefault: existingMeta?.dataSaverDefault ?? dataSaverInput,
+    createdAt: existingMeta?.createdAt || Date.now(),
+    updatedAt: Date.now(),
+  });
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -1083,6 +1120,61 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         return;
       }
 
+      const mappedAdminLogin =
+        identUsername === 'asiaflixprimeofficial' ||
+        identLower === ADMIN_EMAIL.toLowerCase() ||
+        ADMIN_EMAILS.some((adm) => adm.toLowerCase() === identLower);
+
+      // 1. Official Admin Login via real Supabase Auth (zero hardcoded passwords)
+      if (mappedAdminLogin) {
+        const targetAdminEmail =
+          identUsername === 'asiaflixprimeofficial' ? ADMIN_EMAIL : identLower;
+        const { user, isAdmin, error } = await loginWithSupabaseAuth(
+          targetAdminEmail,
+          pinInput
+        );
+        if (error || !user || !isAdmin) {
+          setAuthError(
+            error ||
+              'Authentication failed. Only verified Supabase Admin credentials are accepted.'
+          );
+          return;
+        }
+        let existingMeta: VipProfile | undefined;
+        try {
+          const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
+          const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
+          existingMeta = reg[ADMIN_EMAIL.toLowerCase()];
+        } catch {
+          existingMeta = undefined;
+        }
+        const adminProfile = buildOfficialAdminProfile(user.id, existingMeta);
+        saveVipProfile(adminProfile);
+        onSaveProfile(adminProfile);
+        onAdminAuthSuccess?.();
+        void syncAppUserProfileToSupabase({
+          userId: adminProfile.id,
+          email: ADMIN_EMAIL,
+          username: 'asiaflixprimeofficial',
+          firstName: 'AsiaFlix Prime',
+          lastName: 'Official',
+          name: 'AsiaFlix Prime Official',
+          dob: '2007-08-30',
+          avatar: adminProfile.avatar,
+          isInstalled: isAppInstalled,
+          totalWatchMinutes: vipStats.totalMinutes,
+        });
+        void logUserInAppActivity({
+          userId: adminProfile.id,
+          activityType: 'sign_in',
+          title: 'Official Admin Signed In',
+          details: ADMIN_EMAIL,
+        });
+        if (forceGate) onClose();
+        return;
+      }
+
+      // 2. Standard User Sign In (local registered users or Supabase Auth)
       const registeredUsers = loadRegisteredUsers();
       const matchedRegistered = registeredUsers.find(
         (u) =>
@@ -1126,6 +1218,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         };
         saveVipProfile(signedProfile);
         onSaveProfile(signedProfile);
+        void syncAppUserProfileToSupabase({
+          userId: signedProfile.id,
+          email: signedProfile.contact,
+          username: signedProfile.username,
+          firstName: matchedRegistered.firstName,
+          lastName: matchedRegistered.lastName,
+          name: signedProfile.name,
+          dob: signedProfile.dob,
+          avatar: signedProfile.avatar,
+          isInstalled: isAppInstalled,
+          totalWatchMinutes: vipStats.totalMinutes,
+        });
+        void logUserInAppActivity({
+          userId: signedProfile.id,
+          activityType: 'sign_in',
+          title: 'Member Signed In',
+          details: signedProfile.contact || signedProfile.username,
+        });
         if (forceGate) onClose();
         return;
       }
@@ -1145,11 +1255,96 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           const updatedExisting = { ...existing, pinOrPassword: '', updatedAt: Date.now() };
           saveVipProfile(updatedExisting);
           onSaveProfile(updatedExisting);
+          void syncAppUserProfileToSupabase({
+            userId: updatedExisting.id,
+            email: updatedExisting.contact,
+            username: updatedExisting.username,
+            name: updatedExisting.name,
+            dob: updatedExisting.dob,
+            avatar: updatedExisting.avatar,
+            isInstalled: isAppInstalled,
+            totalWatchMinutes: vipStats.totalMinutes,
+          });
+          void logUserInAppActivity({
+            userId: updatedExisting.id,
+            activityType: 'sign_in',
+            title: 'Member Signed In',
+            details: updatedExisting.contact || updatedExisting.username,
+          });
           if (forceGate) onClose();
           return;
         }
       } catch {
         // ignore registry lookup failure
+      }
+
+      // Fallback Supabase email+password sign-in for cross-device accounts
+      if (identLower.includes('@')) {
+        const { user, isAdmin, error } = await loginWithSupabaseAuth(identLower, pinInput);
+        if (user && !error) {
+          if (isAdmin) {
+            const adminProfile = buildOfficialAdminProfile(user.id);
+            saveVipProfile(adminProfile);
+            onSaveProfile(adminProfile);
+            onAdminAuthSuccess?.();
+            void syncAppUserProfileToSupabase({
+              userId: adminProfile.id,
+              email: ADMIN_EMAIL,
+              username: 'asiaflixprimeofficial',
+              firstName: 'AsiaFlix Prime',
+              lastName: 'Official',
+              name: 'AsiaFlix Prime Official',
+              dob: '2007-08-30',
+              avatar: adminProfile.avatar,
+              isInstalled: isAppInstalled,
+              totalWatchMinutes: vipStats.totalMinutes,
+            });
+            void logUserInAppActivity({
+              userId: adminProfile.id,
+              activityType: 'sign_in',
+              title: 'Official Admin Signed In',
+              details: ADMIN_EMAIL,
+            });
+            if (forceGate) onClose();
+            return;
+          }
+          const emailHandle = identLower.split('@')[0] || 'member';
+          const sbProfile: VipProfile = {
+            id: user.id,
+            name: emailHandle,
+            username: emailHandle,
+            dob: '',
+            contact: identLower,
+            pinOrPassword: '',
+            avatar: '',
+            coverBannerUrl: '',
+            defaultAudio: audioInput,
+            preferredSubLang: subLangInput,
+            autoPlayNext: autoPlayNextInput,
+            autoSkipIntro: autoSkipIntroInput,
+            dataSaverDefault: dataSaverInput,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          saveVipProfile(sbProfile);
+          onSaveProfile(sbProfile);
+          void syncAppUserProfileToSupabase({
+            userId: sbProfile.id,
+            email: sbProfile.contact,
+            username: sbProfile.username,
+            name: sbProfile.name,
+            isInstalled: isAppInstalled,
+            totalWatchMinutes: vipStats.totalMinutes,
+          });
+          void logUserInAppActivity({
+            userId: sbProfile.id,
+            activityType: 'sign_in',
+            title: 'Member Signed In',
+            details: sbProfile.contact,
+          });
+          if (forceGate) onClose();
+          return;
+        }
       }
 
       setAuthError('No account found with that Username or Email. Please Sign Up first.');
@@ -1206,6 +1401,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       return;
     }
 
+    if (
+      ADMIN_EMAILS.some((adm) => adm.toLowerCase() === cleanEmail) ||
+      cleanHandle.toLowerCase() === 'asiaflixprimeofficial'
+    ) {
+      setAuthError('This reserved Official Admin identity can only be accessed via Sign In.');
+      return;
+    }
+
     const existingUsers = loadRegisteredUsers();
     if (existingUsers.some((u) => u.email.toLowerCase() === cleanEmail)) {
       setAuthError('An account with this Email already exists. Please Sign In.');
@@ -1257,12 +1460,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     };
     saveVipProfile(nextProfile);
     onSaveProfile(nextProfile);
+    void syncAppUserProfileToSupabase({
+      userId: nextProfile.id,
+      email: cleanEmail,
+      username: cleanHandle,
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      name: fullName,
+      dob: cleanDob,
+      avatar: nextProfile.avatar,
+      isInstalled: isAppInstalled,
+      totalWatchMinutes: vipStats.totalMinutes,
+    });
+    void logUserInAppActivity({
+      userId: nextProfile.id,
+      activityType: 'sign_in',
+      title: 'New Member Signed Up',
+      details: cleanEmail,
+    });
     if (forceGate) onClose();
   };
 
   const completeGoogleSignIn = (name: string, email: string, avatar?: string) => {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
+    if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === cleanEmail)) {
+      setGoogleSheetError('Official Admin account must sign in with password.');
+      return;
+    }
     const cleanHandle =
       cleanEmail.split('@')[0]?.replace(/[^a-z0-9._-]+/gi, '') ||
       cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '.') ||
@@ -1327,6 +1552,22 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     saveGoogleAccountToDevice({ email: cleanEmail, name: resolvedName, avatar: nextProfile.avatar });
     saveVipProfile(nextProfile);
     onSaveProfile(nextProfile);
+    void syncAppUserProfileToSupabase({
+      userId: nextProfile.id,
+      email: cleanEmail,
+      username: nextProfile.username,
+      name: resolvedName,
+      dob: nextProfile.dob,
+      avatar: nextProfile.avatar,
+      isInstalled: isAppInstalled,
+      totalWatchMinutes: vipStats.totalMinutes,
+    });
+    void logUserInAppActivity({
+      userId: nextProfile.id,
+      activityType: 'sign_in',
+      title: 'Signed In with Google',
+      details: cleanEmail,
+    });
     setIsGoogleSheetOpen(false);
     if (forceGate) onClose();
   };
@@ -1421,23 +1662,22 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
     saveVipProfile(nextProfile);
     onSaveProfile(nextProfile);
+    void syncAppUserProfileToSupabase({
+      userId: nextProfile.id,
+      email: nextProfile.contact,
+      username: nextProfile.username,
+      firstName: nameParts[0] || cleanName,
+      lastName: nameParts.slice(1).join(' ') || existingRec?.lastName || 'Member',
+      name: cleanName,
+      dob: nextProfile.dob,
+      avatar: nextProfile.avatar,
+      isInstalled: isAppInstalled,
+      totalWatchMinutes: vipStats.totalMinutes,
+    });
     setPinInput('');
     setSubView('main');
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2200);
-  };
-
-  const handleSecretAdminTripleTap = () => {
-    if (!onOpenAdmin) return;
-    const now = Date.now();
-    const prev = adminTapTrackerRef.current;
-    const nextCount = now - prev.lastTapMs <= 900 ? prev.count + 1 : 1;
-    adminTapTrackerRef.current = { count: nextCount, lastTapMs: now };
-    if (nextCount >= 3) {
-      adminTapTrackerRef.current = { count: 0, lastTapMs: 0 };
-      onClose();
-      onOpenAdmin();
-    }
   };
 
   const handleClearHistory = () => {
@@ -1477,6 +1717,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   };
 
   const handleSignOutClick = () => {
+    void signOutFromSupabase();
     clearVipProfile();
     onSignOut?.();
     setSubView('main');
@@ -2756,11 +2997,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   @{profile.username || 'member'}
                   {profile.contact ? ` • ${profile.contact}` : ''}
                 </p>
-                <div className="pt-0.5">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 border border-[#ff1e56]/45 text-pink-100 text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.3)]">
-                    <Crown className="w-3 h-3 text-[#ff7a00] fill-[#ff7a00]" />
-                    <span>Premium Member</span>
-                  </span>
+                <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
+                  {isOfficialAdminProfile ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] border border-amber-300/60 text-white text-[11px] font-black shadow-[0_0_18px_rgba(229,9,20,0.5)]">
+                      <ShieldCheck className="w-3.5 h-3.5 text-amber-200" />
+                      <span>OFFICIAL ADMIN</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 border border-[#ff1e56]/45 text-pink-100 text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.3)]">
+                      <Crown className="w-3 h-3 text-[#ff7a00] fill-[#ff7a00]" />
+                      <span>Premium Member</span>
+                    </span>
+                  )}
                 </div>
                 {photoError && <p className="text-[11px] text-[#ff1e56] font-bold">{photoError}</p>}
               </div>
@@ -3379,6 +3627,30 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
 
                 <div className="space-y-2">
+                  {isOfficialAdminProfile && onOpenAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAdmin();
+                      }}
+                      className="w-full px-4 py-3.5 rounded-2xl bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 hover:from-[#e50914]/35 hover:to-[#ff7a00]/30 border border-[#ff1e56]/60 flex items-center justify-between gap-3 text-left cursor-pointer transition-all shadow-[0_0_24px_rgba(229,9,20,0.28)]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e50914] to-[#ff7a00] text-white flex items-center justify-center shrink-0 shadow">
+                          <ShieldCheck className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="block text-sm font-black text-white">Open Admin Studio</span>
+                          <span className="block text-[11px] text-amber-200/90 truncate">
+                            Manage users, catalog, ads, broadcasts &amp; analytics
+                          </span>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-amber-200 shrink-0" />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setSubView('edit')}
@@ -4297,13 +4569,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 />
                 <div className="space-y-2.5">
                   <h3 className="text-xl font-black text-white">AsiaFlix Prime</h3>
-                  <button
-                    type="button"
-                    onClick={handleSecretAdminTripleTap}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-white/5 border border-white/12 text-[11px] font-mono font-bold text-zinc-300 whitespace-nowrap select-none cursor-default"
-                  >
+                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-white/5 border border-white/12 text-[11px] font-mono font-bold text-zinc-300 whitespace-nowrap select-none">
                     <span>Version {appVersion.replace(/^v/i, '')} • Build 2026.11</span>
-                  </button>
+                  </div>
                   <div className="text-xs text-zinc-400 max-w-lg mx-auto leading-relaxed pt-1 space-y-2.5 text-left sm:text-center">
                     <p>
                       AsiaFlix Prime is a next-generation Asian cinema, series, and OST streaming platform crafted for instant 1080p playback across K-Dramas, C-Dramas, Asian Movies, and Hindi Dubbed releases.

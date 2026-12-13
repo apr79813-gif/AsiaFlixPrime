@@ -121,7 +121,11 @@ import {
   recordAppInstallEvent,
   INSTALL_EVENT_RECORDED_KEY,
   INSTALL_CLOUD_SYNCED_KEY,
+  signOutFromSupabase,
+  syncAppUserProfileToSupabase,
+  logUserInAppActivity,
 } from './services/supabaseService';
+import { ADMIN_EMAILS } from './lib/supabase';
 import {
   isAppInstallEnabled,
   useAppInstallEnabled,
@@ -957,7 +961,6 @@ function AppContent() {
   const [lockPinInput, setLockPinInput] = useState<string>('');
   const [lockPinError, setLockPinError] = useState<string>('');
   const [lockPinChecking, setLockPinChecking] = useState<boolean>(false);
-  const lockLogoTapRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
   const [birthdayClockTick, setBirthdayClockTick] = useState<number>(() => Date.now());
   const [isBirthdayModalOpen, setIsBirthdayModalOpen] = useState<boolean>(false);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
@@ -1462,6 +1465,23 @@ function AppContent() {
       setLiveInstallStepText('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
       setInstallGuideToast('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
       void recordAppInstallEvent('pwa');
+      const activeProf = loadVipProfile();
+      void syncAppUserProfileToSupabase({
+        userId: activeProf?.id,
+        email: activeProf?.contact,
+        username: activeProf?.username,
+        name: activeProf?.name,
+        dob: activeProf?.dob,
+        avatar: activeProf?.avatar,
+        isInstalled: true,
+        totalWatchMinutes: getVipStats().totalMinutes,
+      });
+      void logUserInAppActivity({
+        userId: activeProf?.id,
+        activityType: 'app_install',
+        title: 'PWA App Installed',
+        details: 'Added to Home Screen',
+      });
       window.setTimeout(() => setInstallGuideToast(null), 5000);
     };
 
@@ -1505,6 +1525,13 @@ function AppContent() {
         const choice = await promptEvt.userChoice;
         if (choice?.outcome === 'accepted') {
           void recordAppInstallEvent('pwa');
+          const activeProf = loadVipProfile();
+          void logUserInAppActivity({
+            userId: activeProf?.id,
+            activityType: 'app_install',
+            title: 'PWA App Install Accepted',
+            details: 'Home Screen prompt accepted',
+          });
           deferredInstallPromptRef.current = null;
           winWithPrompt.__deferredInstallPrompt = null;
           setInstallStatusFeedback('adding');
@@ -1842,20 +1869,6 @@ function AppContent() {
   const handleOpenAdminWithTab = (tab: 'menu' | 'install_controller' | 'app_lock' | 'users' | 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security') => {
     setAdminInitialTab(tab);
     setIsAdminOpen(true);
-  };
-
-  const handleLockLogoTap = () => {
-    const now = Date.now();
-    if (now - lockLogoTapRef.current.lastTap <= 900) {
-      lockLogoTapRef.current.count += 1;
-    } else {
-      lockLogoTapRef.current.count = 1;
-    }
-    lockLogoTapRef.current.lastTap = now;
-    if (lockLogoTapRef.current.count >= 3) {
-      lockLogoTapRef.current.count = 0;
-      handleAdminEntryTrigger();
-    }
   };
 
   const handleVerifyMasterLockPin = async (pinOverride?: string) => {
@@ -2595,6 +2608,9 @@ function AppContent() {
           setSupabaseUser(userObj);
           supabaseUserRef.current = userObj;
           safeStorageSet('asiaflix_logged_in_user_v1', JSON.stringify(userObj));
+          if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
+            handleAdminAuthSuccess();
+          }
           syncUserAccountWithSupabase(u.email, undefined, 'fetch').then((res) => {
             if (res.success && res.readNotifIds && res.readNotifIds.length > 0) {
               const mergedReadIds = Array.from(new Set([...readNotifIdsRef.current, ...res.readNotifIds]));
@@ -2608,9 +2624,60 @@ function AppContent() {
       });
     }
 
+    // Sync Admin auth session unconditionally if an active Supabase Admin session exists
+    getActiveSupabaseUser().then((u) => {
+      if (u?.email && ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
+        handleAdminAuthSuccess();
+      }
+    });
+
+    // Log session app_open once per tab/app launch
+    try {
+      if (sessionStorage.getItem('asiaflix_app_open_logged_v1') !== '1') {
+        sessionStorage.setItem('asiaflix_app_open_logged_v1', '1');
+        const activeProf = loadVipProfile();
+        void logUserInAppActivity({
+          userId: activeProf?.id,
+          activityType: 'app_open',
+          title: detectInstalledAppMode() ? 'Opened Installed App' : 'Opened Web Portal',
+          details: window.location.pathname || '/',
+        });
+      }
+    } catch {
+      // ignore sessionStorage restrictions
+    }
+
     void hydratePosterMirrorCache();
     syncCatalogAndNotifs();
   }, []);
+
+  // Keep Supabase app_users directory synced for current profile / installed device
+  useEffect(() => {
+    const firstName = vipProfile?.name ? vipProfile.name.trim().split(/\s+/)[0] : undefined;
+    const lastName = vipProfile?.name ? vipProfile.name.trim().split(/\s+/).slice(1).join(' ') : undefined;
+    void syncAppUserProfileToSupabase({
+      userId: vipProfile?.id,
+      email: vipProfile?.contact,
+      username: vipProfile?.username,
+      firstName,
+      lastName,
+      name: vipProfile?.name,
+      dob: vipProfile?.dob,
+      avatar: vipProfile?.avatar,
+      isInstalled: isInstalledApp || isAlreadyInstalledDevice,
+      totalWatchMinutes: vipStats.totalMinutes,
+    });
+  }, [
+    vipProfile?.id,
+    vipProfile?.contact,
+    vipProfile?.username,
+    vipProfile?.name,
+    vipProfile?.dob,
+    vipProfile?.avatar,
+    isInstalledApp,
+    isAlreadyInstalledDevice,
+    vipStats.totalMinutes,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -5288,6 +5355,12 @@ function AppContent() {
         return prev.filter((w) => w.dramaId !== drama.id);
       } else {
         // Add new
+        void logUserInAppActivity({
+          userId: vipProfile?.id,
+          activityType: 'watchlist_add',
+          title: drama.title,
+          details: newStatus || 'want_to_watch',
+        });
         return [
           {
             dramaId: drama.id,
@@ -6106,7 +6179,6 @@ function AppContent() {
                 safeHistoryPushState({}, '', '/', { allowExitInstall: true });
               }
             }}
-            onSecretAdminTap={handleAdminEntryTrigger}
             onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
             installHintToast={installGuideToast}
           />
@@ -7177,7 +7249,7 @@ function AppContent() {
           heroBanners={heroBanners}
           onUpdateHeroBanners={setHeroBanners}
           initialTab={adminInitialTab}
-          isAuthenticatedParent={false}
+          isAuthenticatedParent={isAdminAuthenticated}
           onAuthSuccess={handleAdminAuthSuccess}
           onAuthLogout={handleAdminAuthLogout}
           googleSheetUrl={googleSheetUrl}
@@ -7381,6 +7453,14 @@ function AppContent() {
                     <span>Found <strong className="text-white font-bold">{matchingResults.length}</strong> matching titles</span>
                     <button
                       onClick={() => {
+                        if (instantSearchQuery.trim()) {
+                          void logUserInAppActivity({
+                            userId: vipProfile?.id,
+                            activityType: 'search',
+                            title: instantSearchQuery.trim(),
+                            details: `Filtered results: ${matchingResults.length}`,
+                          });
+                        }
                         setSearchQuery(instantSearchQuery);
                         if (instantFilter === 'Hindi Dubbed' || instantFilter === 'Hindi Fan Dubbed' || instantFilter === 'Original / Eng Sub') {
                           setSelectedAudio(instantFilter);
@@ -7424,6 +7504,14 @@ function AppContent() {
                         <div
                           key={`search-res-${d.id}`}
                           onClick={() => {
+                            if (instantSearchQuery.trim()) {
+                              void logUserInAppActivity({
+                                userId: vipProfile?.id,
+                                activityType: 'search',
+                                title: instantSearchQuery.trim(),
+                                details: `Selected: ${d.title}`,
+                              });
+                            }
                             handleOpenDrama(d);
                             setIsInstantSearchOpen(false);
                           }}
@@ -7731,8 +7819,10 @@ function AppContent() {
           setIsFirstTimeProfileGateOpen(false);
         }}
         onSignOut={() => {
+          void signOutFromSupabase();
           clearVipProfile();
           setVipProfile(null);
+          handleAdminAuthLogout();
         }}
         dramas={dramas}
         watchlistCount={watchlist.length}
@@ -7752,7 +7842,8 @@ function AppContent() {
           if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
         }}
         isAppInstalled={isAppInstalled}
-        onOpenAdmin={handleAdminEntryTrigger}
+        onOpenAdmin={() => setIsAdminOpen(true)}
+        onAdminAuthSuccess={handleAdminAuthSuccess}
         isAdminAuthenticated={effectiveAdminUi}
         customLogoUrl={customLogoUrl}
         unreadNotifsCount={unreadCount}
@@ -8181,11 +8272,8 @@ function AppContent() {
         >
           <div className="w-full max-w-sm rounded-3xl bg-[#10111a]/95 border border-white/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 text-center space-y-5 relative overflow-hidden">
             <div className="flex flex-col items-center gap-3">
-              <button
-                type="button"
-                onClick={handleLockLogoTap}
-                className="relative group focus:outline-none cursor-pointer bg-transparent rounded-full p-2"
-                title="AsiaFlix Prime"
+              <div
+                className="relative bg-transparent rounded-full p-2"
                 aria-label="AsiaFlix Prime Shield"
               >
                 <img
@@ -8197,7 +8285,7 @@ function AppContent() {
                     transparentAppLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
                   }`}
                 />
-              </button>
+              </div>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#e50914]/40 text-[11px] font-black uppercase tracking-wider text-[#ff1e56]">
                 <Lock className="w-3.5 h-3.5" />
                 <span>App Master PIN Lock</span>

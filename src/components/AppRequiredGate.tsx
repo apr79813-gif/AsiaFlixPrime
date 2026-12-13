@@ -32,7 +32,6 @@ interface AppRequiredGateProps {
   onInstallOfficialApp: () => void;
   onWatchHereNow?: () => void;
   onBackToPortal?: () => void;
-  onSecretAdminTap?: () => void;
   onOpenAsiaFlixUse?: () => void;
   installHintToast?: string | null;
 }
@@ -58,13 +57,11 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   onInstallOfficialApp,
   onWatchHereNow,
   onBackToPortal,
-  onSecretAdminTap,
   onOpenAsiaFlixUse,
   installHintToast,
 }) => {
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
-  const tapRef = useRef<{ count: number; lastMs: number }>({ count: 0, lastMs: 0 });
 
   useEffect(() => {
     setPosterFailed(false);
@@ -77,20 +74,6 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   const inAppBrowserCallout = isTelegramBrowser
     ? "⚠️ You are inside Telegram Browser — Tap ⋮ (top-right) and select 'Open in Chrome' to install the app in 1 click!"
     : "⚠️ You are inside an In-App Browser — Tap ⋮ (top-right) and select 'Open in Chrome' to install the app in 1 click!";
-
-  const handleLogoTap = () => {
-    if (!onSecretAdminTap) return;
-    const now = Date.now();
-    if (now - tapRef.current.lastMs > 1200) {
-      tapRef.current.count = 0;
-    }
-    tapRef.current.count += 1;
-    tapRef.current.lastMs = now;
-    if (tapRef.current.count >= 3) {
-      tapRef.current.count = 0;
-      onSecretAdminTap();
-    }
-  };
 
   const isCleanLogo = Boolean(logoUrl && logoUrl.startsWith('data:image/png'));
   const hasDeepLink = Boolean(clickedDrama || deepLinkSlug);
@@ -147,10 +130,8 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
         )}
 
         {/* 100% Pixel-Transparent Official Logo (Zero Black Box) */}
-        <button
-          type="button"
-          onClick={handleLogoTap}
-          className="bg-transparent border-none shadow-none p-0 focus:outline-none cursor-pointer flex items-center"
+        <div
+          className="bg-transparent border-none shadow-none p-0 flex items-center"
           aria-label="AsiaFlix Prime"
         >
           <img
@@ -163,7 +144,7 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
             }}
             className="h-11 sm:h-14 w-auto object-contain select-none drop-shadow-[0_4px_16px_rgba(255,30,86,0.45)] opacity-100 transition-opacity duration-150"
           />
-        </button>
+        </div>
       </header>
 
       {isInAppBrowser && (

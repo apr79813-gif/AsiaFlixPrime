@@ -418,8 +418,6 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
   const touchStartXRef = useRef<number | null>(null);
-  const logoClicksRef = useRef(0);
-  const logoTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -435,16 +433,6 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   }, []);
 
   const handleLogoTap = () => {
-    logoClicksRef.current += 1;
-    if (logoTimerRef.current) window.clearTimeout(logoTimerRef.current);
-    if (logoClicksRef.current >= 3 && onOpenAdmin) {
-      logoClicksRef.current = 0;
-      onOpenAdmin();
-      return;
-    }
-    logoTimerRef.current = window.setTimeout(() => {
-      logoClicksRef.current = 0;
-    }, 900);
     onGoHome?.();
   };
 

@@ -261,7 +261,7 @@ export function buildVideoEditCssFilter(edit: VideoEditProfile | null | undefine
     else if (edit.effectPreset === 'cinema_bloom') parts.push('brightness(1.05) contrast(1.12)');
   }
   if ((edit.sharpness || 0) > 0.15) {
-    parts.push('url(#asiaflix-ultra-sharp)');
+    parts.push(`contrast(${(1 + Math.min(0.14, (edit.sharpness || 0) * 0.12)).toFixed(2)}) saturate(${(1 + Math.min(0.12, (edit.sharpness || 0) * 0.1)).toFixed(2)})`);
   }
   return parts.join(' ');
 }

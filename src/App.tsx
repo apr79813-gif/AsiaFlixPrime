@@ -880,6 +880,7 @@ function AppContent() {
   const deferredInstallPromptRef = useRef<{ prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null>(null);
   const [isInstalledApp, setIsInstalledApp] = useState<boolean>(() => detectInstalledAppMode());
   const isAppInstalled = isInstalledApp;
+  const [allowInAppWebPlayer, setAllowInAppWebPlayer] = useState<boolean>(false);
   const [installGuideToast, setInstallGuideToast] = useState<string | null>(null);
   const [isAppDrawerOpen, setIsAppDrawerOpen] = useState<boolean>(false);
   const [activeAppTab, setActiveAppTab] = useState<'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile'>('home');
@@ -911,9 +912,14 @@ function AppContent() {
   );
 
   useEffect(() => {
-    if (isInstalledApp && isInstallPage) {
-      safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
-      setIsInstallPage(false);
+    if (isInstalledApp) {
+      if (isInstallPage) {
+        safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
+        setIsInstallPage(false);
+      }
+      if (typeof window !== 'undefined' && checkIsInstallRoute()) {
+        window.history.replaceState({}, '', '/');
+      }
     }
   }, [isInstalledApp, isInstallPage]);
   const [webGateSelection, setWebGateSelection] = useState<{
@@ -1407,6 +1413,9 @@ function AppContent() {
       if (detectInstalledAppMode()) {
         safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
         setIsInstallPage(false);
+        if (checkIsInstallRoute()) {
+          window.history.replaceState({}, '', '/');
+        }
         return;
       }
       if (isInstallRouteActive()) {
@@ -1694,7 +1703,7 @@ function AppContent() {
   };
 
   const handleOpenDrama = (drama: DramaItem, epOverride: number | null = null) => {
-    if (!isInstalledApp) {
+    if (!isInstalledApp && !allowInAppWebPlayer) {
       savePendingDeepLinkToStorage({
         seriesSlug: createDramaSlug(drama),
         episode: epOverride ?? (isMovieContent(drama) ? 1 : null),
@@ -1737,6 +1746,7 @@ function AppContent() {
   const handleCloseDrama = () => {
     const restoreY = savedScrollYRef.current;
     pendingDeepLinkRef.current = null;
+    setAllowInAppWebPlayer(false);
     setIsMiniPlayer(false);
     setDeepLinkEpisode(null);
     setDeepLinkTime(null);
@@ -1759,7 +1769,7 @@ function AppContent() {
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isInstantSearchOpen, setIsInstantSearchOpen] = useState(false);
   const [instantSearchQuery, setInstantSearchQuery] = useState('');
-  const [instantFilter, setInstantFilter] = useState<'All' | 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' | 'K-Drama' | 'C-Drama' | 'Movies' | 'Other Series'>('All');
+  const [instantFilter, setInstantFilter] = useState<'All' | 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Other Series'>('All');
   const [adminInitialTab, setAdminInitialTab] = useState<'menu' | 'install_controller' | 'app_lock' | 'users' | 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>('menu');
 
   // --- CLOUD-SYNCED AD CONFIGURATION STATE ---
@@ -6009,7 +6019,7 @@ function AppContent() {
         />
       )}
 
-      {!isInstalledApp && (isInstallPage || Boolean(urlDeepLink?.slug || urlDeepLink?.vcode) || Boolean(webGateSelection)) && (
+      {!isInstalledApp && !allowInAppWebPlayer && (isInstallPage || Boolean(urlDeepLink?.slug || urlDeepLink?.vcode) || Boolean(webGateSelection)) && (
         <div
           className={
             isInstallRoute
@@ -6035,6 +6045,22 @@ function AppContent() {
             isInstallPage={isInstallRoute}
             isAlreadyInstalled={isAlreadyInstalledDevice}
             installStatus={installStatusFeedback}
+            onWatchHereNow={() => {
+              const targetDrama =
+                webGateSelection?.drama ||
+                (gateDeepLink?.slug ? findDramaBySlug(dramas, gateDeepLink.slug) || null : null);
+              const targetEp = webGateSelection ? webGateSelection.epNum : gateDeepLink?.epNum ?? null;
+              setAllowInAppWebPlayer(true);
+              setIsInstallPage(false);
+              setWebGateSelection(null);
+              if (targetDrama) {
+                setIsMiniPlayer(false);
+                setDeepLinkEpisode(targetEp ?? (isMovieContent(targetDrama) ? 1 : null));
+                setDeepLinkTime(gateDeepLink?.t ?? null);
+                setDeepLinkTrack(gateDeepLink?.track ?? null);
+                setSelectedDrama(targetDrama);
+              }
+            }}
             onLaunchInstalledApp={() => {
               const targetSlug = webGateSelection
                 ? createDramaSlug(webGateSelection.drama)
@@ -6067,6 +6093,7 @@ function AppContent() {
             onInstallOfficialApp={() => void handleInstallApp(true)}
             onBackToPortal={() => {
               safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
+              setAllowInAppWebPlayer(false);
               setIsInstallPage(false);
               setWebGateSelection(null);
               if (
@@ -6086,7 +6113,7 @@ function AppContent() {
         </div>
       )}
 
-      {isInstalledApp && selectedDrama && (
+      {(isInstalledApp || allowInAppWebPlayer) && selectedDrama && (
         <DramaDetailModal
             drama={selectedDrama}
             allDramas={dramas}
@@ -7286,7 +7313,7 @@ function AppContent() {
                 { id: 'K-Drama', label: 'K-Drama', icon: '🇰🇷' },
                 { id: 'C-Drama', label: 'C-Drama', icon: '🇨🇳' },
                 { id: 'Other Series', label: 'Other Series', icon: '🌐' },
-                { id: 'Movies', label: 'Movies', icon: '🎬' },
+                { id: 'Asian Movies', label: 'Asian Movies', icon: '🎬' },
               ] as const).map((pill) => (
                 <button
                   key={pill.id}
@@ -7342,7 +7369,7 @@ function AppContent() {
                   const isMovie = d.isMovie || d.category === 'Asian Movies' || d.category.toLowerCase().includes('movie');
                   return !isMovie && !isHollyBollyTitle(d) && d.category !== 'K-Drama' && d.category !== 'C-Drama' && d.category !== 'Asian Movies' && d.category !== 'Hollywood / Bollywood';
                 }
-                if (instantFilter === 'Movies') {
+                if (instantFilter === 'Asian Movies') {
                   return isAsianMovieTitle(d);
                 }
                 return true;
@@ -7359,7 +7386,7 @@ function AppContent() {
                           setSelectedAudio(instantFilter);
                         } else if (instantFilter === 'K-Drama' || instantFilter === 'C-Drama' || instantFilter === 'Other Series') {
                           setSelectedCategory(instantFilter);
-                        } else if (instantFilter === 'Movies') {
+                        } else if (instantFilter === 'Asian Movies') {
                           setSelectedCategory('Asian Movies');
                         }
                         setIsInstantSearchOpen(false);

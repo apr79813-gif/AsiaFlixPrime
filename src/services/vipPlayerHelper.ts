@@ -2617,6 +2617,7 @@ export interface OfflineVaultItem {
   cachedSubUrl?: string;
   sizeBytes: number;
   downloadedAt: number;
+  expiresAt?: number;
 }
 
 const activeOfflineTransfers = new Map<
@@ -2725,12 +2726,39 @@ async function deleteBlobFromOfflineIdb(blobKey: string): Promise<void> {
   } catch {}
 }
 
+const OFFLINE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isOfflineItemExpired(item: OfflineVaultItem, now = Date.now()): boolean {
+  const expiresAt = Number(item.expiresAt);
+  if (Number.isFinite(expiresAt) && expiresAt > 0) return now > expiresAt;
+  const dlAt = Number(item.downloadedAt) || 0;
+  return dlAt > 0 && now - dlAt > OFFLINE_EXPIRY_MS;
+}
+
+function pruneExpiredOfflineMetaSync(): { active: OfflineVaultItem[]; expired: OfflineVaultItem[] } {
+  const all = readOfflineMetaSync();
+  const now = Date.now();
+  const active: OfflineVaultItem[] = [];
+  const expired: OfflineVaultItem[] = [];
+  for (const item of all) {
+    if (isOfflineItemExpired(item, now)) expired.push(item);
+    else active.push(item);
+  }
+  if (expired.length > 0) {
+    writeOfflineMetaSync(active);
+  }
+  return { active, expired };
+}
+
 export function getOfflineDownloadsSync(): OfflineVaultItem[] {
-  return readOfflineMetaSync().sort((a, b) => b.downloadedAt - a.downloadedAt);
+  return pruneExpiredOfflineMetaSync().active.sort((a, b) => b.downloadedAt - a.downloadedAt);
 }
 
 export async function getOfflineDownloads(): Promise<OfflineVaultItem[]> {
-  const local = readOfflineMetaSync();
+  const { active: local, expired: localExpired } = pruneExpiredOfflineMetaSync();
+  if (localExpired.length > 0) {
+    void Promise.all(localExpired.map((item) => deleteOfflineDownload(item.key)));
+  }
   const db = await openOfflineIdb();
   if (!db) return local.sort((a, b) => b.downloadedAt - a.downloadedAt);
 
@@ -2742,8 +2770,18 @@ export async function getOfflineDownloads(): Promise<OfflineVaultItem[]> {
       req.onsuccess = () => {
         const rows = Array.isArray(req.result) ? (req.result as OfflineVaultItem[]) : [];
         if (rows.length > 0) {
-          writeOfflineMetaSync(rows);
-          resolve(rows.sort((a, b) => b.downloadedAt - a.downloadedAt));
+          const now = Date.now();
+          const activeRows: OfflineVaultItem[] = [];
+          const expiredRows: OfflineVaultItem[] = [];
+          for (const row of rows) {
+            if (isOfflineItemExpired(row, now)) expiredRows.push(row);
+            else activeRows.push(row);
+          }
+          if (expiredRows.length > 0) {
+            void Promise.all(expiredRows.map((item) => deleteOfflineDownload(item.key)));
+          }
+          writeOfflineMetaSync(activeRows);
+          resolve(activeRows.sort((a, b) => b.downloadedAt - a.downloadedAt));
         } else {
           resolve(local.sort((a, b) => b.downloadedAt - a.downloadedAt));
         }
@@ -3086,22 +3124,70 @@ export async function downloadEpisodeToOfflineVault(params: {
     pushState({ pct: 3, status: 'downloading' });
     let targetVideoUrl = rawVideoUrl;
     const meta = resolveUniversalVideoSource(rawVideoUrl, 0);
+    const wantHeight = quality.includes('144')
+      ? 144
+      : quality.includes('360')
+      ? 360
+      : quality.includes('480')
+      ? 480
+      : quality.includes('720')
+      ? 720
+      : 1080;
+
     if (meta.asyncProvider?.provider === 'archive') {
       const direct = await resolveArchiveOrgDirectStream(meta.asyncProvider.id);
       if (direct) targetVideoUrl = direct;
     } else if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
       const extracted = await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
       if (extracted.ok && extracted.streams.length > 0) {
-        const wantHeight = quality.includes('480') ? 480 : quality.includes('720') ? 720 : 1080;
+        const sortedByCloset = [...extracted.streams].sort(
+          (a, b) => Math.abs((a.height || 0) - wantHeight) - Math.abs((b.height || 0) - wantHeight)
+        );
         const picked =
           extracted.streams.find((s) => s.height === wantHeight) ||
-          extracted.streams.find((s) => s.height <= wantHeight) ||
-          extracted.streams[0];
+          sortedByCloset.find((s) => s.height <= wantHeight) ||
+          sortedByCloset[0];
         if (picked?.proxiedUrl) targetVideoUrl = picked.proxiedUrl;
         else if (extracted.proxiedHlsUrl) targetVideoUrl = extracted.proxiedHlsUrl;
       }
     } else if (meta.type === 'video' && meta.src) {
       targetVideoUrl = meta.src;
+    }
+
+    if (/\.m3u8(\?|$)/i.test(targetVideoUrl)) {
+      try {
+        const m3u8FetchUrl = buildProxiedMediaUrl(targetVideoUrl);
+        const manifestRes = await fetch(m3u8FetchUrl, { signal: controller.signal });
+        if (manifestRes.ok) {
+          const manifestText = await manifestRes.text();
+          if (manifestText.includes('#EXT-X-STREAM-INF')) {
+            const lines = manifestText.split(/\r?\n/);
+            const variants: Array<{ height: number; url: string }> = [];
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i].trim();
+              if (line.startsWith('#EXT-X-STREAM-INF')) {
+                const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+                const height = resMatch ? Number(resMatch[1]) : 0;
+                const nextLine = (lines[i + 1] || '').trim();
+                if (nextLine && !nextLine.startsWith('#')) {
+                  try {
+                    const resolvedVariant = new URL(nextLine, targetVideoUrl).toString();
+                    variants.push({ height, url: resolvedVariant });
+                  } catch {}
+                }
+              }
+            }
+            if (variants.length > 0) {
+              variants.sort(
+                (a, b) => Math.abs((a.height || 0) - wantHeight) - Math.abs((b.height || 0) - wantHeight)
+              );
+              targetVideoUrl = variants[0].url;
+            }
+          }
+        }
+      } catch {
+        // fallback to original m3u8
+      }
     }
 
     if (!/^https?:\/\/|^\//i.test(targetVideoUrl)) {
@@ -3369,6 +3455,7 @@ export async function downloadEpisodeToOfflineVault(params: {
       cachedSubUrl,
       sizeBytes: Math.max(finalSizeBytes, 1024),
       downloadedAt: Date.now(),
+      expiresAt: Date.now() + OFFLINE_EXPIRY_MS,
     };
     await saveOfflineItemMeta(item);
     window.setTimeout(() => {

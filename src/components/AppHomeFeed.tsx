@@ -31,6 +31,7 @@ interface AppPosterCardProps {
   rankNumber?: number;
   inGrid?: boolean;
   showProgressBar?: boolean;
+  rowAudio?: 'hindi' | 'fandub' | 'orig';
 }
 
 const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
@@ -41,6 +42,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   rankNumber,
   inGrid = false,
   showProgressBar = false,
+  rowAudio,
 }) => {
   const ageInfo = getAgeRatingMeta(drama.ageRating);
   const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2>(0);
@@ -62,7 +64,25 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
     : 0;
 
   const audioBadge =
-    drama.defaultAudio === 'Hindi Dubbed'
+    rowAudio === 'orig'
+      ? {
+          label: '🌐 ORIGINAL',
+          className:
+            'bg-gradient-to-r from-[#0061ff] to-[#00c6ff] text-white border border-cyan-300/50 shadow-[0_2px_10px_rgba(0,198,255,0.45)] font-extrabold',
+        }
+      : rowAudio === 'fandub'
+      ? {
+          label: '🎙️ FAN DUB',
+          className:
+            'bg-gradient-to-r from-[#ff1e56] to-[#ff7a00] text-white border border-orange-400/50 shadow-[0_2px_10px_rgba(255,30,86,0.5)] font-extrabold',
+        }
+      : rowAudio === 'hindi'
+      ? {
+          label: '🔊 IN HINDI',
+          className:
+            'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border border-[#ff1e56]/60 shadow-[0_2px_10px_rgba(229,9,20,0.55)] font-extrabold',
+        }
+      : drama.defaultAudio === 'Hindi Dubbed'
       ? {
           label: '🔊 IN HINDI',
           className:
@@ -202,6 +222,7 @@ interface AppCatalogRowProps {
   isWatchlisted: (id: string) => boolean;
   showProgressBar?: boolean;
   seeAllAction?: () => void;
+  rowAudio?: 'hindi' | 'fandub' | 'orig';
 }
 
 const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
@@ -214,6 +235,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
   isWatchlisted,
   showProgressBar = false,
   seeAllAction,
+  rowAudio,
 }) => {
   const uniqueList = useMemo(() => {
     const seen = new Set<string>();
@@ -262,6 +284,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted(drama.id)}
             showProgressBar={showProgressBar}
+            rowAudio={rowAudio}
           />
         ))}
       </div>
@@ -632,7 +655,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     { id: 'all', label: `🏠 ${t('home')}` },
     { id: 'K-Drama', label: `🎬 ${t('kdramas')}` },
     { id: 'C-Drama', label: `📺 ${t('cdramas')}` },
-    { id: 'Asian Movies', label: `🎥 ${t('movies')}` },
+    { id: 'Asian Movies', label: t('asianMovies') },
     { id: 'Hindi Dubbed', label: `🎧 ${t('hindiDubbed')}` },
   ];
 
@@ -734,11 +757,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           >
             <div className="relative shrink-0 bg-transparent border-none shadow-none">
               <img
-                src={transparentLogoSrc}
+                src={transparentLogoSrc.startsWith('data:image/png') ? transparentLogoSrc : OFFICIAL_WATERMARK_LOGO_URL}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
-                style={{ background: 'transparent' }}
-                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0"
+                style={{ background: 'transparent', mixBlendMode: 'screen' }}
+                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0 opacity-100"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -807,16 +830,27 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
-                {filteredDramas.map((d) => (
-                  <AppPosterCard
-                    key={`app-grid-${d.id}`}
-                    drama={d}
-                    onSelectDrama={onSelectDrama}
-                    onToggleWatchlist={onToggleWatchlist}
-                    isWatchlisted={isWatchlisted(d.id)}
-                    inGrid={true}
-                  />
-                ))}
+                {filteredDramas.map((d) => {
+                  const gridAudio: 'hindi' | 'fandub' | 'orig' | undefined =
+                    selectedAudio === 'Original / Eng Sub'
+                      ? 'orig'
+                      : selectedAudio === 'Hindi Fan Dubbed' || selectedAudio === 'Fan Dubbed'
+                      ? 'fandub'
+                      : selectedAudio === 'Hindi Dubbed'
+                      ? 'hindi'
+                      : undefined;
+                  return (
+                    <AppPosterCard
+                      key={`app-grid-${d.id}`}
+                      drama={d}
+                      onSelectDrama={onSelectDrama}
+                      onToggleWatchlist={onToggleWatchlist}
+                      isWatchlisted={isWatchlisted(d.id)}
+                      inGrid={true}
+                      rowAudio={gridAudio}
+                    />
+                  );
+                })}
               </div>
             )}
           </section>
@@ -1125,6 +1159,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            rowAudio="hindi"
           />
 
           <AppCatalogRow
@@ -1161,6 +1196,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            rowAudio="fandub"
           />
 
           <AppCatalogRow
@@ -1170,11 +1206,12 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            rowAudio="orig"
           />
 
           <AppCatalogRow
             id="app-sec-movies"
-            title={`🎬 ${t('movies')}`}
+            title={t('asianMovies')}
             dramas={asianMoviesList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
@@ -1183,7 +1220,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-hollybolly"
-            title="🍿 Hollywood & Bollywood Dubbed"
+            title={t('hollyBolly')}
             dramas={hollyBollyList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
@@ -1192,7 +1229,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           <AppCatalogRow
             id="app-sec-other"
-            title="🌏 Other Series (J-Drama / T-Drama)"
+            title="🌏 Other Series (J-Drama, T-Drama & More...)"
             dramas={otherSeriesList}
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}

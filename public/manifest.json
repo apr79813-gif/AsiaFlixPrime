@@ -1,9 +1,9 @@
 {
-  "id": "/?asiaflix_app=1",
+  "id": "/",
   "name": "AsiaFlix Prime",
   "short_name": "AsiaFlix",
   "description": "Stream Asian Dramas & Movies in Clean Hindi Audio & 1080p HD.",
-  "start_url": "/?source=pwa",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "fullscreen"],

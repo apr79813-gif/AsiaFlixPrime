@@ -3348,20 +3348,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           return (
                             <div
                               key={item.deviceInstallId}
-                              className="py-2 flex items-center justify-between gap-2 text-[11px]"
+                              className="py-2 flex items-center justify-between gap-2 flex-wrap text-[11px]"
                             >
                               <div className="flex items-center gap-2 min-w-0">
                                 <span>{platformIcon}</span>
-                                <span className="font-bold text-white">{item.platform}</span>
+                                <span className="font-bold text-white shrink-0">{item.platform}</span>
                                 {item.sourceTag && (
-                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-black uppercase text-zinc-300">
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-black uppercase text-zinc-300 shrink-0">
                                     {item.sourceTag}
                                   </span>
                                 )}
                               </div>
-                              <div className="flex items-center gap-3 shrink-0">
-                                <span className="text-zinc-400">{dateStr}</span>
-                                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-emerald-300">
+                              <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto">
+                                <span className="text-zinc-400 whitespace-nowrap">{dateStr}</span>
+                                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-emerald-300 whitespace-nowrap">
                                   #{item.shortHash}
                                 </span>
                               </div>
@@ -7315,7 +7315,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                          VAST 2.0 / 3.0 XML Tag URL (Optional)
+                          Third-Party VAST Video Ad Tag URL (VAST 2.0 / 3.0 XML)
                         </label>
                         <input
                           type="url"
@@ -7328,7 +7328,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
 
                       <div>
                         <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                          Sponsor Click-Through URL (Optional)
+                          Sponsor Click-Through URL (Optional Fallback)
                         </label>
                         <input
                           type="url"
@@ -7386,7 +7386,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-[11px] font-bold text-zinc-300 flex items-center gap-1.5">
                           <Code className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Paste Updated 728x90 Adsterra HTML/Script Override (Optional)</span>
+                          <span>Display / Banner Ad Script (728x90 HTML / Adsterra / Custom Ad Code)</span>
                         </label>
                         {adDraft.customBannerHtml && (
                           <button
@@ -7402,7 +7402,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                         rows={3}
                         value={adDraft.customBannerHtml}
                         onChange={(e) => setAdDraft((prev) => ({ ...prev, customBannerHtml: e.target.value }))}
-                        placeholder="Leave blank to use default pre-configured 728x90 script above, OR paste raw Adsterra 728x90 HTML code here..."
+                        placeholder="Leave blank to use default pre-configured 728x90 script above, OR paste raw Display/Banner HTML code here..."
                         className="w-full p-2.5 rounded-xl bg-black/60 border border-white/15 text-amber-200 font-mono text-[11px] outline-none focus:border-[#e50914]"
                       />
                     </div>
@@ -7411,7 +7411,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-[11px] font-bold text-zinc-300 flex items-center gap-1.5">
                           <Code className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Paste Updated NativeBanner Adsterra HTML/Script Override (Optional)</span>
+                          <span>Native Ad Script / Social Bar / Custom Ad Code</span>
                         </label>
                         {adDraft.customNativeHtml && (
                           <button
@@ -7427,7 +7427,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                         rows={3}
                         value={adDraft.customNativeHtml}
                         onChange={(e) => setAdDraft((prev) => ({ ...prev, customNativeHtml: e.target.value }))}
-                        placeholder="Leave blank to use default pre-configured NativeBanner async widget above, OR paste raw Adsterra NativeBanner HTML code here..."
+                        placeholder="Leave blank to use default NativeBanner async widget above, OR paste Native Ad / Social Bar / Custom Ad HTML code here..."
                         className="w-full p-2.5 rounded-xl bg-black/60 border border-white/15 text-emerald-300 font-mono text-[11px] outline-none focus:border-emerald-400"
                       />
                     </div>

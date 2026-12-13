@@ -233,15 +233,15 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
       extractCleanTelegram(drama.telegramUrl) ||
       (!hasOnlineStream ? 'https://t.me/+grgdiwbNL6owZWE1' : '');
 
-  // Top-left audio badge determination
+  // Top-left audio badge determination (strictly prioritize row/filter context so Original/Fan Dub/Hindi rows never mislabel)
   let displayAudio: 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' = 'Hindi Dubbed';
 
-  if (effectiveRowAudio === 'fandub' && hasFanDub) {
-    displayAudio = 'Hindi Fan Dubbed';
-  } else if (effectiveRowAudio === 'hindi' && hasHindi) {
-    displayAudio = 'Hindi Dubbed';
-  } else if (effectiveRowAudio === 'orig' && hasOrig) {
+  if (effectiveRowAudio === 'orig') {
     displayAudio = 'Original / Eng Sub';
+  } else if (effectiveRowAudio === 'fandub') {
+    displayAudio = 'Hindi Fan Dubbed';
+  } else if (effectiveRowAudio === 'hindi') {
+    displayAudio = 'Hindi Dubbed';
   } else if (isComingSoonActive && drama.comingSoonAudios && drama.comingSoonAudios.length > 0) {
     const csAudio = drama.comingSoonAudios[0];
     if (csAudio === 'Hindi Fan Dubbed' || csAudio === 'Fan Dubbed') {

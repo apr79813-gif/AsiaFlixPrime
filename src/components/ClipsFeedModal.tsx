@@ -568,9 +568,14 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
   const startOffset = clip.startTime || 0;
   const endOffset = clip.endTime && clip.endTime > startOffset ? clip.endTime : 0;
 
-  // Resolve video URL when near active
+  // Resolve video URL ONLY when active or next-in-queue; immediately release off-screen clips to save bandwidth
   useEffect(() => {
-    if (!isNearActive) return;
+    if (!isNearActive) {
+      setResolvedSrc('');
+      setHasVideoFrame(false);
+      setIsBuffering(false);
+      return;
+    }
     let cancelled = false;
     hasSeekedStartRef.current = false;
     setHasVideoFrame(false);
@@ -686,18 +691,27 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     };
   }, [isNearActive, clip.externalAudioUrl]);
 
-  // Attach HLS or direct source to video element
+  // Attach HLS or direct source to video element; actively pause/unload inactive clips
   useEffect(() => {
     const vid = videoRef.current;
-    if (!vid || resolvedType !== 'video' || !resolvedSrc) return;
+    if (!vid) return;
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
 
+    if (!isNearActive || resolvedType !== 'video' || !resolvedSrc) {
+      try {
+        vid.pause();
+        vid.removeAttribute('src');
+        vid.load();
+      } catch {}
+      return;
+    }
+
     if (isHlsStream && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, maxBufferLength: 20 });
+      const hls = new Hls({ enableWorker: true, maxBufferLength: isActive ? 20 : 6 });
       hlsRef.current = hls;
       hls.loadSource(resolvedSrc);
       hls.attachMedia(vid);
@@ -716,8 +730,13 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      try {
+        vid.pause();
+        vid.removeAttribute('src');
+        vid.load();
+      } catch {}
     };
-  }, [resolvedSrc, resolvedType, isHlsStream]);
+  }, [isNearActive, resolvedSrc, resolvedType, isHlsStream]);
 
   // Attach external audio source when present
   useEffect(() => {
@@ -1058,7 +1077,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               ref={videoRef}
               playsInline
               loop={!(endOffset > startOffset)}
-              preload="auto"
+              preload={isActive ? 'auto' : 'metadata'}
               controlsList="nodownload noplaybackrate"
               onContextMenu={(e) => e.preventDefault()}
               crossOrigin={isSameOriginStream ? 'anonymous' : undefined}
@@ -1691,7 +1710,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         >
           {visibleClips.map((clip, idx) => {
             const drama = dramaById.get(clip.dramaId);
-            const isNear = idx >= activeIndex - 1 && idx <= activeIndex + 2;
+            const isNear = idx === activeIndex || idx === activeIndex + 1;
             return (
               <ClipSlide
                 key={clip.id}

@@ -286,13 +286,11 @@ export const AnimatedChannelLogo: React.FC<AnimatedChannelLogoProps> = ({
       aria-hidden="true"
     >
       <img
-        src={isCleanPng ? transparentLogo : TRANSPARENT_PIXEL_DATA_URI}
+        src={isCleanPng ? transparentLogo : src || OFFICIAL_WATERMARK_LOGO_URL}
         alt={alt}
         referrerPolicy="no-referrer"
         style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
-        className={`h-10 sm:h-12 w-auto object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] select-none transition-opacity duration-150 ${
-          isCleanPng ? 'opacity-85' : 'opacity-0'
-        }`}
+        className="h-10 sm:h-12 w-auto object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] select-none opacity-85 transition-opacity duration-150"
       />
     </div>
   );
@@ -673,13 +671,11 @@ export const AsiaFlixCinematicIntro: React.FC<AsiaFlixCinematicIntroProps> = ({
       >
         <div className="relative flex items-center justify-center">
           <img
-            src={transparentLogo.startsWith('data:image/png') ? transparentLogo : TRANSPARENT_PIXEL_DATA_URI}
+            src={transparentLogo.startsWith('data:image/png') ? transparentLogo : OFFICIAL_WATERMARK_LOGO_URL}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
             style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
-            className={`h-24 sm:h-36 md:h-40 w-auto object-contain select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)] transition-opacity duration-150 ${
-              transparentLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
-            }`}
+            className="h-24 sm:h-36 md:h-40 w-auto object-contain select-none drop-shadow-[0_0_28px_rgba(255,30,86,0.52)] opacity-100 transition-opacity duration-150"
           />
 
           {/* Masked Diagonal Metallic Golden-Crimson Light Sheen across /logo-watermark.png (1.2s - 2.7s) */}
@@ -903,16 +899,14 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           />
 
           <img
-            src={transparentLogo.startsWith('data:image/png') ? transparentLogo : TRANSPARENT_PIXEL_DATA_URI}
+            src={transparentLogo.startsWith('data:image/png') ? transparentLogo : OFFICIAL_WATERMARK_LOGO_URL}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
             style={{
               backgroundColor: 'transparent',
               mixBlendMode: 'screen',
             }}
-            className={`w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 border-0 shadow-none select-none transition-opacity duration-150 ${
-              transparentLogo.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
-            }`}
+            className="w-36 h-36 sm:w-44 sm:h-44 object-contain relative z-10 border-0 shadow-none select-none opacity-100 transition-opacity duration-150"
           />
 
           {transparentLogo.startsWith('data:image/png') && (

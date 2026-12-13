@@ -254,11 +254,36 @@ export interface VideoMirrorOption {
   url: string;
 }
 
+export interface VastTrackingEvents {
+  impression: string[];
+  start: string[];
+  firstQuartile: string[];
+  midpoint: string[];
+  thirdQuartile: string[];
+  complete: string[];
+}
+
 interface ResolvedVideoAdCreative {
   videoUrl: string;
   isHls: boolean;
   clickThroughUrl: string;
   durationSec: number;
+  trackingEvents?: VastTrackingEvents;
+}
+
+function fireVastTrackingBeacons(urls?: string[]): void {
+  if (!Array.isArray(urls) || urls.length === 0 || typeof window === 'undefined') return;
+  for (const rawUrl of urls) {
+    const clean = (rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(clean)) continue;
+    try {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = clean;
+    } catch {
+      // ignore beacon failures
+    }
+  }
 }
 
 function parseVastTimeToSeconds(raw?: string | null): number {
@@ -273,6 +298,25 @@ function parseVastTimeToSeconds(raw?: string | null): number {
   return 15;
 }
 
+async function fetchVastXmlWithProxy(tagUrl: string): Promise<string | null> {
+  const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(tagUrl)}`;
+  for (const endpoint of [proxyUrl, tagUrl]) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(endpoint, { signal: controller.signal });
+      window.clearTimeout(timeoutId);
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.includes('<')) return text;
+      }
+    } catch {
+      window.clearTimeout(timeoutId);
+    }
+  }
+  return null;
+}
+
 async function resolveVideoMidRollCreative(
   adConfig: AdConfig | undefined,
   breakIdx: number
@@ -281,41 +325,86 @@ async function resolveVideoMidRollCreative(
   const fallbackClickUrl = (adConfig.videoAdClickUrl || '').trim();
   const vastUrl = (adConfig.vastTagUrl || '').trim();
 
-  if (vastUrl && /^https?:\/\//i.test(vastUrl)) {
+  if (vastUrl && /^https?:\/\//i.test(vastUrl) && typeof DOMParser !== 'undefined') {
     try {
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(vastUrl, { signal: controller.signal });
-      window.clearTimeout(timeoutId);
-      if (res.ok) {
-        const xmlText = await res.text();
-        if (typeof DOMParser !== 'undefined' && xmlText.includes('<')) {
-          const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
-          const mediaFiles = Array.from(doc.querySelectorAll('MediaFile'))
-            .map((el) => ({
-              url: (el.textContent || '').trim(),
-              type: (el.getAttribute('type') || '').toLowerCase(),
-            }))
-            .filter((m) => /^https?:\/\//i.test(m.url));
+      const trackingEvents: VastTrackingEvents = {
+        impression: [],
+        start: [],
+        firstQuartile: [],
+        midpoint: [],
+        thirdQuartile: [],
+        complete: [],
+      };
+      let currentUrl = vastUrl;
+      const visited = new Set<string>();
 
-          const preferredMedia =
-            mediaFiles.find((m) => /mp4|video\/mp4/i.test(m.type) || /\.mp4(\?|$)/i.test(m.url)) ||
-            mediaFiles.find((m) => /mpegurl|m3u8/i.test(m.type) || /\.m3u8(\?|$)/i.test(m.url)) ||
-            mediaFiles[0];
+      for (let hop = 0; hop < 3; hop++) {
+        if (!currentUrl || visited.has(currentUrl) || !/^https?:\/\//i.test(currentUrl)) break;
+        visited.add(currentUrl);
 
-          if (preferredMedia) {
-            const clickThrough =
-              (doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent || '').trim() ||
-              fallbackClickUrl;
-            const durationText = doc.querySelector('Linear > Duration, Duration')?.textContent;
-            return {
-              videoUrl: preferredMedia.url,
-              isHls: /\.m3u8(\?|$)/i.test(preferredMedia.url) || /mpegurl/i.test(preferredMedia.type),
-              clickThroughUrl: /^https?:\/\//i.test(clickThrough) ? clickThrough : '',
-              durationSec: parseVastTimeToSeconds(durationText),
-            };
+        const xmlText = await fetchVastXmlWithProxy(currentUrl);
+        if (!xmlText) break;
+
+        const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+
+        for (const impEl of Array.from(doc.querySelectorAll('Impression'))) {
+          const impUrl = (impEl.textContent || '').trim();
+          if (/^https?:\/\//i.test(impUrl) && !trackingEvents.impression.includes(impUrl)) {
+            trackingEvents.impression.push(impUrl);
           }
         }
+
+        for (const trkEl of Array.from(doc.querySelectorAll('Tracking'))) {
+          const evt = (trkEl.getAttribute('event') || '').trim();
+          const trkUrl = (trkEl.textContent || '').trim();
+          if (!/^https?:\/\//i.test(trkUrl)) continue;
+          if (evt === 'start' && !trackingEvents.start.includes(trkUrl)) {
+            trackingEvents.start.push(trkUrl);
+          } else if (evt === 'firstQuartile' && !trackingEvents.firstQuartile.includes(trkUrl)) {
+            trackingEvents.firstQuartile.push(trkUrl);
+          } else if (evt === 'midpoint' && !trackingEvents.midpoint.includes(trkUrl)) {
+            trackingEvents.midpoint.push(trkUrl);
+          } else if (evt === 'thirdQuartile' && !trackingEvents.thirdQuartile.includes(trkUrl)) {
+            trackingEvents.thirdQuartile.push(trkUrl);
+          } else if (evt === 'complete' && !trackingEvents.complete.includes(trkUrl)) {
+            trackingEvents.complete.push(trkUrl);
+          }
+        }
+
+        const mediaFiles = Array.from(doc.querySelectorAll('MediaFile'))
+          .map((el) => ({
+            url: (el.textContent || '').trim(),
+            type: (el.getAttribute('type') || '').toLowerCase(),
+          }))
+          .filter((m) => /^https?:\/\//i.test(m.url));
+
+        const preferredMedia =
+          mediaFiles.find((m) => /mp4|video\/mp4/i.test(m.type) || /\.mp4(\?|$)/i.test(m.url)) ||
+          mediaFiles.find((m) => /mpegurl|m3u8/i.test(m.type) || /\.m3u8(\?|$)/i.test(m.url)) ||
+          mediaFiles[0];
+
+        if (preferredMedia) {
+          const clickThrough =
+            (doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent || '').trim() ||
+            fallbackClickUrl;
+          const durationText = doc.querySelector('Linear > Duration, Duration')?.textContent;
+          return {
+            videoUrl: preferredMedia.url,
+            isHls: /\.m3u8(\?|$)/i.test(preferredMedia.url) || /mpegurl/i.test(preferredMedia.type),
+            clickThroughUrl: /^https?:\/\//i.test(clickThrough) ? clickThrough : '',
+            durationSec: parseVastTimeToSeconds(durationText),
+            trackingEvents,
+          };
+        }
+
+        const wrapperUri = (
+          doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent || ''
+        ).trim();
+        if (wrapperUri && /^https?:\/\//i.test(wrapperUri)) {
+          currentUrl = wrapperUri;
+          continue;
+        }
+        break;
       }
     } catch {
       // Fall back to direct videoAdUrls below
@@ -464,14 +553,14 @@ const QUALITY_OPTIONS = [
     id: 'Auto (Recommended)',
     label: 'Auto (Recommended)',
     shortBadge: 'Adaptive Bitrate • Best Speed',
-    filter: 'url(#asiaflix-ultra-sharp) contrast(1.04) saturate(1.08) brightness(1.01)',
+    filter: 'contrast(1.04) saturate(1.08) brightness(1.01)',
     hudText: '💎 Auto (Recommended) • Adaptive Clarity',
   },
   {
     id: '1080p FHD (Ultra)',
     label: '1080p Full HD',
     shortBadge: '1080p Full HD • High Clarity',
-    filter: 'url(#asiaflix-ultra-sharp) contrast(1.06) saturate(1.12) brightness(1.02)',
+    filter: 'contrast(1.06) saturate(1.12) brightness(1.02)',
     hudText: '💎 1080p Full HD • High Clarity',
   },
   {
@@ -883,6 +972,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     videoUrl: string;
     isHls: boolean;
     clickThroughUrl: string;
+    trackingEvents?: VastTrackingEvents;
   } | null>(null);
   const activeMidRollAdRef = useRef<{
     breakIdx: number;
@@ -894,8 +984,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     videoUrl: string;
     isHls: boolean;
     clickThroughUrl: string;
+    trackingEvents?: VastTrackingEvents;
   } | null>(null);
   const shownMidRollBreaksRef = useRef<Set<number>>(new Set());
+  const firedMidRollEventsRef = useRef<Set<string>>(new Set());
   const isResolvingMidRollRef = useRef<boolean>(false);
   const midRollVideoRef = useRef<HTMLVideoElement>(null);
   const midRollHlsRef = useRef<Hls | null>(null);
@@ -954,6 +1046,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   useEffect(() => {
     if (!activeMidRollAd) return;
+    firedMidRollEventsRef.current = new Set();
     const adVid = midRollVideoRef.current;
     if (!adVid || !activeMidRollAd.videoUrl) {
       finishOrSkipMidRollAd();
@@ -999,13 +1092,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       startAdPlayback();
     }
 
-    // 1.5s Watchdog: if video ad creative fails to load/buffer a first frame, auto-skip cleanly
+    // 3s Watchdog: if video ad creative fails to load/buffer a first frame, auto-resume cleanly
     const loadWatchdog = window.setTimeout(() => {
       if (cancelled) return;
       if (adVid.readyState < 2 && adVid.currentTime <= 0.05) {
         finishOrSkipMidRollAd();
       }
-    }, 1500);
+    }, 3000);
 
     const timerId = window.setInterval(() => {
       setActiveMidRollAd((prev) => {
@@ -1073,6 +1166,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     isHls: boolean;
     resolving: boolean;
   }>({ rawKey: '', src: '', isHls: false, resolving: false });
+  const [pendingDownloadPrompt, setPendingDownloadPrompt] = useState<{
+    epNum: number;
+    rawVideoUrl: string;
+    rawAudioUrl?: string;
+    rawSubUrl?: string;
+  } | null>(null);
 
   const [copied, setCopied] = useState(false);
   const [epLinkCopied, setEpLinkCopied] = useState(false);
@@ -2647,11 +2746,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const looksHls =
       /\.m3u8(\?|$)/i.test(baseSrc) ||
       /[?&]url=[^&]*\.m3u8/i.test(baseSrc);
-    const hasCustomExternalDub = Boolean(
-      trackCustomAudio &&
-        !forceBuiltinAudio &&
-        !(activeAudio === 'Hindi Dubbed' && (!trackCustomAudio || !isAudioOnlyFileUrl(trackCustomAudio)))
-    );
+    const hasCustomExternalDub = Boolean(trackCustomAudio && !forceBuiltinAudio);
     if (proxyAudioTrackParam !== null && !looksHls && !hasCustomExternalDub && !isPixeldrainUrl(baseSrc)) {
       if (baseSrc.includes('/api/okru-proxy')) {
         const cleaned = baseSrc.replace(/[&?]audio_track=[^&]*/gi, '');
@@ -2795,14 +2890,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     Boolean(activeExternalAudioUrl) &&
     Boolean(effectiveVideoSrc) &&
     activeExternalAudioUrl.trim() === effectiveVideoSrc.trim();
-  const isHindiVideoDirectly =
-    activeAudio === 'Hindi Dubbed' &&
-    (!trackCustomAudio || !isAudioOnlyFileUrl(trackCustomAudio));
   const isExternalAudioActive =
     Boolean(trackCustomAudio) &&
     !forceBuiltinAudio &&
     !isSameExternalAndMain &&
-    !isHindiVideoDirectly &&
     (resolvedPlayerSource?.type === 'video' || isIframeFallbackActive || resolvedPlayerSource?.type === 'iframe');
   const activeEpForMode =
     activeStreamEp !== null
@@ -2816,10 +2907,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     isExternalAudioActive &&
     (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed') &&
     activeEpForMode?.fanDubAudioMode === 'voice_only';
-  const shouldMuteVideoForExternalAudio =
-    isExternalAudioActive &&
-    !isVoiceOnlyAdMode &&
-    (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed' || isAudioOnlyFileUrl(trackCustomAudio));
+  const shouldMuteVideoForExternalAudio = isExternalAudioActive && !isVoiceOnlyAdMode;
 
   // Reset confirmed external audio state whenever episode/track/source changes
   useEffect(() => {
@@ -2827,7 +2915,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     audioRetryStageRef.current = 0;
   }, [activeStreamEp, activeAudio, trackCustomAudio, forceBuiltinAudio, streamReloadNonce]);
 
-  // Silent fallback timeout: allow enough time for HF/proxy retries, then fall back to built-in video sound silently
+  // Silent fallback timeout: allow enough time for HF/proxy retries, NEVER switch away during pause or buffering
   useEffect(() => {
     if (!isExternalAudioActive || isExternalAudioConfirmedPlaying || !isStreamUnlocked || !effectiveVideoSrc) {
       return;
@@ -2839,18 +2927,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         ? 9500
         : 6500;
     const timer = window.setTimeout(() => {
+      const vid = videoRef.current;
       const aud = audioRef.current;
-      if (!aud || aud.error || aud.paused || aud.readyState < 2) {
-        setIsExternalAudioConfirmedPlaying(false);
-        setForceBuiltinAudio(true);
-        const vid = videoRef.current;
-        if (vid) {
-          restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
-          vid.muted = userMasterMuted;
-          if (!isSubtitleAudioOn) {
-            vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
-          }
+      // Do NOT abandon the dubbed audio track while the main video is paused or still buffering
+      if (!vid || vid.paused || vid.readyState < 3) {
+        return;
+      }
+      if (aud && !aud.error) {
+        if (aud.paused) {
+          try {
+            if (Math.abs(aud.currentTime - (vid.currentTime + audioSyncOffset)) > 0.3) {
+              aud.currentTime = Math.max(0, vid.currentTime + audioSyncOffset);
+            }
+            aud.play().catch(() => {});
+          } catch {}
         }
+        return;
+      }
+      setIsExternalAudioConfirmedPlaying(false);
+      setForceBuiltinAudio(true);
+      restoreAdVocalRemoverFilter(vid, userMasterVolume, userMasterMuted);
+      vid.muted = userMasterMuted;
+      if (!isSubtitleAudioOn) {
+        vid.volume = userMasterMuted ? 0 : Math.min(1, Math.max(0, userMasterVolume));
       }
     }, timeoutMs);
     return () => window.clearTimeout(timer);
@@ -2863,6 +2962,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     isAudioMuted,
     audioVolume,
     isSubtitleAudioOn,
+    audioSyncOffset,
   ]);
 
   const currentSourceMeta = currentPlayingStream
@@ -4618,8 +4718,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     epNum: number,
     rawVideoUrl: string,
     rawAudioUrl?: string,
-    rawSubUrl?: string
+    rawSubUrl?: string,
+    qualityOverride?: string
   ) => {
+    const chosenQuality = qualityOverride || selectedQuality;
     const key = makeOfflineVaultKey(drama.id, epNum, activeAudio);
     if (downloadProgressMap[key] !== undefined && downloadProgressMap[key] < 100) {
       handleCancelEpisodeDownload(key);
@@ -4628,14 +4730,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const controller = new AbortController();
     downloadAbortMapRef.current[key] = controller;
     setDownloadProgressMap((prev) => ({ ...prev, [key]: 1 }));
-    showHudFeedback(`📥 Saving Ep ${epNum} to Offline Vault...`);
+    showHudFeedback(`📥 Saving Ep ${epNum} (${chosenQuality}) to Offline Vault...`);
     const res = await downloadEpisodeToOfflineVault({
       dramaId: drama.id,
       dramaTitle: drama.title,
       poster: drama.poster,
       epNum,
       track: activeAudio,
-      quality: selectedQuality,
+      quality: chosenQuality,
       rawVideoUrl,
       rawAudioUrl,
       rawSubUrl,
@@ -4663,6 +4765,95 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         showHudFeedback(`⚠️ ${res.error || 'Offline cache unavailable for this host'}`);
       }
     }
+  };
+
+  const openDownloadQualityPrompt = (
+    epNum: number,
+    rawVideoUrl: string,
+    rawAudioUrl?: string,
+    rawSubUrl?: string
+  ) => {
+    const key = makeOfflineVaultKey(drama.id, epNum, activeAudio);
+    if (downloadProgressMap[key] !== undefined && downloadProgressMap[key] < 100) {
+      handleCancelEpisodeDownload(key);
+      return;
+    }
+    setPendingDownloadPrompt({ epNum, rawVideoUrl, rawAudioUrl, rawSubUrl });
+  };
+
+  const renderDownloadQualityPickerModal = () => {
+    if (!pendingDownloadPrompt) return null;
+    const tiers = [
+      { quality: '144p', label: '144p (Data Saver)', approxMb: '~60 MB', desc: 'Ultra-low data usage' },
+      { quality: '360p', label: '360p (Standard)', approxMb: '~140 MB', desc: 'Fast mobile download' },
+      { quality: '480p', label: '480p (SD)', approxMb: '~260 MB', desc: 'Balanced clear playback' },
+      { quality: '720p', label: '720p (HD)', approxMb: '~520 MB', desc: 'Crisp HD clarity (Recommended)' },
+      { quality: '1080p', label: '1080p (Full HD)', approxMb: '~950 MB', desc: 'Maximum theatre quality' },
+    ];
+    return (
+      <div
+        onClick={(e) => {
+          e.stopPropagation();
+          setPendingDownloadPrompt(null);
+        }}
+        className="fixed inset-0 z-[260] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        role="dialog"
+        aria-label="Choose Download Quality"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-sm rounded-2xl bg-[#0e1018] border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.95)] p-5 space-y-4"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h4 className="text-base font-black text-white">Choose Download Quality</h4>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                {drama.title} • Ep {pendingDownloadPrompt.epNum} • Saved 7 days offline
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingDownloadPrompt(null)}
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-300 cursor-pointer"
+              aria-label="Close quality picker"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="space-y-2">
+            {tiers.map((tier) => (
+              <button
+                key={tier.quality}
+                type="button"
+                onClick={() => {
+                  const target = pendingDownloadPrompt;
+                  setPendingDownloadPrompt(null);
+                  void handleDownloadEpisode(
+                    target.epNum,
+                    target.rawVideoUrl,
+                    target.rawAudioUrl,
+                    target.rawSubUrl,
+                    tier.quality
+                  );
+                }}
+                className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-white/[0.05] hover:bg-[#e50914]/20 border border-white/10 hover:border-[#e50914]/50 text-left transition-all cursor-pointer"
+              >
+                <div>
+                  <div className="text-sm font-black text-white">{tier.label}</div>
+                  <div className="text-[11px] text-zinc-400">{tier.desc}</div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] font-extrabold text-amber-300 shrink-0 tabular-nums">
+                  {tier.approxMb}
+                </span>
+              </button>
+            ))}
+          </div>
+          <p className="text-[10.5px] text-zinc-500 text-center">
+            Actual download size adjusts automatically based on the video host&apos;s available stream resolution.
+          </p>
+        </div>
+      </div>
+    );
   };
 
   const handleOpenActorHub = (actorName: string, member?: CastMemberProfile) => {
@@ -5039,15 +5230,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const activeQualityMeta =
     QUALITY_OPTIONS.find((q) => q.id === selectedQuality) || QUALITY_OPTIONS[0];
-  const baseQualityFilter = isUltraClearOn
-    ? activeQualityMeta.filter.includes('asiaflix-ultra-sharp')
-      ? activeQualityMeta.filter
-      : `url(#asiaflix-ultra-sharp) ${activeQualityMeta.filter}`
-    : activeQualityMeta.filter.replace('url(#asiaflix-ultra-sharp)', '').trim();
+  const baseQualityFilter = activeQualityMeta.filter.trim();
   const hdrCssFilter = isAutoHdrOn
     ? ' contrast(1.12) saturate(1.22) brightness(1.04)'
     : isUltraClearOn
-    ? ' contrast(1.05) saturate(1.08) brightness(1.02)'
+    ? ' contrast(1.07) saturate(1.14) brightness(1.02)'
     : '';
   const baseCombinedFilter = `${baseQualityFilter}${hdrCssFilter}${isEyeCareOn ? ' sepia(0.16) brightness(0.95)' : ''}`.trim();
   const combinedVideoFilter = buildVideoEditCssFilter(activeEditProfile, baseCombinedFilter);
@@ -5280,19 +5467,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             : 'w-full aspect-video'
         }`}
       >
-        {/* SVG Unsharp-Mask Edge Enhancement Filter for 1080p FHD (Ultra) */}
-        <svg className="hidden" width="0" height="0" aria-hidden="true">
-          <defs>
-            <filter id="asiaflix-ultra-sharp" colorInterpolationFilters="sRGB">
-              <feConvolveMatrix
-                order="3"
-                kernelMatrix="0 -0.35 0 -0.35 2.4 -0.35 0 -0.35 0"
-                preserveAlpha="true"
-              />
-            </filter>
-          </defs>
-        </svg>
-
         {/* Strict 16:9 Inner Stage Wrapper — locks subtitles & watermark strictly inside the 16:9 frame even in mobile portrait fullscreen */}
         <div
           className={`relative aspect-video overflow-hidden bg-black flex items-center justify-center ${
@@ -6347,6 +6521,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                                 videoUrl: creative.videoUrl,
                                 isHls: creative.isHls,
                                 clickThroughUrl: creative.clickThroughUrl,
+                                trackingEvents: creative.trackingEvents,
                               };
                               activeMidRollAdRef.current = nextBreak;
                               setActiveMidRollAd(nextBreak);
@@ -6564,7 +6739,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 {...({ referrerPolicy: 'origin' } as Record<string, string>)}
                 style={{
                   filter: combinedVideoFilter,
-                  transform: editTransformStyle.transform,
+                  transform: editTransformStyle.transform
+                    ? `${editTransformStyle.transform} translateZ(0)`
+                    : 'translateZ(0)',
+                  backfaceVisibility: 'hidden',
+                  willChange: 'transform',
                   clipPath: editTransformStyle.clipPath,
                 }}
                 className={`w-full h-full ${videoFitClass} bg-black transition-[filter] duration-300 transform-gpu`}
@@ -7025,9 +7204,37 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       );
                     }
                   }}
+                  onPlaying={() => {
+                    const events = activeMidRollAd.trackingEvents;
+                    if (!events) return;
+                    if (!firedMidRollEventsRef.current.has('impression')) {
+                      firedMidRollEventsRef.current.add('impression');
+                      fireVastTrackingBeacons(events.impression);
+                    }
+                    if (!firedMidRollEventsRef.current.has('start')) {
+                      firedMidRollEventsRef.current.add('start');
+                      fireVastTrackingBeacons(events.start);
+                    }
+                  }}
                   onTimeUpdate={(e) => {
                     const el = e.currentTarget;
                     if (Number.isFinite(el.duration) && el.duration >= 2) {
+                      const ratio = el.currentTime / el.duration;
+                      const events = activeMidRollAd.trackingEvents;
+                      if (events) {
+                        if (ratio >= 0.25 && !firedMidRollEventsRef.current.has('firstQuartile')) {
+                          firedMidRollEventsRef.current.add('firstQuartile');
+                          fireVastTrackingBeacons(events.firstQuartile);
+                        }
+                        if (ratio >= 0.5 && !firedMidRollEventsRef.current.has('midpoint')) {
+                          firedMidRollEventsRef.current.add('midpoint');
+                          fireVastTrackingBeacons(events.midpoint);
+                        }
+                        if (ratio >= 0.75 && !firedMidRollEventsRef.current.has('thirdQuartile')) {
+                          firedMidRollEventsRef.current.add('thirdQuartile');
+                          fireVastTrackingBeacons(events.thirdQuartile);
+                        }
+                      }
                       const rem = Math.max(0, Math.ceil(el.duration - el.currentTime));
                       const elap = Math.floor(el.currentTime);
                       setActiveMidRollAd((prev) =>
@@ -7037,7 +7244,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       );
                     }
                   }}
-                  onEnded={() => finishOrSkipMidRollAd()}
+                  onEnded={() => {
+                    const events = activeMidRollAd.trackingEvents;
+                    if (events && !firedMidRollEventsRef.current.has('complete')) {
+                      firedMidRollEventsRef.current.add('complete');
+                      fireVastTrackingBeacons(events.complete);
+                    }
+                    finishOrSkipMidRollAd();
+                  }}
                   onError={() => finishOrSkipMidRollAd()}
                   onClick={() => {
                     if (activeMidRollAd.clickThroughUrl) {
@@ -7539,7 +7753,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             type="button"
             onClick={() =>
               currentPlayingStream &&
-              void handleDownloadEpisode(
+              openDownloadQualityPrompt(
                 currentPlayingStream.epNum,
                 currentPlayingStream.streamUrl,
                 trackCustomAudio,
@@ -9767,7 +9981,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            void handleDownloadEpisode(numericEp, streamUrl, epAudioLink, ep.subtitleTracks?.[0]?.url);
+                            openDownloadQualityPrompt(numericEp, streamUrl, epAudioLink, ep.subtitleTracks?.[0]?.url);
                           }}
                           className={`px-3 py-2 rounded-lg text-xs font-extrabold border flex items-center gap-1 cursor-pointer ${
                             dlPct !== undefined
@@ -10348,7 +10562,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   onShare={handleShare}
                   onDownload={() =>
                     currentPlayingStream &&
-                    void handleDownloadEpisode(
+                    openDownloadQualityPrompt(
                       currentPlayingStream.epNum,
                       currentPlayingStream.streamUrl,
                       trackCustomAudio,
@@ -10363,6 +10577,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           </>
         )}
+        {renderDownloadQualityPickerModal()}
       </div>
     );
     return typeof document !== 'undefined' ? createPortal(mobileJsx, document.body) : null;
@@ -11056,7 +11271,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       onShare={handleShare}
                       onDownload={() =>
                         currentPlayingStream &&
-                        void handleDownloadEpisode(
+                        openDownloadQualityPrompt(
                           currentPlayingStream.epNum,
                           currentPlayingStream.streamUrl,
                           trackCustomAudio,
@@ -11076,6 +11291,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             {renderSeriesDetailsSections(false)}
           </div>
         )}
+        {renderDownloadQualityPickerModal()}
       </div>
     </div>
   );

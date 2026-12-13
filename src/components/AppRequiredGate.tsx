@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Film,
+  Play,
   Rocket,
   ShieldCheck,
   Smartphone,
@@ -15,7 +16,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { isMovieContent } from '../services/urlHelper';
-import { TRANSPARENT_PIXEL_DATA_URI } from './AnimatedChannelLogo';
+import { OFFICIAL_WATERMARK_LOGO_URL } from './AnimatedChannelLogo';
 import { resolvePermanentImageUrl } from '../services/imageVaultService';
 
 interface AppRequiredGateProps {
@@ -29,6 +30,7 @@ interface AppRequiredGateProps {
   installStatus?: 'idle' | 'installing' | 'adding' | 'installed';
   onLaunchInstalledApp: () => void;
   onInstallOfficialApp: () => void;
+  onWatchHereNow?: () => void;
   onBackToPortal?: () => void;
   onSecretAdminTap?: () => void;
   onOpenAsiaFlixUse?: () => void;
@@ -54,6 +56,7 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   installStatus = 'idle',
   onLaunchInstalledApp,
   onInstallOfficialApp,
+  onWatchHereNow,
   onBackToPortal,
   onSecretAdminTap,
   onOpenAsiaFlixUse,
@@ -151,16 +154,14 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
           aria-label="AsiaFlix Prime"
         >
           <img
-            src={isCleanLogo ? logoUrl : TRANSPARENT_PIXEL_DATA_URI}
+            src={isCleanLogo ? logoUrl : OFFICIAL_WATERMARK_LOGO_URL}
             alt="AsiaFlix Prime"
             referrerPolicy="no-referrer"
             style={{
               backgroundColor: 'transparent',
               mixBlendMode: 'screen',
             }}
-            className={`h-11 sm:h-14 w-auto object-contain select-none drop-shadow-[0_4px_16px_rgba(255,30,86,0.45)] transition-opacity duration-150 ${
-              isCleanLogo ? 'opacity-100' : 'opacity-0'
-            }`}
+            className="h-11 sm:h-14 w-auto object-contain select-none drop-shadow-[0_4px_16px_rgba(255,30,86,0.45)] opacity-100 transition-opacity duration-150"
           />
         </button>
       </header>
@@ -348,8 +349,8 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
                 {isFinishedInstall
                   ? '✅ App Already Installed — Tap to Open App'
                   : hasDeepLink
-                  ? '🚀 Open Episode in Installed App'
-                  : '🚀 Open Installed App'}
+                  ? 'Open Episode in Installed App'
+                  : 'Open Installed App'}
               </span>
               <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
             </button>
@@ -382,6 +383,34 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
                   : '📲 1-Click Install Official App'}
               </span>
             </button>
+
+            {isInAppBrowser && /Android/i.test(userAgentStr) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const host = window.location.host;
+                  const scheme = window.location.protocol.replace(':', '') || 'https';
+                  const currentPath = `${window.location.pathname}${window.location.search}` || '/';
+                  const fallbackUrl = `${window.location.origin}${currentPath}`;
+                  window.location.href = `intent://${host}${currentPath}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
+                }}
+                className="w-full py-3 px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 text-sky-200 text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <ExternalLink className="w-4 h-4 shrink-0" />
+                <span>Open in Chrome to Launch App</span>
+              </button>
+            )}
+
+            {hasDeepLink && !isInstallPage && onWatchHereNow && (
+              <button
+                type="button"
+                onClick={onWatchHereNow}
+                className="w-full py-3 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/20 text-zinc-100 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <Play className="w-4 h-4 fill-current text-[#ff1e56] shrink-0" />
+                <span>Watch Here Now</span>
+              </button>
+            )}
 
             {(isAddingHomeScreen || installStatus === 'installed') && (
               <div

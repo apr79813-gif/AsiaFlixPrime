@@ -180,7 +180,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       { id: 'all', label: 'All' },
       { id: 'K-Drama', label: 'K-Drama' },
       { id: 'C-Drama', label: 'C-Drama' },
-      { id: 'Asian Movies', label: 'Movies' },
+      { id: 'Asian Movies', label: 'Asian Movies' },
       { id: 'Hindi Dubbed', label: 'Hindi Dubbed' },
       { id: 'schedule', label: 'Schedule' },
     ];
@@ -200,16 +200,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <div className="relative shrink-0 bg-transparent border-none shadow-none">
               <img
-                src={transparentLogoSrc}
+                src={transparentLogoSrc.startsWith('data:image/png') ? transparentLogoSrc : OFFICIAL_WATERMARK_LOGO_URL}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
                 style={{
                   backgroundColor: 'transparent',
                   mixBlendMode: 'screen',
                 }}
-                className={`h-8 sm:h-10 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0 transition-opacity duration-150 ${
-                  transparentLogoSrc.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
-                }`}
+                className="h-8 sm:h-10 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0 opacity-100 transition-opacity duration-150"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -354,13 +352,11 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div onClick={handleLogoClick} className="flex items-center gap-1.5 sm:gap-2 group cursor-pointer select-none shrink-0">
             <div className="relative shrink-0 flex items-center justify-center bg-transparent border-none shadow-none">
               <img
-                src={transparentLogoSrc}
+                src={transparentLogoSrc.startsWith('data:image/png') ? transparentLogoSrc : OFFICIAL_WATERMARK_LOGO_URL}
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
                 style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
-                className={`h-8 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-all shrink-0 ${
-                  transparentLogoSrc.startsWith('data:image/png') ? 'opacity-100' : 'opacity-0'
-                }`}
+                className="h-8 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-all shrink-0 opacity-100"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">
@@ -669,7 +665,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               { id: 'all', label: `🏠 ${t('home')}` },
               { id: 'K-Drama', label: `🎬 ${t('kdramas')}` },
               { id: 'C-Drama', label: `📺 ${t('cdramas')}` },
-              { id: 'Asian Movies', label: `🎥 ${t('movies')}` },
+              { id: 'Asian Movies', label: t('asianMovies') },
               { id: 'Hindi Dubbed', label: `🎧 ${t('hindiDubbed')}` },
             ] as const
           ).map((chip) => {

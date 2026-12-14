@@ -205,6 +205,57 @@ import {
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
 
+let sessionWatermarkAudioBlobUrl: string | null = null;
+let sessionWatermarkFetchPromise: Promise<string | null> | null = null;
+
+async function prefetchSessionAudioWatermark(): Promise<string | null> {
+  if (sessionWatermarkAudioBlobUrl) return sessionWatermarkAudioBlobUrl;
+  if (sessionWatermarkFetchPromise) return sessionWatermarkFetchPromise;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
+
+  sessionWatermarkFetchPromise = fetch('/api/neural-tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text: 'AsiaFlix Prime',
+      lang: 'en',
+      gender: 'female',
+      emotion: 'calm',
+      rate: 0.96,
+    }),
+  })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct && !ct.includes('audio')) return null;
+      const blob = await res.blob();
+      if (!blob || blob.size < 200) return null;
+      sessionWatermarkAudioBlobUrl = URL.createObjectURL(blob);
+      return sessionWatermarkAudioBlobUrl;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (!sessionWatermarkAudioBlobUrl) {
+        sessionWatermarkFetchPromise = null;
+      }
+    });
+
+  return sessionWatermarkFetchPromise;
+}
+
+function speakAudioWatermarkFallback(volume: number): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const utter = new SpeechSynthesisUtterance('AsiaFlix Prime');
+    utter.lang = 'en-US';
+    utter.volume = Math.min(1, Math.max(0.05, volume));
+    utter.rate = 0.95;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore browser speechSynthesis restrictions
+  }
+}
+
 interface DramaDetailModalProps {
   drama: DramaItem | null;
   allDramas?: DramaItem[];
@@ -1074,6 +1125,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   } | null>(null);
   const shownMidRollBreaksRef = useRef<Set<number>>(new Set());
   const firedMidRollEventsRef = useRef<Set<string>>(new Set());
+  const firedAudioWatermarkIdxRef = useRef<Set<number>>(new Set());
   const isResolvingMidRollRef = useRef<boolean>(false);
   const midRollVideoRef = useRef<HTMLVideoElement>(null);
   const midRollHlsRef = useRef<Hls | null>(null);
@@ -1118,10 +1170,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   useEffect(() => {
     shownMidRollBreaksRef.current = new Set();
+    firedAudioWatermarkIdxRef.current = new Set();
     isResolvingMidRollRef.current = false;
     activeMidRollAdRef.current = null;
     setActiveMidRollAd(null);
   }, [drama?.id, activeStreamEp, activeAudio]);
+
+  useEffect(() => {
+    if (adConfig?.audioWatermarkEnabled === false) return;
+    void prefetchSessionAudioWatermark();
+  }, [adConfig?.audioWatermarkEnabled]);
 
   useEffect(() => {
     if (!isStreamUnlocked) {
@@ -4276,6 +4334,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       ? '🎙️ FAN DUBBED'
       : '💬 ORIGINAL';
 
+  const effectiveDubbedBy = (
+    adConfig?.perSeriesDubbedByMap?.[drama.id] ||
+    adConfig?.defaultDubbedByName ||
+    'AsiaFlix Prime'
+  ).trim();
+  const isDubbedAudioTrack =
+    activeAudio === 'Hindi Dubbed' ||
+    activeAudio === 'Hindi Fan Dubbed' ||
+    activeAudio === 'Fan Dubbed';
+
   const handleSwitchPlayerTrack = (nextTrack: AudioType) => {
     if (activeAiDubTrack) {
       setActiveAiDubTrack(null);
@@ -6556,6 +6624,62 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       }
                     }
                   }
+
+                  // Mid-Scene Subtle Spoken Audio Brand Watermark ("AsiaFlix Prime")
+                  const watermarkDur =
+                    Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : videoDuration;
+                  const isPlayerAudiblyUnmuted =
+                    !userMasterMuted &&
+                    (isExternalAudioActive ? !Boolean(audioRef.current?.muted) : !vid.muted);
+                  if (
+                    adConfig?.audioWatermarkEnabled !== false &&
+                    !vid.paused &&
+                    !vid.ended &&
+                    isPlayerAudiblyUnmuted &&
+                    Number.isFinite(watermarkDur) &&
+                    watermarkDur >= 180
+                  ) {
+                    const wmTriggers = watermarkDur <= 3600 ? [0.31, 0.67] : [0.24, 0.52, 0.78];
+                    const wmVol = Math.min(
+                      0.45,
+                      Math.max(0.1, Number(adConfig?.audioWatermarkVolume ?? 0.22) || 0.22)
+                    );
+                    for (let wmIdx = 0; wmIdx < wmTriggers.length; wmIdx++) {
+                      const triggerTime = wmTriggers[wmIdx] * watermarkDur;
+                      if (
+                        vid.currentTime >= triggerTime &&
+                        vid.currentTime <= triggerTime + 3 &&
+                        !firedAudioWatermarkIdxRef.current.has(wmIdx)
+                      ) {
+                        firedAudioWatermarkIdxRef.current.add(wmIdx);
+                        if (sessionWatermarkAudioBlobUrl) {
+                          try {
+                            const wmAudio = new Audio(sessionWatermarkAudioBlobUrl);
+                            wmAudio.volume = wmVol;
+                            wmAudio.play().catch(() => speakAudioWatermarkFallback(wmVol));
+                          } catch {
+                            speakAudioWatermarkFallback(wmVol);
+                          }
+                        } else {
+                          void prefetchSessionAudioWatermark().then((blobUrl) => {
+                            if (blobUrl) {
+                              try {
+                                const wmAudio = new Audio(blobUrl);
+                                wmAudio.volume = wmVol;
+                                wmAudio.play().catch(() => speakAudioWatermarkFallback(wmVol));
+                                return;
+                              } catch {
+                                // fall back below
+                              }
+                            }
+                            speakAudioWatermarkFallback(wmVol);
+                          });
+                        }
+                        break;
+                      }
+                    }
+                  }
+
                   if (vid.currentTime > 0 && !vid.paused && !vid.ended && vid.readyState >= 2) {
                     clearMidBufferTimer();
                     setLoadPercent(100);
@@ -10343,6 +10467,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     {effectiveSeasonSchedule}
                   </span>
                 )}
+                {isDubbedAudioTrack && effectiveDubbedBy && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
+                    <span>🎙️ Dubbed by {effectiveDubbedBy}</span>
+                  </span>
+                )}
               </div>
 
               {/* Series Title + Genre / Original Title Line */}
@@ -10468,6 +10597,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       ? 'FAN DUBBED'
                       : 'ORIGINAL'}
                   </span>
+                  {isDubbedAudioTrack && effectiveDubbedBy && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-200 truncate">
+                      🎙️ Dubbed by {effectiveDubbedBy}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -10845,6 +10979,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       <span>TOP 1 IN ASIAFLIX</span>
                     </span>
                   ) : null}
+
+                  {isDubbedAudioTrack && effectiveDubbedBy && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
+                      <span>🎙️ Dubbed by {effectiveDubbedBy}</span>
+                    </span>
+                  )}
                 </div>
 
                 <h2 className={`${getPosterTitleStyleClass(drama)} text-2xl sm:text-3xl lg:text-4xl`}>
@@ -11002,6 +11142,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                                   : activeAudio.includes('Fan')
                                   ? '🎙️ FAN DUBBED'
                                   : '💬 ORIGINAL'}
+                              </span>
+                            )}
+                            {isDubbedAudioTrack && effectiveDubbedBy && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-black tracking-wide shrink-0">
+                                <span>🎙️ Dubbed by {effectiveDubbedBy}</span>
                               </span>
                             )}
                             {watchPartyRoom && (

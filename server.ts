@@ -1635,10 +1635,10 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // 1B. Direct GET Neural TTS Endpoint (hi-IN-MadhurNeural / hi-IN-SwaraNeural + X-TTS-Provider header)
-  app.get('/api/neural-tts', async (req: Request, res: Response) => {
+  // 1B. Direct GET & POST Neural TTS Endpoint (hi-IN-MadhurNeural / hi-IN-SwaraNeural + X-TTS-Provider header)
+  const handleNeuralTts = async (params: Record<string, unknown>, res: Response) => {
     try {
-      const rawText = typeof req.query.text === 'string' ? req.query.text.trim() : '';
+      const rawText = typeof params.text === 'string' ? params.text.trim() : '';
       if (!rawText) {
         res.status(400).json({ error: 'Missing text' });
         return;
@@ -1648,12 +1648,12 @@ async function startServer(): Promise<void> {
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 600);
-      const gender = typeof req.query.gender === 'string' && req.query.gender.toLowerCase() === 'male' ? 'male' : 'female';
-      const lang = typeof req.query.lang === 'string' && req.query.lang.trim() ? req.query.lang.trim() : 'hi';
+      const gender = typeof params.gender === 'string' && params.gender.toLowerCase() === 'male' ? 'male' : 'female';
+      const lang = typeof params.lang === 'string' && params.lang.trim() ? params.lang.trim() : 'hi';
       const baseLang = lang.split('-')[0].toLowerCase();
-      const requestedVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : '';
+      const requestedVoice = typeof params.voice === 'string' ? params.voice.trim() : '';
       const forceGtx =
-        typeof req.query.provider === 'string' && req.query.provider.trim().toLowerCase() === 'gtx';
+        typeof params.provider === 'string' && params.provider.trim().toLowerCase() === 'gtx';
 
       let voice =
         requestedVoice && ALLOWED_VOICES.has(requestedVoice)
@@ -1675,8 +1675,8 @@ async function startServer(): Promise<void> {
         else if (baseLang === 'zh') voice = gender === 'male' ? 'zh-CN-YunxiNeural' : 'zh-CN-XiaoxiaoNeural';
       }
 
-      const rate = clampPercentDelta(req.query.rate, '+0%');
-      const pitch = clampPitchHz(req.query.pitch, gender === 'male' ? '-8Hz' : '+6Hz');
+      const rate = clampPercentDelta(params.rate, '+0%');
+      const pitch = clampPitchHz(params.pitch, gender === 'male' ? '-8Hz' : '+6Hz');
 
       let audioBuffer: Buffer | null = null;
       let ttsProvider: 'edge' | 'gtx' = 'edge';
@@ -1710,6 +1710,14 @@ async function startServer(): Promise<void> {
     } catch {
       res.status(500).json({ error: 'Internal TTS error' });
     }
+  };
+
+  app.get('/api/neural-tts', async (req: Request, res: Response) => {
+    await handleNeuralTts(req.query as Record<string, unknown>, res);
+  });
+
+  app.post('/api/neural-tts', async (req: Request, res: Response) => {
+    await handleNeuralTts((req.body || {}) as Record<string, unknown>, res);
   });
 
   // (/api/image-proxy handled below in Section 2C-ter with 10 MB limit, Referer retry & magic-byte MIME detection)

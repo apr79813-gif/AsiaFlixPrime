@@ -336,6 +336,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [scaleSeriesSearch, setScaleSeriesSearch] = useState<string>('');
   const [scaleSelectedDramaId, setScaleSelectedDramaId] = useState<string>('');
   const [scaleOverrideInputPct, setScaleOverrideInputPct] = useState<number>(1000);
+  const [dubberSeriesSearch, setDubberSeriesSearch] = useState<string>('');
+  const [dubberSelectedDramaId, setDubberSelectedDramaId] = useState<string>('');
+  const [dubberOverrideInputName, setDubberOverrideInputName] = useState<string>('');
   const [isSavingAds, setIsSavingAds] = useState(false);
   const [adsSaveFeedback, setAdsSaveFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -7966,6 +7969,224 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                                         }}
                                         className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
                                         title="Reset to Global Default"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                    </div>
+                  </div>
+
+                  {/* Dubbing Credit & Audio Watermark Manager */}
+                  <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-500/10 via-black/40 to-amber-500/10 border border-emerald-400/30 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h5 className="text-xs sm:text-sm font-black text-white">
+                          🎙️ Dubbing Credit &amp; Audio Watermark Manager
+                        </h5>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          Control subtle mid-scene spoken brand watermark and per-series &ldquo;Dubbed by&rdquo; attribution synced via Supabase.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSavingAds}
+                        onClick={() => void handlePublishAdConfigDraft()}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#090b10] text-xs font-black cursor-pointer disabled:opacity-60 transition-colors"
+                      >
+                        {isSavingAds ? 'Saving...' : 'Save & Publish Live'}
+                      </button>
+                    </div>
+
+                    {/* Spoken Audio Watermark Toggle + Volume */}
+                    <div className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            Spoken &ldquo;This content belongs to AsiaFlix Prime&rdquo; Audio Watermark
+                          </div>
+                          <div className="text-[10px] text-zinc-400">
+                            Plays softly mid-scene during dubbed &amp; original video playback without pausing video.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAdDraft((prev) => ({
+                              ...prev,
+                              audioWatermarkEnabled: prev.audioWatermarkEnabled === false,
+                            }))
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-black border cursor-pointer transition-colors ${
+                            adDraft.audioWatermarkEnabled !== false
+                              ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                              : 'bg-zinc-800 border-white/15 text-zinc-300'
+                          }`}
+                        >
+                          {adDraft.audioWatermarkEnabled !== false ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-zinc-300 font-semibold">Watermark Subtle Volume</span>
+                          <span className="font-mono font-bold text-emerald-300">
+                            {Math.round(
+                              Math.max(10, Math.min(45, (adDraft.audioWatermarkVolume ?? 0.22) * 100))
+                            )}
+                            %
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={10}
+                          max={45}
+                          step={1}
+                          value={Math.round(
+                            Math.max(10, Math.min(45, (adDraft.audioWatermarkVolume ?? 0.22) * 100))
+                          )}
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({
+                              ...prev,
+                              audioWatermarkVolume: Math.round(Number(e.target.value)) / 100,
+                            }))
+                          }
+                          className="w-full accent-emerald-400 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Default Dubbed Credit Name */}
+                    <div className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-2">
+                      <label className="block text-xs font-bold text-white">
+                        Default Dubbed Credit Name
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={adDraft.defaultDubbedByName ?? 'AsiaFlix Prime'}
+                        onChange={(e) =>
+                          setAdDraft((prev) => ({
+                            ...prev,
+                            defaultDubbedByName: e.target.value,
+                          }))
+                        }
+                        placeholder="AsiaFlix Prime"
+                        className="w-full px-3 py-2 rounded-lg bg-black/70 border border-white/15 text-xs text-white outline-none focus:border-emerald-400"
+                      />
+                    </div>
+
+                    {/* Per-Series Dubbed By Override */}
+                    <div className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-3">
+                      <div className="text-xs font-bold text-white">
+                        Per-Series Dubbed By Override
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-center">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={dubberSeriesSearch}
+                            onChange={(e) => setDubberSeriesSearch(e.target.value)}
+                            placeholder="Search series/movies..."
+                            className="w-full pl-8 pr-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-white outline-none focus:border-emerald-400"
+                          />
+                        </div>
+
+                        <select
+                          value={dubberSelectedDramaId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setDubberSelectedDramaId(id);
+                            const existing = adDraft.perSeriesDubbedByMap?.[id];
+                            setDubberOverrideInputName(
+                              existing || adDraft.defaultDubbedByName || 'AsiaFlix Prime'
+                            );
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-white outline-none focus:border-emerald-400"
+                        >
+                          <option value="">-- Select Series / Movie --</option>
+                          {dramas
+                            .filter((d) =>
+                              !dubberSeriesSearch.trim()
+                                ? true
+                                : d.title.toLowerCase().includes(dubberSeriesSearch.trim().toLowerCase())
+                            )
+                            .slice(0, 120)
+                            .map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.title}
+                              </option>
+                            ))}
+                        </select>
+
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={dubberOverrideInputName}
+                          onChange={(e) => setDubberOverrideInputName(e.target.value)}
+                          placeholder="Custom studio/creator name..."
+                          className="w-full px-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-emerald-200 outline-none focus:border-emerald-400"
+                        />
+
+                        <button
+                          type="button"
+                          disabled={!dubberSelectedDramaId || !dubberOverrideInputName.trim()}
+                          onClick={() => {
+                            const cleanName = dubberOverrideInputName.trim().slice(0, 80);
+                            if (!dubberSelectedDramaId || !cleanName) return;
+                            setAdDraft((prev) => ({
+                              ...prev,
+                              perSeriesDubbedByMap: {
+                                ...(prev.perSeriesDubbedByMap || {}),
+                                [dubberSelectedDramaId]: cleanName,
+                              },
+                            }));
+                          }}
+                          className="px-3 py-2 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 disabled:opacity-40 border border-emerald-400/40 text-emerald-100 text-xs font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          Add / Update Credit
+                        </button>
+                      </div>
+
+                      {adDraft.perSeriesDubbedByMap &&
+                        Object.keys(adDraft.perSeriesDubbedByMap).length > 0 && (
+                          <div className="space-y-1.5 pt-2 border-t border-white/10">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              Custom Dubbing Credits
+                            </div>
+                            <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                              {Object.entries(adDraft.perSeriesDubbedByMap).map(([dramaId, dubberName]) => {
+                                const matchDrama = dramas.find((d) => d.id === dramaId);
+                                return (
+                                  <div
+                                    key={dramaId}
+                                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2 text-xs"
+                                  >
+                                    <span className="text-white font-semibold truncate">
+                                      {matchDrama?.title || dramaId}
+                                    </span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="text-emerald-300 font-bold truncate max-w-[180px]">
+                                        🎙️ {dubberName}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAdDraft((prev) => {
+                                            const nextMap = { ...(prev.perSeriesDubbedByMap || {}) };
+                                            delete nextMap[dramaId];
+                                            return { ...prev, perSeriesDubbedByMap: nextMap };
+                                          });
+                                        }}
+                                        className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                        title="Delete / Reset to Default"
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>

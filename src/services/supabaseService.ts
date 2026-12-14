@@ -555,6 +555,10 @@ export interface AdConfig {
   videoAdSkipAfterSec?: number;
   defaultPartnerIframeScalePct?: number;
   perSeriesIframeScaleMap?: Record<string, number>;
+  audioWatermarkEnabled?: boolean;
+  audioWatermarkVolume?: number;
+  defaultDubbedByName?: string;
+  perSeriesDubbedByMap?: Record<string, string>;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -583,6 +587,10 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   videoAdSkipAfterSec: 5,
   defaultPartnerIframeScalePct: 1000,
   perSeriesIframeScaleMap: {},
+  audioWatermarkEnabled: true,
+  audioWatermarkVolume: 0.22,
+  defaultDubbedByName: 'AsiaFlix Prime',
+  perSeriesDubbedByMap: {},
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -678,6 +686,28 @@ function normalizeAdConfig(raw: any): AdConfig {
     }
   }
 
+  const rawWatermarkVol = Number(raw.audioWatermarkVolume);
+  const safeWatermarkVolume =
+    Number.isFinite(rawWatermarkVol) && rawWatermarkVol > 0
+      ? Math.round(Math.max(0.1, Math.min(0.45, rawWatermarkVol)) * 100) / 100
+      : 0.22;
+
+  const cleanDefaultDubbedBy =
+    typeof raw.defaultDubbedByName === 'string' && raw.defaultDubbedByName.trim()
+      ? raw.defaultDubbedByName.trim().slice(0, 80)
+      : 'AsiaFlix Prime';
+
+  const cleanPerSeriesDubbedByMap: Record<string, string> = {};
+  if (raw.perSeriesDubbedByMap && typeof raw.perSeriesDubbedByMap === 'object' && !Array.isArray(raw.perSeriesDubbedByMap)) {
+    for (const [k, v] of Object.entries(raw.perSeriesDubbedByMap)) {
+      const key = typeof k === 'string' ? k.trim() : '';
+      const val = typeof v === 'string' ? v.trim().slice(0, 80) : '';
+      if (key && val) {
+        cleanPerSeriesDubbedByMap[key] = val;
+      }
+    }
+  }
+
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : false,
     banner728Key: cleanKey || DEFAULT_AD_CONFIG.banner728Key,
@@ -707,6 +737,11 @@ function normalizeAdConfig(raw: any): AdConfig {
     videoAdSkipAfterSec: safeSkipAfterSec,
     defaultPartnerIframeScalePct: safeDefaultScalePct,
     perSeriesIframeScaleMap: cleanPerSeriesScaleMap,
+    audioWatermarkEnabled:
+      raw.audioWatermarkEnabled !== undefined ? Boolean(raw.audioWatermarkEnabled) : true,
+    audioWatermarkVolume: safeWatermarkVolume,
+    defaultDubbedByName: cleanDefaultDubbedBy,
+    perSeriesDubbedByMap: cleanPerSeriesDubbedByMap,
   };
 }
 

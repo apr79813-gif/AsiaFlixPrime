@@ -112,6 +112,8 @@ import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import {
   isPixeldrainListUrl,
   isPixeldrainUrl,
+  normalizePixeldrainDirectUrl,
+  parsePixeldrainUrl,
   validateAndResolvePixeldrainStream,
 } from '../services/pixeldrainHelper';
 import { canStartAudioContext, markAudioGestureUnlocked } from '../services/audioGestureGate';
@@ -1369,7 +1371,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   } | null>(null);
   const [pixeldrainCandidateIdx, setPixeldrainCandidateIdx] = useState<number>(0);
   const pixeldrainForceProbeRef = useRef<boolean>(false);
-  const pixeldrainLoadWatchdogRef = useRef<number | null>(null);
   const [centerTapFlash, setCenterTapFlash] = useState<'play' | 'pause' | null>(null);
   const centerTapFlashTimerRef = useRef<number | null>(null);
   const [currentVideoTime, setCurrentVideoTime] = useState<number>(0);
@@ -2772,18 +2773,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         asyncResolvedStream.key === asyncResolveKey && asyncResolvedStream.status === 'ready'
           ? asyncResolvedStream.src
           : '';
-    } else if (
-      resolvedPlayerSource.provider === 'pixeldrain' &&
-      Array.isArray(resolvedPlayerSource.candidateUrls) &&
-      resolvedPlayerSource.candidateUrls.length > 0
-    ) {
-      const safeIdx = Math.min(
-        Math.max(0, pixeldrainCandidateIdx),
-        resolvedPlayerSource.candidateUrls.length - 1
-      );
-      baseSrc = resolvedPlayerSource.candidateUrls[safeIdx] || resolvedPlayerSource.src;
     } else {
-      baseSrc = resolvedPlayerSource.src;
+      const rawEpisodeUrl = (currentPlayingStream?.streamUrl || '').trim();
+      const pdSourceUrl = isPixeldrainUrl(rawEpisodeUrl)
+        ? rawEpisodeUrl
+        : isPixeldrainUrl(resolvedPlayerSource.src)
+        ? resolvedPlayerSource.src
+        : '';
+      const pdParsed = pdSourceUrl ? parsePixeldrainUrl(pdSourceUrl) : null;
+      if (pdParsed) {
+        if (pdParsed.variant === 'list') {
+          baseSrc = pdParsed.rawUrl;
+        } else {
+          const safeIdx = Math.min(
+            Math.max(0, pixeldrainCandidateIdx),
+            pdParsed.candidateUrls.length - 1
+          );
+          baseSrc = pdParsed.candidateUrls[safeIdx] || pdParsed.directStreamUrl;
+        }
+      } else {
+        baseSrc = resolvedPlayerSource.src;
+      }
     }
     if (
       baseSrc &&
@@ -2791,14 +2801,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       pixeldrainProxyOverride.rawKey === baseSrc &&
       pixeldrainProxyOverride.url
     ) {
-      return pixeldrainProxyOverride.url;
+      return isPixeldrainUrl(pixeldrainProxyOverride.url)
+        ? normalizePixeldrainDirectUrl(pixeldrainProxyOverride.url)
+        : pixeldrainProxyOverride.url;
     }
     if (baseSrc && isPixeldrainListUrl(baseSrc)) {
       return '';
     }
+    if (baseSrc && isPixeldrainUrl(baseSrc) && !baseSrc.startsWith('blob:')) {
+      const pdDirect = parsePixeldrainUrl(baseSrc);
+      if (pdDirect && pdDirect.variant !== 'list') {
+        const safeIdx = Math.min(
+          Math.max(0, pixeldrainCandidateIdx),
+          pdDirect.candidateUrls.length - 1
+        );
+        return pdDirect.candidateUrls[safeIdx] || pdDirect.directStreamUrl;
+      }
+    }
     return baseSrc;
   }, [
     resolvedPlayerSource,
+    currentPlayingStream?.streamUrl,
     asyncResolvedStream,
     asyncResolveKey,
     offlinePlayableUrls,
@@ -2844,103 +2867,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [resolvedPlayerSource?.type, resolvedPlayerSource?.src, resolvedPlayerSource?.asyncProvider, isStreamUnlocked, streamReloadNonce]);
 
-  // Ensure crossOrigin attribute is removed & enforce 5-second timeout on fallback Pixeldrain candidates (pixeldrain.com / pixeldra.in)
-  useEffect(() => {
-    if (pixeldrainLoadWatchdogRef.current !== null) {
-      window.clearTimeout(pixeldrainLoadWatchdogRef.current);
-      pixeldrainLoadWatchdogRef.current = null;
-    }
-
-    const isPdSource =
-      resolvedPlayerSource?.type === 'video' &&
-      !resolvedPlayerSource.asyncProvider &&
-      (resolvedPlayerSource.provider === 'pixeldrain' ||
-        isPixeldrainUrl(resolvedPlayerSource.src) ||
-        isPixeldrainUrl(baseVideoSrcWithoutTrack));
-
-    const vidEl = videoRef.current;
-    if (vidEl && isPdSource && vidEl.hasAttribute('crossorigin')) {
-      vidEl.removeAttribute('crossorigin');
-    }
-
-    if (!isPdSource || !isStreamUnlocked || !baseVideoSrcWithoutTrack || isVideoFrameReady) {
-      return;
-    }
-    if (vidEl && vidEl.readyState >= 1) {
-      return;
-    }
-
-    const isFallbackHost =
-      pixeldrainCandidateIdx > 0 ||
-      /^https?:\/\/(?:[a-z0-9-]+\.)*(?:pixeldrain\.com|pixeldra\.in)(?:\/|$)/i.test(
-        baseVideoSrcWithoutTrack
-      );
-    const timeoutMs = isFallbackHost ? 5000 : 10000;
-
-    const timerId = window.setTimeout(() => {
-      pixeldrainLoadWatchdogRef.current = null;
-      const vid = videoRef.current;
-      if (vid && vid.readyState >= 1) return;
-
-      const candidates =
-        resolvedPlayerSource?.candidateUrls && resolvedPlayerSource.candidateUrls.length > 0
-          ? resolvedPlayerSource.candidateUrls
-          : [resolvedPlayerSource?.src, resolvedPlayerSource?.alternateStreamUrl].filter(
-              (u): u is string => Boolean(u)
-            );
-
-      if (vid) {
-        try {
-          vid.pause();
-          vid.removeAttribute('src');
-          vid.load();
-        } catch {
-          // ignore media abort error
-        }
-      }
-
-      if (pixeldrainCandidateIdx + 1 < candidates.length) {
-        setIsVideoFrameReady(false);
-        setVideoPlaybackError(null);
-        setIsVideoLoading(true);
-        setPixeldrainCandidateIdx((idx) => idx + 1);
-      } else {
-        setIsVideoLoading(false);
-        setIsMidStreamBuffering(false);
-        setIsVideoPlaying(false);
-        setVideoPlaybackError('This video source is currently unavailable or unsupported.');
-      }
-    }, timeoutMs);
-
-    pixeldrainLoadWatchdogRef.current = timerId;
-    return () => {
-      if (pixeldrainLoadWatchdogRef.current === timerId) {
-        pixeldrainLoadWatchdogRef.current = null;
-      }
-      window.clearTimeout(timerId);
-    };
-  }, [
-    resolvedPlayerSource?.type,
-    resolvedPlayerSource?.provider,
-    resolvedPlayerSource?.src,
-    resolvedPlayerSource?.alternateStreamUrl,
-    resolvedPlayerSource?.candidateUrls,
-    resolvedPlayerSource?.asyncProvider,
-    baseVideoSrcWithoutTrack,
-    pixeldrainCandidateIdx,
-    isStreamUnlocked,
-    isVideoFrameReady,
-    streamReloadNonce,
-  ]);
-
   const effectiveVideoSrc = useMemo(() => {
     const baseSrc = baseVideoSrcWithoutTrack;
     if (!baseSrc || baseSrc.startsWith('blob:')) return baseSrc;
+    if (isPixeldrainUrl(baseSrc)) {
+      return baseSrc;
+    }
     const looksHls =
       /\.m3u8(\?|$)/i.test(baseSrc) ||
       /[?&]url=[^&]*\.m3u8/i.test(baseSrc);
     const hasCustomExternalDub = Boolean(trackCustomAudio && !forceBuiltinAudio);
-    if (proxyAudioTrackParam !== null && !looksHls && !hasCustomExternalDub && !isPixeldrainUrl(baseSrc)) {
+    if (proxyAudioTrackParam !== null && !looksHls && !hasCustomExternalDub) {
       if (baseSrc.includes('/api/okru-proxy')) {
         const cleaned = baseSrc.replace(/[&?]audio_track=[^&]*/gi, '');
         return `${cleaned}${cleaned.includes('?') ? '&' : '?'}audio_track=${proxyAudioTrackParam}`;
@@ -2962,6 +2899,47 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return false;
     }
   }, [effectiveVideoSrc]);
+
+  // Keep crossOrigin omitted on Pixeldrain <video> and log exact active <video src> (never abort pixeldrain.net with JS timeouts)
+  useEffect(() => {
+    const rawEpisodeUrl = (currentPlayingStream?.streamUrl || resolvedPlayerSource?.src || '').trim();
+    const pdParsed =
+      parsePixeldrainUrl(rawEpisodeUrl) ||
+      parsePixeldrainUrl(effectiveVideoSrc) ||
+      parsePixeldrainUrl(resolvedPlayerSource?.src);
+    const isPdSource = Boolean(
+      pdParsed ||
+        resolvedPlayerSource?.provider === 'pixeldrain' ||
+        isPixeldrainUrl(effectiveVideoSrc)
+    );
+    const vidEl = videoRef.current;
+    if (vidEl && isPdSource && vidEl.hasAttribute('crossorigin')) {
+      vidEl.removeAttribute('crossorigin');
+    }
+    if (
+      isPdSource &&
+      isStreamUnlocked &&
+      resolvedPlayerSource?.type === 'video' &&
+      !isIframeFallbackActive &&
+      !isHlsVideoSrc &&
+      effectiveVideoSrc
+    ) {
+      console.log('[PD_PLAYER_SRC]', {
+        rawUrl: rawEpisodeUrl,
+        activeSrc: effectiveVideoSrc,
+        candidates: pdParsed?.candidateUrls || [],
+      });
+    }
+  }, [
+    isStreamUnlocked,
+    isIframeFallbackActive,
+    isHlsVideoSrc,
+    effectiveVideoSrc,
+    currentPlayingStream?.streamUrl,
+    resolvedPlayerSource?.type,
+    resolvedPlayerSource?.provider,
+    resolvedPlayerSource?.src,
+  ]);
 
   // Resolve external audio tracks (OK.ru, VK, Archive.org item/embed, or direct MP3/M4A/MP4 media URLs)
   useEffect(() => {
@@ -3067,6 +3045,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const activeExternalAudioUrl = useMemo(() => {
     if (!rawExternalAudioUrl || rawExternalAudioUrl.startsWith('blob:') || resolvedExternalAudioSrc.isHls) {
       return rawExternalAudioUrl;
+    }
+    if (isPixeldrainUrl(rawExternalAudioUrl)) {
+      return normalizePixeldrainDirectUrl(rawExternalAudioUrl);
     }
     if (proxyAudioTrackParam !== null) {
       if (rawExternalAudioUrl.includes('/api/okru-proxy')) {
@@ -3646,18 +3627,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [effectiveVideoSrc, isHlsVideoSrc, streamReloadNonce, activeStreamEp, activeAudio]);
 
-  // Progressive MP4 background pre-buffer trigger as soon as video URL attaches (including during 8s intro)
+  // Progressive MP4 background pre-buffer trigger ONLY if network is idle (never cancel/re-request an active Pixeldrain fetch)
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid || isHlsVideoSrc || !effectiveVideoSrc) return;
-    if (vid.networkState === 0 || vid.readyState === 0) {
+    if (isPixeldrainUrl(effectiveVideoSrc) || resolvedPlayerSource?.provider === 'pixeldrain') {
+      return;
+    }
+    if (vid.networkState === 0) {
       try {
         vid.load();
       } catch {
         // ignore load errors
       }
     }
-  }, [effectiveVideoSrc, isHlsVideoSrc]);
+  }, [effectiveVideoSrc, isHlsVideoSrc, resolvedPlayerSource?.provider]);
 
   // CORS-safe probe on active video load ONLY (includes AD{ep} voice-only mode so WebAudio BGM filter works)
   const activeAudibleUrl =
@@ -6241,7 +6225,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   !(
                     resolvedPlayerSource?.provider === 'pixeldrain' ||
                     isPixeldrainUrl(effectiveVideoSrc) ||
-                    isPixeldrainUrl(resolvedPlayerSource?.src)
+                    isPixeldrainUrl(resolvedPlayerSource?.src) ||
+                    isPixeldrainUrl(currentPlayingStream?.streamUrl)
                   ) &&
                   (!isExternalAudioActive || isVoiceOnlyAdMode) &&
                   (!(
@@ -6283,10 +6268,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                 }}
                 onLoadedMetadata={(e) => {
-                  if (pixeldrainLoadWatchdogRef.current !== null) {
-                    window.clearTimeout(pixeldrainLoadWatchdogRef.current);
-                    pixeldrainLoadWatchdogRef.current = null;
-                  }
                   const vid = e.currentTarget;
                   vid.playbackRate = effectivePlaybackRate;
                   setLoadPercent((p) => Math.max(p, 42));
@@ -6328,10 +6309,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   syncSubtitleAndVoiceOnTime(vid.currentTime, true, vid.paused);
                 }}
                 onLoadedData={(e) => {
-                  if (pixeldrainLoadWatchdogRef.current !== null) {
-                    window.clearTimeout(pixeldrainLoadWatchdogRef.current);
-                    pixeldrainLoadWatchdogRef.current = null;
-                  }
                   const vid = e.currentTarget;
                   enforceExternalAudioRouting(vid);
                   if (vid.readyState >= 2) {
@@ -6407,18 +6384,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     });
                     return;
                   }
-                  const rawDirectSrc = resolvedPlayerSource?.src || '';
-                  const isPdSource =
-                    resolvedPlayerSource?.provider === 'pixeldrain' ||
-                    isPixeldrainUrl(rawDirectSrc) ||
-                    isPixeldrainUrl(effectiveVideoSrc);
+                  const rawEpisodeUrl = (currentPlayingStream?.streamUrl || resolvedPlayerSource?.src || '').trim();
+                  const pdParsed =
+                    parsePixeldrainUrl(rawEpisodeUrl) ||
+                    parsePixeldrainUrl(effectiveVideoSrc) ||
+                    parsePixeldrainUrl(resolvedPlayerSource?.src);
+                  const isPdSource = Boolean(
+                    pdParsed ||
+                      resolvedPlayerSource?.provider === 'pixeldrain' ||
+                      isPixeldrainUrl(effectiveVideoSrc)
+                  );
                   if (isPdSource) {
-                    const candidates =
-                      resolvedPlayerSource?.candidateUrls && resolvedPlayerSource.candidateUrls.length > 0
-                        ? resolvedPlayerSource.candidateUrls
-                        : [rawDirectSrc, resolvedPlayerSource?.alternateStreamUrl].filter((u): u is string =>
-                            Boolean(u)
-                          );
+                    const failingAttrSrc = e.currentTarget?.getAttribute('src') || '';
+                    if (!failingAttrSrc) return;
+                    const candidates = pdParsed?.candidateUrls || [];
                     if (pixeldrainCandidateIdx + 1 < candidates.length) {
                       const vidEl = videoRef.current;
                       const curTime = vidEl && Number.isFinite(vidEl.currentTime) ? vidEl.currentTime : 0;
@@ -6454,10 +6433,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   );
                 }}
                 onCanPlay={(e) => {
-                  if (pixeldrainLoadWatchdogRef.current !== null) {
-                    window.clearTimeout(pixeldrainLoadWatchdogRef.current);
-                    pixeldrainLoadWatchdogRef.current = null;
-                  }
                   const vid = e.currentTarget;
                   setLoadPercent(100);
                   setVideoPlaybackError(null);

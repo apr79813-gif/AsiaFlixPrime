@@ -1716,11 +1716,23 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
   // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, Pixeldrain API File, GitHub Raw, jsDelivr, Cloudflare R2, Hugging Face, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
   const lowerUrl = trimmed.toLowerCase();
   const pathWithoutQuery = trimmed.split(/[?#]/)[0].toLowerCase();
+  const fallbackPdParsed = parsePixeldrainUrl(trimmed);
+  if (fallbackPdParsed) {
+    return {
+      type: 'video',
+      src: fallbackPdParsed.directStreamUrl,
+      alternateStreamUrl: fallbackPdParsed.alternateStreamUrl,
+      candidateUrls: fallbackPdParsed.candidateUrls,
+      provider: 'pixeldrain',
+      mirrors: [],
+      isDirectVideo: true,
+      isExternalEmbed: false,
+    };
+  }
   if (
     /\.(mp4|m3u8|webm|ogg|mkv|mov|mp3|m4a|wav|aac)$/i.test(pathWithoutQuery) ||
     ((lowerUrl.includes('huggingface.co') || lowerUrl.includes('hf.co')) && lowerUrl.includes('/resolve/')) ||
     (lowerUrl.includes('archive.org') && lowerUrl.includes('/download/')) ||
-    Boolean(parsePixeldrainUrl(trimmed)) ||
     lowerUrl.includes('raw.githubusercontent.com') ||
     lowerUrl.includes('cdn.jsdelivr.net') ||
     lowerUrl.includes('r2.dev') ||

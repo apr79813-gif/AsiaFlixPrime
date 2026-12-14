@@ -16,6 +16,8 @@ export interface ParsedPixeldrainSource {
   variant: 'eu_direct' | 'api_file' | 'share_page' | 'filesystem' | 'direct_download' | 'list';
   rawUrl: string;
   directStreamUrl: string;
+  directPlayUrl: string;
+  directDownloadUrl: string;
   canonicalApiUrl: string;
   candidateUrls: string[];
   listApiUrl?: string;
@@ -95,11 +97,29 @@ function dedupeUrls(urls: string[]): string[] {
   return out;
 }
 
+export function buildPixeldrainDirectLaunchUrls(fileId: string): {
+  directPlayUrl: string;
+  directDownloadUrl: string;
+} {
+  const encodedId = encodeURIComponent(fileId);
+  const directPlayUrl = `https://pixeldrain.net/api/file/${encodedId}`;
+  return {
+    directPlayUrl,
+    directDownloadUrl: `${directPlayUrl}?download`,
+  };
+}
+
 function buildPixeldrainCandidateUrls(params: {
   fileId: string;
   query: string;
-}): { candidateUrls: string[]; canonicalApiUrl: string } {
+}): {
+  candidateUrls: string[];
+  canonicalApiUrl: string;
+  directPlayUrl: string;
+  directDownloadUrl: string;
+} {
   const encodedId = encodeURIComponent(params.fileId);
+  const { directPlayUrl, directDownloadUrl } = buildPixeldrainDirectLaunchUrls(params.fileId);
   const netApiUrl = `https://pixeldrain.net/api/file/${encodedId}${params.query}`;
   const comApiUrl = `https://pixeldrain.com/api/file/${encodedId}${params.query}`;
   const shortInApiUrl = `https://pixeldra.in/api/file/${encodedId}${params.query}`;
@@ -107,6 +127,8 @@ function buildPixeldrainCandidateUrls(params: {
   return {
     candidateUrls: dedupeUrls([netApiUrl, comApiUrl, shortInApiUrl]),
     canonicalApiUrl: netApiUrl,
+    directPlayUrl,
+    directDownloadUrl,
   };
 }
 
@@ -155,7 +177,7 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
   const apiFileMatch = pathname.match(/^\/api\/file\/([A-Za-z0-9_-]{4,64})(?:\/.*)?$/i);
   if (apiFileMatch) {
     const fileId = apiFileMatch[1];
-    const { candidateUrls, canonicalApiUrl } = buildPixeldrainCandidateUrls({
+    const { candidateUrls, canonicalApiUrl, directPlayUrl, directDownloadUrl } = buildPixeldrainCandidateUrls({
       fileId,
       query: originalQuery,
     });
@@ -166,6 +188,8 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
       variant: 'api_file',
       rawUrl: normalizedInput,
       directStreamUrl: candidateUrls[0],
+      directPlayUrl,
+      directDownloadUrl,
       canonicalApiUrl,
       candidateUrls,
       alternateStreamUrl: candidateUrls[1],
@@ -181,6 +205,7 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
     const comFsUrl = `https://pixeldrain.com${pathname}${originalQuery}`;
     const shortInFsUrl = `https://pixeldra.in${pathname}${originalQuery}`;
     const candidateUrls = dedupeUrls([netFsUrl, comFsUrl, shortInFsUrl]);
+    const cleanNetFsUrl = `https://pixeldrain.net${pathname}`;
     return {
       isPixeldrain: true,
       fileId,
@@ -188,6 +213,8 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
       variant: 'filesystem',
       rawUrl: normalizedInput,
       directStreamUrl: candidateUrls[0],
+      directPlayUrl: cleanNetFsUrl,
+      directDownloadUrl: `${cleanNetFsUrl}?download`,
       canonicalApiUrl: netFsUrl,
       candidateUrls,
       alternateStreamUrl: candidateUrls[1],
@@ -200,7 +227,7 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
   if (shareOrDlMatch) {
     const kind = shareOrDlMatch[1].toLowerCase();
     const fileId = shareOrDlMatch[2];
-    const { candidateUrls, canonicalApiUrl } = buildPixeldrainCandidateUrls({
+    const { candidateUrls, canonicalApiUrl, directPlayUrl, directDownloadUrl } = buildPixeldrainCandidateUrls({
       fileId,
       query: cleanQuery,
     });
@@ -211,6 +238,8 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
       variant: kind === 'd' ? 'direct_download' : 'share_page',
       rawUrl: normalizedInput,
       directStreamUrl: candidateUrls[0],
+      directPlayUrl,
+      directDownloadUrl,
       canonicalApiUrl,
       candidateUrls,
       alternateStreamUrl: candidateUrls[1],
@@ -230,6 +259,8 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
       variant: 'list',
       rawUrl: normalizedInput,
       directStreamUrl: normalizedInput,
+      directPlayUrl: normalizedInput,
+      directDownloadUrl: normalizedInput,
       canonicalApiUrl: listApiUrl,
       candidateUrls: [normalizedInput],
       listApiUrl,
@@ -246,7 +277,7 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
   const rootFileMatch = pathname.match(/^\/([A-Za-z0-9_-]{4,64})$/);
   if (isRootIdDomain && rootFileMatch && !RESERVED_NON_FILE_SEGMENTS.has(rootFileMatch[1].toLowerCase())) {
     const fileId = rootFileMatch[1];
-    const { candidateUrls, canonicalApiUrl } = buildPixeldrainCandidateUrls({
+    const { candidateUrls, canonicalApiUrl, directPlayUrl, directDownloadUrl } = buildPixeldrainCandidateUrls({
       fileId,
       query: cleanQuery,
     });
@@ -257,6 +288,8 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
       variant: 'eu_direct',
       rawUrl: normalizedInput,
       directStreamUrl: candidateUrls[0],
+      directPlayUrl,
+      directDownloadUrl,
       canonicalApiUrl,
       candidateUrls,
       alternateStreamUrl: candidateUrls[1],

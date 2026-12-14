@@ -2533,6 +2533,51 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       ? resolveVideoPlayerSource(currentPlayingStream.streamUrl, activeMirrorIndex)
       : null;
 
+  const activePixeldrainInfo = useMemo(() => {
+    if (!currentPlayingStream?.streamUrl) return null;
+    return parsePixeldrainUrl(currentPlayingStream.streamUrl);
+  }, [currentPlayingStream?.streamUrl]);
+
+  const isPixeldrainDirectMode = Boolean(
+    resolvedPlayerSource?.provider === 'pixeldrain' || activePixeldrainInfo
+  );
+
+  const activePixeldrainLaunchTargets = useMemo(() => {
+    if (!isPixeldrainDirectMode) return null;
+    const baseParsed =
+      activePixeldrainInfo ||
+      (resolvedPlayerSource?.src ? parsePixeldrainUrl(resolvedPlayerSource.src) : null);
+    if (!baseParsed) return null;
+
+    if (baseParsed.variant === 'list') {
+      const resolvedListFile =
+        pixeldrainProxyOverride?.rawKey === baseParsed.rawUrl && pixeldrainProxyOverride.url
+          ? parsePixeldrainUrl(pixeldrainProxyOverride.url)
+          : null;
+      if (resolvedListFile && resolvedListFile.variant !== 'list') {
+        return {
+          fileId: resolvedListFile.fileId,
+          directPlayUrl: resolvedListFile.directPlayUrl,
+          directDownloadUrl: resolvedListFile.directDownloadUrl,
+          isResolvingList: false,
+        };
+      }
+      return {
+        fileId: baseParsed.fileId,
+        directPlayUrl: '',
+        directDownloadUrl: '',
+        isResolvingList: true,
+      };
+    }
+
+    return {
+      fileId: baseParsed.fileId,
+      directPlayUrl: baseParsed.directPlayUrl,
+      directDownloadUrl: baseParsed.directDownloadUrl,
+      isResolvingList: false,
+    };
+  }, [isPixeldrainDirectMode, activePixeldrainInfo, resolvedPlayerSource?.src, pixeldrainProxyOverride]);
+
   const asyncResolveKey =
     isStreamUnlocked && resolvedPlayerSource?.asyncProvider
       ? `${resolvedPlayerSource.asyncProvider.provider}:${resolvedPlayerSource.asyncProvider.rawUrl}:${streamReloadNonce}`
@@ -2767,7 +2812,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     ) {
       return offlinePlayableUrls.videoUrl;
     }
-    if (!resolvedPlayerSource || resolvedPlayerSource.type !== 'video') return '';
+    if (!resolvedPlayerSource || resolvedPlayerSource.type !== 'video' || isPixeldrainDirectMode) {
+      return '';
+    }
     if (resolvedPlayerSource.asyncProvider) {
       baseSrc =
         asyncResolvedStream.key === asyncResolveKey && asyncResolvedStream.status === 'ready'
@@ -2821,6 +2868,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return baseSrc;
   }, [
     resolvedPlayerSource,
+    isPixeldrainDirectMode,
     currentPlayingStream?.streamUrl,
     asyncResolvedStream,
     asyncResolveKey,
@@ -2847,6 +2895,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     validateAndResolvePixeldrainStream(rawCandidate, forceProbe).then((probe) => {
       if (cancelled) return;
       if (probe.ok) {
+        setIsVideoLoading(false);
         if (probe.playableUrl && probe.playableUrl !== rawCandidate) {
           setPixeldrainProxyOverride((prev) =>
             prev?.rawKey === rawCandidate && prev.url === probe.playableUrl
@@ -2900,8 +2949,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [effectiveVideoSrc]);
 
-  // Keep crossOrigin omitted on Pixeldrain <video> and log exact active <video src> (never abort pixeldrain.net with JS timeouts)
+  // Keep crossOrigin omitted on Pixeldrain <video> and clear loading spinner when Direct-Launch card is ready
   useEffect(() => {
+    if (isPixeldrainDirectMode && isStreamUnlocked && !activePixeldrainLaunchTargets?.isResolvingList) {
+      setIsVideoLoading(false);
+    }
     const rawEpisodeUrl = (currentPlayingStream?.streamUrl || resolvedPlayerSource?.src || '').trim();
     const pdParsed =
       parsePixeldrainUrl(rawEpisodeUrl) ||
@@ -2931,6 +2983,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       });
     }
   }, [
+    isPixeldrainDirectMode,
+    activePixeldrainLaunchTargets?.isResolvingList,
     isStreamUnlocked,
     isIframeFallbackActive,
     isHlsVideoSrc,
@@ -4630,11 +4684,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
     }
 
-    // Immediately unlock and play in-place on trusted click (never reload the page or force install modal)
+    // Immediately unlock and play in-place on trusted click (skip 3s intro only for Pixeldrain direct-launch mode)
+    const targetTrackForOpen = trackOverride || activeAudio;
+    const targetStreamForOpen =
+      getStreamableEpisodesForTrack(targetTrackForOpen).find((item) => item.epNum === epNum)?.streamUrl || '';
+    const isTargetPixeldrain = isPixeldrainUrl(targetStreamForOpen);
+
     if (!clickEvent || clickEvent.nativeEvent?.isTrusted !== false) {
       markAudioGestureUnlocked();
       setIsStreamUnlocked(true);
-      launchCinematicIntro();
+      if (isTargetPixeldrain) {
+        stopCinematicIntroAudio();
+        isCinematicIntroPlayingRef.current = false;
+        setIsCinematicIntroPlaying(false);
+        setIsVideoLoading(false);
+      } else {
+        launchCinematicIntro();
+      }
     }
 
     const markKey = epKey ?? epNum;
@@ -4651,7 +4717,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     e.stopPropagation();
     if (e.nativeEvent?.isTrusted !== false) {
       setIsStreamUnlocked(true);
-      launchCinematicIntro();
+      if (isPixeldrainDirectMode) {
+        stopCinematicIntroAudio();
+        isCinematicIntroPlayingRef.current = false;
+        setIsCinematicIntroPlaying(false);
+        setIsVideoLoading(false);
+      } else {
+        launchCinematicIntro();
+      }
       if (videoRef.current && !shouldMuteVideoForExternalAudio) {
         videoRef.current.muted = isAudioMuted;
         videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
@@ -6080,6 +6153,90 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 >
                   🛡️ Click to Unlock &amp; Start Secure 1080p Stream (Anti-Bot Protected)
                 </button>
+              </div>
+            </div>
+          ) : isPixeldrainDirectMode ? (
+            <div className="relative w-full h-full overflow-hidden bg-[#07070c] flex items-center justify-center p-2.5 pt-7 sm:p-6">
+              <img
+                src={activeCustomThumbnail || drama.backdrop || drama.poster}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover blur-xl brightness-[0.28] scale-110 pointer-events-none"
+              />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-black/80 via-[#14050a]/75 to-black/90" />
+              <div className="pointer-events-none absolute -top-12 -right-12 w-48 h-48 rounded-full bg-[#e50914]/20 blur-3xl" />
+
+              <div className="relative z-30 w-full max-w-[94%] sm:max-w-md rounded-2xl bg-black/70 backdrop-blur-xl border border-white/15 px-3 py-2 sm:px-6 sm:py-5 shadow-[0_20px_55px_rgba(0,0,0,0.85)] text-center space-y-1.5 sm:space-y-3.5">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-lg bg-[#e50914]/20 border border-[#ff1e56]/45 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-rose-200">
+                  <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#ff1e56]" />
+                  <span>Direct Cloud Launch • Instant HD</span>
+                </div>
+
+                <div className="space-y-0.5 sm:space-y-1">
+                  <h3 className="text-xs sm:text-base font-black text-white leading-snug truncate">
+                    {drama.title} — {isMovie ? 'Full Movie' : `Episode ${activeStreamEp ?? 1}`}
+                  </h3>
+                  <p className="text-[10.5px] sm:text-xs text-zinc-300 leading-snug">
+                    {activeAudio} • Opens direct high-speed stream in a clean browser tab.
+                  </p>
+                </div>
+
+                {activePixeldrainLaunchTargets?.isResolvingList ? (
+                  videoPlaybackError ? (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-[11px] sm:text-xs font-semibold text-rose-300">{videoPlaybackError}</p>
+                      <button
+                        type="button"
+                        onClick={handleReloadStream}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-black cursor-pointer"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Retry</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-center gap-2 py-2 text-xs font-bold text-zinc-200">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#e50914]" />
+                      <span>Preparing direct link...</span>
+                    </div>
+                  )
+                ) : activePixeldrainLaunchTargets?.directPlayUrl ? (
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-2 sm:gap-3 pt-0.5">
+                    <a
+                      href={activePixeldrainLaunchTargets.directPlayUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        markAudioGestureUnlocked();
+                        recordScreenTimeSeconds(vipProfileId, 5);
+                        showHudFeedback('▶ Opening Direct HD Stream...');
+                      }}
+                      className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-[#f6121d] hover:to-[#ff3366] text-white text-[11px] sm:text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.5)] active:scale-95 transition-all"
+                    >
+                      <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white shrink-0" />
+                      <span>Play Video Now</span>
+                      <ExternalLink className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-85 shrink-0" />
+                    </a>
+
+                    <a
+                      href={activePixeldrainLaunchTargets.directDownloadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        showHudFeedback('⬇️ Starting Direct Download...');
+                      }}
+                      className="flex-1 min-w-[130px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-[11px] sm:text-sm font-black active:scale-95 transition-all"
+                    >
+                      <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400 shrink-0" />
+                      <span>Download</span>
+                      <ExternalLink className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-75 shrink-0" />
+                    </a>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-rose-300 font-semibold">
+                    Direct video link unavailable for this episode.
+                  </p>
+                )}
               </div>
             </div>
           ) : resolvedPlayerSource.type === 'video' && !isIframeFallbackActive ? (
@@ -8932,7 +9089,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </button>
             )}
 
-            {resolvedPlayerSource?.type === 'video' && (
+            {resolvedPlayerSource?.type === 'video' && !isPixeldrainDirectMode && (
               <button
                 onClick={handleNativePiP}
                 className="px-3 py-1.5 rounded-xl text-xs font-black bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/15 cursor-pointer"
@@ -10875,7 +11032,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {resolvedPlayerSource?.type === 'video' && (
+            {resolvedPlayerSource?.type === 'video' && !isPixeldrainDirectMode && (
               <button
                 onClick={() => {
                   const vid = videoRef.current;
@@ -11392,7 +11549,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             <span>Theater</span>
                           </button>
 
-                          {resolvedPlayerSource?.type === 'video' && (
+                          {resolvedPlayerSource?.type === 'video' && !isPixeldrainDirectMode && (
                             <button
                               onClick={handleNativePiP}
                               className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"

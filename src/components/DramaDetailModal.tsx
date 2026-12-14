@@ -114,6 +114,7 @@ import {
   isPixeldrainUrl,
   validateAndResolvePixeldrainStream,
 } from '../services/pixeldrainHelper';
+import { canStartAudioContext, markAudioGestureUnlocked } from '../services/audioGestureGate';
 import {
   AnimatedChannelLogo,
   AsiaFlixCinematicIntro,
@@ -1368,6 +1369,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   } | null>(null);
   const [pixeldrainCandidateIdx, setPixeldrainCandidateIdx] = useState<number>(0);
   const pixeldrainForceProbeRef = useRef<boolean>(false);
+  const pixeldrainLoadWatchdogRef = useRef<number | null>(null);
   const [centerTapFlash, setCenterTapFlash] = useState<'play' | 'pause' | null>(null);
   const centerTapFlashTimerRef = useRef<number | null>(null);
   const [currentVideoTime, setCurrentVideoTime] = useState<number>(0);
@@ -2842,6 +2844,92 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [resolvedPlayerSource?.type, resolvedPlayerSource?.src, resolvedPlayerSource?.asyncProvider, isStreamUnlocked, streamReloadNonce]);
 
+  // Ensure crossOrigin attribute is removed & enforce 6-second timeout on last-resort pixeldrain.com (and 8s failover on stalled CDN nodes)
+  useEffect(() => {
+    if (pixeldrainLoadWatchdogRef.current !== null) {
+      window.clearTimeout(pixeldrainLoadWatchdogRef.current);
+      pixeldrainLoadWatchdogRef.current = null;
+    }
+
+    const isPdSource =
+      resolvedPlayerSource?.type === 'video' &&
+      !resolvedPlayerSource.asyncProvider &&
+      (resolvedPlayerSource.provider === 'pixeldrain' ||
+        isPixeldrainUrl(resolvedPlayerSource.src) ||
+        isPixeldrainUrl(baseVideoSrcWithoutTrack));
+
+    const vidEl = videoRef.current;
+    if (vidEl && isPdSource && vidEl.hasAttribute('crossorigin')) {
+      vidEl.removeAttribute('crossorigin');
+    }
+
+    if (!isPdSource || !isStreamUnlocked || !baseVideoSrcWithoutTrack || isVideoFrameReady) {
+      return;
+    }
+    if (vidEl && vidEl.readyState >= 1) {
+      return;
+    }
+
+    const isLastResortOfficialHost =
+      /^https?:\/\/(?:[a-z0-9-]+\.)*pixeldrain\.com(?:\/|$)/i.test(baseVideoSrcWithoutTrack);
+    const timeoutMs = isLastResortOfficialHost ? 6000 : 8000;
+
+    const timerId = window.setTimeout(() => {
+      pixeldrainLoadWatchdogRef.current = null;
+      const vid = videoRef.current;
+      if (vid && vid.readyState >= 1) return;
+
+      const candidates =
+        resolvedPlayerSource?.candidateUrls && resolvedPlayerSource.candidateUrls.length > 0
+          ? resolvedPlayerSource.candidateUrls
+          : [resolvedPlayerSource?.src, resolvedPlayerSource?.alternateStreamUrl].filter(
+              (u): u is string => Boolean(u)
+            );
+
+      if (vid) {
+        try {
+          vid.pause();
+          vid.removeAttribute('src');
+          vid.load();
+        } catch {
+          // ignore media abort error
+        }
+      }
+
+      if (pixeldrainCandidateIdx + 1 < candidates.length) {
+        setIsVideoFrameReady(false);
+        setVideoPlaybackError(null);
+        setIsVideoLoading(true);
+        setPixeldrainCandidateIdx((idx) => idx + 1);
+      } else {
+        setIsVideoLoading(false);
+        setIsMidStreamBuffering(false);
+        setIsVideoPlaying(false);
+        setVideoPlaybackError('This video source is currently unavailable or unsupported.');
+      }
+    }, timeoutMs);
+
+    pixeldrainLoadWatchdogRef.current = timerId;
+    return () => {
+      if (pixeldrainLoadWatchdogRef.current === timerId) {
+        pixeldrainLoadWatchdogRef.current = null;
+      }
+      window.clearTimeout(timerId);
+    };
+  }, [
+    resolvedPlayerSource?.type,
+    resolvedPlayerSource?.provider,
+    resolvedPlayerSource?.src,
+    resolvedPlayerSource?.alternateStreamUrl,
+    resolvedPlayerSource?.candidateUrls,
+    resolvedPlayerSource?.asyncProvider,
+    baseVideoSrcWithoutTrack,
+    pixeldrainCandidateIdx,
+    isStreamUnlocked,
+    isVideoFrameReady,
+    streamReloadNonce,
+  ]);
+
   const effectiveVideoSrc = useMemo(() => {
     const baseSrc = baseVideoSrcWithoutTrack;
     if (!baseSrc || baseSrc.startsWith('blob:')) return baseSrc;
@@ -3262,8 +3350,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     explicitStereoMode: 'stereo' | 'left' | 'right' = stereoChannelMode
   ) => {
     try {
+      const srcUrl = vid.currentSrc || vid.src || '';
+      const isSameOrigin =
+        srcUrl.startsWith('/') ||
+        srcUrl.startsWith('blob:') ||
+        (typeof window !== 'undefined' && srcUrl.startsWith(window.location.origin));
+      if (
+        isPixeldrainUrl(srcUrl) ||
+        (!isSameOrigin && vid.crossOrigin !== 'anonymous')
+      ) {
+        if (shouldSilence) setIsAudioCorsFallback((prev) => (prev ? prev : true));
+        return;
+      }
+
       let entry = videoAudioNodeRef.current;
       if (!entry || entry.el !== vid) {
+        if (!canStartAudioContext()) {
+          if (shouldSilence) setIsAudioCorsFallback((prev) => (prev ? prev : true));
+          return;
+        }
         if (entry) {
           entry.ctx.close().catch(() => {});
           videoAudioNodeRef.current = null;
@@ -3305,7 +3410,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         entry.gain.gain.value = shouldSilence ? 0.0001 : 1;
         applyStereoNodesMode(entry, explicitStereoMode);
       }
-      if (entry.ctx.state === 'suspended') {
+      if (entry.ctx.state === 'suspended' && canStartAudioContext()) {
         entry.ctx.resume().catch(() => {});
       }
       setIsAudioCorsFallback((prev) => (prev ? false : prev));
@@ -3601,7 +3706,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   }, [wantsCorsVideo, activeAudibleUrl]);
 
   const applyStudioEqGraph = (audibleEl: HTMLMediaElement | null) => {
-    if (!audibleEl || !wantsAudioStudio || !audibleCorsSupported) {
+    const mediaSrc = audibleEl?.currentSrc || audibleEl?.src || '';
+    if (!audibleEl || !wantsAudioStudio || !audibleCorsSupported || isPixeldrainUrl(mediaSrc)) {
       if (studioAudioGraphRef.current) {
         try {
           const g = studioAudioGraphRef.current;
@@ -3621,6 +3727,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     try {
       let graph = studioAudioGraphRef.current;
       if (!graph || graph.el !== audibleEl) {
+        if (!canStartAudioContext()) return;
         if (graph) {
           graph.ctx.close().catch(() => {});
           studioAudioGraphRef.current = null;
@@ -3667,7 +3774,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         studioAudioGraphRef.current = graph;
       }
 
-      if (graph.ctx.state === 'suspended') {
+      if (graph.ctx.state === 'suspended' && canStartAudioContext()) {
         graph.ctx.resume().catch(() => {});
       }
 
@@ -4538,6 +4645,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     // Immediately unlock and play in-place on trusted click (never reload the page or force install modal)
     if (!clickEvent || clickEvent.nativeEvent?.isTrusted !== false) {
+      markAudioGestureUnlocked();
       setIsStreamUnlocked(true);
       launchCinematicIntro();
     }
@@ -5393,6 +5501,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleTogglePlayPause = () => {
+    markAudioGestureUnlocked();
     const vid = videoRef.current;
     videoAudioNodeRef.current?.ctx.resume().catch(() => {});
     bumpPlayerControlsActivity();
@@ -5415,6 +5524,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleToggleMute = () => {
+    markAudioGestureUnlocked();
     const nextMuted = !userMasterMuted;
     setUserMasterMuted(nextMuted);
     setIsAudioMuted(nextMuted);
@@ -6170,6 +6280,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                 }}
                 onLoadedMetadata={(e) => {
+                  if (pixeldrainLoadWatchdogRef.current !== null) {
+                    window.clearTimeout(pixeldrainLoadWatchdogRef.current);
+                    pixeldrainLoadWatchdogRef.current = null;
+                  }
                   const vid = e.currentTarget;
                   vid.playbackRate = effectivePlaybackRate;
                   setLoadPercent((p) => Math.max(p, 42));
@@ -6211,6 +6325,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   syncSubtitleAndVoiceOnTime(vid.currentTime, true, vid.paused);
                 }}
                 onLoadedData={(e) => {
+                  if (pixeldrainLoadWatchdogRef.current !== null) {
+                    window.clearTimeout(pixeldrainLoadWatchdogRef.current);
+                    pixeldrainLoadWatchdogRef.current = null;
+                  }
                   const vid = e.currentTarget;
                   enforceExternalAudioRouting(vid);
                   if (vid.readyState >= 2) {
@@ -6333,6 +6451,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   );
                 }}
                 onCanPlay={(e) => {
+                  if (pixeldrainLoadWatchdogRef.current !== null) {
+                    window.clearTimeout(pixeldrainLoadWatchdogRef.current);
+                    pixeldrainLoadWatchdogRef.current = null;
+                  }
                   const vid = e.currentTarget;
                   setLoadPercent(100);
                   setVideoPlaybackError(null);
@@ -6787,7 +6909,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   ) {
                     preloadedNextUrlRef.current = nextStreamItem.streamUrl;
                     const nextMeta = resolveVideoPlayerSource(nextStreamItem.streamUrl, 0);
-                    if (nextMeta.type === 'video' && nextMeta.src) {
+                    if (nextMeta.type === 'video' && nextMeta.src && nextMeta.provider !== 'pixeldrain') {
                       const link = document.createElement('link');
                       link.rel = 'preload';
                       link.as = 'video';

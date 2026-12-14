@@ -5,6 +5,8 @@ import {
   fetchSubtitleTextWithFallback,
   parseSrtOrVttContent,
 } from './vipPlayerHelper';
+import { canStartAudioContext } from './audioGestureGate';
+import { isPixeldrainUrl } from './pixeldrainHelper';
 
 export type ProfileId =
   | 'LEAD_MALE'
@@ -1056,18 +1058,21 @@ const AD_VOCAL_GRAPH_MAP = new WeakMap<
 function getOrCreateAdVocalGraph(video: HTMLVideoElement) {
   const existing = AD_VOCAL_GRAPH_MAP.get(video);
   if (existing) {
-    if (existing.ctx.state === 'suspended') {
+    if (existing.ctx.state === 'suspended' && canStartAudioContext()) {
       existing.ctx.resume().catch(() => {});
     }
     return existing;
   }
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || !canStartAudioContext()) return null;
   const Ctx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return null;
   try {
     const srcUrl = video.currentSrc || video.src || '';
+    if (isPixeldrainUrl(srcUrl)) {
+      return null;
+    }
     const isSameOrigin =
       srcUrl.startsWith('/') ||
       srcUrl.startsWith('blob:') ||
@@ -1551,7 +1556,7 @@ export class SubtitleVoiceEngine {
   }
 
   private ensureAudioContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
+    if (typeof window === 'undefined' || !canStartAudioContext()) return null;
     if (!this.audioCtx || this.audioCtx.state === 'closed') {
       const Ctx =
         window.AudioContext ||
@@ -1571,7 +1576,7 @@ export class SubtitleVoiceEngine {
   private isSameOriginOrCorsSafe(video: HTMLVideoElement): boolean {
     try {
       const src = video.currentSrc || video.src || '';
-      if (!src) return false;
+      if (!src || isPixeldrainUrl(src)) return false;
       if (src.startsWith('/') || src.startsWith('blob:')) return true;
       if (src.startsWith(window.location.origin)) return true;
       return video.crossOrigin === 'anonymous';
@@ -2401,16 +2406,16 @@ export class SubtitleVoiceEngine {
     const idbKey = `${this.vaultDramaId}__S${this.vaultSeasonNum}__EP${this.vaultEpNum}__${this.activeRawLangCode}__cue_${Math.max(0, cueIndex)}__hash_${fnv1aHash(`${preparedTurn.text}|${selectedVoice}|${this.voicePersona}`)}`;
 
     try {
-      const ctx = this.ensureAudioContext();
       const cachedBytes =
         (epVaultKey ? await readTtsBytesFromIdb(epVaultKey) : null) ||
         (await readTtsBytesFromIdb(idbKey));
       if (epoch !== this.generationId) {
         return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
       }
-      if (cachedBytes && cachedBytes.byteLength > 0 && ctx) {
+      if (cachedBytes && cachedBytes.byteLength > 0) {
         const bytesCopy = cachedBytes.slice(0);
-        const decodedCached = await ctx.decodeAudioData(cachedBytes.slice(0));
+        const ctx = canStartAudioContext() ? this.ensureAudioContext() : null;
+        const decodedCached = ctx ? await ctx.decodeAudioData(cachedBytes.slice(0)).catch(() => null) : null;
         if (cueIndex >= 0 && epoch === this.generationId) {
           this.vaultStoredCues.add(cueIndex);
           this.emitVaultProgress();
@@ -2426,7 +2431,7 @@ export class SubtitleVoiceEngine {
         effectivePitch,
         epoch
       );
-      if (!result || !ctx || epoch !== this.generationId) {
+      if (!result || epoch !== this.generationId) {
         return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
       }
       const bytesCopy = result.bytes.slice(0);
@@ -2438,7 +2443,8 @@ export class SubtitleVoiceEngine {
         this.vaultStoredCues.add(cueIndex);
         this.emitVaultProgress();
       }
-      const decoded = await ctx.decodeAudioData(result.bytes.slice(0));
+      const ctx = canStartAudioContext() ? this.ensureAudioContext() : null;
+      const decoded = ctx ? await ctx.decodeAudioData(result.bytes.slice(0)).catch(() => null) : null;
       return { bytes: bytesCopy, buffer: decoded, failed: false, usedGtxFallback: result.usedGtxFallback };
     } catch {
       return { bytes: null, buffer: null, failed: true, usedGtxFallback: false };
@@ -2555,9 +2561,9 @@ export class SubtitleVoiceEngine {
     let cacheEntry = await (this.cache.get(nextItem.key) ||
       this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex, nextItem.turnIdx));
 
-    if ((!cacheEntry.buffer || cacheEntry.failed) && this.enabled && gen === this.generationId) {
+    if ((!cacheEntry.bytes?.byteLength && !cacheEntry.buffer || cacheEntry.failed) && this.enabled && gen === this.generationId) {
       const retryEntry = await this.fetchAndDecodeTurn(nextItem.turn, nextItem.cueIndex, nextItem.turnIdx);
-      if (retryEntry.buffer) {
+      if (retryEntry.bytes?.byteLength || retryEntry.buffer) {
         cacheEntry = retryEntry;
         this.cache.set(nextItem.key, Promise.resolve(retryEntry));
       }

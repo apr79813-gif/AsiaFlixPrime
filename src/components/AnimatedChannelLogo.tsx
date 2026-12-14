@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { canStartAudioContext } from '../services/audioGestureGate';
 
 export const OFFICIAL_WATERMARK_LOGO_URL = '/logo-watermark.png';
 export const FALLBACK_RAW_LOGO_URL =
@@ -305,7 +306,7 @@ export interface IntroAudioHandle {
  * using WebAudio API. Synced tightly to the 3.5-second original-logo intro sequence.
  */
 export function startAsiaFlixIntroAudio(): IntroAudioHandle {
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' || !canStartAudioContext()) {
     return { stop: () => {} };
   }
 

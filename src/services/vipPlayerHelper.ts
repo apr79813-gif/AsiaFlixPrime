@@ -950,12 +950,10 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
     return `https://drive.google.com/uc?export=download&id=${gdriveDirectMatch[1]}`;
   }
 
-  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> preserve direct .eu.cc / /api/file/ URLs as entered
+  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> always prioritize .eu.cc direct mirror over pixeldrain.com
   const pdParsed = parsePixeldrainUrl(trimmed);
   if (pdParsed) {
-    return pdParsed.variant === 'api_file' || pdParsed.variant === 'eu_direct'
-      ? pdParsed.rawUrl
-      : pdParsed.directStreamUrl;
+    return pdParsed.directStreamUrl;
   }
 
   return trimmed;

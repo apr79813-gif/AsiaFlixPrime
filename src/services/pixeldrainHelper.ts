@@ -106,16 +106,18 @@ function buildPixeldrainCandidateUrls(params: {
   const encodedId = encodeURIComponent(params.fileId);
   const isEuCc =
     params.hostname === 'pixeldrain.eu.cc' || params.hostname.endsWith('.pixeldrain.eu.cc');
+  const isSpecificEuNode =
+    isEuCc && params.hostname !== 'cdn.pixeldrain.eu.cc' && params.hostname !== 'pixeldrain.eu.cc';
+
   const cdnEuApiUrl = `https://cdn.pixeldrain.eu.cc/api/file/${encodedId}${params.query}`;
   const cdnEuRootUrl = `https://cdn.pixeldrain.eu.cc/${encodedId}${params.query}`;
   const officialApiUrl = `https://pixeldrain.com/api/file/${encodedId}${params.query}`;
 
-  if (isEuCc) {
-    const list: string[] = [];
+  if (isSpecificEuNode) {
+    const specificNodeApiUrl = `https://${params.host}/api/file/${encodedId}${params.query}`;
+    const list: string[] = [specificNodeApiUrl];
     if (params.isDirectPastedStream) {
       list.push(params.normalizedInput);
-    } else if (params.host && params.host !== 'cdn.pixeldrain.eu.cc') {
-      list.push(`https://${params.host}/api/file/${encodedId}${params.query}`);
     }
     list.push(cdnEuApiUrl, cdnEuRootUrl, officialApiUrl);
     return { candidateUrls: dedupeUrls(list), canonicalApiUrl: officialApiUrl };
@@ -199,8 +201,10 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
   if (fsMatch) {
     const fileId = fsMatch[1];
     const isEuCc = hostname === 'pixeldrain.eu.cc' || hostname.endsWith('.pixeldrain.eu.cc');
+    const isSpecificEuNode =
+      isEuCc && hostname !== 'cdn.pixeldrain.eu.cc' && hostname !== 'pixeldrain.eu.cc';
     const canonicalApiUrl = `https://pixeldrain.com${pathname}${originalQuery}`;
-    const candidateUrls = isEuCc
+    const candidateUrls = isSpecificEuNode
       ? dedupeUrls([normalizedInput, `https://cdn.pixeldrain.eu.cc${pathname}${originalQuery}`, canonicalApiUrl])
       : dedupeUrls([`https://cdn.pixeldrain.eu.cc${pathname}${originalQuery}`, canonicalApiUrl]);
     return {
@@ -377,7 +381,7 @@ async function resolvePixeldrainListToFileUrl(
     }
     return {
       ok: true,
-      fileUrl: `https://pixeldrain.com/api/file/${encodeURIComponent(selected.id)}${parsed.queryString}`,
+      fileUrl: `https://cdn.pixeldrain.eu.cc/api/file/${encodeURIComponent(selected.id)}${parsed.queryString}`,
     };
   } catch {
     return { ok: false, status: 0, isCorsOrNetwork: true };

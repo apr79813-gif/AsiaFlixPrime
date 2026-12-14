@@ -1,5 +1,6 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
 import { isPermanentVaultUrl, resolvePermanentImageUrl } from './imageVaultService';
+import { canStartAudioContext } from './audioGestureGate';
 
 // Browser Push & Telegram Bot Notification Service for AsiaFlix Prime
 const DEFAULT_LOGO_URL = 'https://raw.githubusercontent.com/apr79813-gif/asiaflix-bot/main/logo.png';
@@ -38,6 +39,7 @@ export function setNotificationSoundMuted(muted: boolean): void {
 export function playNotificationSound(): void {
   if (typeof window === 'undefined') return;
   if (isNotificationSoundMuted()) return;
+  if (!canStartAudioContext()) return;
 
   const nowMs = Date.now();
   if (nowMs - lastSoundPlayedAt < 450) return; // Prevent double chime when toast + OS popup fire together

@@ -1,7 +1,6 @@
 export type AudioType = 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Fan Dubbed' | 'Original / Eng Sub';
 
 export type VideoStreamProvider =
-  | 'pixeldrain'
   | 'voe'
   | 'okru'
   | 'vk'

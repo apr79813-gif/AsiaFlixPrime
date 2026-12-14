@@ -1,8 +1,4 @@
 import { AudioType, DramaItem, MusicVideoItem, VideoStreamProvider } from '../types/drama';
-import {
-  isPixeldrainHostname,
-  parsePixeldrainUrl,
-} from './pixeldrainHelper';
 import { parseVoeEmbedUrl } from './urlHelper';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
@@ -448,8 +444,6 @@ export interface UniversalResolvedVideo {
   src: string;
   mirrors: UniversalMirrorOption[];
   provider?: VideoStreamProvider;
-  alternateStreamUrl?: string;
-  candidateUrls?: string[];
   errorMessage?: string;
   asyncProvider?: AsyncStreamProviderMeta;
   isDirectVideo?: boolean;
@@ -950,12 +944,6 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
     return `https://drive.google.com/uc?export=download&id=${gdriveDirectMatch[1]}`;
   }
 
-  // 5. Pixeldrain share/embed/api/filesystem URL -> always normalize to official pixeldrain.net primary stream
-  const pdParsed = parsePixeldrainUrl(trimmed);
-  if (pdParsed) {
-    return pdParsed.directStreamUrl;
-  }
-
   return trimmed;
 }
 
@@ -1253,10 +1241,6 @@ export function buildProxiedMediaUrl(rawUrl: string): string {
       'googleusercontent.com',
       'archive.org',
     ];
-    if (isPixeldrainHostname(host)) {
-      const pd = parsePixeldrainUrl(trimmed);
-      return pd ? pd.directStreamUrl : trimmed;
-    }
     if (proxyHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
       return `/api/okru-proxy?url=${encodeURIComponent(trimmed)}&ref=${encodeURIComponent(`${parsed.origin}/`)}`;
     }
@@ -1435,21 +1419,6 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
   }
 
-  // Pixeldrain direct / share / filesystem URL -> native HTML5 <video> with pixeldrain.net primary + fallbacks (never iframe)
-  const pdParsed = parsePixeldrainUrl(trimmed);
-  if (pdParsed) {
-    return {
-      type: 'video',
-      src: pdParsed.directStreamUrl,
-      alternateStreamUrl: pdParsed.alternateStreamUrl,
-      candidateUrls: pdParsed.candidateUrls,
-      provider: 'pixeldrain',
-      mirrors: [],
-      isDirectVideo: true,
-      isExternalEmbed: false,
-    };
-  }
-
   // Telegram Code-Word Vault (?vcode=AFP_...), ?tg_file_id=..., or single-post t.me/<chan>/<id> -> native <video> via proxy
   if (isTelegramVaultStreamUrl(trimmed)) {
     const vcode = extractVcodeToken(trimmed);
@@ -1600,12 +1569,12 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'iframe', src, mirrors: [{ label: '🇮🇳 Main HD Server', url: src }] };
   }
 
-  // Playdrive.vip / Vegamovies clean direct embed player
+  // Direct partner embed player
   if (/playdrive\.vip\//i.test(trimmed)) {
     return {
       type: 'iframe',
       src: trimmed,
-      mirrors: [{ label: '🇮🇳 Vegamovies HD Server', url: trimmed }],
+      mirrors: [],
     };
   }
 
@@ -1713,22 +1682,9 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     };
   }
 
-  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, Pixeldrain API File, GitHub Raw, jsDelivr, Cloudflare R2, Hugging Face, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
+  // 2. Direct media streams (Archive.org, Telegram File-to-Stream Workers, GitHub Raw, jsDelivr, Cloudflare R2, Hugging Face, Backblaze B2, MP4/M3U8/MKV/WEBM/MP3)
   const lowerUrl = trimmed.toLowerCase();
   const pathWithoutQuery = trimmed.split(/[?#]/)[0].toLowerCase();
-  const fallbackPdParsed = parsePixeldrainUrl(trimmed);
-  if (fallbackPdParsed) {
-    return {
-      type: 'video',
-      src: fallbackPdParsed.directStreamUrl,
-      alternateStreamUrl: fallbackPdParsed.alternateStreamUrl,
-      candidateUrls: fallbackPdParsed.candidateUrls,
-      provider: 'pixeldrain',
-      mirrors: [],
-      isDirectVideo: true,
-      isExternalEmbed: false,
-    };
-  }
   if (
     /\.(mp4|m3u8|webm|ogg|mkv|mov|mp3|m4a|wav|aac)$/i.test(pathWithoutQuery) ||
     ((lowerUrl.includes('huggingface.co') || lowerUrl.includes('hf.co')) && lowerUrl.includes('/resolve/')) ||

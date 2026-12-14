@@ -109,13 +109,6 @@ import {
   useDrmCaptureShield,
 } from '../services/videoEditsService';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
-import {
-  isPixeldrainListUrl,
-  isPixeldrainUrl,
-  normalizePixeldrainDirectUrl,
-  parsePixeldrainUrl,
-  validateAndResolvePixeldrainStream,
-} from '../services/pixeldrainHelper';
 import { canStartAudioContext, markAudioGestureUnlocked } from '../services/audioGestureGate';
 import {
   AnimatedChannelLogo,
@@ -1229,8 +1222,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setDetectedAudioTracks([]);
     setSelectedEmbeddedTrackIdx(null);
     setProxyAudioTrackParam(null);
-    setPixeldrainProxyOverride(null);
-    setPixeldrainCandidateIdx(0);
   }, [drama?.id, activeStreamEp, activeAudio, activeMirrorIndex]);
 
   const clearMidBufferTimer = () => {
@@ -1365,12 +1356,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     provider?: 'archive' | 'okru' | 'vk' | 'telegram';
     errorMsg?: string;
   }>({ key: '', status: 'idle', src: '' });
-  const [pixeldrainProxyOverride, setPixeldrainProxyOverride] = useState<{
-    rawKey: string;
-    url: string;
-  } | null>(null);
-  const [pixeldrainCandidateIdx, setPixeldrainCandidateIdx] = useState<number>(0);
-  const pixeldrainForceProbeRef = useRef<boolean>(false);
   const [centerTapFlash, setCenterTapFlash] = useState<'play' | 'pause' | null>(null);
   const centerTapFlashTimerRef = useRef<number | null>(null);
   const [currentVideoTime, setCurrentVideoTime] = useState<number>(0);
@@ -2533,51 +2518,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       ? resolveVideoPlayerSource(currentPlayingStream.streamUrl, activeMirrorIndex)
       : null;
 
-  const activePixeldrainInfo = useMemo(() => {
-    if (!currentPlayingStream?.streamUrl) return null;
-    return parsePixeldrainUrl(currentPlayingStream.streamUrl);
-  }, [currentPlayingStream?.streamUrl]);
-
-  const isPixeldrainDirectMode = Boolean(
-    resolvedPlayerSource?.provider === 'pixeldrain' || activePixeldrainInfo
-  );
-
-  const activePixeldrainLaunchTargets = useMemo(() => {
-    if (!isPixeldrainDirectMode) return null;
-    const baseParsed =
-      activePixeldrainInfo ||
-      (resolvedPlayerSource?.src ? parsePixeldrainUrl(resolvedPlayerSource.src) : null);
-    if (!baseParsed) return null;
-
-    if (baseParsed.variant === 'list') {
-      const resolvedListFile =
-        pixeldrainProxyOverride?.rawKey === baseParsed.rawUrl && pixeldrainProxyOverride.url
-          ? parsePixeldrainUrl(pixeldrainProxyOverride.url)
-          : null;
-      if (resolvedListFile && resolvedListFile.variant !== 'list') {
-        return {
-          fileId: resolvedListFile.fileId,
-          directPlayUrl: resolvedListFile.directPlayUrl,
-          directDownloadUrl: resolvedListFile.directDownloadUrl,
-          isResolvingList: false,
-        };
-      }
-      return {
-        fileId: baseParsed.fileId,
-        directPlayUrl: '',
-        directDownloadUrl: '',
-        isResolvingList: true,
-      };
-    }
-
-    return {
-      fileId: baseParsed.fileId,
-      directPlayUrl: baseParsed.directPlayUrl,
-      directDownloadUrl: baseParsed.directDownloadUrl,
-      isResolvingList: false,
-    };
-  }, [isPixeldrainDirectMode, activePixeldrainInfo, resolvedPlayerSource?.src, pixeldrainProxyOverride]);
-
   const asyncResolveKey =
     isStreamUnlocked && resolvedPlayerSource?.asyncProvider
       ? `${resolvedPlayerSource.asyncProvider.provider}:${resolvedPlayerSource.asyncProvider.rawUrl}:${streamReloadNonce}`
@@ -2812,7 +2752,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     ) {
       return offlinePlayableUrls.videoUrl;
     }
-    if (!resolvedPlayerSource || resolvedPlayerSource.type !== 'video' || isPixeldrainDirectMode) {
+    if (!resolvedPlayerSource || resolvedPlayerSource.type !== 'video') {
       return '';
     }
     if (resolvedPlayerSource.asyncProvider) {
@@ -2821,107 +2761,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           ? asyncResolvedStream.src
           : '';
     } else {
-      const rawEpisodeUrl = (currentPlayingStream?.streamUrl || '').trim();
-      const pdSourceUrl = isPixeldrainUrl(rawEpisodeUrl)
-        ? rawEpisodeUrl
-        : isPixeldrainUrl(resolvedPlayerSource.src)
-        ? resolvedPlayerSource.src
-        : '';
-      const pdParsed = pdSourceUrl ? parsePixeldrainUrl(pdSourceUrl) : null;
-      if (pdParsed) {
-        if (pdParsed.variant === 'list') {
-          baseSrc = pdParsed.rawUrl;
-        } else {
-          const safeIdx = Math.min(
-            Math.max(0, pixeldrainCandidateIdx),
-            pdParsed.candidateUrls.length - 1
-          );
-          baseSrc = pdParsed.candidateUrls[safeIdx] || pdParsed.directStreamUrl;
-        }
-      } else {
-        baseSrc = resolvedPlayerSource.src;
-      }
-    }
-    if (
-      baseSrc &&
-      pixeldrainProxyOverride &&
-      pixeldrainProxyOverride.rawKey === baseSrc &&
-      pixeldrainProxyOverride.url
-    ) {
-      return isPixeldrainUrl(pixeldrainProxyOverride.url)
-        ? normalizePixeldrainDirectUrl(pixeldrainProxyOverride.url)
-        : pixeldrainProxyOverride.url;
-    }
-    if (baseSrc && isPixeldrainListUrl(baseSrc)) {
-      return '';
-    }
-    if (baseSrc && isPixeldrainUrl(baseSrc) && !baseSrc.startsWith('blob:')) {
-      const pdDirect = parsePixeldrainUrl(baseSrc);
-      if (pdDirect && pdDirect.variant !== 'list') {
-        const safeIdx = Math.min(
-          Math.max(0, pixeldrainCandidateIdx),
-          pdDirect.candidateUrls.length - 1
-        );
-        return pdDirect.candidateUrls[safeIdx] || pdDirect.directStreamUrl;
-      }
+      baseSrc = resolvedPlayerSource.src;
     }
     return baseSrc;
   }, [
     resolvedPlayerSource,
-    isPixeldrainDirectMode,
-    currentPlayingStream?.streamUrl,
     asyncResolvedStream,
     asyncResolveKey,
     offlinePlayableUrls,
     activeOfflineKey,
-    pixeldrainProxyOverride,
-    pixeldrainCandidateIdx,
   ]);
-
-  // Resolve Pixeldrain /l/<listId> collections only (zero fetch/Range pre-checks on direct /api/file or /u/ streams)
-  useEffect(() => {
-    const rawCandidate =
-      resolvedPlayerSource?.type === 'video' && !resolvedPlayerSource.asyncProvider
-        ? resolvedPlayerSource.src
-        : '';
-    if (!rawCandidate || !isPixeldrainListUrl(rawCandidate) || !isStreamUnlocked) {
-      return;
-    }
-
-    let cancelled = false;
-    const forceProbe = pixeldrainForceProbeRef.current;
-    pixeldrainForceProbeRef.current = false;
-
-    validateAndResolvePixeldrainStream(rawCandidate, forceProbe).then((probe) => {
-      if (cancelled) return;
-      if (probe.ok) {
-        setIsVideoLoading(false);
-        if (probe.playableUrl && probe.playableUrl !== rawCandidate) {
-          setPixeldrainProxyOverride((prev) =>
-            prev?.rawKey === rawCandidate && prev.url === probe.playableUrl
-              ? prev
-              : { rawKey: rawCandidate, url: probe.playableUrl }
-          );
-        }
-        return;
-      }
-      setIsVideoLoading(false);
-      setIsMidStreamBuffering(false);
-      setIsVideoPlaying(false);
-      setVideoPlaybackError(probe.userMessage || 'This video source is currently unavailable or unsupported.');
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [resolvedPlayerSource?.type, resolvedPlayerSource?.src, resolvedPlayerSource?.asyncProvider, isStreamUnlocked, streamReloadNonce]);
 
   const effectiveVideoSrc = useMemo(() => {
     const baseSrc = baseVideoSrcWithoutTrack;
     if (!baseSrc || baseSrc.startsWith('blob:')) return baseSrc;
-    if (isPixeldrainUrl(baseSrc)) {
-      return baseSrc;
-    }
     const looksHls =
       /\.m3u8(\?|$)/i.test(baseSrc) ||
       /[?&]url=[^&]*\.m3u8/i.test(baseSrc);
@@ -2948,52 +2801,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return false;
     }
   }, [effectiveVideoSrc]);
-
-  // Keep crossOrigin omitted on Pixeldrain <video> and clear loading spinner when Direct-Launch card is ready
-  useEffect(() => {
-    if (isPixeldrainDirectMode && isStreamUnlocked && !activePixeldrainLaunchTargets?.isResolvingList) {
-      setIsVideoLoading(false);
-    }
-    const rawEpisodeUrl = (currentPlayingStream?.streamUrl || resolvedPlayerSource?.src || '').trim();
-    const pdParsed =
-      parsePixeldrainUrl(rawEpisodeUrl) ||
-      parsePixeldrainUrl(effectiveVideoSrc) ||
-      parsePixeldrainUrl(resolvedPlayerSource?.src);
-    const isPdSource = Boolean(
-      pdParsed ||
-        resolvedPlayerSource?.provider === 'pixeldrain' ||
-        isPixeldrainUrl(effectiveVideoSrc)
-    );
-    const vidEl = videoRef.current;
-    if (vidEl && isPdSource && vidEl.hasAttribute('crossorigin')) {
-      vidEl.removeAttribute('crossorigin');
-    }
-    if (
-      isPdSource &&
-      isStreamUnlocked &&
-      resolvedPlayerSource?.type === 'video' &&
-      !isIframeFallbackActive &&
-      !isHlsVideoSrc &&
-      effectiveVideoSrc
-    ) {
-      console.log('[PD_PLAYER_SRC]', {
-        rawUrl: rawEpisodeUrl,
-        activeSrc: effectiveVideoSrc,
-        candidates: pdParsed?.candidateUrls || [],
-      });
-    }
-  }, [
-    isPixeldrainDirectMode,
-    activePixeldrainLaunchTargets?.isResolvingList,
-    isStreamUnlocked,
-    isIframeFallbackActive,
-    isHlsVideoSrc,
-    effectiveVideoSrc,
-    currentPlayingStream?.streamUrl,
-    resolvedPlayerSource?.type,
-    resolvedPlayerSource?.provider,
-    resolvedPlayerSource?.src,
-  ]);
 
   // Resolve external audio tracks (OK.ru, VK, Archive.org item/embed, or direct MP3/M4A/MP4 media URLs)
   useEffect(() => {
@@ -3099,9 +2906,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const activeExternalAudioUrl = useMemo(() => {
     if (!rawExternalAudioUrl || rawExternalAudioUrl.startsWith('blob:') || resolvedExternalAudioSrc.isHls) {
       return rawExternalAudioUrl;
-    }
-    if (isPixeldrainUrl(rawExternalAudioUrl)) {
-      return normalizePixeldrainDirectUrl(rawExternalAudioUrl);
     }
     if (proxyAudioTrackParam !== null) {
       if (rawExternalAudioUrl.includes('/api/okru-proxy')) {
@@ -3393,10 +3197,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         srcUrl.startsWith('/') ||
         srcUrl.startsWith('blob:') ||
         (typeof window !== 'undefined' && srcUrl.startsWith(window.location.origin));
-      if (
-        isPixeldrainUrl(srcUrl) ||
-        (!isSameOrigin && vid.crossOrigin !== 'anonymous')
-      ) {
+      if (!isSameOrigin && vid.crossOrigin !== 'anonymous') {
         if (shouldSilence) setIsAudioCorsFallback((prev) => (prev ? prev : true));
         return;
       }
@@ -3681,13 +3482,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [effectiveVideoSrc, isHlsVideoSrc, streamReloadNonce, activeStreamEp, activeAudio]);
 
-  // Progressive MP4 background pre-buffer trigger ONLY if network is idle (never cancel/re-request an active Pixeldrain fetch)
+  // Progressive MP4 background pre-buffer trigger ONLY if network is idle
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid || isHlsVideoSrc || !effectiveVideoSrc) return;
-    if (isPixeldrainUrl(effectiveVideoSrc) || resolvedPlayerSource?.provider === 'pixeldrain') {
-      return;
-    }
     if (vid.networkState === 0) {
       try {
         vid.load();
@@ -3695,7 +3493,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         // ignore load errors
       }
     }
-  }, [effectiveVideoSrc, isHlsVideoSrc, resolvedPlayerSource?.provider]);
+  }, [effectiveVideoSrc, isHlsVideoSrc]);
 
   // CORS-safe probe on active video load ONLY (includes AD{ep} voice-only mode so WebAudio BGM filter works)
   const activeAudibleUrl =
@@ -3714,10 +3512,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     if (activeAudibleUrl.startsWith('/')) {
       setAudibleCorsSupported(true);
-      return;
-    }
-    if (isPixeldrainUrl(activeAudibleUrl)) {
-      setAudibleCorsSupported(false);
       return;
     }
     if (!/^https?:\/\//i.test(activeAudibleUrl)) {
@@ -3747,8 +3541,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   }, [wantsCorsVideo, activeAudibleUrl]);
 
   const applyStudioEqGraph = (audibleEl: HTMLMediaElement | null) => {
-    const mediaSrc = audibleEl?.currentSrc || audibleEl?.src || '';
-    if (!audibleEl || !wantsAudioStudio || !audibleCorsSupported || isPixeldrainUrl(mediaSrc)) {
+    if (!audibleEl || !wantsAudioStudio || !audibleCorsSupported) {
       if (studioAudioGraphRef.current) {
         try {
           const g = studioAudioGraphRef.current;
@@ -4684,23 +4477,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
     }
 
-    // Immediately unlock and play in-place on trusted click (skip 3s intro only for Pixeldrain direct-launch mode)
-    const targetTrackForOpen = trackOverride || activeAudio;
-    const targetStreamForOpen =
-      getStreamableEpisodesForTrack(targetTrackForOpen).find((item) => item.epNum === epNum)?.streamUrl || '';
-    const isTargetPixeldrain = isPixeldrainUrl(targetStreamForOpen);
-
+    // Immediately unlock and play in-place on trusted click
     if (!clickEvent || clickEvent.nativeEvent?.isTrusted !== false) {
       markAudioGestureUnlocked();
       setIsStreamUnlocked(true);
-      if (isTargetPixeldrain) {
-        stopCinematicIntroAudio();
-        isCinematicIntroPlayingRef.current = false;
-        setIsCinematicIntroPlaying(false);
-        setIsVideoLoading(false);
-      } else {
-        launchCinematicIntro();
-      }
+      launchCinematicIntro();
     }
 
     const markKey = epKey ?? epNum;
@@ -4717,14 +4498,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     e.stopPropagation();
     if (e.nativeEvent?.isTrusted !== false) {
       setIsStreamUnlocked(true);
-      if (isPixeldrainDirectMode) {
-        stopCinematicIntroAudio();
-        isCinematicIntroPlayingRef.current = false;
-        setIsCinematicIntroPlaying(false);
-        setIsVideoLoading(false);
-      } else {
-        launchCinematicIntro();
-      }
+      launchCinematicIntro();
       if (videoRef.current && !shouldMuteVideoForExternalAudio) {
         videoRef.current.muted = isAudioMuted;
         videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
@@ -4940,9 +4714,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoFrameReady(false);
     setVideoPlaybackError(null);
     setIsVideoLoading(true);
-    setPixeldrainProxyOverride(null);
-    setPixeldrainCandidateIdx(0);
-    pixeldrainForceProbeRef.current = true;
     setStreamReloadNonce((n) => n + 1);
     showHudFeedback('🔄 Stream Reloaded');
   };
@@ -5666,7 +5437,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       '';
     const low = src.toLowerCase();
     if (low.includes('voe.sx')) return 'Prime Server';
-    if (low.includes('playdrive')) return 'PlayDrive';
+    if (low.includes('playdrive')) return 'VIP Server';
     if (low.includes('ok.ru')) return 'OK.ru';
     if (low.includes('vk.com') || low.includes('vkvideo')) return 'VK Video';
     if (low.includes('t.me') || low.includes('telegram')) return 'Telegram';
@@ -6155,90 +5926,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </button>
               </div>
             </div>
-          ) : isPixeldrainDirectMode ? (
-            <div className="relative w-full h-full overflow-hidden bg-[#07070c] flex items-center justify-center p-2.5 pt-7 sm:p-6">
-              <img
-                src={activeCustomThumbnail || drama.backdrop || drama.poster}
-                alt=""
-                referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover blur-xl brightness-[0.28] scale-110 pointer-events-none"
-              />
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-black/80 via-[#14050a]/75 to-black/90" />
-              <div className="pointer-events-none absolute -top-12 -right-12 w-48 h-48 rounded-full bg-[#e50914]/20 blur-3xl" />
-
-              <div className="relative z-30 w-full max-w-[94%] sm:max-w-md rounded-2xl bg-black/70 backdrop-blur-xl border border-white/15 px-3 py-2 sm:px-6 sm:py-5 shadow-[0_20px_55px_rgba(0,0,0,0.85)] text-center space-y-1.5 sm:space-y-3.5">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-lg bg-[#e50914]/20 border border-[#ff1e56]/45 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-rose-200">
-                  <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#ff1e56]" />
-                  <span>Direct Cloud Launch • Instant HD</span>
-                </div>
-
-                <div className="space-y-0.5 sm:space-y-1">
-                  <h3 className="text-xs sm:text-base font-black text-white leading-snug truncate">
-                    {drama.title} — {isMovie ? 'Full Movie' : `Episode ${activeStreamEp ?? 1}`}
-                  </h3>
-                  <p className="text-[10.5px] sm:text-xs text-zinc-300 leading-snug">
-                    {activeAudio} • Opens direct high-speed stream in a clean browser tab.
-                  </p>
-                </div>
-
-                {activePixeldrainLaunchTargets?.isResolvingList ? (
-                  videoPlaybackError ? (
-                    <div className="space-y-2 pt-1">
-                      <p className="text-[11px] sm:text-xs font-semibold text-rose-300">{videoPlaybackError}</p>
-                      <button
-                        type="button"
-                        onClick={handleReloadStream}
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-black cursor-pointer"
-                      >
-                        <RotateCw className="w-3.5 h-3.5" />
-                        <span>Retry</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-center gap-2 py-2 text-xs font-bold text-zinc-200">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#e50914]" />
-                      <span>Preparing direct link...</span>
-                    </div>
-                  )
-                ) : activePixeldrainLaunchTargets?.directPlayUrl ? (
-                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-2 sm:gap-3 pt-0.5">
-                    <a
-                      href={activePixeldrainLaunchTargets.directPlayUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => {
-                        markAudioGestureUnlocked();
-                        recordScreenTimeSeconds(vipProfileId, 5);
-                        showHudFeedback('▶ Opening Direct HD Stream...');
-                      }}
-                      className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-[#f6121d] hover:to-[#ff3366] text-white text-[11px] sm:text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.5)] active:scale-95 transition-all"
-                    >
-                      <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white shrink-0" />
-                      <span>Play Video Now</span>
-                      <ExternalLink className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-85 shrink-0" />
-                    </a>
-
-                    <a
-                      href={activePixeldrainLaunchTargets.directDownloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => {
-                        showHudFeedback('⬇️ Starting Direct Download...');
-                      }}
-                      className="flex-1 min-w-[130px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-[11px] sm:text-sm font-black active:scale-95 transition-all"
-                    >
-                      <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400 shrink-0" />
-                      <span>Download</span>
-                      <ExternalLink className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-75 shrink-0" />
-                    </a>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-rose-300 font-semibold">
-                    Direct video link unavailable for this episode.
-                  </p>
-                )}
-              </div>
-            </div>
           ) : resolvedPlayerSource.type === 'video' && !isIframeFallbackActive ? (
             <div className="relative w-full h-full bg-black flex items-center justify-center">
               {/* Clean 1-Tap Play/Pause Surface + Double-Tap Left/Right Seek Gesture Zones (35% Left / 30% Center / 35% Right) */}
@@ -6379,12 +6066,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}`}
                 src={isHlsVideoSrc ? undefined : effectiveVideoSrc || undefined}
                 crossOrigin={
-                  !(
-                    resolvedPlayerSource?.provider === 'pixeldrain' ||
-                    isPixeldrainUrl(effectiveVideoSrc) ||
-                    isPixeldrainUrl(resolvedPlayerSource?.src) ||
-                    isPixeldrainUrl(currentPlayingStream?.streamUrl)
-                  ) &&
                   (!isExternalAudioActive || isVoiceOnlyAdMode) &&
                   (!(
                     resolvedPlayerSource?.asyncProvider?.provider === 'telegram' ||
@@ -6539,37 +6220,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       src: resolvedPlayerSource.src,
                       provider: resolvedPlayerSource.asyncProvider.provider,
                     });
-                    return;
-                  }
-                  const rawEpisodeUrl = (currentPlayingStream?.streamUrl || resolvedPlayerSource?.src || '').trim();
-                  const pdParsed =
-                    parsePixeldrainUrl(rawEpisodeUrl) ||
-                    parsePixeldrainUrl(effectiveVideoSrc) ||
-                    parsePixeldrainUrl(resolvedPlayerSource?.src);
-                  const isPdSource = Boolean(
-                    pdParsed ||
-                      resolvedPlayerSource?.provider === 'pixeldrain' ||
-                      isPixeldrainUrl(effectiveVideoSrc)
-                  );
-                  if (isPdSource) {
-                    const failingAttrSrc = e.currentTarget?.getAttribute('src') || '';
-                    if (!failingAttrSrc) return;
-                    const candidates = pdParsed?.candidateUrls || [];
-                    if (pixeldrainCandidateIdx + 1 < candidates.length) {
-                      const vidEl = videoRef.current;
-                      const curTime = vidEl && Number.isFinite(vidEl.currentTime) ? vidEl.currentTime : 0;
-                      const wasPlaying = vidEl ? !vidEl.paused : true;
-                      pendingRestoreTimeRef.current = { time: curTime, shouldPlay: wasPlaying };
-                      setIsVideoFrameReady(false);
-                      setVideoPlaybackError(null);
-                      setIsVideoLoading(true);
-                      setPixeldrainCandidateIdx((idx) => idx + 1);
-                      return;
-                    }
-                    setIsVideoLoading(false);
-                    setIsMidStreamBuffering(false);
-                    setIsVideoPlaying(false);
-                    setVideoPlaybackError('This video source is currently unavailable or unsupported.');
                     return;
                   }
 
@@ -7044,7 +6694,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   ) {
                     preloadedNextUrlRef.current = nextStreamItem.streamUrl;
                     const nextMeta = resolveVideoPlayerSource(nextStreamItem.streamUrl, 0);
-                    if (nextMeta.type === 'video' && nextMeta.src && nextMeta.provider !== 'pixeldrain') {
+                    if (nextMeta.type === 'video' && nextMeta.src) {
                       const link = document.createElement('link');
                       link.rel = 'preload';
                       link.as = 'video';
@@ -7110,12 +6760,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                 }}
                 {...({
-                  referrerPolicy:
-                    resolvedPlayerSource?.provider === 'pixeldrain' ||
-                    isPixeldrainUrl(effectiveVideoSrc) ||
-                    isPixeldrainUrl(resolvedPlayerSource?.src)
-                      ? 'no-referrer'
-                      : 'origin',
+                  referrerPolicy: 'origin',
                 } as Record<string, string>)}
                 style={{
                   filter: combinedVideoFilter,
@@ -9089,7 +8734,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </button>
             )}
 
-            {resolvedPlayerSource?.type === 'video' && !isPixeldrainDirectMode && (
+            {resolvedPlayerSource?.type === 'video' && (
               <button
                 onClick={handleNativePiP}
                 className="px-3 py-1.5 rounded-xl text-xs font-black bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/15 cursor-pointer"
@@ -11032,7 +10677,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {resolvedPlayerSource?.type === 'video' && !isPixeldrainDirectMode && (
+            {resolvedPlayerSource?.type === 'video' && (
               <button
                 onClick={() => {
                   const vid = videoRef.current;
@@ -11549,7 +11194,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             <span>Theater</span>
                           </button>
 
-                          {resolvedPlayerSource?.type === 'video' && !isPixeldrainDirectMode && (
+                          {resolvedPlayerSource?.type === 'video' && (
                             <button
                               onClick={handleNativePiP}
                               className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"

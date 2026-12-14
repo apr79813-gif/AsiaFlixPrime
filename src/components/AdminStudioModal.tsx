@@ -5050,7 +5050,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     type="url"
                     value={quickEpStreamUrl}
                     onChange={(e) => setQuickEpStreamUrl(e.target.value)}
-                    placeholder="Video Stream URL (.mp4 / Pixeldrain / OK.ru / Cloud Embed)"
+                    placeholder="Video Stream URL (.mp4 / OK.ru / Cloud Embed)"
                     className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs outline-none"
                   />
                   <input
@@ -6677,12 +6677,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
                 </div>
 
-                {/* 1B. Auto-Post Unannounced Google Sheet Streams (VegaMovies Style) */}
+                {/* 1B. Auto-Post Unannounced Google Sheet Streams */}
                 <div className="p-4 rounded-xl bg-gradient-to-r from-[#e50914]/15 via-[#14151f] to-[#ff7a00]/10 border border-[#ff1e56]/30 space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-2 text-white font-black text-xs">
                       <Megaphone className="w-4 h-4 text-[#ff7a00]" />
-                      <span>📢 Auto-Post New Sheet Streams to Group (VegaMovies Style)</span>
+                      <span>📢 Auto-Post New Sheet Streams to Group</span>
                     </div>
                     <span className="text-[10px] text-amber-300 font-bold bg-[#ff7a00]/15 px-2 py-0.5 rounded border border-[#ff7a00]/30">
                       {detectUnannouncedSheetStreams(localDramas).length} unannounced streams
@@ -6741,7 +6741,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             return;
                           }
                         }
-                        setVegaPostLog(`✅ Published ${posted} VegaMovies-style stream release cards! (${Math.max(0, pending.length - batch.length)} remaining)`);
+                        setVegaPostLog(`✅ Published ${posted} stream release cards! (${Math.max(0, pending.length - batch.length)} remaining)`);
                         setIsPostingVega(false);
                       }}
                       className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black shadow flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -7782,7 +7782,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                           🎛️ Partner / Iframe Player Scale Controller
                         </h5>
                         <p className="text-[11px] text-zinc-400 mt-0.5">
-                          Adjust desktop-to-viewport scaling for external iframe embeds (playdrive.vip, /e/, /embed/). Default is 1000%.
+                          Adjust desktop-to-viewport scaling for external iframe embeds (/e/, /embed/, partner URLs). Default is 1000%.
                         </p>
                       </div>
                       <button

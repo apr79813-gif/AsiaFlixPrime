@@ -6,7 +6,6 @@ import {
   parseSrtOrVttContent,
 } from './vipPlayerHelper';
 import { canStartAudioContext } from './audioGestureGate';
-import { isPixeldrainUrl } from './pixeldrainHelper';
 
 export type ProfileId =
   | 'LEAD_MALE'
@@ -1070,9 +1069,6 @@ function getOrCreateAdVocalGraph(video: HTMLVideoElement) {
   if (!Ctx) return null;
   try {
     const srcUrl = video.currentSrc || video.src || '';
-    if (isPixeldrainUrl(srcUrl)) {
-      return null;
-    }
     const isSameOrigin =
       srcUrl.startsWith('/') ||
       srcUrl.startsWith('blob:') ||
@@ -1576,7 +1572,7 @@ export class SubtitleVoiceEngine {
   private isSameOriginOrCorsSafe(video: HTMLVideoElement): boolean {
     try {
       const src = video.currentSrc || video.src || '';
-      if (!src || isPixeldrainUrl(src)) return false;
+      if (!src) return false;
       if (src.startsWith('/') || src.startsWith('blob:')) return true;
       if (src.startsWith(window.location.origin)) return true;
       return video.crossOrigin === 'anonymous';

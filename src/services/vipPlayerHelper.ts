@@ -950,7 +950,7 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
     return `https://drive.google.com/uc?export=download&id=${gdriveDirectMatch[1]}`;
   }
 
-  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> always prioritize .eu.cc direct mirror over pixeldrain.com
+  // 5. Pixeldrain share/embed/api/filesystem URL -> always normalize to official pixeldrain.net primary stream
   const pdParsed = parsePixeldrainUrl(trimmed);
   if (pdParsed) {
     return pdParsed.directStreamUrl;
@@ -1435,7 +1435,7 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
   }
 
-  // Pixeldrain multi-CDN direct / share / filesystem URL -> native HTML5 <video> with ordered India-friendly candidates (never iframe)
+  // Pixeldrain direct / share / filesystem URL -> native HTML5 <video> with pixeldrain.net primary + fallbacks (never iframe)
   const pdParsed = parsePixeldrainUrl(trimmed);
   if (pdParsed) {
     return {

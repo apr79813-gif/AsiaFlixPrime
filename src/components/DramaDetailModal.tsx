@@ -2844,7 +2844,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [resolvedPlayerSource?.type, resolvedPlayerSource?.src, resolvedPlayerSource?.asyncProvider, isStreamUnlocked, streamReloadNonce]);
 
-  // Ensure crossOrigin attribute is removed & enforce 6-second timeout on last-resort pixeldrain.com (and 8s failover on stalled CDN nodes)
+  // Ensure crossOrigin attribute is removed & enforce 5-second timeout on fallback Pixeldrain candidates (pixeldrain.com / pixeldra.in)
   useEffect(() => {
     if (pixeldrainLoadWatchdogRef.current !== null) {
       window.clearTimeout(pixeldrainLoadWatchdogRef.current);
@@ -2870,9 +2870,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return;
     }
 
-    const isLastResortOfficialHost =
-      /^https?:\/\/(?:[a-z0-9-]+\.)*pixeldrain\.com(?:\/|$)/i.test(baseVideoSrcWithoutTrack);
-    const timeoutMs = isLastResortOfficialHost ? 6000 : 8000;
+    const isFallbackHost =
+      pixeldrainCandidateIdx > 0 ||
+      /^https?:\/\/(?:[a-z0-9-]+\.)*(?:pixeldrain\.com|pixeldra\.in)(?:\/|$)/i.test(
+        baseVideoSrcWithoutTrack
+      );
+    const timeoutMs = isFallbackHost ? 5000 : 10000;
 
     const timerId = window.setTimeout(() => {
       pixeldrainLoadWatchdogRef.current = null;

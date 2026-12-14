@@ -274,8 +274,12 @@ self.addEventListener('fetch', (event) => {
   }
   const hostname = (url.hostname || '').toLowerCase();
   if (
+    hostname === 'pixeldrain.net' ||
+    hostname.endsWith('.pixeldrain.net') ||
     hostname === 'pixeldrain.com' ||
     hostname.endsWith('.pixeldrain.com') ||
+    hostname === 'pixeldra.in' ||
+    hostname.endsWith('.pixeldra.in') ||
     hostname === 'pixeldrain.eu.cc' ||
     hostname.endsWith('.pixeldrain.eu.cc') ||
     hostname === 'voe.sx' ||

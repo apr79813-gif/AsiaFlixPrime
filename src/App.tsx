@@ -444,7 +444,7 @@ function AppContent() {
             parsed.adminSupportChatId !== '@aisaflixprime'
               ? parsed.adminSupportChatId
               : DEFAULT_CHAT_SUPPORT_ID,
-          isEnabled: true,
+          isEnabled: false,
         };
       } catch (e) {
         console.error(e);
@@ -458,7 +458,7 @@ function AppContent() {
       channelId: DEFAULT_STREAM_RELEASE_ID,
       streamReleaseChatId: DEFAULT_STREAM_RELEASE_ID,
       adminSupportChatId: DEFAULT_CHAT_SUPPORT_ID,
-      isEnabled: true,
+      isEnabled: false,
     };
   });
 
@@ -5032,9 +5032,10 @@ function AppContent() {
           if (localEpNotifs.length > 0 && localEpNotifs.length <= 5) {
             const streamDest = getResolvedStreamReleaseDestination(telegramBotSettings);
             const canAutoPostTelegram =
+              isAdminAuthenticated === true &&
               Boolean(prevLocalEpSnap) &&
               localEpNotifs.length <= 3 &&
-              (isAutoBroadcastTelegramEnabled() || telegramBotSettings.isEnabled) &&
+              isAutoBroadcastTelegramEnabled() &&
               Boolean(streamDest.chatId);
 
             for (const epNotif of localEpNotifs) {

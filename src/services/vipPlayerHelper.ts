@@ -1,8 +1,9 @@
-import { AudioType, DramaItem, MusicVideoItem } from '../types/drama';
+import { AudioType, DramaItem, MusicVideoItem, VideoStreamProvider } from '../types/drama';
 import {
   isPixeldrainHostname,
   parsePixeldrainUrl,
 } from './pixeldrainHelper';
+import { parseVoeEmbedUrl } from './urlHelper';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -446,6 +447,9 @@ export interface UniversalResolvedVideo {
   type: 'video' | 'iframe';
   src: string;
   mirrors: UniversalMirrorOption[];
+  provider?: VideoStreamProvider;
+  alternateStreamUrl?: string;
+  errorMessage?: string;
   asyncProvider?: AsyncStreamProviderMeta;
   isDirectVideo?: boolean;
   isExternalEmbed?: boolean;
@@ -945,10 +949,10 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
     return `https://drive.google.com/uc?export=download&id=${gdriveDirectMatch[1]}`;
   }
 
-  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> preserve CDN host & query params
+  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> preserve direct /api/file/ mirror URLs as entered
   const pdParsed = parsePixeldrainUrl(trimmed);
   if (pdParsed) {
-    return pdParsed.directStreamUrl;
+    return pdParsed.variant === 'api_file' ? pdParsed.rawUrl : pdParsed.directStreamUrl;
   }
 
   return trimmed;
@@ -1436,6 +1440,8 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return {
       type: 'video',
       src: pdParsed.directStreamUrl,
+      alternateStreamUrl: pdParsed.alternateStreamUrl,
+      provider: 'pixeldrain',
       mirrors: [],
       isDirectVideo: true,
       isExternalEmbed: false,
@@ -1561,11 +1567,28 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'iframe', src: mirrors[mirrorIndex]?.url || mirrors[0].url, mirrors };
   }
 
-  // Voe (voe.sx)
-  const voeMatch = trimmed.match(/voe\.sx\/(?:e\/)?([a-zA-Z0-9_-]+)/i);
-  if (voeMatch) {
-    const src = `https://voe.sx/e/${voeMatch[1]}`;
-    return { type: 'iframe', src, mirrors: [{ label: '🇮🇳 Main HD Server', url: src }] };
+  // Voe (voe.sx) -> Strict HTTPS + voe.sx + /e/<video_id> embed validator
+  const voeParsed = parseVoeEmbedUrl(trimmed);
+  if (voeParsed) {
+    if (!voeParsed.valid || !voeParsed.embedUrl) {
+      return {
+        type: 'iframe',
+        src: '',
+        provider: 'voe',
+        mirrors: [],
+        errorMessage: voeParsed.errorMessage || 'Invalid VOE.sx embed link.',
+        isDirectVideo: false,
+        isExternalEmbed: true,
+      };
+    }
+    return {
+      type: 'iframe',
+      src: voeParsed.embedUrl,
+      provider: 'voe',
+      mirrors: [{ label: '🇮🇳 Main HD Server (VOE)', url: voeParsed.embedUrl }],
+      isDirectVideo: false,
+      isExternalEmbed: true,
+    };
   }
 
   // Mixdrop (mixdrop.co, mixdrop.to, mixdrop.ag)

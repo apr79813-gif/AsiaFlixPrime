@@ -102,7 +102,7 @@ import {
   setupTelegramWebhook,
   TelegramSentMessageEntry,
 } from '../services/notificationService';
-import { createDramaSlug, getDramaWatchPath } from '../services/urlHelper';
+import { createDramaSlug, getDramaWatchPath, parseVoeEmbedUrl } from '../services/urlHelper';
 import {
   parseSrtOrVttContent,
   normalizeSubtitleUrl,
@@ -1452,6 +1452,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         /^(?:(?:hd|fd|os|ep|episode|e|sub|s\d{1,2}e)\s*[-_#]?\s*)?(\d+)\s*[|=,:\t]+\s*(https?:\/\/.+)$/i
       );
       const urlRaw = labeledMatch ? labeledMatch[2] : line;
+      if (batchField === 'video') {
+        const voeCheck = parseVoeEmbedUrl(urlRaw);
+        if (voeCheck && !voeCheck.valid) {
+          setBatchFeedback({
+            type: 'error',
+            message: voeCheck.errorMessage || 'Invalid VOE.sx URL. Use https://voe.sx/e/<video_id>.',
+          });
+          return;
+        }
+      }
       const seInsideUrl = !labeledMatch ? urlRaw.match(/S\d{1,2}E(\d{1,3})/i) : null;
       const epNum = labeledMatch
         ? Math.max(1, parseInt(labeledMatch[1], 10))
@@ -2496,7 +2506,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     const targetDrama = localDramas.find((d) => d.id === quickEpDramaId) || localDramas[0];
     if (!targetDrama) return;
     const epNum = Math.max(1, parseInt(quickEpNumber, 10) || 1);
-    const cleanStream = quickEpStreamUrl.trim();
+    const rawStreamInput = quickEpStreamUrl.trim();
+    const voeQuickCheck = rawStreamInput ? parseVoeEmbedUrl(rawStreamInput) : null;
+    if (voeQuickCheck && !voeQuickCheck.valid) {
+      setSuccessMessage(`❌ ${voeQuickCheck.errorMessage || 'Invalid VOE.sx embed link (use https://voe.sx/e/<video_id>).'}`);
+      setTimeout(() => setSuccessMessage(null), 4000);
+      return;
+    }
+    const cleanStream = rawStreamInput ? normalizeUniversalAssetUrl(rawStreamInput) : '';
     const cleanAudio = quickEpCustomAudioUrl.trim();
     const cleanTg = quickEpTelegramUrl.trim() || targetDrama.telegramUrl || 'https://t.me/+grgdiwbNL6owZWE1';
     if (!cleanStream && !cleanAudio && !quickEpTelegramUrl.trim()) {
@@ -5033,7 +5050,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     type="url"
                     value={quickEpStreamUrl}
                     onChange={(e) => setQuickEpStreamUrl(e.target.value)}
-                    placeholder="Video Stream URL (.mp4 / Streamtape / HF)"
+                    placeholder="Video Stream URL (.mp4 / Pixeldrain / VOE.sx / OK.ru)"
                     className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs outline-none"
                   />
                   <input

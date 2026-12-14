@@ -592,6 +592,96 @@ type VideoFitMode = 'contain' | 'cover' | 'stretch';
 type StudioTab = 'audio' | 'screen' | 'vault' | 'party';
 type SleepTimerMode = 'off' | '15m' | '30m' | '45m' | '60m' | 'end_of_ep';
 
+interface VoeEmbedFrameProps {
+  src: string;
+  title: string;
+  reloadNonce: number;
+  errorMessage?: string;
+  onRetry: () => void;
+}
+
+const VoeEmbedFrame: React.FC<VoeEmbedFrameProps> = React.memo(
+  ({ src, title, reloadNonce, errorMessage, onRetry }) => {
+    const [isLoading, setIsLoading] = useState<boolean>(!errorMessage && Boolean(src));
+    const [hasLoadError, setHasLoadError] = useState<boolean>(Boolean(errorMessage || !src));
+
+    useEffect(() => {
+      if (errorMessage || !src) {
+        setIsLoading(false);
+        setHasLoadError(true);
+        return;
+      }
+      setHasLoadError(false);
+      setIsLoading(true);
+      const safetyTimer = window.setTimeout(() => {
+        setIsLoading(false);
+      }, 4500);
+      return () => window.clearTimeout(safetyTimer);
+    }, [src, reloadNonce, errorMessage]);
+
+    if (hasLoadError || errorMessage || !src) {
+      return (
+        <div className="relative w-full h-full overflow-hidden bg-black flex flex-col items-center justify-center p-4 sm:p-6 text-center">
+          <div className="max-w-md space-y-3 rounded-2xl bg-[#11131e]/95 border border-red-500/40 p-4 sm:p-5 shadow-2xl">
+            <p className="text-xs sm:text-sm font-bold text-red-200 leading-relaxed">
+              {errorMessage || 'Unable to load VOE.sx embed stream. Please retry.'}
+            </p>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRetry();
+              }}
+              className="px-4 py-2 rounded-xl bg-[#e50914] hover:bg-red-600 text-white text-xs font-black transition-colors cursor-pointer"
+            >
+              Retry Stream
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="relative w-full h-full overflow-hidden bg-black">
+        <iframe
+          key={`voe-${src}-${reloadNonce}`}
+          src={src}
+          title={title}
+          allowFullScreen
+          referrerPolicy="no-referrer"
+          allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+          onLoad={() => setIsLoading(false)}
+          onError={() => {
+            setIsLoading(false);
+            setHasLoadError(true);
+          }}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            border: 0,
+            display: 'block',
+          }}
+        />
+        {isLoading && (
+          <div className="pointer-events-none absolute inset-0 z-[24] flex flex-col items-center justify-center gap-2 bg-black/75">
+            <div className="w-10 h-10 rounded-full border-2 border-white/20 border-t-[#e50914] animate-spin" />
+            <span className="text-[11px] font-bold text-zinc-200 tracking-wide">
+              Loading VOE.sx Player...
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  },
+  (prev, next) =>
+    prev.src === next.src &&
+    prev.title === next.title &&
+    prev.reloadNonce === next.reloadNonce &&
+    prev.errorMessage === next.errorMessage
+);
+
 export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   drama,
   allDramas = [],
@@ -2703,14 +2793,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     pixeldrainProxyOverride,
   ]);
 
-  // Lightweight 64-byte Range probe for Pixeldrain URLs: resolves /l/ lists, prefers official API endpoint,
-  // and maps CORS/403/404/429/non-video errors cleanly without hanging spinner or proxy bypasses.
+  // Resolve Pixeldrain /l/<listId> collections only (zero fetch/Range pre-checks on direct /api/file or /u/ streams)
   useEffect(() => {
     const rawCandidate =
       resolvedPlayerSource?.type === 'video' && !resolvedPlayerSource.asyncProvider
         ? resolvedPlayerSource.src
         : '';
-    if (!rawCandidate || !isPixeldrainUrl(rawCandidate) || !isStreamUnlocked) {
+    if (!rawCandidate || !isPixeldrainListUrl(rawCandidate) || !isStreamUnlocked) {
       return;
     }
 
@@ -2733,7 +2822,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setIsVideoLoading(false);
       setIsMidStreamBuffering(false);
       setIsVideoPlaying(false);
-      setVideoPlaybackError(probe.userMessage || 'This video link is unavailable.');
+      setVideoPlaybackError(probe.userMessage || 'This video source is currently unavailable or unsupported.');
     });
 
     return () => {
@@ -3467,6 +3556,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     if (activeAudibleUrl.startsWith('/')) {
       setAudibleCorsSupported(true);
+      return;
+    }
+    if (isPixeldrainUrl(activeAudibleUrl)) {
+      setAudibleCorsSupported(false);
       return;
     }
     if (!/^https?:\/\//i.test(activeAudibleUrl)) {
@@ -6017,6 +6110,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}`}
                 src={isHlsVideoSrc ? undefined : effectiveVideoSrc || undefined}
                 crossOrigin={
+                  !(
+                    resolvedPlayerSource?.provider === 'pixeldrain' ||
+                    isPixeldrainUrl(effectiveVideoSrc) ||
+                    isPixeldrainUrl(resolvedPlayerSource?.src)
+                  ) &&
                   (!isExternalAudioActive || isVoiceOnlyAdMode) &&
                   (!(
                     resolvedPlayerSource?.asyncProvider?.provider === 'telegram' ||
@@ -6173,34 +6271,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     return;
                   }
                   const rawDirectSrc = resolvedPlayerSource?.src || '';
-                  if (
-                    isPixeldrainUrl(rawDirectSrc) &&
-                    !pixeldrainProxyOverride &&
-                    mediaErrorCode !== 3
-                  ) {
-                    const vidEl = videoRef.current;
-                    const curTime = vidEl && Number.isFinite(vidEl.currentTime) ? vidEl.currentTime : 0;
-                    const wasPlaying = vidEl ? !vidEl.paused : true;
-                    setIsVideoLoading(true);
-                    validateAndResolvePixeldrainStream(rawDirectSrc, true).then((probe) => {
-                      if (probe.ok && probe.playableUrl && probe.playableUrl !== effectiveVideoSrc) {
-                        pendingRestoreTimeRef.current = { time: curTime, shouldPlay: wasPlaying };
-                        setIsVideoFrameReady(false);
-                        setVideoPlaybackError(null);
-                        setPixeldrainProxyOverride({ rawKey: rawDirectSrc, url: probe.playableUrl });
-                        return;
-                      }
-                      setIsVideoLoading(false);
-                      setIsMidStreamBuffering(false);
-                      setIsVideoPlaying(false);
-                      setVideoPlaybackError(
-                        probe.userMessage || mapVideoMediaErrorForPixeldrain(mediaErrorCode).message
-                      );
-                    });
-                    return;
-                  }
-
-                  if (isPixeldrainUrl(rawDirectSrc) || isPixeldrainUrl(effectiveVideoSrc)) {
+                  const isPdSource =
+                    resolvedPlayerSource?.provider === 'pixeldrain' ||
+                    isPixeldrainUrl(rawDirectSrc) ||
+                    isPixeldrainUrl(effectiveVideoSrc);
+                  if (isPdSource) {
+                    const altUrl = resolvedPlayerSource?.alternateStreamUrl;
+                    if (
+                      mediaErrorCode === 2 &&
+                      altUrl &&
+                      altUrl !== effectiveVideoSrc &&
+                      pixeldrainProxyOverride?.url !== altUrl
+                    ) {
+                      const vidEl = videoRef.current;
+                      const curTime = vidEl && Number.isFinite(vidEl.currentTime) ? vidEl.currentTime : 0;
+                      const wasPlaying = vidEl ? !vidEl.paused : true;
+                      pendingRestoreTimeRef.current = { time: curTime, shouldPlay: wasPlaying };
+                      setIsVideoFrameReady(false);
+                      setVideoPlaybackError(null);
+                      setIsVideoLoading(true);
+                      setPixeldrainProxyOverride({ rawKey: rawDirectSrc, url: altUrl });
+                      return;
+                    }
                     setIsVideoLoading(false);
                     setIsMidStreamBuffering(false);
                     setIsVideoPlaying(false);
@@ -7013,7 +7105,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               )}
             </div>
           ) : !isCinematicIntroPlaying ? (
-            (() => {
+            resolvedPlayerSource.provider === 'voe' ? (
+              <VoeEmbedFrame
+                src={resolvedPlayerSource.src}
+                title={`${drama.title} Ep ${activeStreamEp}`}
+                reloadNonce={streamReloadNonce}
+                errorMessage={resolvedPlayerSource.errorMessage}
+                onRetry={handleReloadStream}
+              />
+            ) : (() => {
               const baseIframeSrc = isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource.src;
               const isCleanResponsiveEmbed =
                 /player\.vimeo\.com\/video\/|odysee\.com\/\$\/embed\/|\/videos\/embed\/|youtube-nocookie\.com\/embed\/|dailymotion\.com\/embed\//i.test(

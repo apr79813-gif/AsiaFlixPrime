@@ -1,13 +1,13 @@
-// Dedicated isolated Pixeldrain URL parser, official API resolver, Range validator & error mapper
-// Plays Pixeldrain directly in HTML5 <video> (never iframe, never unrestricted proxy bypass).
+// Dedicated isolated Pixeldrain URL parser, official API resolver & native MediaError mapper
+// Plays Pixeldrain directly in HTML5 <video> (never iframe, never browser fetch pre-checks).
 
 export type PixeldrainErrorKind =
   | 'unsupported_format'
+  | 'decode_error'
   | 'network'
   | 'unavailable'
   | 'restricted'
-  | 'server_busy'
-  | 'cors_error';
+  | 'server_busy';
 
 export interface ParsedPixeldrainSource {
   isPixeldrain: boolean;
@@ -40,12 +40,12 @@ const PRIVATE_OR_LOCAL_HOST_REGEX =
   /^(?:localhost|.*\.local|.*\.internal|::1|0\.|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/i;
 
 export const PIXELDRAIN_ERROR_MESSAGES: Record<PixeldrainErrorKind, string> = {
-  unsupported_format: 'This video format or codec is not supported on this device.',
+  unsupported_format: 'This video source is currently unavailable or unsupported.',
+  decode_error: 'Unable to decode this video stream.',
   network: 'Connection interrupted. Please retry.',
-  unavailable: 'This video link is unavailable (404).',
-  restricted: 'This video cannot currently be played (403 access restricted).',
-  server_busy: 'Temporary provider limit reached (429 / server busy). Please retry in a moment.',
-  cors_error: 'Browser CORS compatibility error while connecting to video stream. Please retry.',
+  unavailable: 'This video source is currently unavailable or unsupported.',
+  restricted: 'This video cannot currently be played (access restricted).',
+  server_busy: 'Temporary provider limit reached. Please retry in a moment.',
 };
 
 export function isPixeldrainHostname(hostname: string): boolean {
@@ -64,7 +64,7 @@ export function isPixeldrainListUrl(rawUrl?: string | null): boolean {
 
 /**
  * Parses and normalizes any Pixeldrain direct API (/api/file/:id), regional CDN
- * (e.g. https://cdn39.pixeldrain.eu.cc/api/file/:id), share (/u/:id),
+ * (e.g. https://cdn*.pixeldrain.eu.cc/api/file/:id), share (/u/:id),
  * download (/d/:id), list (/l/:id), or filesystem (/api/filesystem/:id...) URL.
  * Dynamically extracts the file/list ID, prefers official https://pixeldrain.com/api/file/:id,
  * and preserves valid query parameters without hardcoding any file IDs.
@@ -117,10 +117,10 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
       hostname,
       variant: 'api_file',
       rawUrl: normalizedInput,
-      // Prefer official pixeldrain.com API endpoint first; keep trusted CDN origin as secondary fallback
+      // Prefer official pixeldrain.com API endpoint first; keep trusted CDN mirror as secondary fallback on MEDIA_ERR_NETWORK
       directStreamUrl: canonicalApiUrl,
       canonicalApiUrl,
-      alternateStreamUrl: !isOfficialHost && /^cdn\d*\./i.test(hostname) ? hostSpecificUrl : undefined,
+      alternateStreamUrl: !isOfficialHost && hostSpecificUrl !== canonicalApiUrl ? hostSpecificUrl : undefined,
       queryString: originalQuery,
     };
   }
@@ -221,47 +221,13 @@ export function mapVideoMediaErrorForPixeldrain(
   if (mediaErrorCode === 2) {
     return { kind: 'network', message: PIXELDRAIN_ERROR_MESSAGES.network };
   }
-  if (mediaErrorCode === 3 || mediaErrorCode === 4) {
+  if (mediaErrorCode === 3) {
+    return { kind: 'decode_error', message: PIXELDRAIN_ERROR_MESSAGES.decode_error };
+  }
+  if (mediaErrorCode === 4) {
     return { kind: 'unsupported_format', message: PIXELDRAIN_ERROR_MESSAGES.unsupported_format };
   }
   return { kind: 'network', message: PIXELDRAIN_ERROR_MESSAGES.network };
-}
-
-function isPlayableMediaHeader(contentType: string, firstBytes?: Uint8Array): boolean {
-  const ct = (contentType || '').toLowerCase().split(';')[0].trim();
-  if (
-    ct.startsWith('text/') ||
-    ct.includes('json') ||
-    ct.includes('html') ||
-    ct.includes('xml')
-  ) {
-    return false;
-  }
-  if (firstBytes && firstBytes.length >= 2) {
-    const trimmedChar = firstBytes[0];
-    if (trimmedChar === 0x7b || trimmedChar === 0x5b || trimmedChar === 0x3c) {
-      const preview = new TextDecoder().decode(firstBytes.subarray(0, 64)).trim().toLowerCase();
-      if (
-        preview.startsWith('<!doctype') ||
-        preview.startsWith('<html') ||
-        preview.startsWith('{"success":false') ||
-        preview.startsWith('{"error"')
-      ) {
-        return false;
-      }
-    }
-  }
-  if (
-    ct.startsWith('video/') ||
-    ct.startsWith('audio/') ||
-    ct === 'application/octet-stream' ||
-    ct === 'binary/octet-stream' ||
-    ct === 'application/x-matroska' ||
-    ct === ''
-  ) {
-    return true;
-  }
-  return false;
 }
 
 const probeCache = new Map<string, { expiresAt: number; result: PixeldrainStreamProbeResult }>();
@@ -308,76 +274,10 @@ async function resolvePixeldrainListToFileUrl(
   }
 }
 
-async function performTinyRangeCheck(
-  targetUrl: string,
-  timeoutMs = 7500
-): Promise<{
-  ok: boolean;
-  status: number;
-  contentType: string;
-  networkOrCorsError: boolean;
-}> {
-  const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(targetUrl, {
-      method: 'GET',
-      headers: { Range: 'bytes=0-63' },
-      mode: 'cors',
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    const ct = resp.headers.get('content-type') || '';
-    let firstBytes: Uint8Array | undefined;
-    try {
-      const buf = new Uint8Array(await resp.arrayBuffer());
-      firstBytes = buf.subarray(0, 64);
-    } catch {
-      firstBytes = undefined;
-    }
-
-    if (!resp.ok && resp.status !== 206) {
-      return {
-        ok: false,
-        status: resp.status,
-        contentType: ct,
-        networkOrCorsError: false,
-      };
-    }
-
-    const playable = isPlayableMediaHeader(ct, firstBytes);
-    if (!playable) {
-      return {
-        ok: false,
-        status: 415,
-        contentType: ct,
-        networkOrCorsError: false,
-      };
-    }
-
-    return {
-      ok: true,
-      status: resp.status,
-      contentType: ct,
-      networkOrCorsError: false,
-    };
-  } catch {
-    return {
-      ok: false,
-      status: 0,
-      contentType: '',
-      networkOrCorsError: true,
-    };
-  } finally {
-    globalThis.clearTimeout(timer);
-  }
-}
-
 /**
- * Validates a Pixeldrain media URL directly with a lightweight 64-byte Range request (zero full download).
- * - Prefers official https://pixeldrain.com/api/file/{FILE_ID} with legitimate redirect following
- * - Resolves /l/{LIST_ID} collections via /api/list/{LIST_ID}
- * - Never routes through unrestricted proxy bypasses
+ * Resolves Pixeldrain URLs without executing browser fetch/HEAD/Range pre-checks on media files.
+ * - Direct /api/file/:id, /u/:id, /d/:id, /api/filesystem/:id, and mirror URLs resolve synchronously to directStreamUrl
+ * - /l/:listId collection URLs resolve the first playable video item via /api/list/:listId metadata
  */
 export async function validateAndResolvePixeldrainStream(
   rawUrl: string,
@@ -403,21 +303,18 @@ export async function validateAndResolvePixeldrainStream(
     }
   }
 
-  let primaryUrl = parsed.canonicalApiUrl;
+  let primaryUrl = parsed.directStreamUrl;
   if (parsed.variant === 'list') {
     const resolvedList = await resolvePixeldrainListToFileUrl(parsed);
     if (!resolvedList.ok) {
       if (resolvedList.isCorsOrNetwork) {
-        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
         return {
           ok: false,
           playableUrl: rawUrl,
           status: 0,
           contentType: '',
-          errorKind: offline ? 'network' : 'cors_error',
-          userMessage: offline
-            ? PIXELDRAIN_ERROR_MESSAGES.network
-            : PIXELDRAIN_ERROR_MESSAGES.cors_error,
+          errorKind: 'network',
+          userMessage: PIXELDRAIN_ERROR_MESSAGES.network,
         };
       }
       const mapped = mapPixeldrainHttpStatusToError(resolvedList.status);
@@ -433,60 +330,13 @@ export async function validateAndResolvePixeldrainStream(
     primaryUrl = resolvedList.fileUrl;
   }
 
-  const primaryCheck = await performTinyRangeCheck(primaryUrl);
-  if (primaryCheck.ok) {
-    const res: PixeldrainStreamProbeResult = {
-      ok: true,
-      playableUrl: primaryUrl,
-      usedFallbackOrigin: false,
-      status: primaryCheck.status,
-      contentType: primaryCheck.contentType,
-    };
-    probeCache.set(cacheKey, { expiresAt: Date.now() + 180_000, result: res });
-    return res;
-  }
-
-  // Optional direct retry on original trusted regional CDN host ONLY on transient network/5xx failure
-  if (
-    parsed.alternateStreamUrl &&
-    parsed.alternateStreamUrl !== primaryUrl &&
-    (primaryCheck.networkOrCorsError || primaryCheck.status >= 500)
-  ) {
-    const altCheck = await performTinyRangeCheck(parsed.alternateStreamUrl);
-    if (altCheck.ok) {
-      const res: PixeldrainStreamProbeResult = {
-        ok: true,
-        playableUrl: parsed.alternateStreamUrl,
-        usedFallbackOrigin: true,
-        status: altCheck.status,
-        contentType: altCheck.contentType,
-      };
-      probeCache.set(cacheKey, { expiresAt: Date.now() + 180_000, result: res });
-      return res;
-    }
-  }
-
-  if (primaryCheck.networkOrCorsError) {
-    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    return {
-      ok: false,
-      playableUrl: primaryUrl,
-      status: 0,
-      contentType: '',
-      errorKind: offline ? 'network' : 'cors_error',
-      userMessage: offline
-        ? PIXELDRAIN_ERROR_MESSAGES.network
-        : PIXELDRAIN_ERROR_MESSAGES.cors_error,
-    };
-  }
-
-  const mapped = mapPixeldrainHttpStatusToError(primaryCheck.status);
-  return {
-    ok: false,
+  const res: PixeldrainStreamProbeResult = {
+    ok: true,
     playableUrl: primaryUrl,
-    status: primaryCheck.status,
-    contentType: primaryCheck.contentType,
-    errorKind: mapped.kind,
-    userMessage: mapped.message,
+    usedFallbackOrigin: false,
+    status: 200,
+    contentType: 'video/mp4',
   };
+  probeCache.set(cacheKey, { expiresAt: Date.now() + 180_000, result: res });
+  return res;
 }

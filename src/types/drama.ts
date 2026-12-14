@@ -1,5 +1,15 @@
 export type AudioType = 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Fan Dubbed' | 'Original / Eng Sub';
 
+export type VideoStreamProvider =
+  | 'pixeldrain'
+  | 'voe'
+  | 'okru'
+  | 'vk'
+  | 'archive'
+  | 'telegram'
+  | 'direct'
+  | 'iframe';
+
 export type MoodFilterType = 'all' | 'romance' | 'thriller' | 'fantasy' | 'short';
 
 export interface SubtitleTrack {

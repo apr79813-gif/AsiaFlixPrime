@@ -229,3 +229,75 @@ export function parseDeepLinkFromLocation(
 
   return null;
 }
+
+export interface ParsedVoeSource {
+  isVoe: true;
+  valid: boolean;
+  videoId?: string;
+  embedUrl?: string;
+  errorMessage?: string;
+}
+
+/**
+ * Strict VOE.sx embed URL validator.
+ * Enforces:
+ * - Parseable via new URL()
+ * - Protocol strictly https:
+ * - Hostname allowlist strictly voe.sx
+ * - Path strictly /e/<video_id>
+ */
+export function parseVoeEmbedUrl(rawUrl?: string | null): ParsedVoeSource | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    if (/\bvoe\.sx\b/i.test(trimmed)) {
+      return {
+        isVoe: true,
+        valid: false,
+        errorMessage: 'Invalid VOE.sx embed URL. Please use https://voe.sx/e/<video_id>.',
+      };
+    }
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const isVoeHost = host === 'voe.sx' || host.endsWith('.voe.sx');
+  if (!isVoeHost) return null;
+
+  if (parsed.protocol !== 'https:') {
+    return {
+      isVoe: true,
+      valid: false,
+      errorMessage: 'VOE.sx embed URLs must use HTTPS (https://voe.sx/e/<video_id>).',
+    };
+  }
+
+  if (host !== 'voe.sx') {
+    return {
+      isVoe: true,
+      valid: false,
+      errorMessage: 'Unsupported VOE host. Please use https://voe.sx/e/<video_id>.',
+    };
+  }
+
+  const pathMatch = parsed.pathname.match(/^\/e\/([A-Za-z0-9_-]{4,64})\/?$/);
+  if (!pathMatch) {
+    return {
+      isVoe: true,
+      valid: false,
+      errorMessage: 'Invalid VOE.sx embed link. Expected path format: /e/<video_id>.',
+    };
+  }
+
+  const videoId = pathMatch[1];
+  return {
+    isVoe: true,
+    valid: true,
+    videoId,
+    embedUrl: `https://voe.sx/e/${encodeURIComponent(videoId)}`,
+  };
+}

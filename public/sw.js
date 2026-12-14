@@ -272,6 +272,17 @@ self.addEventListener('fetch', (event) => {
   } catch {
     return;
   }
+  const hostname = (url.hostname || '').toLowerCase();
+  if (
+    hostname === 'pixeldrain.com' ||
+    hostname.endsWith('.pixeldrain.com') ||
+    hostname === 'pixeldrain.eu.cc' ||
+    hostname.endsWith('.pixeldrain.eu.cc') ||
+    hostname === 'voe.sx' ||
+    hostname.endsWith('.voe.sx')
+  ) {
+    return;
+  }
   if (url.origin !== self.location.origin) return;
 
   if (url.pathname.startsWith('/api/')) return;

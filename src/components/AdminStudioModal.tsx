@@ -1457,7 +1457,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         if (voeCheck && !voeCheck.valid) {
           setBatchFeedback({
             type: 'error',
-            message: voeCheck.errorMessage || 'Invalid VOE.sx URL. Use https://voe.sx/e/<video_id>.',
+            message: voeCheck.errorMessage || 'Invalid Prime Server embed URL. Expected /e/<video_id> format.',
           });
           return;
         }
@@ -2509,7 +2509,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     const rawStreamInput = quickEpStreamUrl.trim();
     const voeQuickCheck = rawStreamInput ? parseVoeEmbedUrl(rawStreamInput) : null;
     if (voeQuickCheck && !voeQuickCheck.valid) {
-      setSuccessMessage(`❌ ${voeQuickCheck.errorMessage || 'Invalid VOE.sx embed link (use https://voe.sx/e/<video_id>).'}`);
+      setSuccessMessage(`❌ ${voeQuickCheck.errorMessage || 'Invalid Prime Server embed link.'}`);
       setTimeout(() => setSuccessMessage(null), 4000);
       return;
     }
@@ -5050,7 +5050,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     type="url"
                     value={quickEpStreamUrl}
                     onChange={(e) => setQuickEpStreamUrl(e.target.value)}
-                    placeholder="Video Stream URL (.mp4 / Pixeldrain / VOE.sx / OK.ru)"
+                    placeholder="Video Stream URL (.mp4 / Pixeldrain / OK.ru / Cloud Embed)"
                     className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10 text-white text-xs outline-none"
                   />
                   <input

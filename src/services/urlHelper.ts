@@ -258,7 +258,7 @@ export function parseVoeEmbedUrl(rawUrl?: string | null): ParsedVoeSource | null
       return {
         isVoe: true,
         valid: false,
-        errorMessage: 'Invalid VOE.sx embed URL. Please use https://voe.sx/e/<video_id>.',
+        errorMessage: 'Invalid Prime Server embed link. Please check the episode stream URL.',
       };
     }
     return null;
@@ -272,7 +272,7 @@ export function parseVoeEmbedUrl(rawUrl?: string | null): ParsedVoeSource | null
     return {
       isVoe: true,
       valid: false,
-      errorMessage: 'VOE.sx embed URLs must use HTTPS (https://voe.sx/e/<video_id>).',
+      errorMessage: 'Prime Server embed links must use HTTPS.',
     };
   }
 
@@ -280,7 +280,7 @@ export function parseVoeEmbedUrl(rawUrl?: string | null): ParsedVoeSource | null
     return {
       isVoe: true,
       valid: false,
-      errorMessage: 'Unsupported VOE host. Please use https://voe.sx/e/<video_id>.',
+      errorMessage: 'Unsupported Prime Server host. Please use a valid /e/<video_id> link.',
     };
   }
 
@@ -289,7 +289,7 @@ export function parseVoeEmbedUrl(rawUrl?: string | null): ParsedVoeSource | null
     return {
       isVoe: true,
       valid: false,
-      errorMessage: 'Invalid VOE.sx embed link. Expected path format: /e/<video_id>.',
+      errorMessage: 'Invalid Prime Server embed link. Expected /e/<video_id> embed format.',
     };
   }
 

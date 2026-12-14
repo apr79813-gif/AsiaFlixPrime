@@ -13,10 +13,11 @@ export interface ParsedPixeldrainSource {
   isPixeldrain: boolean;
   fileId: string;
   hostname: string;
-  variant: 'api_file' | 'share_page' | 'filesystem' | 'direct_download' | 'list';
+  variant: 'eu_direct' | 'api_file' | 'share_page' | 'filesystem' | 'direct_download' | 'list';
   rawUrl: string;
   directStreamUrl: string;
   canonicalApiUrl: string;
+  candidateUrls: string[];
   listApiUrl?: string;
   alternateStreamUrl?: string;
   queryString: string;
@@ -62,12 +63,75 @@ export function isPixeldrainListUrl(rawUrl?: string | null): boolean {
   return parsePixeldrainUrl(rawUrl)?.variant === 'list';
 }
 
+const RESERVED_NON_FILE_SEGMENTS = new Set([
+  'api',
+  'u',
+  'd',
+  'l',
+  'home',
+  'login',
+  'register',
+  'pricing',
+  'about',
+  'privacy',
+  'terms',
+  'faq',
+  'user',
+  'list',
+  'assets',
+  'static',
+]);
+
+function dedupeUrls(urls: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const u of urls) {
+    const clean = (u || '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function buildPixeldrainCandidateUrls(params: {
+  fileId: string;
+  hostname: string;
+  host: string;
+  normalizedInput: string;
+  isDirectPastedStream: boolean;
+  query: string;
+}): { candidateUrls: string[]; canonicalApiUrl: string } {
+  const encodedId = encodeURIComponent(params.fileId);
+  const isEuCc =
+    params.hostname === 'pixeldrain.eu.cc' || params.hostname.endsWith('.pixeldrain.eu.cc');
+  const cdnEuApiUrl = `https://cdn.pixeldrain.eu.cc/api/file/${encodedId}${params.query}`;
+  const cdnEuRootUrl = `https://cdn.pixeldrain.eu.cc/${encodedId}${params.query}`;
+  const officialApiUrl = `https://pixeldrain.com/api/file/${encodedId}${params.query}`;
+
+  if (isEuCc) {
+    const list: string[] = [];
+    if (params.isDirectPastedStream) {
+      list.push(params.normalizedInput);
+    } else if (params.host && params.host !== 'cdn.pixeldrain.eu.cc') {
+      list.push(`https://${params.host}/api/file/${encodedId}${params.query}`);
+    }
+    list.push(cdnEuApiUrl, cdnEuRootUrl, officialApiUrl);
+    return { candidateUrls: dedupeUrls(list), canonicalApiUrl: officialApiUrl };
+  }
+
+  return {
+    candidateUrls: dedupeUrls([cdnEuApiUrl, cdnEuRootUrl, officialApiUrl]),
+    canonicalApiUrl: officialApiUrl,
+  };
+}
+
 /**
- * Parses and normalizes any Pixeldrain direct API (/api/file/:id), regional CDN
- * (e.g. https://cdn*.pixeldrain.eu.cc/api/file/:id), share (/u/:id),
- * download (/d/:id), list (/l/:id), or filesystem (/api/filesystem/:id...) URL.
- * Dynamically extracts the file/list ID, prefers official https://pixeldrain.com/api/file/:id,
- * and preserves valid query parameters without hardcoding any file IDs.
+ * Parses and normalizes any Pixeldrain direct mirror root (/FILE_ID on *.pixeldrain.eu.cc),
+ * direct API (/api/file/:id), share (/u/:id), download (/d/:id), list (/l/:id),
+ * or filesystem (/api/filesystem/:id...) URL dynamically using new URL().
+ * Prioritizes India-friendly *.pixeldrain.eu.cc direct endpoints before pixeldrain.com fallback.
  */
 export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSource | null {
   const trimmed = (rawUrl || '').trim();
@@ -104,23 +168,28 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
     cleanQuery = apiQueryParams.toString() ? `?${apiQueryParams.toString()}` : '';
   }
 
-  // 1. Direct API File URL: /api/file/<id> (supports both pixeldrain.com and cdn*.pixeldrain.eu.cc)
+  // 1. Direct API File URL: /api/file/<id> (supports *.pixeldrain.eu.cc and pixeldrain.com)
   const apiFileMatch = pathname.match(/^\/api\/file\/([A-Za-z0-9_-]{4,64})(?:\/.*)?$/i);
   if (apiFileMatch) {
     const fileId = apiFileMatch[1];
-    const canonicalApiUrl = `https://pixeldrain.com/api/file/${encodeURIComponent(fileId)}${originalQuery}`;
-    const hostSpecificUrl = `${parsed.protocol}//${parsed.host}/api/file/${encodeURIComponent(fileId)}${originalQuery}`;
-    const isOfficialHost = hostname === 'pixeldrain.com' || hostname === 'www.pixeldrain.com';
+    const { candidateUrls, canonicalApiUrl } = buildPixeldrainCandidateUrls({
+      fileId,
+      hostname,
+      host: parsed.host.toLowerCase(),
+      normalizedInput,
+      isDirectPastedStream: true,
+      query: originalQuery,
+    });
     return {
       isPixeldrain: true,
       fileId,
       hostname,
       variant: 'api_file',
       rawUrl: normalizedInput,
-      // Prefer official pixeldrain.com API endpoint first; keep trusted CDN mirror as secondary fallback on MEDIA_ERR_NETWORK
-      directStreamUrl: canonicalApiUrl,
+      directStreamUrl: candidateUrls[0],
       canonicalApiUrl,
-      alternateStreamUrl: !isOfficialHost && hostSpecificUrl !== canonicalApiUrl ? hostSpecificUrl : undefined,
+      candidateUrls,
+      alternateStreamUrl: candidateUrls[1],
       queryString: originalQuery,
     };
   }
@@ -129,15 +198,21 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
   const fsMatch = pathname.match(/^\/api\/filesystem\/([A-Za-z0-9_-]{4,64})(?:\/.*)?$/i);
   if (fsMatch) {
     const fileId = fsMatch[1];
+    const isEuCc = hostname === 'pixeldrain.eu.cc' || hostname.endsWith('.pixeldrain.eu.cc');
     const canonicalApiUrl = `https://pixeldrain.com${pathname}${originalQuery}`;
+    const candidateUrls = isEuCc
+      ? dedupeUrls([normalizedInput, `https://cdn.pixeldrain.eu.cc${pathname}${originalQuery}`, canonicalApiUrl])
+      : dedupeUrls([`https://cdn.pixeldrain.eu.cc${pathname}${originalQuery}`, canonicalApiUrl]);
     return {
       isPixeldrain: true,
       fileId,
       hostname,
       variant: 'filesystem',
       rawUrl: normalizedInput,
-      directStreamUrl: canonicalApiUrl,
+      directStreamUrl: candidateUrls[0],
       canonicalApiUrl,
+      candidateUrls,
+      alternateStreamUrl: candidateUrls[1],
       queryString: originalQuery,
     };
   }
@@ -147,20 +222,29 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
   if (shareOrDlMatch) {
     const kind = shareOrDlMatch[1].toLowerCase();
     const fileId = shareOrDlMatch[2];
-    const canonicalApiUrl = `https://pixeldrain.com/api/file/${encodeURIComponent(fileId)}${cleanQuery}`;
+    const { candidateUrls, canonicalApiUrl } = buildPixeldrainCandidateUrls({
+      fileId,
+      hostname,
+      host: parsed.host.toLowerCase(),
+      normalizedInput,
+      isDirectPastedStream: false,
+      query: cleanQuery,
+    });
     return {
       isPixeldrain: true,
       fileId,
       hostname,
       variant: kind === 'd' ? 'direct_download' : 'share_page',
       rawUrl: normalizedInput,
-      directStreamUrl: canonicalApiUrl,
+      directStreamUrl: candidateUrls[0],
       canonicalApiUrl,
+      candidateUrls,
+      alternateStreamUrl: candidateUrls[1],
       queryString: cleanQuery,
     };
   }
 
-  // 4. List URL (/l/<listId>) -> resolves via official /api/list/<listId>
+  // 4. List URL (/l/<listId>) -> resolves via /api/list/<listId>
   const listMatch = pathname.match(/^\/l\/([A-Za-z0-9_-]{4,64})(?:\/.*)?$/i);
   if (listMatch) {
     const listId = listMatch[1];
@@ -173,7 +257,35 @@ export function parsePixeldrainUrl(rawUrl?: string | null): ParsedPixeldrainSour
       rawUrl: normalizedInput,
       directStreamUrl: normalizedInput,
       canonicalApiUrl: listApiUrl,
+      candidateUrls: [normalizedInput],
       listApiUrl,
+      queryString: cleanQuery,
+    };
+  }
+
+  // 5. Direct single-segment root path on *.pixeldrain.eu.cc (e.g. https://cdn.pixeldrain.eu.cc/<FILE_ID>)
+  const isEuCc = hostname === 'pixeldrain.eu.cc' || hostname.endsWith('.pixeldrain.eu.cc');
+  const rootFileMatch = pathname.match(/^\/([A-Za-z0-9_-]{4,64})$/);
+  if (isEuCc && rootFileMatch && !RESERVED_NON_FILE_SEGMENTS.has(rootFileMatch[1].toLowerCase())) {
+    const fileId = rootFileMatch[1];
+    const { candidateUrls, canonicalApiUrl } = buildPixeldrainCandidateUrls({
+      fileId,
+      hostname,
+      host: parsed.host.toLowerCase(),
+      normalizedInput,
+      isDirectPastedStream: true,
+      query: cleanQuery,
+    });
+    return {
+      isPixeldrain: true,
+      fileId,
+      hostname,
+      variant: 'eu_direct',
+      rawUrl: normalizedInput,
+      directStreamUrl: candidateUrls[0],
+      canonicalApiUrl,
+      candidateUrls,
+      alternateStreamUrl: candidateUrls[1],
       queryString: cleanQuery,
     };
   }

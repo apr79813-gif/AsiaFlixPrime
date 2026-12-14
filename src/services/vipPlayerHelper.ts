@@ -449,6 +449,7 @@ export interface UniversalResolvedVideo {
   mirrors: UniversalMirrorOption[];
   provider?: VideoStreamProvider;
   alternateStreamUrl?: string;
+  candidateUrls?: string[];
   errorMessage?: string;
   asyncProvider?: AsyncStreamProviderMeta;
   isDirectVideo?: boolean;
@@ -949,10 +950,12 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
     return `https://drive.google.com/uc?export=download&id=${gdriveDirectMatch[1]}`;
   }
 
-  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> preserve direct /api/file/ mirror URLs as entered
+  // 5. Pixeldrain multi-CDN share/embed/api/filesystem URL -> preserve direct .eu.cc / /api/file/ URLs as entered
   const pdParsed = parsePixeldrainUrl(trimmed);
   if (pdParsed) {
-    return pdParsed.variant === 'api_file' ? pdParsed.rawUrl : pdParsed.directStreamUrl;
+    return pdParsed.variant === 'api_file' || pdParsed.variant === 'eu_direct'
+      ? pdParsed.rawUrl
+      : pdParsed.directStreamUrl;
   }
 
   return trimmed;
@@ -1434,13 +1437,14 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
   }
 
-  // Pixeldrain multi-CDN direct API / share / filesystem URL -> native HTML5 <video> (never iframe)
+  // Pixeldrain multi-CDN direct / share / filesystem URL -> native HTML5 <video> with ordered India-friendly candidates (never iframe)
   const pdParsed = parsePixeldrainUrl(trimmed);
   if (pdParsed) {
     return {
       type: 'video',
       src: pdParsed.directStreamUrl,
       alternateStreamUrl: pdParsed.alternateStreamUrl,
+      candidateUrls: pdParsed.candidateUrls,
       provider: 'pixeldrain',
       mirrors: [],
       isDirectVideo: true,
@@ -1567,7 +1571,7 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     return { type: 'iframe', src: mirrors[mirrorIndex]?.url || mirrors[0].url, mirrors };
   }
 
-  // Voe (voe.sx) -> Strict HTTPS + voe.sx + /e/<video_id> embed validator
+  // Prime Embed Server -> Strict HTTPS + /e/<video_id> embed validator (no third-party branding in UI)
   const voeParsed = parseVoeEmbedUrl(trimmed);
   if (voeParsed) {
     if (!voeParsed.valid || !voeParsed.embedUrl) {
@@ -1576,7 +1580,7 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
         src: '',
         provider: 'voe',
         mirrors: [],
-        errorMessage: voeParsed.errorMessage || 'Invalid VOE.sx embed link.',
+        errorMessage: voeParsed.errorMessage || 'Invalid Prime Server embed link.',
         isDirectVideo: false,
         isExternalEmbed: true,
       };
@@ -1585,7 +1589,7 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
       type: 'iframe',
       src: voeParsed.embedUrl,
       provider: 'voe',
-      mirrors: [{ label: '🇮🇳 Main HD Server (VOE)', url: voeParsed.embedUrl }],
+      mirrors: [{ label: '🇮🇳 Prime HD Server', url: voeParsed.embedUrl }],
       isDirectVideo: false,
       isExternalEmbed: true,
     };

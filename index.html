@@ -96,11 +96,92 @@
         .afx-boot-shell{min-height:100vh;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#07070c;color:#f4f4f5;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:24px}
         .afx-boot-dot{width:14px;height:14px;border-radius:9999px;background:#e50914;animation:afx-boot-pulse 1.25s ease-in-out infinite}
         .afx-boot-label{font-size:13px;font-weight:700;letter-spacing:.04em;color:#f4f4f5}
+        .afx-boot-refresh-btn{display:none;margin-top:6px;padding:10px 18px;border-radius:9999px;border:1px solid rgba(255,30,86,.5);background:linear-gradient(135deg,#e50914,#ff1e56);color:#fff;font-size:12px;font-weight:800;letter-spacing:.03em;cursor:pointer;box-shadow:0 6px 20px rgba(229,9,20,.4)}
+        .afx-boot-refresh-btn.visible{display:inline-flex;align-items:center;gap:6px}
       </style>
       <div class="afx-boot-shell" role="status" aria-live="polite">
         <span class="afx-boot-dot" aria-hidden="true"></span>
         <span class="afx-boot-label">Loading AsiaFlix Prime...</span>
+        <button type="button" id="afx-boot-refresh-btn" class="afx-boot-refresh-btn">Tap to Refresh App</button>
       </div>
+      <script>
+        (function () {
+          var RECOVERY_KEY = 'afx_boot_recover_v4';
+          var VAULT_CACHE = 'asiaflix_offline_vault';
+          function isBootStillShowing() {
+            return Boolean(document.querySelector('.afx-boot-shell'));
+          }
+          function clearAppCachesAndUpdate() {
+            var tasks = [];
+            try {
+              if ('caches' in window && caches.keys) {
+                tasks.push(
+                  caches.keys().then(function (names) {
+                    return Promise.all(
+                      names
+                        .filter(function (n) { return n !== VAULT_CACHE; })
+                        .map(function (n) { return caches.delete(n); })
+                    );
+                  }).catch(function () {})
+                );
+              }
+            } catch (e) {}
+            try {
+              if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+                tasks.push(
+                  navigator.serviceWorker.getRegistrations().then(function (regs) {
+                    return Promise.all(
+                      regs.map(function (reg) {
+                        return reg.update ? reg.update().catch(function () {}) : Promise.resolve();
+                      })
+                    );
+                  }).catch(function () {})
+                );
+              }
+            } catch (e) {}
+            return Promise.all(tasks);
+          }
+          function triggerAutoRecovery() {
+            if (!isBootStillShowing()) return;
+            try {
+              if (sessionStorage.getItem(RECOVERY_KEY) === '1') return;
+              sessionStorage.setItem(RECOVERY_KEY, '1');
+            } catch (e) {}
+            clearAppCachesAndUpdate().finally(function () {
+              if (isBootStillShowing()) {
+                window.location.reload();
+              }
+            });
+          }
+          window.addEventListener('error', function (ev) {
+            if (!isBootStillShowing()) return;
+            var t = ev && ev.target;
+            var isAssetError = Boolean(t && (t.tagName === 'SCRIPT' || t.tagName === 'LINK'));
+            var msg = (ev && ev.message) || '';
+            if (isAssetError || /loading.*chunk|failed to fetch|dynamically imported module|syntaxerror/i.test(msg)) {
+              triggerAutoRecovery();
+            }
+          }, true);
+          var btn = document.getElementById('afx-boot-refresh-btn');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              btn.textContent = 'Refreshing...';
+              btn.disabled = true;
+              clearAppCachesAndUpdate().finally(function () {
+                window.location.reload();
+              });
+            });
+          }
+          setTimeout(function () {
+            if (isBootStillShowing()) triggerAutoRecovery();
+          }, 8000);
+          setTimeout(function () {
+            if (isBootStillShowing() && btn) {
+              btn.classList.add('visible');
+            }
+          }, 10000);
+        })();
+      </script>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

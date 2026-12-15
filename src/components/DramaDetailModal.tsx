@@ -61,6 +61,7 @@ import {
   Music,
   Smartphone,
   ExternalLink,
+  Mic,
 } from 'lucide-react';
 import {
   isAiringToday,
@@ -7577,6 +7578,35 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     );
   };
 
+  // Sleek Cinema Audio Attribution Credit Bar (shown below player & title on dubbed tracks only)
+  const renderDubbingCreditStrip = () => {
+    if (!isDubbedAudioTrack || !effectiveDubbedBy) return null;
+    const isFanDub = activeAudio.includes('Fan');
+    return (
+      <div className="w-full rounded-xl px-3.5 py-2.5 bg-gradient-to-r from-[#16101d] via-[#1f0e17] to-[#111320] border border-[#ff1e56]/25 shadow-[0_6px_24px_rgba(0,0,0,0.45)] flex items-center justify-between gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#e50914] to-[#ff2a85] text-white flex items-center justify-center shadow-[0_0_14px_rgba(229,9,20,0.55)] shrink-0">
+            <Mic className="w-3.5 h-3.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[9px] font-black uppercase tracking-[0.16em] text-amber-300/90 leading-tight">
+              {isFanDub ? 'FAN DUB CREDIT' : 'OFFICIAL AUDIO CREDIT'}
+            </div>
+            <div className="text-xs sm:text-[13px] font-extrabold text-white leading-snug break-words">
+              Dubbed by{' '}
+              <span className="bg-gradient-to-r from-amber-200 via-pink-200 to-white bg-clip-text text-transparent">
+                {effectiveDubbedBy}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[10px] font-bold text-zinc-200 flex items-center gap-1 shrink-0">
+          <span>{isFanDub ? '🎙️ Fan Dub' : '✨ Studio Hindi'}</span>
+        </div>
+      </div>
+    );
+  };
+
   // Dedicated Solid Control Deck & Inline Menus Strictly OUTSIDE and BELOW the 16:9 Video Screen
   const renderPlayerControlDeck = () => {
     if (!currentPlayingStream || isCinematicIntroPlaying || isTouchLocked || isMiniPlayer || isAgeRestrictedBlocked) {
@@ -10467,11 +10497,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     {effectiveSeasonSchedule}
                   </span>
                 )}
-                {isDubbedAudioTrack && effectiveDubbedBy && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
-                    <span>🎙️ Dubbed by {effectiveDubbedBy}</span>
-                  </span>
-                )}
               </div>
 
               {/* Series Title + Genre / Original Title Line */}
@@ -10485,6 +10510,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </p>
                 )}
               </div>
+
+              {renderDubbingCreditStrip()}
 
               {/* Compact Saved Resume CTA when viewer has unfinished progress */}
               {savedDramaProgress && savedDramaProgress.currentTime >= 2 && (
@@ -10597,11 +10624,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       ? 'FAN DUBBED'
                       : 'ORIGINAL'}
                   </span>
-                  {isDubbedAudioTrack && effectiveDubbedBy && (
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-200 truncate">
-                      🎙️ Dubbed by {effectiveDubbedBy}
-                    </span>
-                  )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -10629,6 +10651,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
 
             <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
+            {!isTouchLocked && isDubbedAudioTrack && effectiveDubbedBy && (
+              <div className="px-2 pt-2 bg-[#0b0d17]/65">
+                {renderDubbingCreditStrip()}
+              </div>
+            )}
             {!isTouchLocked && (
               <div className="px-2 py-1.5 bg-[#0b0d17]/65 backdrop-blur-xl border-t border-b border-white/10 space-y-1.5">
                 {/* Track & Cloud Server Pills (when available) */}
@@ -10979,12 +11006,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       <span>TOP 1 IN ASIAFLIX</span>
                     </span>
                   ) : null}
-
-                  {isDubbedAudioTrack && effectiveDubbedBy && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
-                      <span>🎙️ Dubbed by {effectiveDubbedBy}</span>
-                    </span>
-                  )}
                 </div>
 
                 <h2 className={`${getPosterTitleStyleClass(drama)} text-2xl sm:text-3xl lg:text-4xl`}>
@@ -10992,6 +11013,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </h2>
                 {drama.originalTitle && (
                   <p className="text-zinc-400 text-xs font-semibold mt-0.5">{drama.originalTitle}</p>
+                )}
+                {isDubbedAudioTrack && effectiveDubbedBy && (
+                  <div className="mt-3">
+                    {renderDubbingCreditStrip()}
+                  </div>
                 )}
               </div>
 
@@ -11144,11 +11170,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                                   : '💬 ORIGINAL'}
                               </span>
                             )}
-                            {isDubbedAudioTrack && effectiveDubbedBy && (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-black tracking-wide shrink-0">
-                                <span>🎙️ Dubbed by {effectiveDubbedBy}</span>
-                              </span>
-                            )}
                             {watchPartyRoom && (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#ff1e56]/25 border border-[#ff1e56]/50 text-pink-200 text-[10px] font-black uppercase tracking-wider shrink-0">
                                 <span>👯‍♂️ PARTY #{watchPartyRoom}</span>
@@ -11200,6 +11221,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             {/* LOWER STUDIO CONTROLS, EPISODES, ENGAGEMENT & DETAILS */}
             <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24">
               <div className={`mx-auto w-full space-y-6 p-3 sm:p-6 pt-3 ${isTheaterMode ? 'max-w-none' : 'max-w-[1600px]'}`}>
+                {!isTouchLocked && renderDubbingCreditStrip()}
                 <div className="rounded-2xl border border-white/15 bg-[#0b0d17]/65 backdrop-blur-2xl shadow-[0_12px_40px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col">
                   {!isTouchLocked && (
                     <>

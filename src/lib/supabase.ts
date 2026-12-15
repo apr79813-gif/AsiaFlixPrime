@@ -11,3 +11,5 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 export const ADMIN_EMAILS = ['asiaflixprime@gmail.com'];
 export const ADMIN_EMAIL = 'asiaflixprime@gmail.com';
+export const PARTNER_EMAIL = 'dramabypamir@gmail.com';
+export const PARTNER_EMAILS = ['dramabypamir@gmail.com'];

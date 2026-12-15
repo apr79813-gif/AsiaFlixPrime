@@ -200,6 +200,7 @@ export interface DramaItem {
   comingSoonAudios?: AudioType[]; // Audios promised or in dubbing phase but link not yet dropped
   issueText?: string;          // Column T: Reported / Active Issue
   issueFixedText?: string;     // Column U: Issue Fixed / Resolved
+  sourceOrigin?: 'primary' | 'partner';
   activeTrackSchedules?: Array<{
     key: 't1' | 't2' | 't3';
     audio: AudioType;

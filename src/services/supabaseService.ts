@@ -1,4 +1,4 @@
-import { supabase, ADMIN_EMAIL, ADMIN_EMAILS } from '../lib/supabase';
+import { supabase, ADMIN_EMAIL, ADMIN_EMAILS, PARTNER_EMAILS } from '../lib/supabase';
 import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, EpisodeItem, WatchlistEntry, SubtitleTrackItem, AsiaFlixUseVideoItem } from '../types/drama';
 import { formatPermanentTimestamp } from './scheduleHelper';
 import { parseSheetSubtitleCell, parseSheetAudioCell, normalizeUniversalAssetUrl } from './vipPlayerHelper';
@@ -533,6 +533,58 @@ export async function saveSheetSnapshotToSupabase(snapshotObj: Record<string, an
   }
 }
 
+export interface PartnerTelegramChannel {
+  id: string;
+  name: string;
+  handle: string;
+  url: string;
+  active: boolean;
+}
+
+export const DEFAULT_PRIMARY_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U/export?format=csv&gid=0';
+export const DEFAULT_PARTNER_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1mxo8DoOYxFhE2ir84zKzRgySUvvyrTmRGxUMOECoar8/edit?usp=sharing';
+
+export const DEFAULT_PARTNER_TELEGRAM_CHANNELS: PartnerTelegramChannel[] = [
+  {
+    id: 'partner-pamirkumar',
+    name: 'Pamir Kumar Official',
+    handle: '@pamirkumar',
+    url: 'https://t.me/pamirkumar',
+    active: true,
+  },
+  {
+    id: 'partner-pamirkmixx',
+    name: 'Pamir K Mixx',
+    handle: '@Pamirkmixx',
+    url: 'https://t.me/Pamirkmixx',
+    active: true,
+  },
+  {
+    id: 'partner-drama-mod',
+    name: 'Drama Mod',
+    handle: '@Drama_Mod',
+    url: 'https://t.me/Drama_Mod',
+    active: true,
+  },
+];
+
+export function sanitizeHttpUrl(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject malformed or dangerous schemes (javascript:, data:, etc.)
+  }
+  return '';
+}
+
 export interface AdConfig {
   enabled: boolean;
   banner728Key: string;
@@ -559,6 +611,9 @@ export interface AdConfig {
   audioWatermarkVolume?: number;
   defaultDubbedByName?: string;
   perSeriesDubbedByMap?: Record<string, string>;
+  primarySheetUrl?: string;
+  partnerSheetUrl?: string;
+  partnerChannels?: PartnerTelegramChannel[];
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -591,6 +646,9 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   audioWatermarkVolume: 0.22,
   defaultDubbedByName: 'AsiaFlix Prime',
   perSeriesDubbedByMap: {},
+  primarySheetUrl: DEFAULT_PRIMARY_SHEET_URL,
+  partnerSheetUrl: DEFAULT_PARTNER_SHEET_URL,
+  partnerChannels: DEFAULT_PARTNER_TELEGRAM_CHANNELS,
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -708,6 +766,34 @@ function normalizeAdConfig(raw: any): AdConfig {
     }
   }
 
+  const cleanPrimarySheetUrl = sanitizeHttpUrl(raw.primarySheetUrl) || DEFAULT_PRIMARY_SHEET_URL;
+  const cleanPartnerSheetUrl = sanitizeHttpUrl(raw.partnerSheetUrl) || DEFAULT_PARTNER_SHEET_URL;
+
+  const cleanPartnerChannels: PartnerTelegramChannel[] = Array.isArray(raw.partnerChannels)
+    ? raw.partnerChannels
+        .map((ch: any, idx: number): PartnerTelegramChannel | null => {
+          if (!ch || typeof ch !== 'object') return null;
+          const name = typeof ch.name === 'string' ? ch.name.trim().slice(0, 80) : '';
+          const rawHandle = typeof ch.handle === 'string' ? ch.handle.trim().slice(0, 60) : '';
+          const safeUrl = sanitizeHttpUrl(ch.url);
+          if (!name || !safeUrl) return null;
+          const handle = rawHandle
+            ? rawHandle.startsWith('@')
+              ? rawHandle
+              : `@${rawHandle}`
+            : `@${name.toLowerCase().replace(/[^a-z0-9_]/g, '') || `partner${idx + 1}`}`;
+          return {
+            id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim().slice(0, 64) : `partner-ch-${idx + 1}`,
+            name,
+            handle,
+            url: safeUrl,
+            active: ch.active !== undefined ? Boolean(ch.active) : true,
+          };
+        })
+        .filter((ch: PartnerTelegramChannel | null): ch is PartnerTelegramChannel => Boolean(ch))
+        .slice(0, 20)
+    : DEFAULT_PARTNER_TELEGRAM_CHANNELS.map((c) => ({ ...c }));
+
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : false,
     banner728Key: cleanKey || DEFAULT_AD_CONFIG.banner728Key,
@@ -742,6 +828,9 @@ function normalizeAdConfig(raw: any): AdConfig {
     audioWatermarkVolume: safeWatermarkVolume,
     defaultDubbedByName: cleanDefaultDubbedBy,
     perSeriesDubbedByMap: cleanPerSeriesDubbedByMap,
+    primarySheetUrl: cleanPrimarySheetUrl,
+    partnerSheetUrl: cleanPartnerSheetUrl,
+    partnerChannels: cleanPartnerChannels,
   };
 }
 
@@ -1263,20 +1352,21 @@ export async function saveUserWatchlistToSupabase(
   }
 }
 
-// Supabase Email & Password Login for Admin or User
+// Supabase Email & Password Login for Admin, Partner, or User
 export async function loginWithSupabaseAuth(email: string, password: string) {
   try {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
-    if (error) return { user: null, error: error.message };
+    if (error) return { user: null, isAdmin: false, isPartner: false, error: error.message };
 
     const userEmail = data.user?.email?.toLowerCase();
     const isAdmin = Boolean(userEmail && ADMIN_EMAILS.some((e) => e.toLowerCase() === userEmail));
-    return { user: data.user, isAdmin, error: null };
+    const isPartner = Boolean(userEmail && PARTNER_EMAILS.some((e) => e.toLowerCase() === userEmail));
+    return { user: data.user, isAdmin, isPartner, error: null };
   } catch (err: any) {
-    return { user: null, error: err?.message || 'Authentication failed' };
+    return { user: null, isAdmin: false, isPartner: false, error: err?.message || 'Authentication failed' };
   }
 }
 

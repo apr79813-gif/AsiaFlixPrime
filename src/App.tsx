@@ -125,8 +125,11 @@ import {
   signOutFromSupabase,
   syncAppUserProfileToSupabase,
   logUserInAppActivity,
+  DEFAULT_PRIMARY_SHEET_URL,
+  DEFAULT_PARTNER_SHEET_URL,
+  sanitizeHttpUrl,
 } from './services/supabaseService';
-import { ADMIN_EMAILS } from './lib/supabase';
+import { ADMIN_EMAILS, PARTNER_EMAILS } from './lib/supabase';
 import {
   isAppInstallEnabled,
   useAppInstallEnabled,
@@ -388,9 +391,12 @@ function AppContent() {
     }
   }, []);
 
-  // --- GOOGLE SHEETS DYNAMIC URL STATE ---
+  // --- GOOGLE SHEETS DYNAMIC URL STATE (PRIMARY + PARTNER) ---
   const [googleSheetUrl, setGoogleSheetUrl] = useState<string>(() => {
-    return safeStorageGet('asiaflix_google_sheet_url_v4') || SHEET_CSV_URL;
+    return safeStorageGet('asiaflix_google_sheet_url_v4') || getLocalAdConfig().primarySheetUrl || SHEET_CSV_URL;
+  });
+  const [partnerSheetUrl, setPartnerSheetUrl] = useState<string>(() => {
+    return safeStorageGet('asiaflix_partner_sheet_url_v1') || getLocalAdConfig().partnerSheetUrl || DEFAULT_PARTNER_SHEET_URL;
   });
 
   // --- CUSTOM BRAND LOGO URL (FROM SHEET OR SETTINGS) ---
@@ -1830,6 +1836,9 @@ function AppContent() {
     safeStorageRemove('asiaflix_admin_unlocked');
     return safeSessionGet('asiaflix_admin_session') === 'true';
   });
+  const [isPartnerAuthenticated, setIsPartnerAuthenticated] = useState<boolean>(() => {
+    return safeSessionGet('asiaflix_partner_session') === 'true';
+  });
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
     if (typeof window === 'undefined') return 'admin';
     return safeSessionGet('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
@@ -1844,6 +1853,16 @@ function AppContent() {
     safeSessionSet('asiaflix_admin_view_mode', 'admin');
   };
 
+  const handlePartnerAuthSuccess = () => {
+    setIsPartnerAuthenticated(true);
+    safeSessionSet('asiaflix_partner_session', 'true');
+  };
+
+  const handlePartnerAuthLogout = () => {
+    setIsPartnerAuthenticated(false);
+    safeSessionRemove('asiaflix_partner_session');
+  };
+
   const handleAdminAuthLogout = () => {
     setIsAdminAuthenticated(false);
     setAdminViewMode('admin');
@@ -1852,6 +1871,7 @@ function AppContent() {
     safeSessionRemove('asiaflix_admin_unlocked');
     safeSessionRemove('asiaflix_admin_view_mode');
     safeStorageRemove('asiaflix_admin_unlocked');
+    handlePartnerAuthLogout();
   };
 
   const handleSwitchAdminViewMode = (nextMode: 'admin' | 'user') => {
@@ -1940,6 +1960,10 @@ function AppContent() {
   useEffect(() => {
     safeStorageSet('asiaflix_google_sheet_url_v4', googleSheetUrl);
   }, [googleSheetUrl]);
+
+  useEffect(() => {
+    safeStorageSet('asiaflix_partner_sheet_url_v1', partnerSheetUrl);
+  }, [partnerSheetUrl]);
 
   useEffect(() => {
     safeStorageSet('asiaflix_telegram_bot_settings_v1', JSON.stringify(telegramBotSettings));
@@ -2612,6 +2636,8 @@ function AppContent() {
           safeStorageSet('asiaflix_logged_in_user_v1', JSON.stringify(userObj));
           if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
             handleAdminAuthSuccess();
+          } else if (PARTNER_EMAILS.some((p) => p.toLowerCase() === u.email!.toLowerCase())) {
+            handlePartnerAuthSuccess();
           }
           syncUserAccountWithSupabase(u.email, undefined, 'fetch').then((res) => {
             if (res.success && res.readNotifIds && res.readNotifIds.length > 0) {
@@ -2626,10 +2652,13 @@ function AppContent() {
       });
     }
 
-    // Sync Admin auth session unconditionally if an active Supabase Admin session exists
+    // Sync Admin / Partner auth session unconditionally if an active Supabase session exists
     getActiveSupabaseUser().then((u) => {
-      if (u?.email && ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
+      if (!u?.email) return;
+      if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
         handleAdminAuthSuccess();
+      } else if (PARTNER_EMAILS.some((p) => p.toLowerCase() === u.email!.toLowerCase())) {
+        handlePartnerAuthSuccess();
       }
     });
 
@@ -2769,6 +2798,12 @@ function AppContent() {
           if (sig !== lastAdConfigJsonRef.current) {
             lastAdConfigJsonRef.current = sig;
             setAdConfig(cfg);
+            if (cfg.primarySheetUrl && sanitizeHttpUrl(cfg.primarySheetUrl)) {
+              setGoogleSheetUrl(cfg.primarySheetUrl);
+            }
+            if (cfg.partnerSheetUrl && sanitizeHttpUrl(cfg.partnerSheetUrl)) {
+              setPartnerSheetUrl(cfg.partnerSheetUrl);
+            }
           }
         })
         .catch(() => {});
@@ -2877,6 +2912,12 @@ function AppContent() {
       if (sig !== lastAdConfigJsonRef.current) {
         lastAdConfigJsonRef.current = sig;
         setAdConfig(adRes.value);
+        if (adRes.value.primarySheetUrl && sanitizeHttpUrl(adRes.value.primarySheetUrl)) {
+          setGoogleSheetUrl(adRes.value.primarySheetUrl);
+        }
+        if (adRes.value.partnerSheetUrl && sanitizeHttpUrl(adRes.value.partnerSheetUrl)) {
+          setPartnerSheetUrl(adRes.value.partnerSheetUrl);
+        }
       }
     }
 
@@ -3257,68 +3298,99 @@ function AppContent() {
     return { episodes, movieStreamUrl };
   };
 
-  const fetchGoogleSheetData = async (
-    targetUrl?: string,
-    silentBackground = false
-  ): Promise<{ success: boolean; count?: number; error?: string }> => {
-    if (!silentBackground) {
-      setSheetSyncState((prev) => ({ ...prev, isSyncing: true }));
+  const parsePlannedEpisodesFromDetails = (detailsStr: string): number => {
+    if (!detailsStr) return 0;
+    const explicitMatch =
+      detailsStr.match(/\b(?:episodes?|eps?)\s*[:=\-]\s*(\d+)\b/i) ||
+      detailsStr.match(/(\d+)\s*(?:ep|eps|episode|episodes)\b/i);
+    if (explicitMatch) {
+      return parseInt(explicitMatch[1], 10) || 0;
     }
-    const rawUrl = targetUrl || googleSheetUrl || SHEET_CSV_URL;
-    const sheetIdMatch = rawUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-    const sheetId = sheetIdMatch ? sheetIdMatch[1] : '1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U';
+    if (!/\byear\b|\bstatus\b/i.test(detailsStr)) {
+      const fallbackMatch = detailsStr.match(/(\d+)/);
+      if (fallbackMatch) return parseInt(fallbackMatch[1], 10) || 0;
+    }
+    return 0;
+  };
+
+  const buildSheetCsvCandidates = (rawUrl: string, includeLocalFallback: boolean): string[] => {
+    const cleanRaw = sanitizeHttpUrl(rawUrl) || DEFAULT_PRIMARY_SHEET_URL;
+    const sheetIdMatch = cleanRaw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+    const gidMatch = cleanRaw.match(/[?&#]gid=(\d+)/);
+    const gid = gidMatch ? gidMatch[1] : '0';
     const ts = Date.now();
+    const candidates: string[] = [];
+    if (sheetIdMatch) {
+      const sheetId = sheetIdMatch[1];
+      candidates.push(
+        `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}&t=${ts}`,
+        `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}&t=${ts}`
+      );
+    } else {
+      const sep = cleanRaw.includes('?') ? '&' : '?';
+      candidates.push(`${cleanRaw}${sep}t=${ts}`);
+    }
+    if (includeLocalFallback) {
+      candidates.push('/assets/aistudio/AsiaFlix_Catalog_5a28a2f8');
+    }
+    return candidates;
+  };
 
-    const candidateUrls = [
-      `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=0&t=${ts}`,
-      `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=0&t=${ts}`,
-      `/assets/aistudio/AsiaFlix_Catalog_5a28a2f8`,
-    ];
-
-    try {
-      const tryFetchSheetCsv = async (perCandidateMs: number): Promise<string> => {
-        for (const candidate of candidateUrls) {
-          const abortCtrl = new AbortController();
-          const timeoutId = window.setTimeout(() => abortCtrl.abort(), perCandidateMs);
-          try {
-            const res = await fetch(candidate, { cache: 'no-store', signal: abortCtrl.signal });
-            if (res.ok) {
-              const body = await res.text();
-              if (body && body.length >= 50 && !body.trim().startsWith('<!DOCTYPE') && !body.trim().startsWith('<html')) {
-                return body;
-              }
-            }
-          } catch {
-            // Silent fallback
-          } finally {
-            window.clearTimeout(timeoutId);
+  const tryFetchSheetCsvFromCandidates = async (
+    candidateUrls: string[],
+    perCandidateMs: number
+  ): Promise<string> => {
+    for (const candidate of candidateUrls) {
+      const abortCtrl = new AbortController();
+      const timeoutId = window.setTimeout(() => abortCtrl.abort(), perCandidateMs);
+      try {
+        const res = await fetch(candidate, { cache: 'no-store', signal: abortCtrl.signal });
+        if (res.ok) {
+          const body = await res.text();
+          if (body && body.length >= 50 && !body.trim().startsWith('<!DOCTYPE') && !body.trim().startsWith('<html')) {
+            return body;
           }
         }
-        return '';
+      } catch {
+        // Silent fallback
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    }
+    return '';
+  };
+
+  const parseSheetCsvToDramas = (
+    csvText: string,
+    origin: 'primary' | 'partner'
+  ): {
+    dramas: DramaItem[];
+    heroBanners: HeroBannerSlide[];
+    asiaFlixUseVideos: AsiaFlixUseVideoItem[];
+    hasAsiaFlixUseCol: boolean;
+    foundOfficialApkUrl: string;
+    foundNotice: string;
+    foundLogoUrl: string;
+    foundTrendingTitles: string[];
+  } => {
+    const rows = parseCSV(csvText);
+    if (rows.length < 2) {
+      return {
+        dramas: [],
+        heroBanners: [],
+        asiaFlixUseVideos: [],
+        hasAsiaFlixUseCol: false,
+        foundOfficialApkUrl: '',
+        foundNotice: '',
+        foundLogoUrl: '',
+        foundTrendingTitles: [],
       };
+    }
 
-      let text = await tryFetchSheetCsv(8000);
-      if (!text) {
-        // 1 automatic silent retry before giving up so transient slow connections preserve episodes & streams
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
-        text = await tryFetchSheetCsv(7500);
-      }
-
-      if (!text) {
-        setSheetSyncState((prev) => ({ ...prev, isSyncing: false, error: 'Failed to fetch catalog.' }));
-        return { success: false, error: 'Google Sheet fetch failed and local catalog unavailable.' };
-      }
-
-      const rows = parseCSV(text);
-      if (rows.length < 2) {
-        setSheetSyncState((prev) => ({ ...prev, isSyncing: false, error: 'No rows in sheet.' }));
-        return { success: false, error: 'Google Sheet khali hai ya koi rows nahi mili.' };
-      }
-
-      // Find header row dynamically (by looking for the row where a cell equals 'title')
-      let headerRowIdx = rows.findIndex((row) => row.some((cell) => cell.trim().toLowerCase() === 'title'));
-      if (headerRowIdx === -1) headerRowIdx = 0;
-      const header = rows[headerRowIdx].map((h) => h.toLowerCase().trim());
+    // Find header row dynamically (by looking for the row where a cell equals 'title')
+    let headerRowIdx = rows.findIndex((row) => row.some((cell) => cell.trim().toLowerCase() === 'title'));
+    if (headerRowIdx === -1) headerRowIdx = 0;
+    const header = rows[headerRowIdx].map((h) => h.toLowerCase().trim());
 
       const findHeaderCol = (matchers: Array<(h: string) => boolean>, fallbackIdx = -1): number => {
         for (const matcher of matchers) {
@@ -3481,9 +3553,6 @@ function AppContent() {
           foundLogoUrl = rawLogo;
         }
       }
-
-      if (foundNotice) setMarqueeText(foundNotice);
-      if (foundLogoUrl) setCustomLogoUrl(foundLogoUrl);
 
       const parsedDramasMap = new Map<string, DramaItem>();
       const parsedHeroBanners: HeroBannerSlide[] = [];
@@ -3684,20 +3753,37 @@ function AppContent() {
           titleLower.includes('dhamaal');
         const isFilm = catLower.includes('movie') || catLower.includes('film') || catLower.includes('bolly') || catLower.includes('holly') ||
           subLower.includes('movie') || subLower.includes('film') ||
-          Boolean(detailsRaw && detailsRaw.includes(':') && !detailsRaw.toLowerCase().includes('ep'));
+          Boolean(detailsRaw && /\b\d{1,2}:\d{2}(?::\d{2})?\b/.test(detailsRaw) && !detailsRaw.toLowerCase().includes('ep'));
 
         let dramaCategory: DramaCategory = 'K-Drama';
         if (isHollyBollyRow) dramaCategory = 'Hollywood / Bollywood';
-        else if (catLower.includes('c-drama') || catLower.includes('chinese')) dramaCategory = 'C-Drama';
         else if (catLower.includes('movie') || catLower.includes('film')) dramaCategory = 'Asian Movies';
-        else if (catLower.includes('k-drama') || catLower.includes('korean')) dramaCategory = 'K-Drama';
-        else dramaCategory = 'Other Series';
+        else if (
+          catLower.includes('c-drama') ||
+          catLower.includes('chinese') ||
+          catLower.includes('china') ||
+          catLower.includes('mandarin') ||
+          countryLower.includes('china') ||
+          countryLower.includes('chinese') ||
+          countryLower.includes('mandarin')
+        ) {
+          dramaCategory = 'C-Drama';
+        } else if (
+          catLower.includes('k-drama') ||
+          catLower.includes('korean') ||
+          catLower.includes('korea') ||
+          countryLower.includes('korea')
+        ) {
+          dramaCategory = 'K-Drama';
+        } else {
+          dramaCategory = 'Other Series';
+        }
 
         // Preserve specific label (like J-Drama, Thai Drama) in subCategory if not explicitly given
         const effectiveSubCategory = subCategory || (
-          catLower.includes('j-drama') || catLower.includes('japan')
+          catLower.includes('j-drama') || catLower.includes('japanese') || catLower.includes('japan') || countryLower.includes('japan')
             ? 'J-Drama'
-            : catLower.includes('thai') || catLower.includes('t-drama')
+            : catLower.includes('thai') || catLower.includes('t-drama') || catLower.includes('thailand') || countryLower.includes('thai')
             ? 'Thai Drama'
             : categoryRaw && !['K-Drama', 'C-Drama', 'Other Series'].includes(categoryRaw)
             ? categoryRaw
@@ -3752,8 +3838,13 @@ function AppContent() {
           ? extractFirstUrl(tOrig)
           : 'https://t.me/+grgdiwbNL6owZWE1';
 
-        const yearMatch = cleanTitle.match(/\b(20\d\d)\b/);
-        const releaseYear = yearMatch ? parseInt(yearMatch[1], 10) : 2026;
+        const titleYearMatch = cleanTitle.match(/\b(19\d\d|20\d\d)\b/);
+        const detailsYearMatch = detailsRaw.match(/\byear\s*[:=\-]?\s*(19\d\d|20\d\d)\b/i);
+        const releaseYear = titleYearMatch
+          ? parseInt(titleYearMatch[1], 10)
+          : detailsYearMatch
+          ? parseInt(detailsYearMatch[1], 10)
+          : 2026;
 
         // Parse multi-line or single episode links + Es1/Es2/Es3 stream links from all 3 columns
         const hindiParsed = hasHindiHttp
@@ -3970,12 +4061,8 @@ function AppContent() {
           });
         }
 
-        // Parse total planned episodes from Details (e.g. "10 Episodes" -> 10, "24 Episodes" -> 24)
-        let plannedTotal = 0;
-        if (detailsRaw) {
-          const m = detailsRaw.match(/(\d+)\s*(?:ep|episode)/i) || detailsRaw.match(/(\d+)/);
-          if (m) plannedTotal = parseInt(m[1], 10);
-        }
+        // Parse total planned episodes from Details (supports both "16 Episodes" and "Year: 2024, Episodes: 40, Status: ...")
+        const plannedTotal = parsePlannedEpisodesFromDetails(detailsRaw);
 
         const computeTrackStats = (eps: EpisodeItem[]) => {
           let maxEp = 0;
@@ -4119,8 +4206,11 @@ function AppContent() {
         const hasExplicitEpNumbers = overallStats.hasExplicitEp;
         const hasSingleFullPack = overallStats.isFullPack;
 
-        // AUTOMATIC STATUS DETECTION (Requirement 3):
-        // Single direct pack links (without explicit Ep tags) or full series links -> Completed (Full Series)
+        // AUTOMATIC STATUS DETECTION + structured Details Status fallback:
+        const statusColRaw = statusIdx >= 0 ? row[statusIdx]?.trim() || '' : '';
+        const detailsStatusFragment = detailsRaw.match(/\bstatus\s*[:=\-]?\s*([^\n;]+)/i)?.[1]?.trim() || '';
+        const effectiveStatusSource = statusColRaw || detailsStatusFragment;
+
         let dramaStatus: DramaStatus = 'Completed (Full Series)';
         let statusText = isFilm ? 'Completed (Full Movie)' : 'Completed (Full Series)';
 
@@ -4130,12 +4220,18 @@ function AppContent() {
         } else if (isFilm) {
           dramaStatus = 'Completed (Full Series)';
           statusText = 'Completed (Full Movie)';
+        } else if (/completed|complete|finished|full\s*series/i.test(effectiveStatusSource) && !/ongoing|coming\s*soon/i.test(effectiveStatusSource)) {
+          dramaStatus = 'Completed (Full Series)';
+          statusText = 'Completed (Full Series)';
         } else if (hasExplicitEpNumbers && plannedTotal > 0 && maxUploadedEp < plannedTotal && !hasSingleFullPack) {
           dramaStatus = 'Now Streaming (Ongoing)';
           statusText = `Now Streaming Ep ${maxUploadedEp}`;
         } else if (hasExplicitEpNumbers && plannedTotal === 0 && maxUploadedEp > 0 && !hasSingleFullPack) {
           dramaStatus = 'Now Streaming (Ongoing)';
           statusText = `Now Streaming Ep ${maxUploadedEp}`;
+        } else if (/ongoing|airing|streaming/i.test(effectiveStatusSource)) {
+          dramaStatus = 'Now Streaming (Ongoing)';
+          statusText = 'Now Streaming (Ongoing)';
         } else {
           dramaStatus = 'Completed (Full Series)';
           statusText = 'Completed (Full Series)';
@@ -4391,11 +4487,7 @@ function AppContent() {
             prev.totalEpisodes = prev.episodes.length;
           }
           // Recompute activeTrackSchedules for merged item
-          let prevPlannedTotal = 0;
-          if (prev.details) {
-            const pm = prev.details.match(/(\d+)\s*(?:ep|episode)/i) || prev.details.match(/(\d+)/);
-            if (pm) prevPlannedTotal = parseInt(pm[1], 10);
-          }
+          const prevPlannedTotal = prev.details ? parsePlannedEpisodesFromDetails(prev.details) : 0;
           prev.activeTrackSchedules = parseActiveTrackSchedules(
             prev.schedule || '',
             prev.episodes,
@@ -4584,6 +4676,7 @@ function AppContent() {
           isMovie: isFilm,
           issueText: issueVal || undefined,
           issueFixedText: issueFixedVal || undefined,
+          sourceOrigin: origin,
         };
 
         parsedDramasMap.set(dramaId, item);
@@ -4687,38 +4780,226 @@ function AppContent() {
         dramaObj.seasons = sortedSeasons.length > 1 ? sortedSeasons : undefined;
       });
 
-      if (asiaFlixUseIdx >= 0) {
-        const seenUseUrls = new Set<string>();
-        const dedupedUseVideos = collectedAsiaFlixUseVideos.filter((v) => {
-          const key = (v.url || '').trim();
-          if (!key || seenUseUrls.has(key)) return false;
-          seenUseUrls.add(key);
-          return true;
-        });
-        setAsiaFlixUseVideos(dedupedUseVideos);
+    const seenUseUrls = new Set<string>();
+    const dedupedUseVideos = collectedAsiaFlixUseVideos.filter((v) => {
+      const key = (v.url || '').trim();
+      if (!key || seenUseUrls.has(key)) return false;
+      seenUseUrls.add(key);
+      return true;
+    });
+
+    return {
+      dramas: Array.from(parsedDramasMap.values()),
+      heroBanners: parsedHeroBanners,
+      asiaFlixUseVideos: dedupedUseVideos,
+      hasAsiaFlixUseCol: asiaFlixUseIdx >= 0,
+      foundOfficialApkUrl,
+      foundNotice,
+      foundLogoUrl,
+      foundTrendingTitles,
+    };
+  };
+
+  const fetchGoogleSheetData = async (
+    targetUrl?: string,
+    silentBackground = false,
+    targetPartnerUrl?: string
+  ): Promise<{ success: boolean; count?: number; error?: string }> => {
+    if (!silentBackground) {
+      setSheetSyncState((prev) => ({ ...prev, isSyncing: true }));
+    }
+    const rawPrimaryUrl = targetUrl || googleSheetUrl || adConfig.primarySheetUrl || SHEET_CSV_URL;
+    const rawPartnerUrl = targetPartnerUrl || partnerSheetUrl || adConfig.partnerSheetUrl || DEFAULT_PARTNER_SHEET_URL;
+
+    const primaryCandidates = buildSheetCsvCandidates(rawPrimaryUrl, true);
+    const partnerCandidates = sanitizeHttpUrl(rawPartnerUrl)
+      ? buildSheetCsvCandidates(rawPartnerUrl, false)
+      : [];
+
+    try {
+      const fetchPrimaryWithRetry = async () => {
+        let text = await tryFetchSheetCsvFromCandidates(primaryCandidates, 8000);
+        if (!text) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
+          text = await tryFetchSheetCsvFromCandidates(primaryCandidates, 7500);
+        }
+        return text;
+      };
+
+      const fetchPartnerSafe = async () => {
+        if (partnerCandidates.length === 0) return '';
+        return await tryFetchSheetCsvFromCandidates(partnerCandidates, 8000);
+      };
+
+      const [text, partnerText] = await Promise.all([fetchPrimaryWithRetry(), fetchPartnerSafe()]);
+
+      if (!text) {
+        setSheetSyncState((prev) => ({ ...prev, isSyncing: false, error: 'Failed to fetch catalog.' }));
+        return { success: false, error: 'Google Sheet fetch failed and local catalog unavailable.' };
+      }
+
+      const primaryParsed = parseSheetCsvToDramas(text, 'primary');
+      if (primaryParsed.dramas.length === 0) {
+        setSheetSyncState((prev) => ({ ...prev, isSyncing: false, error: 'No rows in sheet.' }));
+        return { success: false, error: 'Google Sheet khali hai ya koi rows nahi mili.' };
+      }
+
+      const partnerParsed = partnerText
+        ? parseSheetCsvToDramas(partnerText, 'partner')
+        : {
+            dramas: [],
+            heroBanners: [],
+            asiaFlixUseVideos: [],
+            hasAsiaFlixUseCol: false,
+            foundOfficialApkUrl: '',
+            foundNotice: '',
+            foundLogoUrl: '',
+            foundTrendingTitles: [],
+          };
+
+      if (primaryParsed.foundNotice) setMarqueeText(primaryParsed.foundNotice);
+      if (primaryParsed.foundLogoUrl) setCustomLogoUrl(primaryParsed.foundLogoUrl);
+
+      if (primaryParsed.hasAsiaFlixUseCol) {
+        setAsiaFlixUseVideos(primaryParsed.asiaFlixUseVideos);
         try {
-          localStorage.setItem('asiaflix_use_videos_v1', JSON.stringify(dedupedUseVideos));
+          localStorage.setItem('asiaflix_use_videos_v1', JSON.stringify(primaryParsed.asiaFlixUseVideos));
         } catch {
           // ignore storage quota errors
         }
       }
 
-      if (foundOfficialApkUrl) {
-        handleUpdateCustomApkUrl(foundOfficialApkUrl);
+      if (primaryParsed.foundOfficialApkUrl) {
+        handleUpdateCustomApkUrl(primaryParsed.foundOfficialApkUrl);
       }
 
-      // 100% strict control from Google Sheet: reverse parsedHeroBanners so newest added slide appears first
-      if (parsedHeroBanners.length > 0) {
-        parsedHeroBanners.reverse();
-        const bannerSig = JSON.stringify(parsedHeroBanners.map((b) => `${b.id}:${b.backdropUrl}:${b.backdropUrl2 || ''}`));
+      // 100% strict control from Primary Google Sheet: reverse parsedHeroBanners so newest added slide appears first
+      if (primaryParsed.heroBanners.length > 0) {
+        const nextBanners = [...primaryParsed.heroBanners].reverse();
+        const bannerSig = JSON.stringify(nextBanners.map((b) => `${b.id}:${b.backdropUrl}:${b.backdropUrl2 || ''}`));
         if (bannerSig !== lastHeroBannersSigRef.current) {
           lastHeroBannersSigRef.current = bannerSig;
-          setHeroBanners(parsedHeroBanners);
+          setHeroBanners(nextBanners);
         }
       }
 
-      // Reverse catalog array so the bottom-most row of the Google Sheet appears FIRST (#1) everywhere
-      const uniqueParsed = Array.from(parsedDramasMap.values()).reverse();
+      // STRICT PRIMARY-FIRST MERGE BY NORMALIZED TITLE SLUG:
+      // Primary metadata & episodes are 100% protected; Partner only adds non-duplicate missing episodes/tracks
+      // or introduces net-new Partner-only series (tagged sourceOrigin: 'partner').
+      const primaryOrdered = [...primaryParsed.dramas].reverse();
+      const primarySlugMap = new Map<string, DramaItem>();
+      const getDramaSlugKey = (item: DramaItem) =>
+        (item.id || '')
+          .replace(/^sheet-/, '')
+          .toLowerCase()
+          .trim() ||
+        item.title
+          .toLowerCase()
+          .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, '')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+
+      primaryOrdered.forEach((d) => {
+        primarySlugMap.set(getDramaSlugKey(d), d);
+      });
+
+      const partnerOnlyDramas: DramaItem[] = [];
+      const partnerOrdered = [...partnerParsed.dramas].reverse();
+
+      partnerOrdered.forEach((pItem) => {
+        const slugKey = getDramaSlugKey(pItem);
+        const primaryMatch = primarySlugMap.get(slugKey);
+        if (!primaryMatch) {
+          partnerOnlyDramas.push({ ...pItem, sourceOrigin: 'partner' });
+          return;
+        }
+
+        // Fill only missing track telegram URLs & movie streams; never overwrite Primary values
+        if (pItem.telegramHindi && !primaryMatch.telegramHindi) {
+          primaryMatch.telegramHindi = pItem.telegramHindi;
+        }
+        if (pItem.telegramFanDub && !primaryMatch.telegramFanDub) {
+          primaryMatch.telegramFanDub = pItem.telegramFanDub;
+        }
+        if (pItem.telegramOrig && !primaryMatch.telegramOrig) {
+          primaryMatch.telegramOrig = pItem.telegramOrig;
+        }
+        if (pItem.movieStreamLink && !primaryMatch.movieStreamLink) {
+          primaryMatch.movieStreamLink = pItem.movieStreamLink;
+        }
+        if (pItem.movieFanDubStreamLink && !primaryMatch.movieFanDubStreamLink) {
+          primaryMatch.movieFanDubStreamLink = pItem.movieFanDubStreamLink;
+        }
+        if (pItem.movieEngSubStreamLink && !primaryMatch.movieEngSubStreamLink) {
+          primaryMatch.movieEngSubStreamLink = pItem.movieEngSubStreamLink;
+        }
+
+        // Append non-duplicate episodes/tracks from Partner row without altering existing Primary episodes
+        const makeEpSignature = (ep: EpisodeItem) => {
+          const epVal = String(ep.episodeNumber).trim().toLowerCase();
+          const audVal = String(ep.audio).toLowerCase().replace('fan dubbed', 'hindi fan dubbed');
+          return `${ep.seasonNumber || 1}::${audVal}::${epVal}`;
+        };
+
+        const existingEpBySig = new Map<string, EpisodeItem>();
+        primaryMatch.episodes.forEach((ep) => {
+          existingEpBySig.set(makeEpSignature(ep), ep);
+        });
+
+        let addedNewPartnerEp = false;
+        pItem.episodes.forEach((pEp) => {
+          const sig = makeEpSignature(pEp);
+          const existingPrimaryEp = existingEpBySig.get(sig);
+          if (!existingPrimaryEp) {
+            const clonedEp: EpisodeItem = {
+              ...pEp,
+              id: pEp.id.startsWith('partner-') ? pEp.id : `partner-${pEp.id}`,
+            };
+            primaryMatch.episodes.push(clonedEp);
+            existingEpBySig.set(sig, clonedEp);
+            if (!primaryMatch.availableAudios.includes(clonedEp.audio)) {
+              primaryMatch.availableAudios.push(clonedEp.audio);
+            }
+            addedNewPartnerEp = true;
+          } else {
+            if (pEp.streamLink && !existingPrimaryEp.streamLink) existingPrimaryEp.streamLink = pEp.streamLink;
+            if (pEp.hindiFanDubStreamLink && !existingPrimaryEp.hindiFanDubStreamLink) existingPrimaryEp.hindiFanDubStreamLink = pEp.hindiFanDubStreamLink;
+            if (pEp.engSubStreamLink && !existingPrimaryEp.engSubStreamLink) existingPrimaryEp.engSubStreamLink = pEp.engSubStreamLink;
+            if (pEp.hindiCustomAudioLink && !existingPrimaryEp.hindiCustomAudioLink) existingPrimaryEp.hindiCustomAudioLink = pEp.hindiCustomAudioLink;
+            if (pEp.fanDubCustomAudioLink && !existingPrimaryEp.fanDubCustomAudioLink) existingPrimaryEp.fanDubCustomAudioLink = pEp.fanDubCustomAudioLink;
+            if (pEp.origCustomAudioLink && !existingPrimaryEp.origCustomAudioLink) existingPrimaryEp.origCustomAudioLink = pEp.origCustomAudioLink;
+            if (pEp.telegramUrl && !existingPrimaryEp.telegramUrl) existingPrimaryEp.telegramUrl = pEp.telegramUrl;
+          }
+        });
+
+        pItem.availableAudios.forEach((aud) => {
+          if (!primaryMatch.availableAudios.includes(aud)) {
+            const hasPlayableTrack = primaryMatch.episodes.some((ep) => {
+              if (aud === 'Hindi Dubbed') return ep.audio === 'Hindi Dubbed' && Boolean(ep.streamLink || ep.telegramUrl);
+              if (aud === 'Hindi Fan Dubbed' || aud === 'Fan Dubbed') {
+                return (ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed') && Boolean(ep.hindiFanDubStreamLink || ep.telegramUrl);
+              }
+              return ep.audio === 'Original / Eng Sub' && Boolean(ep.engSubStreamLink || ep.telegramUrl);
+            });
+            if (hasPlayableTrack) primaryMatch.availableAudios.push(aud);
+          }
+        });
+
+        if (addedNewPartnerEp) {
+          primaryMatch.episodes.sort((a, b) => {
+            const sDiff = (a.seasonNumber || 1) - (b.seasonNumber || 1);
+            if (sDiff !== 0) return sDiff;
+            const aNum = typeof a.episodeNumber === 'number' ? a.episodeNumber : parseInt(String(a.episodeNumber), 10);
+            const bNum = typeof b.episodeNumber === 'number' ? b.episodeNumber : parseInt(String(b.episodeNumber), 10);
+            if (!Number.isNaN(aNum) && !Number.isNaN(bNum)) return aNum - bNum;
+            if (!Number.isNaN(aNum)) return -1;
+            if (!Number.isNaN(bNum)) return 1;
+            return 0;
+          });
+        }
+      });
+
+      const uniqueParsed = [...primaryOrdered, ...partnerOnlyDramas];
       const prevValidCount = dramasRef.current.length || loadCachedCatalog()?.length || 0;
       if (prevValidCount > 0 && uniqueParsed.length < Math.ceil(prevValidCount * 0.5)) {
         setSheetSyncState((prev) => ({
@@ -5328,8 +5609,19 @@ function AppContent() {
   };
 
   const handleUpdateGoogleSheetUrl = async (newUrl: string) => {
-    setGoogleSheetUrl(newUrl);
-    return await fetchGoogleSheetData(newUrl);
+    const clean = sanitizeHttpUrl(newUrl) || newUrl.trim();
+    setGoogleSheetUrl(clean);
+    const nextCfg: AdConfig = { ...adConfig, primarySheetUrl: clean };
+    void handleUpdateAdConfig(nextCfg);
+    return await fetchGoogleSheetData(clean, false, partnerSheetUrl);
+  };
+
+  const handleUpdatePartnerSheetUrl = async (newUrl: string) => {
+    const clean = sanitizeHttpUrl(newUrl) || newUrl.trim();
+    setPartnerSheetUrl(clean);
+    const nextCfg: AdConfig = { ...adConfig, partnerSheetUrl: clean };
+    void handleUpdateAdConfig(nextCfg);
+    return await fetchGoogleSheetData(googleSheetUrl, false, clean);
   };
 
   const handleSubscribeDubAlert = (dramaTitle: string, audio: string) => {
@@ -6672,6 +6964,7 @@ function AppContent() {
                 onOpenSupport={() => setIsSupportOpen(true)}
                 onOpenRequest={() => setIsRequestOpen(true)}
                 onOpenAdmin={handleAdminEntryTrigger}
+                partnerChannels={adConfig.partnerChannels}
               />
 
               {/* Bottom nav rendered globally for Installed App Mode below so 1-tap switching works from any open modal */}
@@ -6687,6 +6980,7 @@ function AppContent() {
                 selectedAudio={selectedAudio}
                 selectedStatus={selectedStatus}
                 isAdminAuthenticated={effectiveAdminUi}
+                partnerChannels={adConfig.partnerChannels}
                 onGoHome={handleGoHome}
                 onOpenSearch={() => setIsInstantSearchOpen(true)}
                 onOpenWatchlist={() => setIsWatchlistOpen(true)}
@@ -7168,6 +7462,7 @@ function AppContent() {
         onOpenSupport={() => setIsSupportOpen(true)}
         onOpenRequest={() => setIsRequestOpen(true)}
         onOpenAdmin={handleAdminEntryTrigger}
+        partnerChannels={adConfig.partnerChannels}
       />
 
       {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE MODE: Home, Guide, Search ONLY) */}
@@ -7235,7 +7530,7 @@ function AppContent() {
         onSelectDrama={handleOpenDrama}
       />
 
-      {/* 7. Admin Studio Modal */}
+      {/* 7. Admin / Partner Studio Modal */}
       {isAdminOpen && (
         <AdminStudioModal
           isOpen={isAdminOpen}
@@ -7253,10 +7548,15 @@ function AppContent() {
           onUpdateHeroBanners={setHeroBanners}
           initialTab={adminInitialTab}
           isAuthenticatedParent={isAdminAuthenticated}
+          isPartnerOnly={isPartnerAuthenticated && !isAdminAuthenticated}
+          isPartnerAuthenticated={isPartnerAuthenticated}
           onAuthSuccess={handleAdminAuthSuccess}
+          onPartnerAuthSuccess={handlePartnerAuthSuccess}
           onAuthLogout={handleAdminAuthLogout}
           googleSheetUrl={googleSheetUrl}
           onUpdateGoogleSheetUrl={handleUpdateGoogleSheetUrl}
+          partnerSheetUrl={partnerSheetUrl}
+          onUpdatePartnerSheetUrl={handleUpdatePartnerSheetUrl}
           telegramBotSettings={telegramBotSettings}
           onUpdateTelegramBotSettings={setTelegramBotSettings}
           adConfig={adConfig}
@@ -7845,9 +8145,19 @@ function AppContent() {
           if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
         }}
         isAppInstalled={isAppInstalled}
-        onOpenAdmin={() => setIsAdminOpen(true)}
+        onOpenAdmin={() => {
+          setAdminInitialTab('menu');
+          setIsAdminOpen(true);
+        }}
         onAdminAuthSuccess={handleAdminAuthSuccess}
         isAdminAuthenticated={effectiveAdminUi}
+        onPartnerAuthSuccess={handlePartnerAuthSuccess}
+        isPartnerAuthenticated={isPartnerAuthenticated}
+        onOpenPartnerStudio={() => {
+          setAdminInitialTab('sheets');
+          setIsAdminOpen(true);
+        }}
+        partnerChannels={adConfig.partnerChannels}
         customLogoUrl={customLogoUrl}
         unreadNotifsCount={unreadCount}
         onOpenNotifications={() => setIsNotificationsOpen(true)}

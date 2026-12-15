@@ -74,6 +74,10 @@ import {
   UserActivityLogRow,
   AdConfig,
   DEFAULT_AD_CONFIG,
+  DEFAULT_PARTNER_SHEET_URL,
+  DEFAULT_PARTNER_TELEGRAM_CHANNELS,
+  PartnerTelegramChannel,
+  sanitizeHttpUrl,
   saveAdConfigToSupabase
 } from '../services/supabaseService';
 import {
@@ -173,10 +177,15 @@ interface AdminStudioModalProps {
     | 'ads'
     | 'security';
   onAuthSuccess?: () => void;
+  onPartnerAuthSuccess?: () => void;
   onAuthLogout?: () => void;
   isAuthenticatedParent?: boolean;
+  isPartnerOnly?: boolean;
+  isPartnerAuthenticated?: boolean;
   googleSheetUrl?: string;
   onUpdateGoogleSheetUrl?: (url: string) => Promise<{ success: boolean; count?: number; error?: string }>;
+  partnerSheetUrl?: string;
+  onUpdatePartnerSheetUrl?: (url: string) => Promise<{ success: boolean; count?: number; error?: string }>;
   telegramBotSettings?: TelegramBotSettings;
   onUpdateTelegramBotSettings?: (settings: TelegramBotSettings) => void;
   adConfig?: AdConfig;
@@ -202,10 +211,15 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   onUpdateHeroBanners,
   initialTab = 'menu',
   onAuthSuccess,
+  onPartnerAuthSuccess,
   onAuthLogout,
   isAuthenticatedParent = false,
+  isPartnerOnly = false,
+  isPartnerAuthenticated = false,
   googleSheetUrl = '',
   onUpdateGoogleSheetUrl,
+  partnerSheetUrl = '',
+  onUpdatePartnerSheetUrl,
   telegramBotSettings,
   onUpdateTelegramBotSettings,
   adConfig,
@@ -214,7 +228,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   onUpdateCustomApkUrl,
   customLogoUrl,
 }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState(Boolean(isAuthenticatedParent));
+  const [isAuthenticated, setIsAuthenticated] = useState(
+    Boolean(isAuthenticatedParent || isPartnerAuthenticated)
+  );
+  const [sessionIsPartnerOnly, setSessionIsPartnerOnly] = useState<boolean>(Boolean(isPartnerOnly));
+  const effectivePartnerOnly = Boolean(isPartnerOnly || (sessionIsPartnerOnly && !isAuthenticatedParent));
   const [authMethod, setAuthMethod] = useState<'pin' | 'password'>('password');
   const [pinInput, setPinInput] = useState('');
   const [showPinInput, setShowPinInput] = useState(false);
@@ -239,7 +257,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     | 'supabase'
     | 'ads'
     | 'security'
-  >(initialTab || 'menu');
+  >(Boolean(isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent)) ? 'sheets' : initialTab || 'menu');
 
   const appInstallEnabled = useAppInstallEnabled();
   const appLockState = useAppLockState();
@@ -319,10 +337,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen && activeTab === 'users') {
+    if (isOpen && !effectivePartnerOnly && activeTab === 'users') {
       void refreshAppUsersDirectory();
     }
-  }, [isOpen, activeTab]);
+  }, [isOpen, effectivePartnerOnly, activeTab]);
   const [isPostingVega, setIsPostingVega] = useState(false);
   const [vegaPostLog, setVegaPostLog] = useState<string | null>(null);
   const [broadcastingSeriesId, setBroadcastingSeriesId] = useState<string | null>(null);
@@ -387,10 +405,31 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     }
   };
 
-  // Google Sheets Local State
+  // Google Sheets Local State (Primary + Partner)
   const [sheetUrlDraft, setSheetUrlDraft] = useState(googleSheetUrl);
   const [isSyncingSheet, setIsSyncingSheet] = useState(false);
   const [sheetSyncFeedback, setSheetSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [partnerSheetUrlDraft, setPartnerSheetUrlDraft] = useState(
+    partnerSheetUrl || adConfig?.partnerSheetUrl || DEFAULT_PARTNER_SHEET_URL
+  );
+  const [isSyncingPartnerSheet, setIsSyncingPartnerSheet] = useState(false);
+  const [partnerSheetSyncFeedback, setPartnerSheetSyncFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [partnerChannelsDraft, setPartnerChannelsDraft] = useState<PartnerTelegramChannel[]>(() =>
+    Array.isArray(adConfig?.partnerChannels)
+      ? adConfig!.partnerChannels
+      : DEFAULT_PARTNER_TELEGRAM_CHANNELS
+  );
+  const [newPartnerChName, setNewPartnerChName] = useState('');
+  const [newPartnerChHandle, setNewPartnerChHandle] = useState('');
+  const [newPartnerChUrl, setNewPartnerChUrl] = useState('');
+  const [isSavingPartnerChannels, setIsSavingPartnerChannels] = useState(false);
+  const [partnerChannelsFeedback, setPartnerChannelsFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [appsScriptUrlDraft, setAppsScriptUrlDraft] = useState<string>(() => {
     return localStorage.getItem('asiaflix_google_apps_script_url') || '';
   });
@@ -425,10 +464,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen && activeTab === 'install_controller') {
+    if (isOpen && !effectivePartnerOnly && activeTab === 'install_controller') {
       void loadInstallAnalytics();
     }
-  }, [isOpen, activeTab]);
+  }, [isOpen, effectivePartnerOnly, activeTab]);
 
   // Telegram Bot Local State (Official Stream Release Groups & Admin Support -1004303101631)
   const [botDraft, setBotDraft] = useState<TelegramBotSettings>(() => {
@@ -815,6 +854,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   }, [googleSheetUrl]);
 
   useEffect(() => {
+    if (partnerSheetUrl) {
+      setPartnerSheetUrlDraft(partnerSheetUrl);
+    } else if (adConfig?.partnerSheetUrl) {
+      setPartnerSheetUrlDraft(adConfig.partnerSheetUrl);
+    }
+  }, [partnerSheetUrl, adConfig?.partnerSheetUrl]);
+
+  useEffect(() => {
+    if (Array.isArray(adConfig?.partnerChannels)) {
+      setPartnerChannelsDraft(adConfig!.partnerChannels);
+    }
+  }, [adConfig?.partnerChannels]);
+
+  useEffect(() => {
     setApkUrlDraft(customApkUrl);
   }, [customApkUrl]);
 
@@ -825,20 +878,26 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   }, [telegramBotSettings]);
 
   useEffect(() => {
-    if (initialTab) {
+    if (effectivePartnerOnly) {
+      setActiveTab('sheets');
+    } else if (initialTab) {
       setActiveTab(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, effectivePartnerOnly]);
 
   useEffect(() => {
     if (isOpen) {
-      // Automatically unlock when verified via Supabase Admin Profile session
-      setIsAuthenticated(Boolean(isAuthenticatedParent));
+      // Automatically unlock when verified via Supabase Admin or Partner Profile session
+      setIsAuthenticated(Boolean(isAuthenticatedParent || isPartnerAuthenticated));
+      setSessionIsPartnerOnly(Boolean(isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent)));
       setPinInput('');
       setAuthError(null);
       setTgSentHistory(getTelegramSentHistory());
+      if (isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent)) {
+        setActiveTab('sheets');
+      }
     }
-  }, [isOpen, isAuthenticatedParent]);
+  }, [isOpen, isAuthenticatedParent, isPartnerAuthenticated, isPartnerOnly]);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
@@ -1903,15 +1962,15 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       return;
     }
 
-    const { user, isAdmin, error } = await loginWithSupabaseAuth(emailInput, passwordInput);
+    const { user, isAdmin, isPartner, error } = await loginWithSupabaseAuth(emailInput, passwordInput);
     if (error) {
       recordFailedAttempt(`Authentication failed: ${error}`);
       return;
     }
 
-    // STRICT CHECK: Only verified admin users (matching asiaflixprime@gmail.com) are granted access!
-    if (!user || !isAdmin) {
-      recordFailedAttempt('⛔ Access Denied: This account is NOT an authorized administrator. Only asiaflixprime@gmail.com has access.');
+    // STRICT CHECK: Only verified Admin or Partner accounts are granted Studio access!
+    if (!user || (!isAdmin && !isPartner)) {
+      recordFailedAttempt('⛔ Access Denied: This account is NOT an authorized Admin or Partner.');
       return;
     }
 
@@ -1919,7 +1978,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setIsAuthenticated(true);
     localStorage.removeItem('asiaflix_admin_unlocked');
     setAuthError(null);
-    onAuthSuccess?.();
+    if (isAdmin) {
+      setSessionIsPartnerOnly(false);
+      onAuthSuccess?.();
+    } else {
+      setSessionIsPartnerOnly(true);
+      setActiveTab('sheets');
+      onPartnerAuthSuccess?.();
+    }
   };
 
   const handleChangeMasterPassword = async (e: React.FormEvent) => {
@@ -2689,6 +2755,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   const handleSaveAndSyncSheet = async () => {
+    if (effectivePartnerOnly) return;
     if (!sheetUrlDraft.trim()) {
       setSheetSyncFeedback({ type: 'error', message: 'Please enter Google Sheet CSV URL.' });
       return;
@@ -2699,13 +2766,96 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       const res = await onUpdateGoogleSheetUrl(sheetUrlDraft.trim());
       setIsSyncingSheet(false);
       if (res.success) {
-        setSheetSyncFeedback({ type: 'success', message: `✅ Google Sheet Synced! Loaded ${res.count || 0} titles into live catalog.` });
+        setSheetSyncFeedback({ type: 'success', message: `✅ Primary Google Sheet Synced! Loaded ${res.count || 0} merged titles.` });
       } else {
         setSheetSyncFeedback({ type: 'error', message: `❌ Sync error: ${res.error || 'Check that sheet is Published to Web as CSV.'}` });
       }
     } else {
       setIsSyncingSheet(false);
     }
+  };
+
+  const handleSaveAndSyncPartnerSheet = async () => {
+    const cleanUrl = sanitizeHttpUrl(partnerSheetUrlDraft);
+    if (!cleanUrl) {
+      setPartnerSheetSyncFeedback({ type: 'error', message: 'Please enter a valid https:// Partner Google Sheet URL.' });
+      return;
+    }
+    setIsSyncingPartnerSheet(true);
+    setPartnerSheetSyncFeedback(null);
+    if (onUpdatePartnerSheetUrl) {
+      const res = await onUpdatePartnerSheetUrl(cleanUrl);
+      setIsSyncingPartnerSheet(false);
+      if (res.success) {
+        setPartnerSheetSyncFeedback({
+          type: 'success',
+          message: `✅ Partner Sheet Synced & Saved! Active merged catalog: ${res.count || 0} titles.`,
+        });
+      } else {
+        setPartnerSheetSyncFeedback({
+          type: 'error',
+          message: `❌ Partner Sync error: ${res.error || 'Ensure Partner sheet sharing is "Anyone with link can view".'}`,
+        });
+      }
+    } else {
+      setIsSyncingPartnerSheet(false);
+    }
+  };
+
+  const persistPartnerChannels = async (nextList: PartnerTelegramChannel[], successNotice: string) => {
+    setPartnerChannelsDraft(nextList);
+    if (!onUpdateAdConfig) return;
+    setIsSavingPartnerChannels(true);
+    setPartnerChannelsFeedback(null);
+    const baseCfg: AdConfig = adConfig || DEFAULT_AD_CONFIG;
+    const res = await onUpdateAdConfig({ ...baseCfg, partnerChannels: nextList });
+    setIsSavingPartnerChannels(false);
+    if (res.success) {
+      setPartnerChannelsFeedback({ type: 'success', message: successNotice });
+    } else {
+      setPartnerChannelsFeedback({
+        type: 'error',
+        message: `Saved locally; Supabase sync notice: ${res.error || 'check permissions'}`,
+      });
+    }
+  };
+
+  const handleAddPartnerChannel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newPartnerChName.trim();
+    let rawHandle = newPartnerChHandle.trim();
+    let rawUrl = newPartnerChUrl.trim();
+    if (!rawUrl && rawHandle) {
+      rawUrl = `https://t.me/${rawHandle.replace(/^@+/, '')}`;
+    }
+    const safeUrl = sanitizeHttpUrl(rawUrl);
+    if (!cleanName || !safeUrl) {
+      setPartnerChannelsFeedback({
+        type: 'error',
+        message: 'Enter Channel Name and a valid https:// Telegram URL (or @handle).',
+      });
+      return;
+    }
+    if (!rawHandle) {
+      const slugMatch = safeUrl.match(/t\.me\/([a-zA-Z0-9_]+)/i);
+      rawHandle = slugMatch ? `@${slugMatch[1]}` : `@${cleanName.toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
+    } else if (!rawHandle.startsWith('@')) {
+      rawHandle = `@${rawHandle}`;
+    }
+    const nextItem: PartnerTelegramChannel = {
+      id: `partner-${Date.now()}`,
+      name: cleanName.slice(0, 80),
+      handle: rawHandle.slice(0, 60),
+      url: safeUrl,
+      active: true,
+    };
+    setNewPartnerChName('');
+    setNewPartnerChHandle('');
+    setNewPartnerChUrl('');
+    await persistPartnerChannels(
+      [...partnerChannelsDraft, nextItem],
+      `✅ Added "${nextItem.name}" (${nextItem.handle}) live across all devices!`
+    );
   };
 
   const handleSendBroadcast = async (e: React.FormEvent) => {
@@ -2875,7 +3025,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               <form onSubmit={handleSupabaseAuth} className="max-w-xs mx-auto space-y-3 text-left">
                 <div>
                   <label className="block text-xs font-bold text-zinc-400 mb-1">
-                    Authorized Admin Email:
+                    Authorized Admin or Partner Email:
                   </label>
                   <input
                     type="email"
@@ -2883,7 +3033,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     disabled={cooldownRemaining > 0}
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
-                    placeholder="Enter authorized admin email"
+                    placeholder="Enter Admin or Partner email"
                     className="w-full py-2.5 px-3 rounded-xl bg-white/[0.04] border border-white/10 text-white text-xs outline-none focus:border-[#e50914] disabled:opacity-40"
                   />
                 </div>
@@ -2908,7 +3058,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   disabled={cooldownRemaining > 0}
                   className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] text-white text-xs font-black shadow-lg hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-40 disabled:hover:scale-100"
                 >
-                  {cooldownRemaining > 0 ? `Locked (${cooldownRemaining}s)` : 'Sign In as Admin'}
+                  {cooldownRemaining > 0 ? `Locked (${cooldownRemaining}s)` : 'Sign In to Studio'}
                 </button>
               </form>
             )}
@@ -2917,18 +3067,33 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
           /* AUTHENTICATED CONSOLE */
           <div className="flex-1 overflow-y-auto overflow-x-hidden space-y-4 pr-0.5 sm:pr-1">
             {/* Status Bar */}
-            <div className="p-3 pr-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+            <div
+              className={`p-3 pr-12 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs font-bold border ${
+                effectivePartnerOnly
+                  ? 'bg-amber-500/10 border-amber-400/35'
+                  : 'bg-emerald-500/10 border-emerald-500/30'
+              }`}
+            >
               <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 ${effectivePartnerOnly ? 'text-amber-400' : 'text-emerald-400'}`}
+                />
                 <div className="min-w-0">
-                  <span className="text-emerald-300 font-black">Admin Access Unlocked</span>
-                  <span className="text-[10px] text-zinc-400 ml-2 hidden sm:inline">Live Portal Curate Mode</span>
+                  {effectivePartnerOnly ? (
+                    <span className="text-amber-300 font-black">🤝 AsiaFlix Partner Studio</span>
+                  ) : (
+                    <span className="text-emerald-300 font-black">Admin Access Unlocked</span>
+                  )}
+                  <span className="text-[10px] text-zinc-400 ml-2 hidden sm:inline">
+                    {effectivePartnerOnly ? 'Pamir Kumar • Partner Sheet & Channels' : 'Live Portal Curate Mode'}
+                  </span>
                 </div>
               </div>
 
               <button
                 onClick={() => {
                   setIsAuthenticated(false);
+                  setSessionIsPartnerOnly(false);
                   localStorage.removeItem('asiaflix_admin_unlocked');
                   sessionStorage.removeItem('asiaflix_admin_unlocked');
                   onAuthLogout?.();
@@ -2947,7 +3112,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* Line-by-Line Vertical Admin Menu List vs Active Sub-Panel Header */}
-            {activeTab === 'menu' ? (
+            {activeTab === 'menu' && !effectivePartnerOnly ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 pr-10 pb-1">
                   <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
@@ -3059,7 +3224,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </button>
                 ))}
               </div>
-            ) : (
+            ) : !effectivePartnerOnly ? (
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
                 <button
                   type="button"
@@ -3154,10 +3319,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
 
             {/* TAB: APP INSTALL CONTROLLER */}
-            {activeTab === 'install_controller' && (
+            {!effectivePartnerOnly && activeTab === 'install_controller' && (
               <div className="space-y-4">
                 <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-3">
                   <div className="flex items-center justify-between gap-3">
@@ -3448,7 +3613,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB: APP MASTER PIN LOCK SHIELD */}
-            {activeTab === 'app_lock' && (
+            {!effectivePartnerOnly && activeTab === 'app_lock' && (
               <div className="space-y-4">
                 <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-4">
                   <div className="flex items-center justify-between gap-3">
@@ -3561,7 +3726,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB: CLOUD ALL-USERS DIRECTORY & CLICK-TO-INSPECT ACTIVITY HISTORY */}
-            {activeTab === 'users' && (() => {
+            {!effectivePartnerOnly && activeTab === 'users' && (() => {
               const todayStr = new Date().toDateString();
               const installedUsersCount = appUsersList.filter((u) => u.is_installed).length;
               const activeTodayCount = appUsersList.filter(
@@ -3939,7 +4104,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             })()}
 
             {/* TAB: HOMEPAGE BACKGROUND BANNERS MANAGER */}
-            {activeTab === 'banners' && (
+            {!effectivePartnerOnly && activeTab === 'banners' && (
               <div className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-gradient-to-r from-red-500/10 via-amber-500/10 to-transparent border border-red-500/20">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -4341,7 +4506,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB 1: TOP TRENDING & SPOTLIGHT MANAGER */}
-            {activeTab === 'trending' && (
+            {!effectivePartnerOnly && activeTab === 'trending' && (
               <div className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-gradient-to-r from-red-500/10 via-amber-500/10 to-transparent border border-red-500/20">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -4645,7 +4810,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB 2: WEEKEND MEGA LINEUP MANAGER */}
-            {activeTab === 'weekend' && (
+            {!effectivePartnerOnly && activeTab === 'weekend' && (
               <div className="space-y-4">
                 {/* Master Weekend Settings Card */}
                 <div className="p-4 rounded-xl bg-gradient-to-br from-[#240e16] via-[#14151f] to-transparent border border-red-500/20 space-y-3">
@@ -4816,7 +4981,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB 3: ADD NEW TITLE */}
-            {activeTab === 'new_drama' && (
+            {!effectivePartnerOnly && activeTab === 'new_drama' && (
               <>
               <form onSubmit={handleCreateDrama} className="space-y-3">
                 <div className="text-[11px] text-zinc-400 bg-white/[0.02] p-2.5 rounded-lg border border-white/5 flex flex-wrap items-center justify-between gap-2">
@@ -5095,7 +5260,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB: ADMIN-ONLY SUBTITLES MANAGER (.SRT / .MD.SRT & HUGGING FACE URLS) */}
-            {activeTab === 'subtitles' && (
+            {!effectivePartnerOnly && activeTab === 'subtitles' && (
               <div className="space-y-4">
                 <div className="p-4 rounded-xl bg-gradient-to-r from-sky-500/15 via-black/40 to-transparent border border-sky-400/30 space-y-1.5">
                   <div className="flex items-center gap-2 text-white font-black text-xs">
@@ -5639,7 +5804,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB 4: BROADCAST NOTIFICATIONS & TELEGRAM GROUP MESSAGE CONTROLLER */}
-            {activeTab === 'broadcast' && (
+            {!effectivePartnerOnly && activeTab === 'broadcast' && (
               <div className="space-y-4">
                 {/* 0. In-App Telegram Group Message Controller */}
                 <div className="p-3 sm:p-4 rounded-2xl bg-gradient-to-br from-[#0088cc]/15 via-white/[0.05] to-[#ff1e56]/10 backdrop-blur-xl border border-[#0088cc]/40 space-y-4">
@@ -6889,89 +7054,277 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </div>
             )}
 
-            {/* TAB: GOOGLE SHEETS LIVE SYNC */}
-            {activeTab === 'sheets' && (
+            {/* TAB: GOOGLE SHEETS LIVE SYNC (ADMIN + SCOPED PARTNER VIEW) */}
+            {(activeTab === 'sheets' || effectivePartnerOnly) && (
               <div className="space-y-4">
-                <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/30 via-[#14151f] to-emerald-900/10 border border-emerald-500/30 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-white font-black text-xs">
-                      <Table className="w-4 h-4 text-emerald-400" />
-                      <span>Google Sheets Live Catalog Sync</span>
+                {!effectivePartnerOnly && (
+                  <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/30 via-[#14151f] to-emerald-900/10 border border-emerald-500/30 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-white font-black text-xs">
+                        <Table className="w-4 h-4 text-emerald-400" />
+                        <span>Primary Catalog Sheet — AsiaFlix Prime</span>
+                      </div>
+                      <span className="text-[10px] text-emerald-300 font-bold bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-500/40">
+                        Primary Priority
+                      </span>
                     </div>
-                    <span className="text-[10px] text-emerald-300 font-bold bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-500/40">
-                      Live Connected
+
+                    <p className="text-[11px] text-zinc-300 leading-relaxed">
+                      Primary Sheet metadata (posters, banners, synopsis, cast, and primary episodes) always takes #1 priority over Partner merges.
+                    </p>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-zinc-300">
+                        Primary Google Sheet Published CSV / Share URL
+                      </label>
+                      <input
+                        type="url"
+                        value={sheetUrlDraft}
+                        onChange={(e) => setSheetUrlDraft(e.target.value)}
+                        placeholder="https://docs.google.com/spreadsheets/d/.../export?format=csv&gid=0"
+                        className="w-full px-3 py-2.5 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-emerald-500 font-mono"
+                      />
+                    </div>
+
+                    {sheetSyncFeedback && (
+                      <div className={`p-3 rounded-lg text-xs font-bold ${
+                        sheetSyncFeedback.type === 'success' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                      }`}>
+                        {sheetSyncFeedback.message}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleSaveAndSyncSheet}
+                        disabled={isSyncingSheet}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
+                        <span>{isSyncingSheet ? 'Syncing Catalog...' : '⚡ Save & Sync Primary Sheet'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleBackupAllSheetPostersToVault()}
+                        disabled={Boolean(vaultBackupProgress?.running)}
+                        className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-lg transition-all flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {vaultBackupProgress?.running
+                            ? `Mirrored ${vaultBackupProgress.completed} / ${vaultBackupProgress.total}...`
+                            : '🛡️ Backup All Sheet Posters to Vault'}
+                        </span>
+                      </button>
+
+                      <a
+                        href={sanitizeHttpUrl(sheetUrlDraft) || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 text-xs font-bold border border-white/10 transition-all flex items-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>View Live Sheet CSV</span>
+                      </a>
+                    </div>
+
+                    {vaultBackupProgress && (
+                      <div className="p-2.5 rounded-lg bg-indigo-500/15 border border-indigo-400/35 text-[11px] font-bold text-indigo-200">
+                        {vaultBackupProgress.running
+                          ? `⏳ Backing up external posters & banners into Supabase Vault: ${vaultBackupProgress.completed} / ${vaultBackupProgress.total} (Mirrored ${vaultBackupProgress.mirroredCount})...`
+                          : vaultBackupProgress.message}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Partner Catalog Sheet Card (Visible to BOTH Full Admin and Partner Studio) */}
+                <div className="p-4 rounded-xl bg-gradient-to-r from-amber-950/30 via-[#14151f] to-pink-950/20 border border-amber-400/35 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-white font-black text-xs">
+                      <Table className="w-4 h-4 text-amber-400" />
+                      <span>🤝 Partner Catalog Sheet (Pamir Kumar)</span>
+                    </div>
+                    <span className="text-[10px] text-amber-300 font-bold bg-amber-500/20 px-2 py-0.5 rounded border border-amber-400/40">
+                      Primary-First Merge
                     </span>
                   </div>
 
                   <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Aapki website Google Sheet ke CSV URL se direct titles fetch karti hai. Sheet mein jab bhi aap naya drama ya episode link daalenge, woh yahan 1-click mein sync ho jayega!
+                    Connected Partner Google Sheet URL. New Partner-only titles appear in the catalog, while overlapping titles only fill missing episodes/tracks without overwriting Primary metadata.
                   </p>
 
                   <div className="space-y-1.5">
                     <label className="block text-[11px] font-bold text-zinc-300">
-                      Google Sheet Published CSV URL
+                      Partner Google Sheet URL
                     </label>
                     <input
                       type="url"
-                      value={sheetUrlDraft}
-                      onChange={(e) => setSheetUrlDraft(e.target.value)}
-                      placeholder="https://docs.google.com/spreadsheets/d/.../pub?output=csv"
-                      className="w-full px-3 py-2.5 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-emerald-500 font-mono"
+                      value={partnerSheetUrlDraft}
+                      onChange={(e) => setPartnerSheetUrlDraft(e.target.value)}
+                      placeholder="https://docs.google.com/spreadsheets/d/.../edit?usp=sharing"
+                      className="w-full px-3 py-2.5 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-amber-400 font-mono"
                     />
                   </div>
 
-                  {sheetSyncFeedback && (
-                    <div className={`p-3 rounded-lg text-xs font-bold ${
-                      sheetSyncFeedback.type === 'success' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-red-500/20 text-red-300 border border-red-500/40'
-                    }`}>
-                      {sheetSyncFeedback.message}
+                  {partnerSheetSyncFeedback && (
+                    <div
+                      className={`p-3 rounded-lg text-xs font-bold ${
+                        partnerSheetSyncFeedback.type === 'success'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                      }`}
+                    >
+                      {partnerSheetSyncFeedback.message}
                     </div>
                   )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={handleSaveAndSyncSheet}
-                      disabled={isSyncingSheet}
-                      className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-lg transition-all flex items-center gap-2"
+                      onClick={handleSaveAndSyncPartnerSheet}
+                      disabled={isSyncingPartnerSheet}
+                      className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-[#ff7a00] hover:brightness-110 text-black text-xs font-black shadow-lg transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-                      <span>{isSyncingSheet ? 'Syncing Catalog...' : '⚡ Save & Sync Google Sheet Now'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleBackupAllSheetPostersToVault()}
-                      disabled={Boolean(vaultBackupProgress?.running)}
-                      className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-lg transition-all flex items-center gap-2 disabled:opacity-60 cursor-pointer"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>
-                        {vaultBackupProgress?.running
-                          ? `Mirrored ${vaultBackupProgress.completed} / ${vaultBackupProgress.total}...`
-                          : '🛡️ Backup All Sheet Posters to Vault'}
-                      </span>
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPartnerSheet ? 'animate-spin' : ''}`} />
+                      <span>{isSyncingPartnerSheet ? 'Syncing Partner Sheet...' : '⚡ Save & Sync Partner Sheet'}</span>
                     </button>
 
                     <a
-                      href={sheetUrlDraft || '#'}
+                      href={sanitizeHttpUrl(partnerSheetUrlDraft) || '#'}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 text-xs font-bold border border-white/10 transition-all flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>View Live Sheet CSV</span>
+                      <span>Open Partner Sheet</span>
                     </a>
                   </div>
+                </div>
 
-                  {vaultBackupProgress && (
-                    <div className="p-2.5 rounded-lg bg-indigo-500/15 border border-indigo-400/35 text-[11px] font-bold text-indigo-200">
-                      {vaultBackupProgress.running
-                        ? `⏳ Backing up external posters & banners into Supabase Vault: ${vaultBackupProgress.completed} / ${vaultBackupProgress.total} (Mirrored ${vaultBackupProgress.mirroredCount})...`
-                        : vaultBackupProgress.message}
+                {/* Partner Telegram Channels Live Manager (Admin + Partner) */}
+                <div className="p-4 rounded-xl bg-gradient-to-r from-[#14151f] via-[#171324] to-amber-950/20 border border-amber-400/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-white font-black text-xs">
+                      <Send className="w-4 h-4 text-amber-400" />
+                      <span>🤝 Partner Telegram Channels (Live Supabase Sync)</span>
+                    </div>
+                    <span className="text-[10px] text-amber-200 font-bold bg-amber-500/20 px-2 py-0.5 rounded border border-amber-400/35">
+                      {partnerChannelsDraft.filter((c) => c.active !== false).length} Active
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-300 leading-relaxed">
+                    Displayed in Navigation Drawer, Footer, and Profile Hub. Toggle, remove, or add official Partner Telegram channels anytime.
+                  </p>
+
+                  {partnerChannelsFeedback && (
+                    <div
+                      className={`p-2.5 rounded-lg text-xs font-bold ${
+                        partnerChannelsFeedback.type === 'success'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                      }`}
+                    >
+                      {partnerChannelsFeedback.message}
                     </div>
                   )}
+
+                  <div className="space-y-2">
+                    {partnerChannelsDraft.map((ch) => (
+                      <div
+                        key={ch.id}
+                        className="p-2.5 rounded-xl bg-black/45 border border-white/10 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black text-white truncate">{ch.name}</span>
+                            <span className="text-[10px] font-mono text-amber-300">{ch.handle}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-black border ${
+                                ch.active !== false
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                                  : 'bg-zinc-600/20 text-zinc-400 border-zinc-500/40'
+                              }`}
+                            >
+                              {ch.active !== false ? 'ACTIVE' : 'PAUSED'}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-zinc-400 font-mono truncate mt-0.5">{ch.url}</p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isSavingPartnerChannels}
+                            onClick={() => {
+                              const next = partnerChannelsDraft.map((item) =>
+                                item.id === ch.id ? { ...item, active: item.active === false } : item
+                              );
+                              void persistPartnerChannels(
+                                next,
+                                `Updated "${ch.name}" visibility live.`
+                              );
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white cursor-pointer"
+                          >
+                            {ch.active !== false ? 'Pause' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSavingPartnerChannels}
+                            onClick={() => {
+                              const next = partnerChannelsDraft.filter((item) => item.id !== ch.id);
+                              void persistPartnerChannels(
+                                next,
+                                `Removed "${ch.name}" from Partner Telegram Channels.`
+                              );
+                            }}
+                            className="p-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/30 text-red-300 border border-red-500/30 cursor-pointer"
+                            title="Delete Channel"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleAddPartnerChannel} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={newPartnerChName}
+                      onChange={(e) => setNewPartnerChName(e.target.value)}
+                      placeholder="Channel Name"
+                      className="px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-amber-400"
+                    />
+                    <input
+                      type="text"
+                      value={newPartnerChHandle}
+                      onChange={(e) => setNewPartnerChHandle(e.target.value)}
+                      placeholder="@handle"
+                      className="px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-amber-400 font-mono"
+                    />
+                    <input
+                      type="url"
+                      value={newPartnerChUrl}
+                      onChange={(e) => setNewPartnerChUrl(e.target.value)}
+                      placeholder="https://t.me/channel"
+                      className="px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-amber-400 font-mono"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSavingPartnerChannels}
+                      className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      + Add Channel
+                    </button>
+                  </form>
                 </div>
+
+                {!effectivePartnerOnly && (
+                  <>
 
                 {/* Direct 1-Click App Install Link (?install=app) & Custom .APK Download URL */}
                 <div className="p-4 rounded-xl bg-gradient-to-r from-red-950/30 via-[#14151f] to-amber-950/20 border border-red-500/30 space-y-3">
@@ -7288,11 +7641,13 @@ function handleRequest(e) {
                     </div>
                   </div>
                 </div>
+                  </>
+                )}
               </div>
             )}
 
             {/* TAB 5: DATABASE DASHBOARD & SYNC */}
-            {activeTab === 'supabase' && (
+            {!effectivePartnerOnly && activeTab === 'supabase' && (
               <div className="space-y-3.5">
                 {/* Cloud Live Stats Card */}
                 <div className="p-4 rounded-xl bg-white/[0.03] border border-white/5 space-y-3">
@@ -7449,7 +7804,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
             )}
 
             {/* TAB: MONETIZATION & ADS MANAGER */}
-            {activeTab === 'ads' && (
+            {!effectivePartnerOnly && activeTab === 'ads' && (
               <div className="space-y-4">
                 <div className="p-4 rounded-xl bg-gradient-to-r from-amber-500/15 via-[#181924] to-emerald-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -8226,7 +8581,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
             )}
 
             {/* TAB: SECURITY & MASTER PASSWORD */}
-            {activeTab === 'security' && (
+            {!effectivePartnerOnly && activeTab === 'security' && (
               <div className="space-y-4">
                 {/* Security Overview Banner */}
                 <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-500/10 via-amber-500/10 to-transparent border border-emerald-500/20 space-y-2">
@@ -8459,7 +8814,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
             )}
 
             {/* TAB: BULK LINK & HOST MIGRATOR */}
-            {activeTab === 'migrator' && (
+            {!effectivePartnerOnly && activeTab === 'migrator' && (
               <div className="space-y-4">
                 <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-500/10 via-sky-500/10 to-transparent border border-emerald-500/20 space-y-1.5">
                   <div className="flex items-center gap-2">
@@ -8717,7 +9072,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
             )}
 
             {/* TAB: ASIAFLIX EDITS PRO VIDEO STUDIO */}
-            {activeTab === 'edits' && (
+            {!effectivePartnerOnly && activeTab === 'edits' && (
               <AsiaFlixEditsStudio
                 dramas={localDramas}
                 customLogoUrl={customLogoUrl}

@@ -7,13 +7,32 @@ interface CfPagesContext {
     TELEGRAM_STREAM_BOT_TOKEN?: string;
     TELEGRAM_BACKUP_BOT_TOKEN?: string;
     TELEGRAM_BOT_TOKENS?: string;
+    TELEGRAM_PARTNER_BOT_TOKEN?: string;
   };
 }
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
 
-const collectCandidateTokens = (bodyToken: unknown, env: CfPagesContext['env']): string[] => {
+const ASIAFLIX_LOCKED_CHANNEL_IDS = new Set([
+  '-1003730319875',
+  '-1005611533450',
+  '-1004303101631',
+  '-1005623977250',
+  '@asiaflixprimeofficial',
+  '@aisaflixprime',
+  '9127939787',
+]);
+
+const collectCandidateTokens = (
+  bodyToken: unknown,
+  env: CfPagesContext['env'],
+  botProfile: 'primary' | 'partner'
+): string[] => {
+  if (botProfile === 'partner') {
+    const partnerTok = (env?.TELEGRAM_PARTNER_BOT_TOKEN || '').trim();
+    return partnerTok && isValidBotTokenFormat(partnerTok) ? [partnerTok] : [];
+  }
   const extraTokens = (env?.TELEGRAM_BOT_TOKENS || '')
     .split(/[\s,;]+/)
     .map((t) => t.trim());
@@ -113,14 +132,19 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       replyMarkup?: unknown;
       disableNotification?: boolean;
       botToken?: string;
+      botProfile?: 'primary' | 'partner';
     };
 
-    const candidateTokens = collectCandidateTokens(body.botToken, context.env);
+    const botProfile: 'primary' | 'partner' = body.botProfile === 'partner' ? 'partner' : 'primary';
+    const candidateTokens = collectCandidateTokens(body.botToken, context.env, botProfile);
     if (candidateTokens.length === 0) {
       return Response.json(
         {
           ok: false,
-          error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+          error:
+            botProfile === 'partner'
+              ? 'Partner Telegram bot token not configured on server. Add TELEGRAM_PARTNER_BOT_TOKEN in server environment variables.'
+              : 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
         },
         { status: 500 }
       );
@@ -134,9 +158,27 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
     }
     if (rawTargets.length === 0) {
-      rawTargets.push('-1003730319875');
+      if (botProfile === 'partner') {
+        rawTargets.push('-1003910670695', '-1004478664202');
+      } else {
+        rawTargets.push('-1003730319875');
+      }
     }
-    const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
+    let targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
+    if (botProfile === 'partner') {
+      targetChats = targetChats.filter(
+        (c) =>
+          !ASIAFLIX_LOCKED_CHANNEL_IDS.has(c.toLowerCase()) &&
+          !c.toLowerCase().includes('asiaflix') &&
+          !c.toLowerCase().includes('aisaflix')
+      );
+      if (targetChats.length === 0) {
+        return Response.json(
+          { ok: false, error: 'Partner bot cannot manage messages in official AsiaFlix channels.' },
+          { status: 403 }
+        );
+      }
+    }
     if (targetChats.length === 0) {
       return Response.json({ ok: false, error: 'Valid Telegram chatId is required.' }, { status: 400 });
     }

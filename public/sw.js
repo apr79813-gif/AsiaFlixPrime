@@ -1,13 +1,13 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-v3.1.0';
+const CACHE_NAME = 'asiaflix-prime-v4.0.0';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
-const SW_FETCH_TIMEOUT_MS = 4500;
-const SW_NAV_FETCH_TIMEOUT_MS = 12000;
+const SW_FETCH_TIMEOUT_MS = 15000;
+const SW_NAV_FETCH_TIMEOUT_MS = 20000;
 
 async function fetchWithTimeout(input, init = {}, timeoutMs = SW_FETCH_TIMEOUT_MS) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -292,7 +292,7 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetchWithTimeout(req, {}, SW_NAV_FETCH_TIMEOUT_MS)
+      fetchWithTimeout(req, { cache: 'no-cache' }, SW_NAV_FETCH_TIMEOUT_MS)
         .then((networkRes) => {
           if (networkRes && networkRes.ok && networkRes.status === 200 && !networkRes.redirected) {
             const clone = networkRes.clone();
@@ -320,13 +320,11 @@ self.addEventListener('fetch', (event) => {
 
   const isNavigation = url.pathname === '/' || url.pathname.endsWith('/index.html');
   const isManifest = url.pathname === '/manifest.json';
-  const isCoreAsset =
-    url.pathname.startsWith('/assets/') && /\.(js|mjs|css)(\?.*)?$/i.test(url.pathname);
 
-  if (!isNavigation && !isCoreAsset && !isManifest) return;
+  if (!isNavigation && !isManifest) return;
 
   event.respondWith(
-    fetchWithTimeout(new Request(req, { cache: 'no-store' }))
+    fetchWithTimeout(new Request(req, { cache: 'no-cache' }))
       .then((networkRes) => {
         if (networkRes && networkRes.ok && networkRes.status === 200) {
           const clone = networkRes.clone();

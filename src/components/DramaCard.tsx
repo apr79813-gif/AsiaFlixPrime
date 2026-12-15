@@ -434,6 +434,15 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               ▶ STREAM
             </span>
           )}
+          {(drama.catalogSource === 'partner' || drama.sourceOrigin === 'partner') && (
+            <span
+              className={`bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-400 text-black font-black uppercase tracking-wider rounded border border-amber-200/80 shadow-[0_0_10px_rgba(251,191,36,0.55)] flex items-center gap-1 ${
+                effectiveIsPhone ? 'text-[13px] px-2.5 py-1' : 'text-[8.5px] px-1.5 py-0.5'
+              }`}
+            >
+              🤝 Partner
+            </span>
+          )}
         </div>
 
         {/* Top-Right: Watchlist Bookmark Button + Automatic 18+ Seal directly below */}

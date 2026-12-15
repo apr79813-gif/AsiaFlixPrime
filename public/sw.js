@@ -1,7 +1,7 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-v4.0.0';
+const CACHE_NAME = 'asiaflix-prime-v4.1.0';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
@@ -273,9 +273,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   const hostname = (url.hostname || '').toLowerCase();
+  const matchesBypassDomain = (domain) =>
+    hostname === domain || hostname.endsWith('.' + domain);
   if (
-    hostname === 'voe.sx' ||
-    hostname.endsWith('.voe.sx')
+    url.pathname.startsWith('/api/okru-proxy') ||
+    url.pathname.startsWith('/api/okru-stream') ||
+    matchesBypassDomain('ok.ru') ||
+    matchesBypassDomain('odnoklassniki.ru') ||
+    matchesBypassDomain('vk.com') ||
+    matchesBypassDomain('vkvideo.ru') ||
+    matchesBypassDomain('voe.sx') ||
+    matchesBypassDomain('archive.org') ||
+    req.destination === 'video' ||
+    req.headers.has('range')
   ) {
     return;
   }

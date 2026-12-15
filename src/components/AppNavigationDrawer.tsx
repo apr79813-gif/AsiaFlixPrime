@@ -385,7 +385,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             return (
               <div className="pt-2 space-y-1.5">
                 <h4 className="text-[10.5px] font-black uppercase tracking-wider text-amber-300 px-2 pt-1">
-                  🤝 Partner Telegram Channels
+                  🤝 Official Partner Channels
                 </h4>
                 {activePartners.map((ch) => {
                   const safeHref = sanitizeHttpUrl(ch.url);

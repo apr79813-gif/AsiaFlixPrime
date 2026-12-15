@@ -257,7 +257,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     | 'supabase'
     | 'ads'
     | 'security'
-  >(Boolean(isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent)) ? 'sheets' : initialTab || 'menu');
+  >(initialTab || 'menu');
 
   const appInstallEnabled = useAppInstallEnabled();
   const appLockState = useAppLockState();
@@ -879,9 +879,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
   useEffect(() => {
     if (effectivePartnerOnly) {
-      setActiveTab('sheets');
+      setActiveTab('menu');
+      setTgTargetScope('ALL_PARTNER');
     } else if (initialTab) {
       setActiveTab(initialTab);
+      setTgTargetScope('ALL_OFFICIAL');
     }
   }, [initialTab, effectivePartnerOnly]);
 
@@ -889,12 +891,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     if (isOpen) {
       // Automatically unlock when verified via Supabase Admin or Partner Profile session
       setIsAuthenticated(Boolean(isAuthenticatedParent || isPartnerAuthenticated));
-      setSessionIsPartnerOnly(Boolean(isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent)));
+      const nextPartnerOnly = Boolean(isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent));
+      setSessionIsPartnerOnly(nextPartnerOnly);
       setPinInput('');
       setAuthError(null);
       setTgSentHistory(getTelegramSentHistory());
-      if (isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent)) {
-        setActiveTab('sheets');
+      if (nextPartnerOnly) {
+        setActiveTab('menu');
+        setTgTargetScope('ALL_PARTNER');
       }
     }
   }, [isOpen, isAuthenticatedParent, isPartnerAuthenticated, isPartnerOnly]);
@@ -922,6 +926,77 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [localDramas, setLocalDramas] = useState<DramaItem[]>(dramas);
   const [curationSearch, setCurationSearch] = useState('');
   const [curationFilter, setCurationFilter] = useState<'all' | 'spotlight' | 'trending' | 'weekend'>('all');
+  const [curationOriginFilter, setCurationOriginFilter] = useState<'all' | 'primary' | 'partner'>('all');
+  const [partnerSeriesSearch, setPartnerSeriesSearch] = useState('');
+  const [editingPartnerDramaId, setEditingPartnerDramaId] = useState<string | null>(null);
+  const [editingPartnerTitle, setEditingPartnerTitle] = useState('');
+  const [editingPartnerPoster, setEditingPartnerPoster] = useState('');
+  const [editingPartnerStatus, setEditingPartnerStatus] = useState('');
+  const [editingPartnerSynopsis, setEditingPartnerSynopsis] = useState('');
+
+  const isPartnerDrama = (d: DramaItem): boolean =>
+    d.catalogSource === 'partner' || d.sourceOrigin === 'partner';
+
+  const scopedDramas = useMemo(
+    () => (effectivePartnerOnly ? localDramas.filter(isPartnerDrama) : localDramas),
+    [effectivePartnerOnly, localDramas]
+  );
+
+  const activePartnerChannels = useMemo(
+    () => partnerChannelsDraft.filter((c) => c.active !== false),
+    [partnerChannelsDraft]
+  );
+
+  const partnerChannelTargets = useMemo(
+    () =>
+      activePartnerChannels
+        .map((c) => {
+          const h = (c.handle || '').trim();
+          if (h) return h.startsWith('@') ? h : `@${h}`;
+          const m = (c.url || '').match(/t\.me\/([A-Za-z0-9_]+)/i);
+          return m?.[1] ? `@${m[1]}` : '';
+        })
+        .filter(Boolean),
+    [activePartnerChannels]
+  );
+
+  const partnerTelegramTargetsSet = useMemo(
+    () => new Set(partnerChannelTargets.map((t) => t.toLowerCase())),
+    [partnerChannelTargets]
+  );
+
+  const getEffectiveTelegramTargets = (scope: string): string => {
+    if (!effectivePartnerOnly) {
+      if (scope === 'CUSTOM') {
+        const { chatId } = getResolvedStreamReleaseDestination(botDraft);
+        return chatId || `${OFFICIAL_STREAM_GROUP_ID},${OFFICIAL_MAIN_CHANNEL_ID}`;
+      }
+      return scope;
+    }
+    if (!scope || scope === 'ALL_PARTNER' || scope === 'ALL_OFFICIAL') {
+      return partnerChannelTargets.join(',');
+    }
+    const matched = partnerChannelTargets.find(
+      (t) => t.toLowerCase() === scope.trim().toLowerCase()
+    );
+    return matched || partnerChannelTargets[0] || '';
+  };
+
+  const commitScopedDramasUpdate = (nextScoped: DramaItem[]) => {
+    const nextAll = effectivePartnerOnly
+      ? [
+          ...nextScoped.map((d) => ({
+            ...d,
+            sourceOrigin: 'partner' as const,
+            catalogSource: 'partner' as const,
+          })),
+          ...localDramas.filter((d) => !isPartnerDrama(d)),
+        ]
+      : nextScoped;
+    setLocalDramas(nextAll);
+    onUpdateDramasCuration(nextAll);
+    return nextAll;
+  };
 
   // Weekend settings local copy
   const [localWeekend, setLocalWeekend] = useState<WeekendSettings>(weekendSettings);
@@ -1322,10 +1397,23 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [batchFeedback, setBatchFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
-    if (!batchTargetDramaId && localDramas.length > 0) {
-      setBatchTargetDramaId(localDramas[0].id);
+    if (scopedDramas.length === 0) {
+      if (effectivePartnerOnly) {
+        setBatchTargetDramaId('');
+        setQuickEpDramaId('');
+      }
+      return;
     }
-  }, [localDramas, batchTargetDramaId]);
+    if (!scopedDramas.some((d) => d.id === batchTargetDramaId)) {
+      setBatchTargetDramaId(scopedDramas[0].id);
+    }
+    if (!scopedDramas.some((d) => d.id === quickEpDramaId)) {
+      setQuickEpDramaId(scopedDramas[0].id);
+    }
+    if (migratorScope !== 'all' && !scopedDramas.some((d) => d.id === migratorScope)) {
+      setMigratorScope('all');
+    }
+  }, [scopedDramas, batchTargetDramaId, quickEpDramaId, migratorScope, effectivePartnerOnly]);
 
   const migratorMatchSummary = useMemo(() => {
     const oldTrimmed = migratorOldHost.trim().toLowerCase();
@@ -1333,7 +1421,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     let matchedLinks = 0;
     let matchedTitles = 0;
     const targetDramas =
-      migratorScope === 'all' ? localDramas : localDramas.filter((d) => d.id === migratorScope);
+      migratorScope === 'all' ? scopedDramas : scopedDramas.filter((d) => d.id === migratorScope);
 
     for (const d of targetDramas) {
       let titleHit = false;
@@ -1398,7 +1486,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       return u;
     };
 
-    const updated = localDramas.map((d) => {
+    const updatedScoped = scopedDramas.map((d) => {
       if (migratorScope !== 'all' && d.id !== migratorScope) return d;
       const before = replacedCount;
 
@@ -1480,8 +1568,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       return;
     }
 
-    setLocalDramas(updated);
-    onUpdateDramasCuration(updated);
+    commitScopedDramasUpdate(updatedScoped);
     setSuccessMessage(`Migrated ${replacedCount} links across ${affectedTitles} title(s) live!`);
     setMigratorFeedback({
       type: 'success',
@@ -1545,7 +1632,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       return;
     }
 
-    const targetDrama = localDramas.find((d) => d.id === batchTargetDramaId);
+    const targetDrama = scopedDramas.find((d) => d.id === batchTargetDramaId);
     if (!targetDrama) return;
 
     const getEpNumeric = (epNo: number | string) => {
@@ -1601,7 +1688,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     nextEpisodes.sort((a, b) => getEpNumeric(a.episodeNumber) - getEpNumeric(b.episodeNumber));
 
-    const updated = localDramas.map((d) =>
+    const updatedScoped = scopedDramas.map((d) =>
       d.id === batchTargetDramaId
         ? {
             ...d,
@@ -1611,23 +1698,26 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         : d
     );
 
-    setLocalDramas(updated);
-    onUpdateDramasCuration(updated);
+    commitScopedDramasUpdate(updatedScoped);
     setBatchUrlsText('');
 
     let tgFeedback = '';
     const streamDest = getResolvedStreamReleaseDestination(botDraft);
+    const tgDestToken = effectivePartnerOnly ? '' : streamDest.token;
+    const tgDestChat = effectivePartnerOnly
+      ? getEffectiveTelegramTargets(tgTargetScope)
+      : streamDest.chatId;
     if (
       batchAutoPostTelegram &&
       batchField === 'video' &&
-      streamDest.chatId
+      tgDestChat
     ) {
       const latestEpNum = Math.max(...parsedEntries.map((item) => item.epNum));
       const slug = createDramaSlug(targetDrama);
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}/ep-${latestEpNum}`;
       const isFilm = targetDrama.isMovie || targetDrama.category === 'Asian Movies';
       const totalEpsNum = targetDrama.totalEpisodes || nextEpisodes.length;
-      const tgRes = await sendBrandedTelegramEpisodePost(streamDest.token, streamDest.chatId, {
+      const tgRes = await sendBrandedTelegramEpisodePost(tgDestToken, tgDestChat, {
         title: targetDrama.title,
         episodeNumber: latestEpNum,
         totalEpisodesCount: totalEpsNum,
@@ -1653,7 +1743,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         ].filter((u): u is string => Boolean(u)),
         watchUrl,
       });
-      tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${streamDest.chatId})!` : ` (Telegram: ${tgRes.error})`;
+      tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${tgDestChat})!` : ` (Telegram: ${tgRes.error})`;
     }
 
     setSuccessMessage(`Applied ${parsedEntries.length} ${batchField} links to "${targetDrama.title}"!${tgFeedback}`);
@@ -1983,7 +2073,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       onAuthSuccess?.();
     } else {
       setSessionIsPartnerOnly(true);
-      setActiveTab('sheets');
+      setActiveTab('menu');
+      setTgTargetScope('ALL_PARTNER');
       onPartnerAuthSuccess?.();
     }
   };
@@ -2404,12 +2495,15 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
       if (!matchSearch) return false;
 
+      if (curationOriginFilter === 'partner' && !isPartnerDrama(d)) return false;
+      if (curationOriginFilter === 'primary' && isPartnerDrama(d)) return false;
+
       if (curationFilter === 'spotlight') return Boolean(d.isSpotlight);
       if (curationFilter === 'trending') return Boolean(d.isTrending);
       if (curationFilter === 'weekend') return Boolean(d.isWeekendLineup);
       return true;
     });
-  }, [localDramas, curationSearch, curationFilter]);
+  }, [localDramas, curationSearch, curationFilter, curationOriginFilter]);
 
   const currentSpotlightCount = localDramas.filter((d) => d.isSpotlight).length;
   const currentTrendingCount = localDramas.filter((d) => d.isTrending).length;
@@ -2444,10 +2538,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       availableAudios: [audio],
       defaultAudio: audio,
       qualityBadge: '1080p FHD',
-      isSpotlight: makeSpotlight,
+      isSpotlight: effectivePartnerOnly ? false : makeSpotlight,
       isTrending: true,
-      isWeekendLineup: makeWeekend,
-      weekendSlot: makeWeekend ? 'Saturday Drop - 7:00 PM' : undefined,
+      isWeekendLineup: effectivePartnerOnly ? false : makeWeekend,
+      weekendSlot: !effectivePartnerOnly && makeWeekend ? 'Saturday Drop - 7:00 PM' : undefined,
+      sourceOrigin: effectivePartnerOnly ? 'partner' : 'primary',
+      catalogSource: effectivePartnerOnly ? 'partner' : 'primary',
       telegramUrl: telegramUrl.trim() || 'https://t.me/+grgdiwbNL6owZWE1',
       episodes: [
         {
@@ -2476,13 +2572,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     });
 
     onAddDrama(newDrama);
-    const updated = [newDrama, ...localDramas.filter((d) => d.id !== newDrama.id)];
-    setLocalDramas(updated);
-    onUpdateDramasCuration(updated);
+    const updatedScoped = [newDrama, ...scopedDramas.filter((d) => d.id !== newDrama.id)];
+    commitScopedDramasUpdate(updatedScoped);
     setIsSavingSupabase(false);
 
-    // Auto-Save to Google Sheet via Google Apps Script Webhook
-    const webhookUrl = (appsScriptUrlDraft || localStorage.getItem('asiaflix_google_apps_script_url') || '').trim();
+    // Auto-Save to Google Sheet via Google Apps Script Webhook (Owner only — never expose webhook to Partner)
+    const webhookUrl = effectivePartnerOnly
+      ? ''
+      : (appsScriptUrlDraft || localStorage.getItem('asiaflix_google_apps_script_url') || '').trim();
     let sheetAppended = false;
     if (webhookUrl && webhookUrl.startsWith('http')) {
       const payload = {
@@ -2518,11 +2615,15 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     let tgPosted = false;
     let tgErrMsg = '';
     const streamDest = getResolvedStreamReleaseDestination(botDraft);
-    if (autoPostNewDramaTelegram && streamDest.chatId) {
+    const tgDestToken = effectivePartnerOnly ? '' : streamDest.token;
+    const tgDestChat = effectivePartnerOnly
+      ? getEffectiveTelegramTargets(tgTargetScope)
+      : streamDest.chatId;
+    if (autoPostNewDramaTelegram && tgDestChat) {
       const slug = createDramaSlug({ title: title.trim(), id: newDrama.id });
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}`;
       const isFilm = newDrama.isMovie || newDrama.category === 'Asian Movies';
-      const tgRes = await sendBrandedTelegramEpisodePost(streamDest.token, streamDest.chatId, {
+      const tgRes = await sendBrandedTelegramEpisodePost(tgDestToken, tgDestChat, {
         title: newDrama.title,
         audioLabel: audio,
         totalEpisodesCount: parseInt(String(episodesCount), 10) || (isFilm ? 1 : 16),
@@ -2572,7 +2673,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
   const handlePushQuickEpisode = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetDrama = localDramas.find((d) => d.id === quickEpDramaId) || localDramas[0];
+    const targetDrama = scopedDramas.find((d) => d.id === quickEpDramaId) || scopedDramas[0];
     if (!targetDrama) return;
     const epNum = Math.max(1, parseInt(quickEpNumber, 10) || 1);
     const rawStreamInput = quickEpStreamUrl.trim();
@@ -2635,18 +2736,21 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       statusText: `Now Streaming Ep ${epNum}`,
     };
 
-    const nextDramas = [updatedDrama, ...localDramas.filter((d) => d.id !== updatedDrama.id)];
-    setLocalDramas(nextDramas);
-    onUpdateDramasCuration(nextDramas);
+    const nextScoped = [updatedDrama, ...scopedDramas.filter((d) => d.id !== updatedDrama.id)];
+    commitScopedDramasUpdate(nextScoped);
 
     let tgFeedback = '';
     const quickStreamDest = getResolvedStreamReleaseDestination(botDraft);
-    if (quickEpAutoPostTelegram && quickStreamDest.chatId) {
+    const quickTgToken = effectivePartnerOnly ? '' : quickStreamDest.token;
+    const quickTgChat = effectivePartnerOnly
+      ? getEffectiveTelegramTargets(tgTargetScope)
+      : quickStreamDest.chatId;
+    if (quickEpAutoPostTelegram && quickTgChat) {
       const slug = createDramaSlug(updatedDrama);
       const watchUrl = `https://asiaflixprime.pages.dev/watch/${slug}/ep-${epNum}`;
       const isFilm = updatedDrama.isMovie || updatedDrama.category === 'Asian Movies';
       const totalEpsNum = updatedDrama.totalEpisodes || updatedDrama.episodes.length;
-      const tgRes = await sendBrandedTelegramEpisodePost(quickStreamDest.token, quickStreamDest.chatId, {
+      const tgRes = await sendBrandedTelegramEpisodePost(quickTgToken, quickTgChat, {
         title: updatedDrama.title,
         episodeNumber: epNum,
         totalEpisodesCount: totalEpsNum,
@@ -2672,7 +2776,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         ].filter((u): u is string => Boolean(u)),
         watchUrl,
       });
-      tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${quickStreamDest.chatId})! 📣` : ` (Telegram: ${tgRes.error})`;
+      tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${quickTgChat})! 📣` : ` (Telegram: ${tgRes.error})`;
     }
 
     setIsPushingQuickEp(false);
@@ -2885,20 +2989,24 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       });
     }
 
-    // 4. Telegram Bot Broadcast to Stream Release Destination (9127939787 / Channel)
+    // 4. Telegram Bot Broadcast (strictly Partner channels for Partner, Stream Release Destination for Owner)
     let tgMsg = '';
     const streamDest = getResolvedStreamReleaseDestination(botDraft);
-    if (broadcastToTelegram && streamDest.chatId) {
+    const broadcastToken = effectivePartnerOnly ? '' : streamDest.token;
+    const broadcastChat = effectivePartnerOnly
+      ? getEffectiveTelegramTargets(tgTargetScope)
+      : streamDest.chatId;
+    if (broadcastToTelegram && broadcastChat) {
       const formattedTgText = `🌸 <b>${notifTitle.trim()}</b> 🌸\n\n${notifMessage.trim()}\n\n🎬 <i>Stream 1080p FHD Audio on AsiaFlix Prime VIP Network</i>`;
       const tgRes = await sendTelegramBroadcast(
-        streamDest.token,
-        streamDest.chatId,
+        broadcastToken,
+        broadcastChat,
         formattedTgText,
         notifButtonText.trim() || undefined,
         notifButtonUrl.trim() || undefined
       );
       if (tgRes.success) {
-        tgMsg = ` + Telegram Broadcast sent to ${streamDest.chatId}! 🚀`;
+        tgMsg = ` + Telegram Broadcast sent to ${broadcastChat}! 🚀`;
       } else {
         tgMsg = ` (Telegram error: ${tgRes.error})`;
       }
@@ -3111,8 +3219,80 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </div>
             )}
 
-            {/* Line-by-Line Vertical Admin Menu List vs Active Sub-Panel Header */}
-            {activeTab === 'menu' && !effectivePartnerOnly ? (
+            {/* Line-by-Line Vertical Admin / Partner Menu List vs Active Sub-Panel Header */}
+            {activeTab === 'menu' && effectivePartnerOnly ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 pr-10 pb-1">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                    Partner Studio Control Menu (4 Modules)
+                  </span>
+                  <span className="text-[10px] font-bold text-amber-300">
+                    Pamir Kumar · Verified Partner Workspace
+                  </span>
+                </div>
+                {(
+                  [
+                    {
+                      id: 'new_drama' as const,
+                      icon: '📚',
+                      title: 'Partner Series & Episode Manager',
+                      desc: `Add Title, Quick Add Episode, Edit & Manage Partner Catalog (${scopedDramas.length} Partner Series)`,
+                      badge: `${scopedDramas.length} Series`,
+                      badgeColor: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
+                    },
+                    {
+                      id: 'sheets' as const,
+                      icon: '📊',
+                      title: 'Partner Google Sheet Sync & Telegram Channels',
+                      desc: `Sync Partner Catalog Sheet & manage ${activePartnerChannels.length} Partner Telegram channels`,
+                      badge: 'SYNC',
+                      badgeColor: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35',
+                    },
+                    {
+                      id: 'migrator' as const,
+                      icon: '🔗',
+                      title: 'Bulk Link & Episode Importer (Partner)',
+                      desc: 'Host/Prefix Find & Replace and 1-Line Batch Episode URL Paster (Partner series only)',
+                      badge: 'MIGRATE',
+                      badgeColor: 'bg-purple-500/15 text-purple-200 border-purple-400/35',
+                    },
+                    {
+                      id: 'broadcast' as const,
+                      icon: '📢',
+                      title: 'Telegram Release & Channel Messenger',
+                      desc: `Post 16:9 release cards & custom HTML posts to Partner Telegram channels (${activePartnerChannels.length} Active)`,
+                      badge: 'TELEGRAM',
+                      badgeColor: 'bg-sky-500/15 text-sky-300 border-sky-400/35',
+                    },
+                  ] as const
+                ).map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setActiveTab(row.id)}
+                    className="w-full p-3.5 rounded-2xl bg-white/[0.06] backdrop-blur-xl hover:bg-white/[0.11] border border-white/10 hover:border-amber-400/50 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span className="w-10 h-10 rounded-xl bg-black/50 border border-white/10 flex items-center justify-center text-lg shrink-0">
+                        {row.icon}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs sm:text-sm font-black text-white truncate group-hover:text-amber-300 transition-colors">
+                          {row.title}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate mt-0.5">{row.desc}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border whitespace-nowrap ${row.badgeColor}`}>
+                        {row.badge}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : activeTab === 'menu' && !effectivePartnerOnly ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 pr-10 pb-1">
                   <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
@@ -3224,7 +3404,41 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </button>
                 ))}
               </div>
-            ) : !effectivePartnerOnly ? (
+            ) : effectivePartnerOnly ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('menu')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-amber-500 hover:text-black border border-white/15 text-xs font-black text-white cursor-pointer transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>← Back to Partner Menu</span>
+                </button>
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { id: 'new_drama', label: `Series & Episodes (${scopedDramas.length})` },
+                      { id: 'sheets', label: 'Partner Sheet & Channels' },
+                      { id: 'migrator', label: 'Bulk Migrator' },
+                      { id: 'broadcast', label: 'Telegram Messenger' },
+                    ] as const
+                  ).map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setActiveTab(sub.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                        activeTab === sub.id
+                          ? 'bg-amber-500 text-black border-amber-300'
+                          : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:text-white'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
                 <button
                   type="button"
@@ -3319,7 +3533,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
                 )}
               </div>
-            ) : null}
+            )}
 
             {/* TAB: APP INSTALL CONTROLLER */}
             {!effectivePartnerOnly && activeTab === 'install_controller' && (
@@ -4555,7 +4769,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex bg-white/[0.04] p-0.5 rounded-lg border border-white/5 text-[11px] font-bold">
+                  <div className="flex flex-wrap bg-white/[0.04] p-0.5 rounded-lg border border-white/5 text-[11px] font-bold gap-0.5">
                     <button
                       onClick={() => setCurationFilter('all')}
                       className={`px-2 py-1 rounded ${curationFilter === 'all' ? 'bg-[#e50914] text-white' : 'text-zinc-400'}`}
@@ -4574,6 +4788,32 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     >
                       🔥 Trending ({currentTrendingCount})
                     </button>
+                  </div>
+
+                  {/* Sheet Origin Filter Pill Bar (Main Sheet vs Partner Sheet) */}
+                  <div className="flex bg-white/[0.04] p-0.5 rounded-lg border border-white/5 text-[11px] font-bold gap-0.5 shrink-0">
+                    {(
+                      [
+                        { id: 'all', label: `All (${localDramas.length})` },
+                        { id: 'primary', label: `Main Sheet (${localDramas.filter((d) => !isPartnerDrama(d)).length})` },
+                        { id: 'partner', label: `Partner Sheet (${localDramas.filter(isPartnerDrama).length})` },
+                      ] as const
+                    ).map((orig) => (
+                      <button
+                        key={orig.id}
+                        type="button"
+                        onClick={() => setCurationOriginFilter(orig.id)}
+                        className={`px-2 py-1 rounded cursor-pointer ${
+                          curationOriginFilter === orig.id
+                            ? orig.id === 'partner'
+                              ? 'bg-amber-500 text-black font-black'
+                              : 'bg-[#e50914] text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {orig.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -4980,13 +5220,17 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </div>
             )}
 
-            {/* TAB 3: ADD NEW TITLE */}
-            {!effectivePartnerOnly && activeTab === 'new_drama' && (
+            {/* TAB 3: ADD NEW TITLE & SCOPED SERIES / EPISODE MANAGER */}
+            {activeTab === 'new_drama' && (
               <>
               <form onSubmit={handleCreateDrama} className="space-y-3">
                 <div className="text-[11px] text-zinc-400 bg-white/[0.02] p-2.5 rounded-lg border border-white/5 flex flex-wrap items-center justify-between gap-2">
-                  <span>⚡ Title will be saved directly into catalog, Supabase <strong className="text-white">titles</strong>, aur live portal par sabse aage #1 set hoga!</span>
-                  {appsScriptUrlDraft ? (
+                  <span>
+                    {effectivePartnerOnly
+                      ? '🤝 Partner Title will be tagged as Partner Catalog (Pamir Kumar) and published live!'
+                      : <>⚡ Title will be saved directly into catalog, Supabase <strong className="text-white">titles</strong>, aur live portal par sabse aage #1 set hoga!</>}
+                  </span>
+                  {!effectivePartnerOnly && appsScriptUrlDraft ? (
                     <span className="text-[10px] font-bold text-sky-300 bg-sky-500/20 px-2 py-0.5 rounded border border-sky-500/30">
                       📊 Google Sheet Auto-Save Active
                     </span>
@@ -5060,28 +5304,30 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </div>
                 </div>
 
-                {/* Instant Curation Checkboxes */}
-                <div className="flex flex-wrap gap-4 p-2.5 rounded-lg bg-black/40 border border-white/5 text-xs font-bold">
-                  <label className="flex items-center gap-2 cursor-pointer text-amber-300">
-                    <input
-                      type="checkbox"
-                      checked={makeSpotlight}
-                      onChange={(e) => setMakeSpotlight(e.target.checked)}
-                      className="w-4 h-4 rounded text-amber-500 accent-amber-500 cursor-pointer"
-                    />
-                    <span>⭐ Add to Top Spotlight Bar</span>
-                  </label>
+                {/* Instant Curation Checkboxes (Owner only) */}
+                {!effectivePartnerOnly && (
+                  <div className="flex flex-wrap gap-4 p-2.5 rounded-lg bg-black/40 border border-white/5 text-xs font-bold">
+                    <label className="flex items-center gap-2 cursor-pointer text-amber-300">
+                      <input
+                        type="checkbox"
+                        checked={makeSpotlight}
+                        onChange={(e) => setMakeSpotlight(e.target.checked)}
+                        className="w-4 h-4 rounded text-amber-500 accent-amber-500 cursor-pointer"
+                      />
+                      <span>⭐ Add to Top Spotlight Bar</span>
+                    </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer text-red-300">
-                    <input
-                      type="checkbox"
-                      checked={makeWeekend}
-                      onChange={(e) => setMakeWeekend(e.target.checked)}
-                      className="w-4 h-4 rounded text-red-500 accent-red-500 cursor-pointer"
-                    />
-                    <span>🌸 Add to Weekend Mega Lineup</span>
-                  </label>
-                </div>
+                    <label className="flex items-center gap-2 cursor-pointer text-red-300">
+                      <input
+                        type="checkbox"
+                        checked={makeWeekend}
+                        onChange={(e) => setMakeWeekend(e.target.checked)}
+                        className="w-4 h-4 rounded text-red-500 accent-red-500 cursor-pointer"
+                      />
+                      <span>🌸 Add to Weekend Mega Lineup</span>
+                    </label>
+                  </div>
+                )}
 
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
@@ -5182,7 +5428,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       onChange={(e) => setQuickEpDramaId(e.target.value)}
                       className="w-full px-3 py-2 rounded-lg bg-white/[0.06] backdrop-blur-md border border-white/10 text-white text-xs outline-none"
                     >
-                      {localDramas.map((d) => (
+                      {scopedDramas.map((d) => (
                         <option key={`qep-${d.id}`} value={d.id}>
                           {d.title}
                         </option>
@@ -5256,6 +5502,177 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   </button>
                 </div>
               </form>
+
+              {/* Scoped Partner Catalog List (Strictly Partner-Owned Series: Edit / Delete / Quick Select) */}
+              {effectivePartnerOnly && (
+                <div className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-amber-400/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                      <span>🤝 Your Partner Series Catalog ({scopedDramas.length})</span>
+                    </h4>
+                    <div className="relative w-full sm:w-60">
+                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2" />
+                      <input
+                        type="text"
+                        value={partnerSeriesSearch}
+                        onChange={(e) => setPartnerSeriesSearch(e.target.value)}
+                        placeholder="Search your Partner series..."
+                        className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-black/50 border border-white/10 text-xs text-white outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  </div>
+
+                  {scopedDramas.filter(
+                    (d) =>
+                      !partnerSeriesSearch.trim() ||
+                      d.title.toLowerCase().includes(partnerSeriesSearch.trim().toLowerCase())
+                  ).length === 0 ? (
+                    <p className="text-xs text-zinc-400 py-4 text-center">
+                      No Partner series found. Add a title above or sync your Partner Sheet!
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                      {scopedDramas
+                        .filter(
+                          (d) =>
+                            !partnerSeriesSearch.trim() ||
+                            d.title.toLowerCase().includes(partnerSeriesSearch.trim().toLowerCase())
+                        )
+                        .map((pDrama) => {
+                          const isEditingThis = editingPartnerDramaId === pDrama.id;
+                          return (
+                            <div
+                              key={`partner-row-${pDrama.id}`}
+                              className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2.5">
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <img
+                                    src={pDrama.poster}
+                                    alt={pDrama.title}
+                                    className="w-10 h-14 object-cover rounded-md bg-zinc-900 border border-white/10 shrink-0"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-black text-white truncate">{pDrama.title}</p>
+                                    <p className="text-[10.5px] text-zinc-400 truncate">
+                                      {pDrama.category} · {pDrama.releaseYear} · {pDrama.episodes?.length || 0} Ep
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQuickEpDramaId(pDrama.id);
+                                      setSuccessMessage(`Selected "${pDrama.title}" in Quick Add Episode above.`);
+                                      setTimeout(() => setSuccessMessage(null), 2500);
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/35 text-[10px] font-black text-sky-200 cursor-pointer"
+                                  >
+                                    + Ep
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isEditingThis) {
+                                        setEditingPartnerDramaId(null);
+                                      } else {
+                                        setEditingPartnerDramaId(pDrama.id);
+                                        setEditingPartnerTitle(pDrama.title);
+                                        setEditingPartnerPoster(pDrama.poster || '');
+                                        setEditingPartnerStatus(pDrama.statusText || pDrama.status || '');
+                                        setEditingPartnerSynopsis(pDrama.synopsis || '');
+                                      }
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-black text-white cursor-pointer flex items-center gap-1"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    <span>{isEditingThis ? 'Close' : 'Edit'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextScoped = scopedDramas.filter((item) => item.id !== pDrama.id);
+                                      commitScopedDramasUpdate(nextScoped);
+                                      if (editingPartnerDramaId === pDrama.id) setEditingPartnerDramaId(null);
+                                      setSuccessMessage(`Removed "${pDrama.title}" from Partner Catalog.`);
+                                      setTimeout(() => setSuccessMessage(null), 3000);
+                                    }}
+                                    className="p-1.5 rounded-lg bg-red-500/20 hover:bg-red-600 text-red-200 hover:text-white border border-red-400/35 cursor-pointer"
+                                    title="Delete Partner Series"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isEditingThis && (
+                                <div className="pt-2 border-t border-white/10 space-y-2">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <input
+                                      type="text"
+                                      value={editingPartnerTitle}
+                                      onChange={(e) => setEditingPartnerTitle(e.target.value)}
+                                      placeholder="Series Title"
+                                      className="px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white outline-none focus:border-amber-400"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={editingPartnerStatus}
+                                      onChange={(e) => setEditingPartnerStatus(e.target.value)}
+                                      placeholder="Status (e.g. Now Streaming Ep 8)"
+                                      className="px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white outline-none focus:border-amber-400"
+                                    />
+                                  </div>
+                                  <input
+                                    type="url"
+                                    value={editingPartnerPoster}
+                                    onChange={(e) => setEditingPartnerPoster(e.target.value)}
+                                    placeholder="Poster URL (https://...)"
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white outline-none focus:border-amber-400"
+                                  />
+                                  <textarea
+                                    rows={2}
+                                    value={editingPartnerSynopsis}
+                                    onChange={(e) => setEditingPartnerSynopsis(e.target.value)}
+                                    placeholder="Synopsis..."
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white outline-none focus:border-amber-400"
+                                  />
+                                  <div className="flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextScoped = scopedDramas.map((item) =>
+                                          item.id === pDrama.id
+                                            ? {
+                                                ...item,
+                                                title: editingPartnerTitle.trim() || item.title,
+                                                poster: editingPartnerPoster.trim() || item.poster,
+                                                statusText: editingPartnerStatus.trim() || item.statusText,
+                                                synopsis: editingPartnerSynopsis.trim() || item.synopsis,
+                                              }
+                                            : item
+                                        );
+                                        commitScopedDramasUpdate(nextScoped);
+                                        setEditingPartnerDramaId(null);
+                                        setSuccessMessage(`Saved Partner updates for "${editingPartnerTitle.trim() || pDrama.title}"!`);
+                                        setTimeout(() => setSuccessMessage(null), 3000);
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black cursor-pointer"
+                                    >
+                                      Save Partner Edit
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
             )}
 
@@ -5804,7 +6221,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             )}
 
             {/* TAB 4: BROADCAST NOTIFICATIONS & TELEGRAM GROUP MESSAGE CONTROLLER */}
-            {!effectivePartnerOnly && activeTab === 'broadcast' && (
+            {activeTab === 'broadcast' && (
               <div className="space-y-4">
                 {/* 0. In-App Telegram Group Message Controller */}
                 <div className="p-3 sm:p-4 rounded-2xl bg-gradient-to-br from-[#0088cc]/15 via-white/[0.05] to-[#ff1e56]/10 backdrop-blur-xl border border-[#0088cc]/40 space-y-4">
@@ -5812,52 +6229,60 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     <div>
                       <h4 className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
                         <Send className="w-4 h-4 text-sky-400" />
-                        <span>📢 Telegram Group Message Controller (Official Groups)</span>
+                        <span>
+                          {effectivePartnerOnly
+                            ? '📢 Partner Telegram Release & Channel Messenger'
+                            : '📢 Telegram Group Message Controller (Official Groups)'}
+                        </span>
                       </h4>
                       <p className="text-[11px] text-zinc-300 mt-0.5">
-                        Send new 16:9 poster announcements or custom HTML posts, toggle Auto-Broadcast, and edit, pin, or delete sent group messages right here.
+                        {effectivePartnerOnly
+                          ? 'Drop 16:9 release poster cards or custom HTML posts directly to your active Partner Telegram channels, and edit, pin, or delete sent posts.'
+                          : 'Send new 16:9 poster announcements or custom HTML posts, toggle Auto-Broadcast, and edit, pin, or delete sent group messages right here.'}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setTgControllerFeedback(null);
-                          const { token } = getResolvedStreamReleaseDestination(botDraft);
-                          const hookRes = await setupTelegramWebhook(token);
-                          setTgControllerFeedback({
-                            type: hookRes.ok ? 'success' : 'error',
-                            message: hookRes.ok
-                              ? `✅ Built-in webhook bound directly to ${hookRes.webhookUrl} (${hookRes.boundCount || 1} bot active — zero external server required).`
-                              : `⚠️ Webhook bind failed: ${hookRes.error || 'Ensure TELEGRAM_BOT_TOKEN is configured in server environment secrets.'}`,
-                          });
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-[11px] font-black text-white cursor-pointer transition-all"
-                      >
-                        🔗 Bind Bot Webhook
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = !autoBroadcastTg;
-                          setAutoBroadcastTg(next);
-                          setAutoBroadcastTelegramEnabled(next);
-                          setTgControllerFeedback({
-                            type: 'success',
-                            message: next
-                              ? '✅ Auto-Broadcast New Releases turned ON for Official Release Groups.'
-                              : '⏸ Auto-Broadcast New Releases paused.',
-                          });
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer shrink-0 transition-all ${
-                          autoBroadcastTg
-                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                            : 'bg-white/[0.07] border-white/15 text-zinc-300'
-                        }`}
-                      >
-                        {autoBroadcastTg ? '🟢 Auto-Broadcast: ON' : '⚪ Auto-Broadcast: OFF'}
-                      </button>
-                    </div>
+                    {!effectivePartnerOnly && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setTgControllerFeedback(null);
+                            const { token } = getResolvedStreamReleaseDestination(botDraft);
+                            const hookRes = await setupTelegramWebhook(token);
+                            setTgControllerFeedback({
+                              type: hookRes.ok ? 'success' : 'error',
+                              message: hookRes.ok
+                                ? `✅ Built-in webhook bound directly to ${hookRes.webhookUrl} (${hookRes.boundCount || 1} bot active — zero external server required).`
+                                : `⚠️ Webhook bind failed: ${hookRes.error || 'Ensure TELEGRAM_BOT_TOKEN is configured in server environment secrets.'}`,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-[11px] font-black text-white cursor-pointer transition-all"
+                        >
+                          🔗 Bind Bot Webhook
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !autoBroadcastTg;
+                            setAutoBroadcastTg(next);
+                            setAutoBroadcastTelegramEnabled(next);
+                            setTgControllerFeedback({
+                              type: 'success',
+                              message: next
+                                ? '✅ Auto-Broadcast New Releases turned ON for Official Release Groups.'
+                                : '⏸ Auto-Broadcast New Releases paused.',
+                            });
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-black border cursor-pointer shrink-0 transition-all ${
+                            autoBroadcastTg
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                              : 'bg-white/[0.07] border-white/15 text-zinc-300'
+                          }`}
+                        >
+                          {autoBroadcastTg ? '🟢 Auto-Broadcast: ON' : '⚪ Auto-Broadcast: OFF'}
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {tgControllerFeedback && (
@@ -5872,8 +6297,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
-                  {/* One-Click Cloud-Synced Sheet Telegram Link Visibility Toggle */}
-                  {(() => {
+                  {/* One-Click Cloud-Synced Sheet Telegram Link Visibility Toggle (Owner Only) */}
+                  {!effectivePartnerOnly && (() => {
                     const isSheetTgHidden = adDraft.hideTelegramSeriesLinks !== false;
                     return (
                       <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2.5">
@@ -5933,28 +6358,52 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     );
                   })()}
 
-                  {/* Destination Target Selector */}
+                  {/* Destination Target Selector (Scoped strictly to Partner channels for Partner, Owner groups for Owner) */}
                   <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-black text-sky-200">
-                      🎯 Release Targets (Multi-Bot Failover Active)
+                      {effectivePartnerOnly
+                        ? '🤝 Target Partner Telegram Channel'
+                        : '🎯 Release Targets (Multi-Bot Failover Active)'}
                     </span>
                     <select
                       value={tgTargetScope}
                       onChange={(e) => setTgTargetScope(e.target.value)}
                       className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
                     >
-                      <option value="ALL_OFFICIAL">
-                        All Official ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} + Backup Channel)
-                      </option>
-                      <option value={OFFICIAL_MAIN_CHANNEL_ID}>
-                        Official Public Channel ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} • {OFFICIAL_MAIN_CHANNEL_ID})
-                      </option>
-                      <option value={OFFICIAL_STREAM_GROUP_ID}>
-                        Backup Channel / Stream Archive ({OFFICIAL_STREAM_GROUP_ID})
-                      </option>
-                      <option value="CUSTOM">
-                        Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
-                      </option>
+                      {effectivePartnerOnly ? (
+                        <>
+                          <option value="ALL_PARTNER">
+                            All Active Partner Channels ({activePartnerChannels.length})
+                          </option>
+                          {activePartnerChannels.map((ch) => {
+                            const targetHandle = ch.handle?.trim()
+                              ? ch.handle.trim().startsWith('@')
+                                ? ch.handle.trim()
+                                : `@${ch.handle.trim()}`
+                              : ch.url;
+                            return (
+                              <option key={ch.id} value={targetHandle}>
+                                {ch.name} ({targetHandle})
+                              </option>
+                            );
+                          })}
+                        </>
+                      ) : (
+                        <>
+                          <option value="ALL_OFFICIAL">
+                            All Official ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} + Backup Channel)
+                          </option>
+                          <option value={OFFICIAL_MAIN_CHANNEL_ID}>
+                            Official Public Channel ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} • {OFFICIAL_MAIN_CHANNEL_ID})
+                          </option>
+                          <option value={OFFICIAL_STREAM_GROUP_ID}>
+                            Backup Channel / Stream Archive ({OFFICIAL_STREAM_GROUP_ID})
+                          </option>
+                          <option value="CUSTOM">
+                            Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
+                          </option>
+                        </>
+                      )}
                     </select>
                   </div>
 
@@ -5972,8 +6421,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               (ep.engSubStreamLink && /^https?:\/\//i.test(ep.engSubStreamLink))
                           )
                       );
-                    const streamSeriesList = localDramas.filter(isStreamCapableSeries);
-                    const nonStreamSeriesList = localDramas.filter((d) => !isStreamCapableSeries(d));
+                    const streamSeriesList = scopedDramas.filter(isStreamCapableSeries);
+                    const nonStreamSeriesList = scopedDramas.filter((d) => !isStreamCapableSeries(d));
                     const filteredControllerDramas =
                       tgControllerStreamFilter === 'stream' ? streamSeriesList : nonStreamSeriesList;
                     const activeControllerId = filteredControllerDramas.some((d) => d.id === selectedControllerSeriesId)
@@ -5984,7 +6433,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-black text-amber-300">
-                        🎬 Drop 16:9 Release Poster Card to {tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Groups/Channels' : tgTargetScope}
+                        🎬 Drop 16:9 Release Poster Card to{' '}
+                        {effectivePartnerOnly
+                          ? tgTargetScope === 'ALL_PARTNER'
+                            ? 'All Partner Channels'
+                            : getEffectiveTelegramTargets(tgTargetScope) || 'Partner Channels'
+                          : tgTargetScope === 'ALL_OFFICIAL'
+                          ? 'All Official Groups/Channels'
+                          : tgTargetScope}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -6192,10 +6648,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
                           setIsSendingSeriesCard(true);
                           const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
-                          const destChat =
-                            tgTargetScope === 'CUSTOM'
-                              ? chatId || `${OFFICIAL_STREAM_GROUP_ID},${OFFICIAL_MAIN_CHANNEL_ID}`
-                              : tgTargetScope;
+                          const destToken = effectivePartnerOnly ? '' : token;
+                          const destChat = effectivePartnerOnly
+                            ? getEffectiveTelegramTargets(tgTargetScope)
+                            : tgTargetScope === 'CUSTOM'
+                            ? chatId || `${OFFICIAL_STREAM_GROUP_ID},${OFFICIAL_MAIN_CHANNEL_ID}`
+                            : tgTargetScope;
+                          if (!destChat) {
+                            setTgControllerFeedback({
+                              type: 'error',
+                              message: '❌ No active Partner Telegram channel configured. Enable one in Partner Channels first.',
+                            });
+                            setIsSendingSeriesCard(false);
+                            return;
+                          }
                           const slug = createDramaSlug(target);
                           const watchUrl = `${window.location.origin}${getDramaWatchPath(
                             target,
@@ -6214,7 +6680,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             target.backdrop ||
                             target.poster;
 
-                          const res = await sendVegaStyleTelegramReleasePost(token, destChat, {
+                          const res = await sendVegaStyleTelegramReleasePost(destToken, destChat, {
                             title: target.title,
                             episodeNumber: isFilmMode ? undefined : resolvedDeepLinkEp,
                             episodeRangeLabel: isFilmMode
@@ -6299,7 +6765,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   {/* Custom Group Post Composer */}
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
                     <span className="text-[11px] font-black text-sky-300 block">
-                      ✍️ Compose Custom Group Post ({tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Channels' : tgTargetScope})
+                      ✍️ Compose Custom Group Post ({effectivePartnerOnly ? (tgTargetScope === 'ALL_PARTNER' ? 'All Partner Channels' : getEffectiveTelegramTargets(tgTargetScope) || 'Partner Channels') : tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Channels' : tgTargetScope})
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
@@ -6370,10 +6836,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           setIsSendingCustomTgPost(true);
                           setTgControllerFeedback(null);
                           const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
-                          const chosenTarget =
-                            tgTargetScope === 'CUSTOM'
-                              ? chatId || OFFICIAL_STREAM_GROUP_ID
-                              : tgTargetScope;
+                          const effectiveToken = effectivePartnerOnly ? '' : token;
+                          const chosenTarget = effectivePartnerOnly
+                            ? getEffectiveTelegramTargets(tgTargetScope)
+                            : tgTargetScope === 'CUSTOM'
+                            ? chatId || OFFICIAL_STREAM_GROUP_ID
+                            : tgTargetScope;
+                          if (!chosenTarget) {
+                            setTgControllerFeedback({
+                              type: 'error',
+                              message: '❌ No active Partner Telegram channel configured.',
+                            });
+                            setIsSendingCustomTgPost(false);
+                            return;
+                          }
                           const targetChatIds = resolveReleaseTargetChatIds(chosenTarget);
                           const res = await sendCustomTelegramGroupPost({
                             title: tgComposeTitle,
@@ -6385,7 +6861,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             buttonUrl2: tgComposeBtnUrl2,
                             chatId: targetChatIds[0] || OFFICIAL_STREAM_GROUP_ID,
                             chatIds: targetChatIds,
-                            botToken: token,
+                            botToken: effectiveToken,
                             pinAfterSend: tgComposePin,
                           });
                           setTgSentHistory(getTelegramSentHistory());
@@ -6430,15 +6906,22 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </button>
                     </div>
 
-                    {tgSentHistory.length === 0 ? (
+                    {(() => {
+                      const visibleTgHistory = effectivePartnerOnly
+                        ? tgSentHistory.filter((item) =>
+                            partnerTelegramTargetsSet.has((item.chatId || '').trim().toLowerCase())
+                          )
+                        : tgSentHistory;
+                      return visibleTgHistory.length === 0 ? (
                       <p className="text-[11px] text-zinc-400 p-3 rounded-xl bg-white/[0.04] border border-white/10">
                         No managed Telegram posts tracked yet. Send a post or series card above to control live edit, pin &amp; delete here.
                       </p>
                     ) : (
                       <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                        {tgSentHistory.map((item) => {
+                        {visibleTgHistory.map((item) => {
                           const isEditing = editingTgMessageId === item.messageId;
-                          const { token } = getResolvedStreamReleaseDestination(botDraft);
+                          const { token: ownerToken } = getResolvedStreamReleaseDestination(botDraft);
+                          const token = effectivePartnerOnly ? '' : ownerToken;
                           return (
                             <div
                               key={item.id}
@@ -6558,10 +7041,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           );
                         })}
                       </div>
-                    )}
+                    );
+                    })()}
                   </div>
                 </div>
 
+                {/* Owner-Only Modules inside Broadcast Tab (Tokens, Vault, Auto-Sheet Scanner, Global Alerts, Marquee) */}
+                {!effectivePartnerOnly && (
+                  <>
                 {/* 0C. 🤖 Bot Forwarded Videos (Code-Word Vault) Panel */}
                 <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/35 via-[#0b101b] to-indigo-950/25 border border-emerald-500/35 space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
@@ -7051,11 +7538,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     Update Top Marquee
                   </button>
                 </div>
+                  </>
+                )}
               </div>
             )}
 
             {/* TAB: GOOGLE SHEETS LIVE SYNC (ADMIN + SCOPED PARTNER VIEW) */}
-            {(activeTab === 'sheets' || effectivePartnerOnly) && (
+            {activeTab === 'sheets' && (
               <div className="space-y-4">
                 {!effectivePartnerOnly && (
                   <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/30 via-[#14151f] to-emerald-900/10 border border-emerald-500/30 space-y-3">
@@ -8813,8 +9302,8 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
               </div>
             )}
 
-            {/* TAB: BULK LINK & HOST MIGRATOR */}
-            {!effectivePartnerOnly && activeTab === 'migrator' && (
+            {/* TAB: BULK LINK & HOST MIGRATOR (ADMIN + SCOPED PARTNER VIEW) */}
+            {activeTab === 'migrator' && (
               <div className="space-y-4">
                 <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-500/10 via-sky-500/10 to-transparent border border-emerald-500/20 space-y-1.5">
                   <div className="flex items-center gap-2">
@@ -8896,8 +9385,12 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                         onChange={(e) => setMigratorScope(e.target.value)}
                         className="w-full py-2 px-3 rounded-xl bg-black/60 border border-white/10 text-xs text-white outline-none focus:border-emerald-500"
                       >
-                        <option value="all">All Catalog Titles ({localDramas.length})</option>
-                        {localDramas.map((d) => (
+                        <option value="all">
+                          {effectivePartnerOnly
+                            ? `All Partner Titles (${scopedDramas.length})`
+                            : `All Catalog Titles (${scopedDramas.length})`}
+                        </option>
+                        {scopedDramas.map((d) => (
                           <option key={d.id} value={d.id}>
                             {d.title}
                           </option>
@@ -8971,7 +9464,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                         onChange={(e) => setBatchTargetDramaId(e.target.value)}
                         className="w-full py-2 px-3 rounded-xl bg-black/60 border border-white/10 text-xs text-white outline-none focus:border-[#e50914]"
                       >
-                        {localDramas.map((d) => (
+                        {scopedDramas.map((d) => (
                           <option key={d.id} value={d.id}>
                             {d.title} ({d.episodes.length} Ep)
                           </option>

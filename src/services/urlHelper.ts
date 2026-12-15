@@ -238,8 +238,43 @@ export interface ParsedVoeSource {
   errorMessage?: string;
 }
 
+export function unwrapGoogleRedirectUrl(rawUrl?: string | null): string {
+  let current = (rawUrl || '').trim();
+  if (!current) return '';
+  for (let depth = 0; depth < 3; depth++) {
+    let parsed: URL;
+    try {
+      parsed = new URL(current);
+    } catch {
+      break;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleHost = /(?:^|\.)google\.[a-z.]{2,}$/i.test(host);
+    const path = parsed.pathname.toLowerCase();
+    if (!isGoogleHost || (path !== '/search' && path !== '/url')) {
+      break;
+    }
+    const candidate =
+      parsed.searchParams.get('q') ||
+      parsed.searchParams.get('url') ||
+      parsed.searchParams.get('u') ||
+      '';
+    let decoded = candidate.trim();
+    if (/^https?%3A/i.test(decoded)) {
+      try {
+        decoded = decodeURIComponent(decoded).trim();
+      } catch {}
+    }
+    if (!/^https?:\/\//i.test(decoded)) {
+      break;
+    }
+    current = decoded;
+  }
+  return current;
+}
+
 /**
- * Strict VOE.sx embed URL validator.
+ * Strict Prime Server embed URL validator.
  * Enforces:
  * - Parseable via new URL()
  * - Protocol strictly https:
@@ -247,7 +282,7 @@ export interface ParsedVoeSource {
  * - Path strictly /e/<video_id>
  */
 export function parseVoeEmbedUrl(rawUrl?: string | null): ParsedVoeSource | null {
-  const trimmed = (rawUrl || '').trim();
+  const trimmed = unwrapGoogleRedirectUrl(rawUrl);
   if (!trimmed) return null;
 
   let parsed: URL;

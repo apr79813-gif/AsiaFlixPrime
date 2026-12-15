@@ -92,7 +92,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest, pa
         {activePartnerChannels.length > 0 && (
           <div className="w-full max-w-3xl rounded-2xl bg-white/[0.03] border border-amber-400/20 px-4 py-3 space-y-2">
             <p className="text-[11px] font-black uppercase tracking-wider text-amber-300">
-              🤝 Partner Telegram Channels
+              🤝 Official Partner Channels
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               {activePartnerChannels.map((ch) => {

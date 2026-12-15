@@ -201,6 +201,7 @@ export interface DramaItem {
   issueText?: string;          // Column T: Reported / Active Issue
   issueFixedText?: string;     // Column U: Issue Fixed / Resolved
   sourceOrigin?: 'primary' | 'partner';
+  catalogSource?: 'primary' | 'partner';
   activeTrackSchedules?: Array<{
     key: 't1' | 't2' | 't3';
     audio: AudioType;

@@ -4677,6 +4677,7 @@ function AppContent() {
           issueText: issueVal || undefined,
           issueFixedText: issueFixedVal || undefined,
           sourceOrigin: origin,
+          catalogSource: origin,
         };
 
         parsedDramasMap.set(dramaId, item);
@@ -4910,7 +4911,7 @@ function AppContent() {
         const slugKey = getDramaSlugKey(pItem);
         const primaryMatch = primarySlugMap.get(slugKey);
         if (!primaryMatch) {
-          partnerOnlyDramas.push({ ...pItem, sourceOrigin: 'partner' });
+          partnerOnlyDramas.push({ ...pItem, sourceOrigin: 'partner', catalogSource: 'partner' });
           return;
         }
 
@@ -5814,10 +5815,15 @@ function AppContent() {
   };
 
   const handleAddDrama = (newDrama: DramaItem) => {
+    const taggedDrama: DramaItem = {
+      ...newDrama,
+      sourceOrigin: newDrama.sourceOrigin || newDrama.catalogSource || 'primary',
+      catalogSource: newDrama.catalogSource || newDrama.sourceOrigin || 'primary',
+    };
     setDramas((prev) => {
-      const rest = prev.filter((d) => d.id !== newDrama.id);
+      const rest = prev.filter((d) => d.id !== taggedDrama.id);
       // Sabse Aage at index 0 (#1 priority)
-      const updated = [newDrama, ...rest];
+      const updated = [taggedDrama, ...rest];
 
       // Update custom storage
       const savedCustom = safeStorageGet('asiaflix_custom_dramas');
@@ -5830,7 +5836,7 @@ function AppContent() {
           console.error(e);
         }
       }
-      const updatedCustom = [newDrama, ...customList.filter((d) => d.id !== newDrama.id)];
+      const updatedCustom = [taggedDrama, ...customList.filter((d) => d.id !== taggedDrama.id)];
       safeStorageSet('asiaflix_custom_dramas', JSON.stringify(updatedCustom));
       safeStorageSet('asiaflix_curated_dramas_v4', JSON.stringify(updated));
       return updated;
@@ -6512,6 +6518,7 @@ function AppContent() {
             onSubscribeDubAlert={handleSubscribeDubAlert}
             customLogoUrl={customLogoUrl}
             adConfig={adConfig}
+            partnerChannels={adConfig.partnerChannels}
             onReportIssue={() => {
               handleCloseDrama();
               setIsSupportOpen(true);
@@ -7895,8 +7902,8 @@ function AppContent() {
       {!isInstallPage && (
         <FloatingPopupAd
           adConfig={adConfig}
-          isDramaModalOpen={Boolean(selectedDrama && !isMiniPlayer)}
-          isPlayerOpen={Boolean(selectedDrama && !isMiniPlayer)}
+          isDramaModalOpen={Boolean(selectedDrama)}
+          isPlayerOpen={Boolean(selectedDrama)}
           isAdminOpen={isAdminOpen}
           isPhoneDevice={isPhoneDevice}
         />

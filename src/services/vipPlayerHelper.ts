@@ -1,5 +1,5 @@
 import { AudioType, DramaItem, MusicVideoItem, VideoStreamProvider } from '../types/drama';
-import { parseVoeEmbedUrl } from './urlHelper';
+import { parseVoeEmbedUrl, unwrapGoogleRedirectUrl } from './urlHelper';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -1403,7 +1403,7 @@ export function sanitizeExternalAudioUrl(rawUrl?: string): string | undefined {
 }
 
 export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): UniversalResolvedVideo {
-  let trimmed = (rawUrl || '').trim();
+  let trimmed = unwrapGoogleRedirectUrl(rawUrl);
   if (/(?:huggingface\.co|hf\.co)/i.test(trimmed) && /\/blob\//i.test(trimmed)) {
     trimmed = trimmed.replace(/\/blob\//i, '/resolve/');
   }

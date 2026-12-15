@@ -200,8 +200,11 @@ import { useAppTranslation } from '../services/i18nEngine';
 import {
   AdConfig,
   DEFAULT_AD_CONFIG,
+  DEFAULT_PARTNER_TELEGRAM_CHANNELS,
+  PartnerTelegramChannel,
   getMidRollAdBreakThresholds,
   logUserInAppActivity,
+  sanitizeHttpUrl,
 } from '../services/supabaseService';
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
@@ -299,6 +302,7 @@ interface DramaDetailModalProps {
   vipProfileId?: string | null;
   vipDob?: string | null;
   adConfig?: AdConfig;
+  partnerChannels?: PartnerTelegramChannel[];
 }
 
 export interface VideoMirrorOption {
@@ -605,35 +609,35 @@ const QUALITY_OPTIONS = [
     id: 'Auto (Recommended)',
     label: 'Auto (Recommended)',
     shortBadge: 'Adaptive Bitrate • Best Speed',
-    filter: 'contrast(1.04) saturate(1.08) brightness(1.01)',
+    filter: '',
     hudText: '💎 Auto (Recommended) • Adaptive Clarity',
   },
   {
     id: '1080p FHD (Ultra)',
     label: '1080p Full HD',
     shortBadge: '1080p Full HD • High Clarity',
-    filter: 'contrast(1.06) saturate(1.12) brightness(1.02)',
+    filter: '',
     hudText: '💎 1080p Full HD • High Clarity',
   },
   {
     id: '720p HD',
     label: '720p HD',
     shortBadge: '720p HD • Standard',
-    filter: 'contrast(1.0) saturate(1.0) brightness(1.0)',
+    filter: '',
     hudText: '💎 720p HD • Standard',
   },
   {
     id: '480p Saver',
     label: '480p Standard',
     shortBadge: '480p Standard • ~3.5 MB/min',
-    filter: 'contrast(0.97) saturate(0.94) brightness(0.99)',
+    filter: '',
     hudText: '📶 480p Standard • Data Saver',
   },
   {
     id: '360p Data Saver',
     label: '360p Data Saver',
     shortBadge: '360p Data Saver • ~1.8 MB/min',
-    filter: 'contrast(0.96) saturate(0.92) brightness(0.99)',
+    filter: '',
     hudText: '📶 360p Data Saver • Ultra Low Data',
   },
 ] as const;
@@ -646,17 +650,36 @@ type SleepTimerMode = 'off' | '15m' | '30m' | '45m' | '60m' | 'end_of_ep';
 interface PrimeEmbedFrameProps {
   src: string;
   title: string;
+  episodeKey: string;
   reloadNonce: number;
   errorMessage?: string;
   onRetry: () => void;
 }
 
 const PrimeEmbedFrame: React.FC<PrimeEmbedFrameProps> = React.memo(
-  ({ src, title, reloadNonce, errorMessage, onRetry }) => {
+  ({ src, title, episodeKey, reloadNonce, errorMessage, onRetry }) => {
     const [isLoading, setIsLoading] = useState<boolean>(!errorMessage && Boolean(src));
     const [hasLoadError, setHasLoadError] = useState<boolean>(Boolean(errorMessage || !src));
+    const [isSandboxed, setIsSandboxed] = useState<boolean>(true);
+    const didLoadRef = useRef<boolean>(false);
+    const prevEpisodeKeyRef = useRef<string>(episodeKey);
+    const prevReloadNonceRef = useRef<number>(reloadNonce);
 
     useEffect(() => {
+      const episodeChanged = prevEpisodeKeyRef.current !== episodeKey;
+      const reloadClicked = !episodeChanged && prevReloadNonceRef.current !== reloadNonce;
+      prevEpisodeKeyRef.current = episodeKey;
+      prevReloadNonceRef.current = reloadNonce;
+
+      if (episodeChanged) {
+        setIsSandboxed(true);
+      } else if (reloadClicked && isSandboxed) {
+        setIsSandboxed(false);
+      }
+    }, [episodeKey, reloadNonce, isSandboxed]);
+
+    useEffect(() => {
+      didLoadRef.current = false;
       if (errorMessage || !src) {
         setIsLoading(false);
         setHasLoadError(true);
@@ -664,11 +687,18 @@ const PrimeEmbedFrame: React.FC<PrimeEmbedFrameProps> = React.memo(
       }
       setHasLoadError(false);
       setIsLoading(true);
-      const safetyTimer = window.setTimeout(() => {
-        setIsLoading(false);
-      }, 4500);
+      const safetyTimer = window.setTimeout(
+        () => {
+          if (!didLoadRef.current && isSandboxed) {
+            setIsSandboxed(false);
+          } else {
+            setIsLoading(false);
+          }
+        },
+        isSandboxed ? 6000 : 4500
+      );
       return () => window.clearTimeout(safetyTimer);
-    }, [src, reloadNonce, errorMessage]);
+    }, [src, episodeKey, reloadNonce, errorMessage, isSandboxed]);
 
     if (hasLoadError || errorMessage || !src) {
       return (
@@ -695,16 +725,24 @@ const PrimeEmbedFrame: React.FC<PrimeEmbedFrameProps> = React.memo(
     return (
       <div className="relative w-full h-full overflow-hidden bg-black">
         <iframe
-          key={`prime-embed-${src}-${reloadNonce}`}
+          key={`prime-embed-${episodeKey}-${isSandboxed ? 'sb' : 'un'}-${reloadNonce}`}
           src={src}
           title={title}
+          sandbox={isSandboxed ? 'allow-scripts allow-same-origin allow-presentation allow-forms' : undefined}
           allowFullScreen
           referrerPolicy="no-referrer"
           allow="autoplay; fullscreen; picture-in-picture"
-          onLoad={() => setIsLoading(false)}
-          onError={() => {
+          onLoad={() => {
+            didLoadRef.current = true;
             setIsLoading(false);
-            setHasLoadError(true);
+          }}
+          onError={() => {
+            if (isSandboxed) {
+              setIsSandboxed(false);
+            } else {
+              setIsLoading(false);
+              setHasLoadError(true);
+            }
           }}
           style={{
             position: 'absolute',
@@ -729,6 +767,7 @@ const PrimeEmbedFrame: React.FC<PrimeEmbedFrameProps> = React.memo(
   (prev, next) =>
     prev.src === next.src &&
     prev.title === next.title &&
+    prev.episodeKey === next.episodeKey &&
     prev.reloadNonce === next.reloadNonce &&
     prev.errorMessage === next.errorMessage
 );
@@ -765,6 +804,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   vipProfileId = null,
   vipDob = null,
   adConfig = DEFAULT_AD_CONFIG,
+  partnerChannels = DEFAULT_PARTNER_TELEGRAM_CHANNELS,
 }) => {
   const { t } = useAppTranslation();
   const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
@@ -1289,8 +1329,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [Boolean(activeMidRollAd), activeMidRollAd?.breakIdx, activeMidRollAd?.videoUrl]);
 
+  const freshRecoveryAttemptedKeyRef = useRef<string>('');
+  const midStreamStallRecoveryTimerRef = useRef<number | null>(null);
+  const clearMidStreamStallRecoveryTimer = () => {
+    if (midStreamStallRecoveryTimerRef.current !== null) {
+      window.clearTimeout(midStreamStallRecoveryTimerRef.current);
+      midStreamStallRecoveryTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     autoSwitchAttemptRef.current = 0;
+    freshRecoveryAttemptedKeyRef.current = '';
+    clearMidStreamStallRecoveryTimer();
     probedAudioTracksRef.current = [];
     setDetectedAudioTracks([]);
     setSelectedEmbeddedTrackIdx(null);
@@ -1302,6 +1353,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       window.clearTimeout(midBufferTimerRef.current);
       midBufferTimerRef.current = null;
     }
+    clearMidStreamStallRecoveryTimer();
   };
   const [fanDubVaultProgress, setFanDubVaultProgress] = useState<{ storedCount: number; totalCues: number }>({
     storedCount: 0,
@@ -1985,9 +2037,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [drama]);
 
-  // Background Stream Pre-Resolution on Modal Open (Episode 1 across active/available tracks)
+  // Background Stream Pre-Resolution on Modal Open (Episode 1 across active/available tracks; skipped in Data Saver modes)
   useEffect(() => {
-    if (!drama) return;
+    if (!drama || selectedQuality.includes('360') || selectedQuality.includes('480')) return;
     const seen = new Set<string>();
     const candidates = [
       streamablesByTrack['Hindi Dubbed']?.[0]?.streamUrl,
@@ -2000,7 +2052,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         void preResolveStreamUrl(url);
       }
     });
-  }, [drama?.id, streamablesByTrack]);
+  }, [drama?.id, streamablesByTrack, selectedQuality]);
 
   const resolvedCastAndDirector = useMemo<{
     cast: CastMemberProfile[];
@@ -2604,8 +2656,31 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!qualities || qualities.length === 0) return hlsUrl || '';
     const sortedDesc = [...qualities].sort((a, b) => (b.height || 0) - (a.height || 0));
     if (qualityId.startsWith('Auto')) {
+      if (hlsUrl) return hlsUrl;
+      const conn =
+        typeof navigator !== 'undefined'
+          ? (navigator as unknown as { connection?: { saveData?: boolean } }).connection
+          : undefined;
+      const isPhoneViewport =
+        isMobileView || (typeof window !== 'undefined' && window.innerWidth < 768);
+      if (isPhoneViewport) {
+        if (conn?.saveData === true) {
+          return (
+            sortedDesc.find((q) => q.quality === 'sd' || (q.height >= 420 && q.height <= 540))?.proxiedUrl ||
+            sortedDesc.find((q) => q.height > 0 && q.height <= 480)?.proxiedUrl ||
+            sortedDesc[sortedDesc.length - 1]?.proxiedUrl ||
+            ''
+          );
+        }
+        return (
+          sortedDesc.find((q) => q.quality === 'hd' || (q.height >= 640 && q.height <= 800))?.proxiedUrl ||
+          sortedDesc.find((q) => q.height > 0 && q.height <= 720)?.proxiedUrl ||
+          sortedDesc[Math.min(1, sortedDesc.length - 1)]?.proxiedUrl ||
+          sortedDesc[0]?.proxiedUrl ||
+          ''
+        );
+      }
       return (
-        hlsUrl ||
         sortedDesc.find((q) => q.height >= 1080)?.proxiedUrl ||
         sortedDesc[0]?.proxiedUrl ||
         ''
@@ -3416,9 +3491,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const applyHlsQualitySelection = (hls: Hls, qualityId: string) => {
     if (qualityId.startsWith('Auto')) {
-      hls.config.maxBufferLength = 30;
-      hls.config.maxMaxBufferLength = 45;
+      hls.config.maxBufferLength = 25;
+      hls.config.maxMaxBufferLength = 40;
       hls.currentLevel = -1;
+      hls.nextLevel = -1;
       hls.loadLevel = -1;
       return;
     }
@@ -3432,14 +3508,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         ? 360
         : 480;
     if (targetH >= 1080) {
-      hls.config.maxBufferLength = 30;
-      hls.config.maxMaxBufferLength = 45;
+      hls.config.maxBufferLength = 25;
+      hls.config.maxMaxBufferLength = 40;
     } else if (targetH === 720) {
       hls.config.maxBufferLength = 15;
       hls.config.maxMaxBufferLength = 25;
+    } else if (targetH === 360) {
+      hls.config.maxBufferLength = 6;
+      hls.config.maxMaxBufferLength = 12;
     } else {
       hls.config.maxBufferLength = 8;
-      hls.config.maxMaxBufferLength = 15;
+      hls.config.maxMaxBufferLength = 16;
     }
     if (levels.length > 0) {
       let bestIdx = levels.length - 1;
@@ -3461,6 +3540,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         bestIdx = idx480 >= 0 ? idx480 : 0;
       }
       hls.currentLevel = bestIdx;
+      hls.nextLevel = bestIdx;
       hls.loadLevel = bestIdx;
     }
   };
@@ -3475,14 +3555,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!vid || !isHlsVideoSrc || !effectiveVideoSrc) return;
 
     if (Hls.isSupported()) {
+      const isLowDataQuality = selectedQuality.includes('360') || selectedQuality.includes('480');
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
-        startFragPrefetch: !selectedQuality.includes('480'),
+        capLevelToPlayerSize: true,
+        startFragPrefetch: !isLowDataQuality,
         startLevel: 0,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 45,
-        manifestLoadingTimeOut: 7000,
+        maxBufferLength: selectedQuality.includes('360')
+          ? 6
+          : selectedQuality.includes('480')
+          ? 8
+          : selectedQuality.includes('720')
+          ? 15
+          : 25,
+        maxMaxBufferLength: selectedQuality.includes('360')
+          ? 12
+          : selectedQuality.includes('480')
+          ? 16
+          : selectedQuality.includes('720')
+          ? 25
+          : 40,
+        manifestLoadingTimeOut: 12000,
+        fragLoadingTimeOut: 15000,
+        fragLoadingMaxRetry: 4,
       });
       hlsInstanceRef.current = hls;
       hls.loadSource(effectiveVideoSrc);
@@ -3513,6 +3609,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
             hls.recoverMediaError();
           } else {
+            if (attemptFreshOkVkRecovery()) return;
             setIsVideoLoading(false);
             setIsMidStreamBuffering(false);
             const tgMetaFallback =
@@ -4497,6 +4594,79 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   };
 
+  const primeVideoPlaybackInGesture = () => {
+    markAudioGestureUnlocked();
+    const vid = videoRef.current;
+    if (!vid) return;
+    try {
+      if (!shouldMuteVideoForExternalAudio) {
+        vid.muted = isAudioMuted;
+        vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+      }
+      const p = vid.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (isCinematicIntroPlayingRef.current && !vid.paused) {
+            vid.pause();
+          }
+        }).catch(() => {});
+      }
+    } catch {}
+  };
+
+  const attemptFreshOkVkRecovery = (): boolean => {
+    const meta = resolvedPlayerSource?.asyncProvider;
+    if (!meta || (meta.provider !== 'okru' && meta.provider !== 'vk')) return false;
+    const epRecoveryKey = `${drama?.id || ''}:${activeStreamEp ?? ''}:${activeAudio}:${meta.rawUrl}`;
+    if (freshRecoveryAttemptedKeyRef.current === epRecoveryKey) return false;
+    freshRecoveryAttemptedKeyRef.current = epRecoveryKey;
+    clearMidStreamStallRecoveryTimer();
+    const curTime = videoRef.current?.currentTime || 0;
+    if (curTime > 1) {
+      pendingRestoreTimeRef.current = { time: curTime, shouldPlay: true };
+    }
+    setIsVideoFrameReady(false);
+    setVideoPlaybackError(null);
+    setIsVideoLoading(true);
+    void resolveOkRuOrVkNativeStream(meta.rawUrl, true)
+      .then((res) => {
+        if (res.ok && (res.streams.length > 0 || res.proxiedHlsUrl)) {
+          const pickedUrl = pickStreamQualityUrl(res.streams, res.proxiedHlsUrl, selectedQuality);
+          setAsyncResolvedStream({
+            key: asyncResolveKey,
+            status: 'ready',
+            src: pickedUrl || res.proxiedHlsUrl || '',
+            hlsUrl: res.proxiedHlsUrl,
+            qualities: res.streams,
+            provider: meta.provider,
+          });
+        } else if (resolvedPlayerSource?.src) {
+          setIsVideoLoading(false);
+          setAsyncResolvedStream({
+            key: asyncResolveKey,
+            status: 'iframe',
+            src: resolvedPlayerSource.src,
+            provider: meta.provider,
+          });
+        } else {
+          setIsVideoLoading(false);
+          setVideoPlaybackError('Connection interrupted. Please retry.');
+        }
+      })
+      .catch(() => {
+        setIsVideoLoading(false);
+        if (resolvedPlayerSource?.src) {
+          setAsyncResolvedStream({
+            key: asyncResolveKey,
+            status: 'iframe',
+            src: resolvedPlayerSource.src,
+            provider: meta.provider,
+          });
+        }
+      });
+    return true;
+  };
+
   const handleOpenStream = (
     epNum: number,
     trackOverride?: AudioType,
@@ -4559,9 +4729,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     // Immediately unlock and play in-place on trusted click
     if (!clickEvent || clickEvent.nativeEvent?.isTrusted !== false) {
-      markAudioGestureUnlocked();
       setIsStreamUnlocked(true);
       launchCinematicIntro();
+      primeVideoPlaybackInGesture();
     }
 
     const markKey = epKey ?? epNum;
@@ -4579,10 +4749,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (e.nativeEvent?.isTrusted !== false) {
       setIsStreamUnlocked(true);
       launchCinematicIntro();
-      if (videoRef.current && !shouldMuteVideoForExternalAudio) {
-        videoRef.current.muted = isAudioMuted;
-        videoRef.current.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-      }
+      primeVideoPlaybackInGesture();
     }
   };
 
@@ -5036,8 +5203,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setActiveAudio(trackToUse);
     setActiveStreamEp(savedDramaProgress.ep);
     onActiveEpisodeChange?.(savedDramaProgress.ep);
-    if (!clickEvent || clickEvent.nativeEvent?.isTrusted) {
+    if (!clickEvent || clickEvent.nativeEvent?.isTrusted !== false) {
       setIsStreamUnlocked(true);
+      primeVideoPlaybackInGesture();
     }
     showHudFeedback(
       isMovie
@@ -6160,7 +6328,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 controls={false}
                 controlsList="nodownload noplaybackrate"
                 onContextMenu={(e) => e.preventDefault()}
-                preload="metadata"
+                preload={selectedQuality.includes('360') || selectedQuality.includes('480') ? 'metadata' : 'auto'}
                 autoPlay={!isCinematicIntroPlaying}
                 playsInline
                 muted={shouldMuteVideoForExternalAudio || userMasterMuted}
@@ -6262,6 +6430,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       ...prev,
                       src: prev.hlsUrl || prev.src,
                     }));
+                    return;
+                  }
+
+                  // One-shot fresh-token recovery for OK.ru / VK expired stream tokens
+                  if (attemptFreshOkVkRecovery()) {
                     return;
                   }
 
@@ -6426,6 +6599,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           setIsMidStreamBuffering(true);
                         }
                       }, 450);
+                      if (
+                        resolvedPlayerSource?.asyncProvider?.provider === 'okru' ||
+                        resolvedPlayerSource?.asyncProvider?.provider === 'vk'
+                      ) {
+                        midStreamStallRecoveryTimerRef.current = window.setTimeout(() => {
+                          const vidNow = videoRef.current;
+                          if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                            attemptFreshOkVkRecovery();
+                          }
+                        }, 8000);
+                      }
                     }
                   }
                   lastPlaybackTickMsRef.current = null;
@@ -6444,6 +6628,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           setIsMidStreamBuffering(true);
                         }
                       }, 550);
+                      if (
+                        resolvedPlayerSource?.asyncProvider?.provider === 'okru' ||
+                        resolvedPlayerSource?.asyncProvider?.provider === 'vk'
+                      ) {
+                        midStreamStallRecoveryTimerRef.current = window.setTimeout(() => {
+                          const vidNow = videoRef.current;
+                          if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                            attemptFreshOkVkRecovery();
+                          }
+                        }, 8000);
+                      }
                     }
                   }
                   lastPlaybackTickMsRef.current = null;
@@ -6557,10 +6752,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       }
                     }
                   }
-                  // Duration-Based YouTube-Style Skippable Mid-Roll Video Ad Breaks
+                  // Duration-Based YouTube-Style Skippable Mid-Roll Video Ad Breaks (suppressed on external embeds)
                   if (
                     adConfig?.enabled &&
                     adConfig?.showVideoAds !== false &&
+                    !isExternalEmbedActive &&
                     isStreamUnlocked &&
                     !videoPlaybackError &&
                     !screenTimeStatus.isLimitReached &&
@@ -6771,7 +6967,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       const dt = (nowWall - lastPlaybackTickMsRef.current) / 1000;
                       if (dt > 0 && dt < 5) {
                         const mbPerSec =
-                          selectedQuality.includes('480')
+                          selectedQuality.includes('360')
+                            ? 1.8 / 60
+                            : selectedQuality.includes('480')
                             ? 3.5 / 60
                             : selectedQuality.includes('720')
                             ? 8.5 / 60
@@ -6826,10 +7024,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
 
-                  // 6. Final 45-Second / 85% Smart Pre-Loader for Next Episode (disabled in 480p Smart Data Saver mode)
+                  // 6. Final 45-Second / 85% Smart Pre-Loader for Next Episode (disabled in 360p/480p Data Saver modes)
                   if (
                     nextStreamItem &&
                     !selectedQuality.includes('480') &&
+                    !selectedQuality.includes('360') &&
                     Number.isFinite(vid.duration) &&
                     vid.duration > 30 &&
                     (vid.duration - vid.currentTime <= 45 || vid.currentTime / vid.duration >= 0.85) &&
@@ -7177,6 +7376,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <PrimeEmbedFrame
                 src={resolvedPlayerSource.src}
                 title={`${drama.title} Ep ${activeStreamEp}`}
+                episodeKey={`${drama.id}-${activeStreamEp ?? ''}-${activeAudio}-${resolvedPlayerSource.src}`}
                 reloadNonce={streamReloadNonce}
                 errorMessage={resolvedPlayerSource.errorMessage}
                 onRetry={handleReloadStream}
@@ -9974,6 +10174,54 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <ChevronRight className="w-5 h-5 text-zinc-500 group-hover:text-white shrink-0" />
           </button>
         </section>
+
+        {/* OFFICIAL PARTNER SPOTLIGHT CARD (100% PUBLIC — BYPASSES HIDE TELEGRAM TOGGLE) */}
+        {(drama.catalogSource === 'partner' || drama.sourceOrigin === 'partner') &&
+          (() => {
+            const activePartnerLinks = (
+              Array.isArray(partnerChannels) ? partnerChannels : DEFAULT_PARTNER_TELEGRAM_CHANNELS
+            ).filter((ch) => ch.active !== false && Boolean(sanitizeHttpUrl(ch.url)));
+            return (
+              <div className="rounded-2xl bg-gradient-to-r from-amber-500/12 via-[#15120d] to-[#0e1018] border border-amber-400/30 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-amber-400 to-orange-400 text-black text-[10px] font-black uppercase tracking-wider">
+                      🤝 Official AsiaFlix Partner
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-black">
+                      ✓ Verified Partner
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm font-black text-white">
+                    Pamir Kumar{' '}
+                    <span className="text-amber-300 font-mono text-[11px] font-bold">
+                      @asiaflixprimepartner
+                    </span>
+                  </p>
+                </div>
+                {activePartnerLinks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {activePartnerLinks.map((ch) => {
+                      const safeHref = sanitizeHttpUrl(ch.url);
+                      if (!safeHref) return null;
+                      return (
+                        <a
+                          key={`drama-partner-ch-${ch.id}`}
+                          href={safeHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-200 hover:text-white text-[11px] font-black transition-all whitespace-nowrap"
+                        >
+                          <Send className="w-3 h-3 text-amber-300 shrink-0" />
+                          <span>Join Telegram · {ch.name}</span>
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
         {/* SECTION 4: EPISODES & AUDIO TRACKS */}
         <section id="detail-sec-episodes" className="scroll-mt-28 space-y-3.5">

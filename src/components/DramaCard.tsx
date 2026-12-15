@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DramaItem, AudioType } from '../types/drama';
 import { Play, Bookmark, BookmarkCheck, Star, Send } from 'lucide-react';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
@@ -67,8 +67,9 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   const [savedProgress, setSavedProgress] = useState<WatchTimestampEntry | null>(() =>
     getWatchTimestampForDrama(drama.id)
   );
-  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2>(0);
+  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2 | 3>(0);
   const [mirrorTick, setMirrorTick] = useState(0);
+  const posterImgRef = useRef<HTMLImageElement | null>(null);
   const [hideTelegramSeriesLinks, setHideTelegramSeriesLinks] = useState<boolean>(
     () => getLocalAdConfig().hideTelegramSeriesLinks !== false
   );
@@ -305,18 +306,34 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
 
   const resolvedPosterSrc = (() => {
     void mirrorTick;
-    const raw = (drama.poster || '').trim();
+    const raw = (drama.poster || drama.thumbnailUrl || drama.heroBanner2 || drama.backdrop || '').trim();
     const vaulted = resolvePermanentImageUrl(raw);
-    if (posterErrorStage === 0 && vaulted) return vaulted;
-    if (posterErrorStage === 1) {
-      if (vaulted && vaulted !== raw) return vaulted;
-      const candidate = vaulted || raw || drama.thumbnailUrl || drama.heroBanner2 || '';
-      if (candidate && /^https?:\/\//i.test(candidate)) {
+    const candidate = vaulted || raw;
+    if (posterErrorStage === 0 && candidate) return candidate;
+    if (posterErrorStage === 1 && candidate) {
+      if (/^https?:\/\//i.test(candidate) && !candidate.includes('/api/image-proxy')) {
+        return `/api/image-proxy?url=${encodeURIComponent(candidate)}`;
+      }
+      return candidate;
+    }
+    if (posterErrorStage === 2 && candidate) {
+      if (/^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')) {
         return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
       }
+      return candidate;
     }
     return '';
   })();
+
+  useEffect(() => {
+    if (posterErrorStage !== 0 || !resolvedPosterSrc) return;
+    const timer = window.setTimeout(() => {
+      if (posterImgRef.current && (!posterImgRef.current.complete || posterImgRef.current.naturalWidth === 0)) {
+        setPosterErrorStage(1);
+      }
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [posterErrorStage, resolvedPosterSrc]);
 
   const categoryLabel = drama.category;
   const ageInfo = getAgeRatingMeta(drama.ageRating);
@@ -365,8 +382,9 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           isWebPortal ? 'aspect-[2/3]' : effectiveIsPhone ? '' : 'h-[250px]'
         }`}
       >
-        {posterErrorStage < 2 && resolvedPosterSrc ? (
+        {posterErrorStage < 3 && resolvedPosterSrc ? (
           <img
+            ref={posterImgRef}
             src={resolvedPosterSrc}
             alt={drama.title}
             referrerPolicy="no-referrer"
@@ -374,7 +392,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             loading={isWebPortal ? 'eager' : 'lazy'}
             decoding="async"
             onError={() => {
-              setPosterErrorStage((s) => (s === 0 ? 1 : 2));
+              setPosterErrorStage((s) => (s < 3 ? ((s + 1) as 0 | 1 | 2 | 3) : 3));
             }}
           />
         ) : (

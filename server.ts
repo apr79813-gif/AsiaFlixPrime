@@ -687,8 +687,34 @@ async function startServer(): Promise<void> {
 
   const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
   const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
+  const BUILTIN_PARTNER_CHANNEL_IDS = ['-1003910670695', '-1004478664202'];
+  const ASIAFLIX_LOCKED_CHANNEL_IDS = new Set([
+    '-1003730319875',
+    '-1005611533450',
+    '-1004303101631',
+    '-1005623977250',
+    '@asiaflixprimeofficial',
+    '@aisaflixprime',
+    '9127939787',
+  ]);
+  const isAsiaFlixLockedTarget = (target: string): boolean => {
+    const low = target.trim().toLowerCase();
+    return (
+      ASIAFLIX_LOCKED_CHANNEL_IDS.has(low) ||
+      low.includes('asiaflix') ||
+      low.includes('aisaflix')
+    );
+  };
 
-  const collectTelegramTokens = (bodyToken: unknown, preferSupport = false): string[] => {
+  const collectTelegramTokens = (
+    bodyToken: unknown,
+    preferSupport = false,
+    botProfile: 'primary' | 'partner' = 'primary'
+  ): string[] => {
+    if (botProfile === 'partner') {
+      const partnerTok = (process.env.TELEGRAM_PARTNER_BOT_TOKEN || '').trim();
+      return partnerTok && isValidBotTokenFormat(partnerTok) ? [partnerTok] : [];
+    }
     const extraTokens = (process.env.TELEGRAM_BOT_TOKENS || '')
       .split(/[\s,;]+/)
       .map((t) => t.trim());
@@ -722,7 +748,10 @@ async function startServer(): Promise<void> {
     return valid;
   };
 
-  const collectReleaseChatIds = (body: Record<string, unknown>): string[] => {
+  const collectReleaseChatIds = (
+    body: Record<string, unknown>,
+    botProfile: 'primary' | 'partner' = 'primary'
+  ): { targets: string[]; blockedPartnerTarget: boolean } => {
     const rawTargets: string[] = [];
     if (Array.isArray(body.chatIds)) {
       for (const item of body.chatIds) {
@@ -734,6 +763,42 @@ async function startServer(): Promise<void> {
     if (typeof body.chatId === 'string' && body.chatId.trim()) {
       body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
     }
+    const callerExplicitlySpecifiedTargets = rawTargets.some((t) => Boolean(t));
+
+    if (botProfile === 'partner') {
+      const allowedSet = new Set<string>(BUILTIN_PARTNER_CHANNEL_IDS.map((id) => id.toLowerCase()));
+      if (Array.isArray(body.allowedPartnerChatIds)) {
+        for (const item of body.allowedPartnerChatIds) {
+          if (typeof item === 'string') {
+            const clean = item.trim();
+            if (clean && isValidChatIdFormat(clean) && !isAsiaFlixLockedTarget(clean)) {
+              allowedSet.add(clean.toLowerCase());
+            }
+          }
+        }
+      }
+      const candidateList = callerExplicitlySpecifiedTargets ? rawTargets : BUILTIN_PARTNER_CHANNEL_IDS;
+      const seen = new Set<string>();
+      const valid: string[] = [];
+      let sawLockedOfficial = false;
+      for (const raw of candidateList) {
+        if (!raw) continue;
+        if (isAsiaFlixLockedTarget(raw)) {
+          sawLockedOfficial = true;
+          continue;
+        }
+        const key = raw.toLowerCase();
+        if (isValidChatIdFormat(raw) && allowedSet.has(key) && !seen.has(key)) {
+          seen.add(key);
+          valid.push(raw);
+        }
+      }
+      return {
+        targets: valid,
+        blockedPartnerTarget: callerExplicitlySpecifiedTargets && valid.length === 0 && sawLockedOfficial,
+      };
+    }
+
     if (rawTargets.length === 0) {
       const envChat = (process.env.TELEGRAM_STREAM_CHAT_ID || '').trim();
       const envMain = (process.env.TELEGRAM_MAIN_CHANNEL_ID || '-1003730319875').trim();
@@ -755,7 +820,7 @@ async function startServer(): Promise<void> {
         valid.push(raw);
       }
     }
-    return valid;
+    return { targets: valid, blockedPartnerTarget: false };
   };
 
   const sendWebhookMessage = async (
@@ -1086,6 +1151,9 @@ async function startServer(): Promise<void> {
   app.post('/api/telegram/release', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
+      const botProfile: 'primary' | 'partner' = body.botProfile === 'partner' ? 'partner' : 'primary';
+      const postFormat: 'asiaflix' | 'partner_pamir' =
+        body.postFormat === 'partner_pamir' ? 'partner_pamir' : 'asiaflix';
       const rawCaption =
         typeof body.caption === 'string' && body.caption.trim()
           ? body.caption.trim()
@@ -1093,11 +1161,19 @@ async function startServer(): Promise<void> {
           ? body.text.trim()
           : '';
       const caption = rawCaption.slice(0, 4096);
-      const targetChatIds = collectReleaseChatIds(body);
-      const candidateTokens = collectTelegramTokens(body.botToken, false);
+      const { targets: targetChatIds, blockedPartnerTarget } = collectReleaseChatIds(body, botProfile);
+      const candidateTokens = collectTelegramTokens(body.botToken, false, botProfile);
 
       if (!caption) {
         res.status(400).json({ ok: false, error: 'Release caption or text is required.' });
+        return;
+      }
+      if (blockedPartnerTarget) {
+        res.status(403).json({
+          ok: false,
+          error:
+            'Partner bot (@DRAMASERIALAI_bot) is restricted to Partner channels and cannot post to AsiaFlix official channels.',
+        });
         return;
       }
       if (targetChatIds.length === 0) {
@@ -1117,13 +1193,16 @@ async function startServer(): Promise<void> {
       if (candidateTokens.length === 0) {
         res.status(500).json({
           ok: false,
-          error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+          error:
+            botProfile === 'partner'
+              ? 'Partner Telegram bot token not configured on server. Add TELEGRAM_PARTNER_BOT_TOKEN in server environment variables.'
+              : 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
         });
         return;
       }
 
       const structuredTitle = typeof body.title === 'string' ? body.title.trim() : '';
-      const dedupKey = `${targetChatIds.slice().sort().join(',')}|${(structuredTitle || caption.slice(0, 120)).toLowerCase()}|${caption.length}`;
+      const dedupKey = `${botProfile}|${postFormat}|${targetChatIds.slice().sort().join(',')}|${(structuredTitle || caption.slice(0, 120)).toLowerCase()}|${caption.length}`;
       const nowMs = Date.now();
       for (const [k, ts] of releaseDedupMap.entries()) {
         if (nowMs - ts > 30_000) releaseDedupMap.delete(k);
@@ -1463,9 +1542,11 @@ async function startServer(): Promise<void> {
         replyMarkup?: unknown;
         disableNotification?: boolean;
         botToken?: string;
+        botProfile?: 'primary' | 'partner';
       };
 
-      const candidateTokens = collectTelegramTokens(body.botToken, false);
+      const botProfile: 'primary' | 'partner' = body.botProfile === 'partner' ? 'partner' : 'primary';
+      const candidateTokens = collectTelegramTokens(body.botToken, false, botProfile);
 
       const rawTargets: string[] = [];
       if (Array.isArray(body.chatIds)) {
@@ -1475,9 +1556,23 @@ async function startServer(): Promise<void> {
         body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
       }
       if (rawTargets.length === 0) {
-        rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1003730319875');
+        if (botProfile === 'partner') {
+          rawTargets.push(...BUILTIN_PARTNER_CHANNEL_IDS);
+        } else {
+          rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1003730319875');
+        }
       }
-      const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
+      let targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
+      if (botProfile === 'partner') {
+        targetChats = targetChats.filter((c) => !isAsiaFlixLockedTarget(c));
+        if (targetChats.length === 0) {
+          res.status(403).json({
+            ok: false,
+            error: 'Partner bot cannot manage messages in official AsiaFlix channels.',
+          });
+          return;
+        }
+      }
       if (targetChats.length === 0) {
         res.status(400).json({ ok: false, error: 'Valid Telegram chatId is required.' });
         return;
@@ -1494,7 +1589,10 @@ async function startServer(): Promise<void> {
       if (candidateTokens.length === 0) {
         res.status(500).json({
           ok: false,
-          error: 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+          error:
+            botProfile === 'partner'
+              ? 'Partner Telegram bot token not configured on server. Add TELEGRAM_PARTNER_BOT_TOKEN in server environment variables.'
+              : 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
         });
         return;
       }

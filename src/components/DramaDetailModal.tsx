@@ -206,6 +206,11 @@ import {
   logUserInAppActivity,
   sanitizeHttpUrl,
 } from '../services/supabaseService';
+import {
+  resolvePermanentImageUrl,
+  mirrorExternalImageInBackground,
+  POSTER_MIRROR_UPDATED_EVENT,
+} from '../services/imageVaultService';
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
 
@@ -909,6 +914,113 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     () => drama?.seasons?.find((s) => s.seasonNumber === selectedSeason),
     [drama?.seasons, selectedSeason]
   );
+
+  const [heroMirrorTick, setHeroMirrorTick] = useState(0);
+  const [heroArtworkIdx, setHeroArtworkIdx] = useState(0);
+  const [heroArtworkLoaded, setHeroArtworkLoaded] = useState(false);
+
+  useEffect(() => {
+    const onMirrorUpdated = () => setHeroMirrorTick((t) => t + 1);
+    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+    return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
+  }, []);
+
+  useEffect(() => {
+    setHeroArtworkIdx(0);
+    setHeroArtworkLoaded(false);
+  }, [drama?.id, selectedSeason]);
+
+  const heroArtworkCandidates = useMemo(() => {
+    if (!drama) return [] as string[];
+    const rawList = [
+      selectedSeasonMeta?.heroBanner2,
+      drama.heroBanner2,
+      drama.thumbnailUrl,
+      selectedSeasonMeta?.heroBanner,
+      selectedSeasonMeta?.backdrop,
+      drama.heroBanner,
+      drama.backdrop,
+      drama.poster,
+    ];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (u: string) => {
+      const clean = (u || '').trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      out.push(clean);
+    };
+    for (const raw of rawList) {
+      const candidate = (raw || '').trim();
+      if (!candidate || !/^(https?:\/\/|\/|data:)/i.test(candidate)) continue;
+      const resolved = resolvePermanentImageUrl(candidate);
+      if (resolved) pushUnique(resolved);
+      if (resolved !== candidate) pushUnique(candidate);
+      if (
+        /^https?:\/\//i.test(candidate) &&
+        !candidate.includes('/api/image-proxy') &&
+        !candidate.includes('wsrv.nl')
+      ) {
+        pushUnique(`/api/image-proxy?url=${encodeURIComponent(candidate)}`);
+        pushUnique(`https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=1200&output=webp`);
+      }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    drama?.id,
+    drama?.heroBanner2,
+    drama?.heroBanner,
+    drama?.backdrop,
+    drama?.thumbnailUrl,
+    drama?.poster,
+    selectedSeasonMeta?.heroBanner2,
+    selectedSeasonMeta?.heroBanner,
+    selectedSeasonMeta?.backdrop,
+    heroMirrorTick,
+  ]);
+
+  const activeHeroArtworkSrc = heroArtworkCandidates[heroArtworkIdx] || '';
+
+  useEffect(() => {
+    setHeroArtworkLoaded(false);
+  }, [activeHeroArtworkSrc]);
+
+  useEffect(() => {
+    if (!activeHeroArtworkSrc || heroArtworkLoaded) return;
+    const timer = window.setTimeout(() => {
+      setHeroArtworkIdx((idx) => (idx < heroArtworkCandidates.length ? idx + 1 : idx));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [activeHeroArtworkSrc, heroArtworkLoaded, heroArtworkCandidates.length]);
+
+  useEffect(() => {
+    const primaryRaw = (
+      selectedSeasonMeta?.heroBanner2 ||
+      drama?.heroBanner2 ||
+      drama?.thumbnailUrl ||
+      selectedSeasonMeta?.heroBanner ||
+      selectedSeasonMeta?.backdrop ||
+      drama?.heroBanner ||
+      drama?.backdrop ||
+      drama?.poster ||
+      ''
+    ).trim();
+    if (primaryRaw && /^https?:\/\//i.test(primaryRaw)) {
+      mirrorExternalImageInBackground(primaryRaw);
+    }
+  }, [
+    drama?.id,
+    drama?.heroBanner2,
+    drama?.heroBanner,
+    drama?.backdrop,
+    drama?.thumbnailUrl,
+    drama?.poster,
+    selectedSeason,
+    selectedSeasonMeta?.heroBanner2,
+    selectedSeasonMeta?.heroBanner,
+    selectedSeasonMeta?.backdrop,
+  ]);
 
   // Extract a clean single Telegram URL per audio track (excluding Es/Stream links)
   const extractCleanTrackTelegram = (track: AudioType): string | undefined => {
@@ -10722,17 +10834,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
             {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
-            <div className="relative aspect-video w-full overflow-hidden bg-black shrink-0">
-              <img
-                src={effectiveHeroBanner2 || drama.thumbnailUrl || effectiveHeroBackdrop}
-                alt={drama.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-center"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src =
-                    'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200';
-                }}
-              />
+            <div className="relative aspect-video w-full overflow-hidden bg-[#0a0a12] shrink-0">
+              {activeHeroArtworkSrc ? (
+                <img
+                  src={activeHeroArtworkSrc}
+                  alt={drama.title}
+                  referrerPolicy="no-referrer"
+                  decoding="async"
+                  className="w-full h-full object-cover object-center"
+                  onLoad={() => setHeroArtworkLoaded(true)}
+                  onError={() => setHeroArtworkIdx((idx) => idx + 1)}
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#120b18] to-[#08080e] flex flex-col items-center justify-center p-4 text-center select-none">
+                  <span className="text-[9px] font-black uppercase tracking-[0.26em] text-amber-400/80 mb-1">
+                    AsiaFlix Prime
+                  </span>
+                  <span className="text-base font-black text-white/95 line-clamp-2 max-w-xs">
+                    {drama.title}
+                  </span>
+                  {effectiveHeroYear ? (
+                    <span className="mt-1 text-[11px] font-bold text-zinc-400">{effectiveHeroYear}</span>
+                  ) : null}
+                </div>
+              )}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#07070c] to-transparent" />
             </div>
 
@@ -11201,17 +11326,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {/* Desktop Pre-Playback Uncovered Banner + Metadata & Actions Cleanly Below */}
         {!isPlayerActive && !isMiniPlayer && (
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
-            <div className="relative aspect-video max-h-[460px] w-full overflow-hidden bg-black sm:rounded-b-2xl shrink-0">
-              <img
-                src={effectiveHeroBackdrop || effectiveHeroBanner2}
-                alt={drama.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-[center_20%]"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src =
-                    'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200';
-                }}
-              />
+            <div className="relative aspect-video min-h-[260px] max-h-[460px] w-full overflow-hidden bg-[#0a0a12] sm:rounded-b-2xl shrink-0">
+              {activeHeroArtworkSrc ? (
+                <img
+                  src={activeHeroArtworkSrc}
+                  alt={drama.title}
+                  referrerPolicy="no-referrer"
+                  decoding="async"
+                  className="w-full h-full object-cover object-[center_20%]"
+                  onLoad={() => setHeroArtworkLoaded(true)}
+                  onError={() => setHeroArtworkIdx((idx) => idx + 1)}
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#120b18] to-[#08080e] flex flex-col items-center justify-center p-6 text-center select-none">
+                  <span className="text-[10px] font-black uppercase tracking-[0.28em] text-amber-400/80 mb-1.5">
+                    AsiaFlix Prime
+                  </span>
+                  <span className="text-xl sm:text-2xl font-black text-white/95 line-clamp-2 max-w-xl">
+                    {drama.title}
+                  </span>
+                  {effectiveHeroYear ? (
+                    <span className="mt-1.5 text-xs font-bold text-zinc-400">{effectiveHeroYear}</span>
+                  ) : null}
+                </div>
+              )}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#07070c] to-transparent" />
             </div>
 

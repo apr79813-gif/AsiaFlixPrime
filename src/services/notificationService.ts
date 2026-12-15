@@ -652,6 +652,12 @@ export interface BrandedEpisodePostPayload {
   installUrl?: string;
   channelLink?: string;
   logoUrl?: string;
+  botProfile?: 'primary' | 'partner';
+  postFormat?: 'asiaflix' | 'partner_pamir';
+  bottomCredit?: string;
+  partnerMainChannelUrl?: string;
+  partnerIndexUrl?: string;
+  allowedPartnerChatIds?: string[];
 }
 
 export function stripRawMediaUrls(str?: string): string {
@@ -1289,12 +1295,95 @@ function buildSeriesEpisodeProgressLine(payload: BrandedEpisodePostPayload): str
   return totalEps > 0 ? `📺 Episodes: Total ${totalEps}` : null;
 }
 
+const sanitizeTelegramHttpUrl = (raw?: string): string => {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject invalid URLs
+  }
+  return '';
+};
+
+function buildPartnerPamirCaptionAndMarkup(payload: BrandedEpisodePostPayload): {
+  caption: string;
+  replyMarkupObj: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
+  watchInAppUrl: string;
+  isMoviePost: boolean;
+} {
+  const cleanTitle = (stripRawMediaUrls(payload.title) || payload.title || 'Asian Drama').trim();
+  const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
+  const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
+  const statusSource = `${payload.statusText || ''} ${payload.episodeRangeLabel || ''}`.toLowerCase();
+  const isOngoing =
+    !payload.isCompleteSeries &&
+    !isMoviePost &&
+    (statusSource.includes('ongoing') || statusSource.includes('airing') || statusSource.includes('streaming now'));
+  const statusBadge = isOngoing ? '⏳ ONGOING' : '✅ COMPLETED';
+  const audioLabel = (stripRawMediaUrls(payload.audioLabel) || 'HINDI DUBBED').toUpperCase();
+  const filesCount = isMoviePost
+    ? '1 MOVIE'
+    : payload.totalEpisodesCount && payload.totalEpisodesCount > 0
+    ? String(payload.totalEpisodesCount)
+    : payload.episodeRangeLabel
+    ? stripRawMediaUrls(payload.episodeRangeLabel)
+    : String(payload.episodeNumber || '1');
+  const rawSynopsis = (
+    stripRawMediaUrls(payload.synopsis || payload.storyline) ||
+    `${cleanTitle} now streaming in HD with English & Hindi subtitles.`
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const safeSynopsis = rawSynopsis.length > 260 ? `${rawSynopsis.slice(0, 257).trimEnd()}...` : rawSynopsis;
+  const creditName = stripRawMediaUrls(payload.bottomCredit) || 'Kdrama by Pamir';
+
+  const watchInAppUrl = sanitizeTelegramHttpUrl(buildCanonicalWatchInAppUrl(payload)) || 'https://asiaflixprime.pages.dev/';
+  const mainChannelUrl = sanitizeTelegramHttpUrl(payload.partnerMainChannelUrl) || 'https://t.me/+bzp22wC1mkw3NjY1';
+  const indexUrl = sanitizeTelegramHttpUrl(payload.partnerIndexUrl) || 'https://asiaflixprime.pages.dev/';
+
+  const caption = [
+    '🆕 <b>NEW DRAMA UPLOADED!</b>',
+    '',
+    `🎬 <b>${escapeTelegramHtml(cleanTitle)}</b> (${escapeTelegramHtml(statusBadge)})`,
+    `🔊 <b>AUDIO:</b> ${escapeTelegramHtml(audioLabel)}`,
+    '💬 <b>SUBS:</b> ENGLISH + HINDI',
+    `🎞 <b>QUALITY:</b> 480P • 720P • 1080P | 📦 <b>FILES:</b> ${escapeTelegramHtml(filesCount)}`,
+    '✨ <b>By:</b> Pamir K-Mix',
+    '',
+    '⚡ <b>Announcement:</b>',
+    `<blockquote>${escapeTelegramHtml(safeSynopsis)}</blockquote>`,
+    '',
+    `<b>${escapeTelegramHtml(creditName)}</b>`,
+  ].join('\n');
+
+  const replyMarkupObj = {
+    inline_keyboard: [
+      [
+        { text: '❤️ Download/watch ❤️', url: watchInAppUrl },
+        { text: 'Main Channel', url: mainChannelUrl },
+      ],
+      [{ text: 'Index', url: indexUrl }],
+    ],
+  };
+
+  return { caption, replyMarkupObj, watchInAppUrl, isMoviePost };
+}
+
 function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload): {
   caption: string;
   replyMarkupObj: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
   watchInAppUrl: string;
   isMoviePost: boolean;
 } {
+  if (payload.postFormat === 'partner_pamir') {
+    return buildPartnerPamirCaptionAndMarkup(payload);
+  }
+
   const spacedTitleWithYear = buildSpacedTelegramTitle(payload.title, payload.releaseYear);
   const spacedSeasonEpisodeLine = buildSpacedSeasonEpisodeLine(payload);
   const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
@@ -1309,6 +1398,7 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
   const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
   const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
   const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
+  const bottomCredit = stripRawMediaUrls(payload.bottomCredit) || 'AsiaFlix Prime ✦';
 
   const caption = [
     `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
@@ -1329,7 +1419,7 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
     '',
     `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Public Channel (${OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</a> • 🛡️ <a href="${escapeTelegramHtml(vipGroupUrl)}">Backup Channel</a>`,
     '',
-    'AsiaFlix Prime ✦',
+    escapeTelegramHtml(bottomCredit),
   ].join('\n');
 
   const replyMarkupObj = {
@@ -1665,14 +1755,16 @@ export async function sendBrandedTelegramEpisodePost(
   channelId: string,
   payload: BrandedEpisodePostPayload
 ): Promise<TelegramBroadcastResult> {
-  const cleanToken = (botToken || '').trim();
+  const botProfile = payload.botProfile === 'partner' ? 'partner' : 'primary';
+  const postFormat = payload.postFormat === 'partner_pamir' ? 'partner_pamir' : 'asiaflix';
+  const cleanToken = botProfile === 'partner' ? '' : (botToken || '').trim();
   const cleanChannel = (channelId || '').trim() || OFFICIAL_STREAM_GROUP_ID;
   const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
   const replyMarkup = JSON.stringify(replyMarkupObj);
   const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
   const primaryTarget = targetChatIds[0] || cleanChannel;
 
-  const dedupKey = `branded|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
+  const dedupKey = `branded|${botProfile}|${postFormat}|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
   if (isDuplicateClientReleasePost(dedupKey)) {
     return { success: true };
   }
@@ -1703,6 +1795,14 @@ export async function sendBrandedTelegramEpisodePost(
             toTelegram16x9ProxyUrl(resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean))) ||
             resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean)),
           replyMarkup: replyMarkupObj,
+          botProfile,
+          postFormat,
+          ...(payload.bottomCredit ? { bottomCredit: payload.bottomCredit } : {}),
+          ...(payload.partnerMainChannelUrl ? { partnerMainChannelUrl: payload.partnerMainChannelUrl } : {}),
+          ...(payload.partnerIndexUrl ? { partnerIndexUrl: payload.partnerIndexUrl } : {}),
+          ...(Array.isArray(payload.allowedPartnerChatIds) && payload.allowedPartnerChatIds.length > 0
+            ? { allowedPartnerChatIds: payload.allowedPartnerChatIds }
+            : {}),
           ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
       });
@@ -1721,11 +1821,11 @@ export async function sendBrandedTelegramEpisodePost(
           results: proxyData.results,
         };
       }
-      if (!cleanToken) {
+      if (!cleanToken || botProfile === 'partner') {
         return { success: false, error: proxyData.error || 'Built-in Telegram release endpoint failed.' };
       }
     } catch {
-      if (!cleanToken) {
+      if (!cleanToken || botProfile === 'partner') {
         return { success: false, error: 'Network error reaching built-in Telegram release endpoint.' };
       }
     }
@@ -1971,14 +2071,16 @@ export async function sendVegaStyleTelegramReleasePost(
   channelId: string,
   payload: BrandedEpisodePostPayload
 ): Promise<TelegramBroadcastResult> {
-  const cleanToken = (botToken || '').trim();
+  const botProfile = payload.botProfile === 'partner' ? 'partner' : 'primary';
+  const postFormat = payload.postFormat === 'partner_pamir' ? 'partner_pamir' : 'asiaflix';
+  const cleanToken = botProfile === 'partner' ? '' : (botToken || '').trim();
   const cleanChannel = (channelId || '').trim() || OFFICIAL_STREAM_GROUP_ID;
   const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
   const epLabel = isMoviePost ? 'Full Movie' : payload.episodeNumber ? `Episode ${payload.episodeNumber}` : 'Episode';
   const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
   const primaryTarget = targetChatIds[0] || cleanChannel;
 
-  const dedupKey = `vega|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
+  const dedupKey = `vega|${botProfile}|${postFormat}|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
   if (isDuplicateClientReleasePost(dedupKey)) {
     return { success: true };
   }
@@ -2009,6 +2111,14 @@ export async function sendVegaStyleTelegramReleasePost(
             toTelegram16x9ProxyUrl(resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean))) ||
             resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean)),
           replyMarkup: replyMarkupObj,
+          botProfile,
+          postFormat,
+          ...(payload.bottomCredit ? { bottomCredit: payload.bottomCredit } : {}),
+          ...(payload.partnerMainChannelUrl ? { partnerMainChannelUrl: payload.partnerMainChannelUrl } : {}),
+          ...(payload.partnerIndexUrl ? { partnerIndexUrl: payload.partnerIndexUrl } : {}),
+          ...(Array.isArray(payload.allowedPartnerChatIds) && payload.allowedPartnerChatIds.length > 0
+            ? { allowedPartnerChatIds: payload.allowedPartnerChatIds }
+            : {}),
           ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
       });
@@ -2027,11 +2137,11 @@ export async function sendVegaStyleTelegramReleasePost(
           results: proxyData.results,
         };
       }
-      if (!cleanToken) {
+      if (!cleanToken || botProfile === 'partner') {
         return { success: false, error: proxyData.error || 'Built-in Telegram release endpoint failed.' };
       }
     } catch {
-      if (!cleanToken) {
+      if (!cleanToken || botProfile === 'partner') {
         return { success: false, error: 'Network error reaching built-in Telegram release endpoint.' };
       }
     }
@@ -2294,6 +2404,8 @@ export async function sendCustomTelegramGroupPost(params: {
   chatId?: string;
   chatIds?: string[];
   botToken?: string;
+  botProfile?: 'primary' | 'partner';
+  allowedPartnerChatIds?: string[];
   pinAfterSend?: boolean;
 }): Promise<{
   ok: boolean;
@@ -2301,6 +2413,7 @@ export async function sendCustomTelegramGroupPost(params: {
   messageIds?: Array<{ chatId: string; messageId?: number }>;
   error?: string;
 }> {
+  const botProfile = params.botProfile === 'partner' ? 'partner' : 'primary';
   const targetChatIds =
     Array.isArray(params.chatIds) && params.chatIds.length > 0
       ? params.chatIds.filter((c) => c.trim().toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase())
@@ -2311,7 +2424,7 @@ export async function sendCustomTelegramGroupPost(params: {
   const cleanBody = params.bodyText.trim();
   const combinedHtml = cleanTitle ? `<b>${cleanTitle}</b>\n\n${cleanBody}` : cleanBody;
 
-  const customDedupKey = `custom|${effectiveTargets.slice().sort().join(',')}|${cleanTitle.toLowerCase()}|${cleanBody.slice(0, 80).toLowerCase()}`;
+  const customDedupKey = `custom|${botProfile}|${effectiveTargets.slice().sort().join(',')}|${cleanTitle.toLowerCase()}|${cleanBody.slice(0, 80).toLowerCase()}`;
   if (isDuplicateClientReleasePost(customDedupKey)) {
     return { ok: true };
   }
@@ -2338,7 +2451,13 @@ export async function sendCustomTelegramGroupPost(params: {
         replyMarkup,
         chatId: primaryChat,
         chatIds: effectiveTargets,
-        botToken: params.botToken?.trim() || undefined,
+        botProfile,
+        ...(Array.isArray(params.allowedPartnerChatIds) && params.allowedPartnerChatIds.length > 0
+          ? { allowedPartnerChatIds: params.allowedPartnerChatIds }
+          : {}),
+        ...(botProfile === 'primary' && params.botToken?.trim()
+          ? { botToken: params.botToken.trim() }
+          : {}),
       }),
     });
     const data = (await proxyResp.json().catch(() => ({}))) as {
@@ -2387,8 +2506,8 @@ export async function sendCustomTelegramGroupPost(params: {
       return { ok: true, messageId: data.messageId, messageIds: data.messageIds };
     }
 
-    // Direct fallback if admin supplied their own runtime bot token locally
-    if (params.botToken?.trim()) {
+    // Direct fallback if admin supplied their own runtime bot token locally (never for partner botProfile)
+    if (botProfile === 'primary' && params.botToken?.trim()) {
       const tk = params.botToken.trim();
       const usePhoto = Boolean(cleanPhoto && /^https?:\/\//i.test(cleanPhoto));
       const endpoint = usePhoto
@@ -2454,7 +2573,9 @@ export async function manageTelegramMessage(params: {
   text?: string;
   replyMarkup?: unknown;
   botToken?: string;
+  botProfile?: 'primary' | 'partner';
 }): Promise<{ ok: boolean; error?: string }> {
+  const botProfile = params.botProfile === 'partner' ? 'partner' : 'primary';
   const targetChatIds =
     Array.isArray(params.chatIds) && params.chatIds.length > 0
       ? params.chatIds
@@ -2473,7 +2594,10 @@ export async function manageTelegramMessage(params: {
         messageId: params.messageId,
         text: params.text,
         replyMarkup: params.replyMarkup,
-        botToken: params.botToken?.trim() || undefined,
+        botProfile,
+        ...(botProfile === 'primary' && params.botToken?.trim()
+          ? { botToken: params.botToken.trim() }
+          : {}),
       }),
     });
     const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };

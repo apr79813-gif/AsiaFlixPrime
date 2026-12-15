@@ -425,6 +425,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [newPartnerChName, setNewPartnerChName] = useState('');
   const [newPartnerChHandle, setNewPartnerChHandle] = useState('');
   const [newPartnerChUrl, setNewPartnerChUrl] = useState('');
+  const [newPartnerChChatId, setNewPartnerChChatId] = useState('');
   const [isSavingPartnerChannels, setIsSavingPartnerChannels] = useState(false);
   const [partnerChannelsFeedback, setPartnerChannelsFeedback] = useState<{
     type: 'success' | 'error';
@@ -512,7 +513,27 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     dramas[0]?.isMovie ? 'Full Movie' : '1'
   );
   const [tgControllerAudio, setTgControllerAudio] = useState<AudioType>('Hindi Dubbed');
-  const [tgTargetScope, setTgTargetScope] = useState<string>('ALL_OFFICIAL');
+  const [tgBotProfile, setTgBotProfile] = useState<'primary' | 'partner'>(() =>
+    isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent) ? 'partner' : 'primary'
+  );
+  const [tgPostFormat, setTgPostFormat] = useState<'asiaflix' | 'partner_pamir'>(() =>
+    isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent) ? 'partner_pamir' : 'asiaflix'
+  );
+  const [tgTargetScope, setTgTargetScope] = useState<string>(() =>
+    isPartnerOnly || (isPartnerAuthenticated && !isAuthenticatedParent)
+      ? '-1003910670695,-1004478664202'
+      : 'ALL_OFFICIAL'
+  );
+  const [partnerMainChannelUrlDraft, setPartnerMainChannelUrlDraft] = useState<string>(
+    () => adConfig?.partnerMainChannelUrl || DEFAULT_AD_CONFIG.partnerMainChannelUrl || 'https://t.me/+bzp22wC1mkw3NjY1'
+  );
+  const [partnerIndexUrlDraft, setPartnerIndexUrlDraft] = useState<string>(
+    () => adConfig?.partnerIndexUrl || DEFAULT_AD_CONFIG.partnerIndexUrl || 'https://asiaflixprime.pages.dev/'
+  );
+  const [partnerCreditNameDraft, setPartnerCreditNameDraft] = useState<string>(
+    () => adConfig?.partnerCreditName || DEFAULT_AD_CONFIG.partnerCreditName || 'Kdrama by Pamir'
+  );
+  const [isSavingPartnerPostPrefs, setIsSavingPartnerPostPrefs] = useState(false);
   const [isSendingSeriesCard, setIsSendingSeriesCard] = useState(false);
 
   const [currentAdminPinInput, setCurrentAdminPinInput] = useState('');
@@ -865,7 +886,32 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     if (Array.isArray(adConfig?.partnerChannels)) {
       setPartnerChannelsDraft(adConfig!.partnerChannels);
     }
-  }, [adConfig?.partnerChannels]);
+    if (adConfig?.partnerMainChannelUrl) {
+      setPartnerMainChannelUrlDraft(adConfig.partnerMainChannelUrl);
+    }
+    if (adConfig?.partnerIndexUrl) {
+      setPartnerIndexUrlDraft(adConfig.partnerIndexUrl);
+    }
+    if (adConfig?.partnerCreditName) {
+      setPartnerCreditNameDraft(adConfig.partnerCreditName);
+    }
+  }, [
+    adConfig?.partnerChannels,
+    adConfig?.partnerMainChannelUrl,
+    adConfig?.partnerIndexUrl,
+    adConfig?.partnerCreditName,
+  ]);
+
+  useEffect(() => {
+    if (effectivePartnerOnly) {
+      setTgPostFormat('partner_pamir');
+      setTgTargetScope((prev) =>
+        !prev || prev === 'ALL_OFFICIAL' || prev === OFFICIAL_MAIN_CHANNEL_ID || prev === OFFICIAL_STREAM_GROUP_ID || prev === 'CUSTOM'
+          ? '-1003910670695,-1004478664202'
+          : prev
+      );
+    }
+  }, [effectivePartnerOnly]);
 
   useEffect(() => {
     setApkUrlDraft(customApkUrl);
@@ -942,44 +988,81 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     [effectivePartnerOnly, localDramas]
   );
 
+  const PARTNER_VIP_CHANNEL_1 = '-1003910670695';
+  const PARTNER_VIP_CHANNEL_2 = '-1004478664202';
+  const BUILTIN_PARTNER_CHAT_IDS = [PARTNER_VIP_CHANNEL_1, PARTNER_VIP_CHANNEL_2];
+
   const activePartnerChannels = useMemo(
     () => partnerChannelsDraft.filter((c) => c.active !== false),
     [partnerChannelsDraft]
   );
 
-  const partnerChannelTargets = useMemo(
-    () =>
-      activePartnerChannels
-        .map((c) => {
-          const h = (c.handle || '').trim();
-          if (h) return h.startsWith('@') ? h : `@${h}`;
-          const m = (c.url || '').match(/t\.me\/([A-Za-z0-9_]+)/i);
-          return m?.[1] ? `@${m[1]}` : '';
-        })
-        .filter(Boolean),
-    [activePartnerChannels]
-  );
+  const partnerChannelTargets = useMemo(() => {
+    const resolved = activePartnerChannels
+      .map((c) => {
+        const cid = (c.chatId || '').trim();
+        if (/^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(cid)) return cid;
+        const h = (c.handle || '').trim();
+        if (h.startsWith('@')) return h;
+        const m = (c.url || '').match(/t\.me\/(?!\+)([A-Za-z0-9_]{4,64})/i);
+        return m?.[1] ? `@${m[1]}` : '';
+      })
+      .filter(
+        (t) =>
+          Boolean(t) &&
+          !t.toLowerCase().includes('asiaflix') &&
+          !t.toLowerCase().includes('aisaflix') &&
+          t !== OFFICIAL_MAIN_CHANNEL_ID &&
+          t !== OFFICIAL_STREAM_GROUP_ID
+      );
+    return Array.from(new Set([...BUILTIN_PARTNER_CHAT_IDS, ...resolved]));
+  }, [activePartnerChannels]);
 
   const partnerTelegramTargetsSet = useMemo(
     () => new Set(partnerChannelTargets.map((t) => t.toLowerCase())),
     [partnerChannelTargets]
   );
 
+  const isPartnerTargetChat = (scope: string): boolean => {
+    const s = scope.trim().toLowerCase();
+    return (
+      s === 'both_partner' ||
+      s === 'all_partner' ||
+      s.includes(PARTNER_VIP_CHANNEL_1) ||
+      s.includes(PARTNER_VIP_CHANNEL_2) ||
+      partnerTelegramTargetsSet.has(s)
+    );
+  };
+
   const getEffectiveTelegramTargets = (scope: string): string => {
-    if (!effectivePartnerOnly) {
-      if (scope === 'CUSTOM') {
+    const cleanScope = (scope || '').trim();
+    const isPartnerRestricted = effectivePartnerOnly || tgBotProfile === 'partner';
+    if (!isPartnerRestricted) {
+      if (cleanScope === 'CUSTOM') {
         const { chatId } = getResolvedStreamReleaseDestination(botDraft);
         return chatId || `${OFFICIAL_STREAM_GROUP_ID},${OFFICIAL_MAIN_CHANNEL_ID}`;
       }
-      return scope;
+      if (cleanScope === 'BOTH_PARTNER') {
+        return BUILTIN_PARTNER_CHAT_IDS.join(',');
+      }
+      if (cleanScope === 'ALL_PARTNER') {
+        return partnerChannelTargets.join(',');
+      }
+      return cleanScope || 'ALL_OFFICIAL';
     }
-    if (!scope || scope === 'ALL_PARTNER' || scope === 'ALL_OFFICIAL') {
+    if (!cleanScope || cleanScope === 'BOTH_PARTNER' || cleanScope === 'ALL_OFFICIAL' || cleanScope === 'CUSTOM') {
+      return BUILTIN_PARTNER_CHAT_IDS.join(',');
+    }
+    if (cleanScope === 'ALL_PARTNER') {
       return partnerChannelTargets.join(',');
     }
+    if (cleanScope === `${PARTNER_VIP_CHANNEL_1},${PARTNER_VIP_CHANNEL_2}`) {
+      return cleanScope;
+    }
     const matched = partnerChannelTargets.find(
-      (t) => t.toLowerCase() === scope.trim().toLowerCase()
+      (t) => t.toLowerCase() === cleanScope.toLowerCase()
     );
-    return matched || partnerChannelTargets[0] || '';
+    return matched || BUILTIN_PARTNER_CHAT_IDS.join(',');
   };
 
   const commitScopedDramasUpdate = (nextScoped: DramaItem[]) => {
@@ -2924,11 +3007,43 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     }
   };
 
+  const handleSavePartnerPostPrefs = async () => {
+    if (!onUpdateAdConfig) return;
+    setIsSavingPartnerPostPrefs(true);
+    setTgControllerFeedback(null);
+    const baseCfg: AdConfig = adConfig || DEFAULT_AD_CONFIG;
+    const safeMain =
+      sanitizeHttpUrl(partnerMainChannelUrlDraft) ||
+      DEFAULT_AD_CONFIG.partnerMainChannelUrl ||
+      'https://t.me/+bzp22wC1mkw3NjY1';
+    const safeIdx =
+      sanitizeHttpUrl(partnerIndexUrlDraft) ||
+      DEFAULT_AD_CONFIG.partnerIndexUrl ||
+      'https://asiaflixprime.pages.dev/';
+    const safeCredit = partnerCreditNameDraft.trim().slice(0, 80) || 'Kdrama by Pamir';
+    setPartnerMainChannelUrlDraft(safeMain);
+    setPartnerIndexUrlDraft(safeIdx);
+    setPartnerCreditNameDraft(safeCredit);
+    const res = await onUpdateAdConfig({
+      ...baseCfg,
+      partnerMainChannelUrl: safeMain,
+      partnerIndexUrl: safeIdx,
+      partnerCreditName: safeCredit,
+    });
+    setIsSavingPartnerPostPrefs(false);
+    setTgControllerFeedback(
+      res.success
+        ? { type: 'success', message: '✅ Partner Main Channel, Index URL & Bottom Credit saved live across devices!' }
+        : { type: 'error', message: `Saved locally; Supabase sync notice: ${res.error || 'check permissions'}` }
+    );
+  };
+
   const handleAddPartnerChannel = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newPartnerChName.trim();
     let rawHandle = newPartnerChHandle.trim();
     let rawUrl = newPartnerChUrl.trim();
+    const rawChatId = newPartnerChChatId.trim();
     if (!rawUrl && rawHandle) {
       rawUrl = `https://t.me/${rawHandle.replace(/^@+/, '')}`;
     }
@@ -2941,24 +3056,29 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       return;
     }
     if (!rawHandle) {
-      const slugMatch = safeUrl.match(/t\.me\/([a-zA-Z0-9_]+)/i);
-      rawHandle = slugMatch ? `@${slugMatch[1]}` : `@${cleanName.toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
-    } else if (!rawHandle.startsWith('@')) {
-      rawHandle = `@${rawHandle}`;
+      const slugMatch = safeUrl.match(/t\.me\/(?!\+)([a-zA-Z0-9_]+)/i);
+      rawHandle = slugMatch ? `@${slugMatch[1]}` : cleanName;
     }
+    const validChatId = /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(rawChatId)
+      ? rawChatId
+      : rawHandle.startsWith('@')
+      ? rawHandle
+      : undefined;
     const nextItem: PartnerTelegramChannel = {
       id: `partner-${Date.now()}`,
       name: cleanName.slice(0, 80),
       handle: rawHandle.slice(0, 60),
       url: safeUrl,
+      ...(validChatId ? { chatId: validChatId } : {}),
       active: true,
     };
     setNewPartnerChName('');
     setNewPartnerChHandle('');
     setNewPartnerChUrl('');
+    setNewPartnerChChatId('');
     await persistPartnerChannels(
       [...partnerChannelsDraft, nextItem],
-      `✅ Added "${nextItem.name}" (${nextItem.handle}) live across all devices!`
+      `✅ Added "${nextItem.name}" (${nextItem.chatId || nextItem.handle}) live across all devices!`
     );
   };
 
@@ -6358,56 +6478,193 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     );
                   })()}
 
-                  {/* Destination Target Selector (Scoped strictly to Partner channels for Partner, Owner groups for Owner) */}
-                  <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-black text-sky-200">
-                      {effectivePartnerOnly
-                        ? '🤝 Target Partner Telegram Channel'
-                        : '🎯 Release Targets (Multi-Bot Failover Active)'}
-                    </span>
-                    <select
-                      value={tgTargetScope}
-                      onChange={(e) => setTgTargetScope(e.target.value)}
-                      className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
-                    >
-                      {effectivePartnerOnly ? (
-                        <>
-                          <option value="ALL_PARTNER">
-                            All Active Partner Channels ({activePartnerChannels.length})
-                          </option>
-                          {activePartnerChannels.map((ch) => {
-                            const targetHandle = ch.handle?.trim()
-                              ? ch.handle.trim().startsWith('@')
-                                ? ch.handle.trim()
-                                : `@${ch.handle.trim()}`
-                              : ch.url;
-                            return (
-                              <option key={ch.id} value={targetHandle}>
-                                {ch.name} ({targetHandle})
+                  {/* Dual-Bot & Dual-Channel Controller (Bot Selector + Channel Target + Format + Editable Partner Links) */}
+                  <div className="p-3 rounded-xl bg-white/[0.04] border border-sky-400/25 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-sky-200 mb-1">
+                          🤖 Posting Bot
+                        </label>
+                        <select
+                          value={tgBotProfile}
+                          onChange={(e) => {
+                            const nextBot = e.target.value === 'partner' ? 'partner' : 'primary';
+                            setTgBotProfile(nextBot);
+                            if (nextBot === 'partner') {
+                              setTgPostFormat('partner_pamir');
+                              if (!isPartnerTargetChat(tgTargetScope)) {
+                                setTgTargetScope('-1003910670695,-1004478664202');
+                              }
+                            } else if (!effectivePartnerOnly && isPartnerTargetChat(tgTargetScope)) {
+                              setTgPostFormat('asiaflix');
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
+                        >
+                          {effectivePartnerOnly ? (
+                            <>
+                              <option value="partner">
+                                🤝 Partner Bot (@DRAMASERIALAI_bot — Partner Channels Only)
                               </option>
-                            );
-                          })}
-                        </>
-                      ) : (
-                        <>
-                          <option value="ALL_OFFICIAL">
-                            All Official ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} + Backup Channel)
-                          </option>
-                          <option value={OFFICIAL_MAIN_CHANNEL_ID}>
-                            Official Public Channel ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} • {OFFICIAL_MAIN_CHANNEL_ID})
-                          </option>
-                          <option value={OFFICIAL_STREAM_GROUP_ID}>
-                            Backup Channel / Stream Archive ({OFFICIAL_STREAM_GROUP_ID})
-                          </option>
-                          <option value="CUSTOM">
-                            Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
-                          </option>
-                        </>
-                      )}
-                    </select>
+                              <option value="primary">
+                                🤖 AsiaFlix Agent Bot (Partner Channels Only)
+                              </option>
+                            </>
+                          ) : (
+                            <>
+                              <option value="primary">
+                                🤖 AsiaFlix Agent Bot (My Channels + Partner Channels)
+                              </option>
+                              <option value="partner">
+                                🤝 Partner Bot (@DRAMASERIALAI_bot — Partner Channels Only)
+                              </option>
+                            </>
+                          )}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-sky-200 mb-1">
+                          🎯 Target Channel(s)
+                        </label>
+                        <select
+                          value={tgTargetScope}
+                          onChange={(e) => setTgTargetScope(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-sky-400/35 text-[11px] font-bold text-white outline-none"
+                        >
+                          {tgBotProfile === 'partner' || effectivePartnerOnly ? (
+                            <>
+                              <option value="-1003910670695,-1004478664202">
+                                Both Partner Channels (-1003910670695 &amp; -1004478664202)
+                              </option>
+                              <option value="-1003910670695">
+                                Kdram by pamir (-1003910670695)
+                              </option>
+                              <option value="-1004478664202">
+                                Pamir Channel 2 (-1004478664202)
+                              </option>
+                              <option value="ALL_PARTNER">
+                                All Active Partner Channels ({partnerChannelTargets.length})
+                              </option>
+                              {activePartnerChannels
+                                .filter((ch) => {
+                                  const tgt = (ch.chatId || ch.handle || '').trim();
+                                  return tgt && tgt !== '-1003910670695' && tgt !== '-1004478664202';
+                                })
+                                .map((ch) => {
+                                  const tgt = (ch.chatId || ch.handle || ch.url).trim();
+                                  return (
+                                    <option key={ch.id} value={tgt}>
+                                      {ch.name} ({tgt})
+                                    </option>
+                                  );
+                                })}
+                            </>
+                          ) : (
+                            <>
+                              <option value="ALL_OFFICIAL">
+                                All Official ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} + Backup Channel)
+                              </option>
+                              <option value={OFFICIAL_MAIN_CHANNEL_ID}>
+                                Official Public Channel ({OFFICIAL_TELEGRAM_CHANNEL_HANDLE} • {OFFICIAL_MAIN_CHANNEL_ID})
+                              </option>
+                              <option value={OFFICIAL_STREAM_GROUP_ID}>
+                                Backup Channel / Stream Archive ({OFFICIAL_STREAM_GROUP_ID})
+                              </option>
+                              <option value="-1003910670695">
+                                🤝 Kdram by pamir (-1003910670695)
+                              </option>
+                              <option value="-1004478664202">
+                                🤝 Pamir Channel 2 (-1004478664202)
+                              </option>
+                              <option value="BOTH_PARTNER">
+                                🤝 Both Partner Channels (-1003910670695 &amp; -1004478664202)
+                              </option>
+                              <option value="CUSTOM">
+                                Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
+                              </option>
+                            </>
+                          )}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-amber-200 mb-1">
+                          🎨 Card Format
+                        </label>
+                        <select
+                          value={tgPostFormat}
+                          onChange={(e) =>
+                            setTgPostFormat(e.target.value === 'partner_pamir' ? 'partner_pamir' : 'asiaflix')
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b0d17] border border-amber-400/35 text-[11px] font-bold text-white outline-none"
+                        >
+                          <option value="asiaflix">🎬 AsiaFlix 16:9 Card</option>
+                          <option value="partner_pamir">✨ Pamir K-Mix Format</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {(tgPostFormat === 'partner_pamir' ||
+                      tgBotProfile === 'partner' ||
+                      isPartnerTargetChat(tgTargetScope)) && (
+                      <div className="pt-2 border-t border-white/10 space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10.5px] font-black text-amber-300">
+                            🔗 Partner Post Links &amp; Bottom Credit (3-Button Layout • Saved Live)
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isSavingPartnerPostPrefs}
+                            onClick={() => void handleSavePartnerPostPrefs()}
+                            className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-[10.5px] font-black cursor-pointer disabled:opacity-50"
+                          >
+                            {isSavingPartnerPostPrefs ? 'Saving...' : '💾 Save Link Settings'}
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[9.5px] font-bold text-zinc-400 mb-0.5">
+                              Main Channel URL
+                            </label>
+                            <input
+                              type="url"
+                              value={partnerMainChannelUrlDraft}
+                              onChange={(e) => setPartnerMainChannelUrlDraft(e.target.value)}
+                              placeholder="https://t.me/+bzp22wC1mkw3NjY1"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-black/45 border border-white/15 text-[11px] text-white font-mono outline-none focus:border-amber-400"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[9.5px] font-bold text-zinc-400 mb-0.5">
+                              Index Button URL
+                            </label>
+                            <input
+                              type="url"
+                              value={partnerIndexUrlDraft}
+                              onChange={(e) => setPartnerIndexUrlDraft(e.target.value)}
+                              placeholder="https://asiaflixprime.pages.dev/"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-black/45 border border-white/15 text-[11px] text-white font-mono outline-none focus:border-amber-400"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[9.5px] font-bold text-zinc-400 mb-0.5">
+                              Bottom Credit Label
+                            </label>
+                            <input
+                              type="text"
+                              value={partnerCreditNameDraft}
+                              onChange={(e) => setPartnerCreditNameDraft(e.target.value)}
+                              placeholder="Kdrama by Pamir"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-black/45 border border-white/15 text-[11px] text-white font-bold outline-none focus:border-amber-400"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Simple 3-Field Branded Series Release Poster With Live Episode Verification */}
+                  {/* Simple 3-Field Branded Series Release Poster With Live Episode Verification (Full Catalog) */}
                   {(() => {
                     const isStreamCapableSeries = (d: DramaItem) =>
                       Boolean(
@@ -6421,8 +6678,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               (ep.engSubStreamLink && /^https?:\/\//i.test(ep.engSubStreamLink))
                           )
                       );
-                    const streamSeriesList = scopedDramas.filter(isStreamCapableSeries);
-                    const nonStreamSeriesList = scopedDramas.filter((d) => !isStreamCapableSeries(d));
+                    const streamSeriesList = localDramas.filter(isStreamCapableSeries);
+                    const nonStreamSeriesList = localDramas.filter((d) => !isStreamCapableSeries(d));
                     const filteredControllerDramas =
                       tgControllerStreamFilter === 'stream' ? streamSeriesList : nonStreamSeriesList;
                     const activeControllerId = filteredControllerDramas.some((d) => d.id === selectedControllerSeriesId)
@@ -6433,14 +6690,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-black text-amber-300">
-                        🎬 Drop 16:9 Release Poster Card to{' '}
-                        {effectivePartnerOnly
-                          ? tgTargetScope === 'ALL_PARTNER'
-                            ? 'All Partner Channels'
-                            : getEffectiveTelegramTargets(tgTargetScope) || 'Partner Channels'
-                          : tgTargetScope === 'ALL_OFFICIAL'
+                        🎬 Drop {tgPostFormat === 'partner_pamir' ? 'Pamir K-Mix' : '16:9 Release'} Card to{' '}
+                        {tgTargetScope === 'ALL_OFFICIAL'
                           ? 'All Official Groups/Channels'
-                          : tgTargetScope}
+                          : getEffectiveTelegramTargets(tgTargetScope)}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -6648,12 +6901,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
                           setIsSendingSeriesCard(true);
                           const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
-                          const destToken = effectivePartnerOnly ? '' : token;
-                          const destChat = effectivePartnerOnly
-                            ? getEffectiveTelegramTargets(tgTargetScope)
-                            : tgTargetScope === 'CUSTOM'
-                            ? chatId || `${OFFICIAL_STREAM_GROUP_ID},${OFFICIAL_MAIN_CHANNEL_ID}`
-                            : tgTargetScope;
+                          const effectiveBotProfile: 'primary' | 'partner' =
+                            tgBotProfile === 'partner' ? 'partner' : 'primary';
+                          const destToken =
+                            effectivePartnerOnly || effectiveBotProfile === 'partner' ? '' : token;
+                          const destChat =
+                            effectivePartnerOnly || effectiveBotProfile === 'partner'
+                              ? getEffectiveTelegramTargets(tgTargetScope)
+                              : tgTargetScope === 'CUSTOM'
+                              ? chatId || `${OFFICIAL_STREAM_GROUP_ID},${OFFICIAL_MAIN_CHANNEL_ID}`
+                              : getEffectiveTelegramTargets(tgTargetScope);
                           if (!destChat) {
                             setTgControllerFeedback({
                               type: 'error',
@@ -6679,6 +6936,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             target.heroBanner ||
                             target.backdrop ||
                             target.poster;
+                          const sendingToPartnerTarget =
+                            effectiveBotProfile === 'partner' || isPartnerTargetChat(destChat);
+                          const computedBottomCredit =
+                            tgPostFormat === 'partner_pamir' || sendingToPartnerTarget
+                              ? partnerCreditNameDraft.trim() || 'Kdrama by Pamir'
+                              : 'AsiaFlix Prime ✦';
 
                           const res = await sendVegaStyleTelegramReleasePost(destToken, destChat, {
                             title: target.title,
@@ -6706,9 +6969,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             audioLabel: tgControllerAudio,
                             statusText: isFilmMode
                               ? 'Full Movie 1080p HD'
-                              : isCompleteMode
-                              ? 'Complete Series Streaming Now'
-                              : 'Now Streaming in 1080p HD',
+                              : isCompleteMode || target.status === 'Completed (Full Series)'
+                              ? 'Completed Series Streaming Now'
+                              : target.statusText || 'Ongoing — Now Streaming in 1080p HD',
                             storyline: target.synopsis || '',
                             synopsis: target.synopsis || '',
                             imageUrl: poster16x9,
@@ -6720,6 +6983,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               target.poster,
                             ].filter((u): u is string => Boolean(u)),
                             watchUrl,
+                            botProfile: effectiveBotProfile,
+                            postFormat: tgPostFormat,
+                            bottomCredit: computedBottomCredit,
+                            partnerMainChannelUrl:
+                              sanitizeHttpUrl(partnerMainChannelUrlDraft) ||
+                              'https://t.me/+bzp22wC1mkw3NjY1',
+                            partnerIndexUrl:
+                              sanitizeHttpUrl(partnerIndexUrlDraft) ||
+                              'https://asiaflixprime.pages.dev/',
+                            allowedPartnerChatIds: partnerChannelTargets,
                           });
                           if (res.success && res.messageId) {
                             const deliveredPairs =
@@ -6836,12 +7109,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           setIsSendingCustomTgPost(true);
                           setTgControllerFeedback(null);
                           const { token, chatId } = getResolvedStreamReleaseDestination(botDraft);
-                          const effectiveToken = effectivePartnerOnly ? '' : token;
-                          const chosenTarget = effectivePartnerOnly
-                            ? getEffectiveTelegramTargets(tgTargetScope)
-                            : tgTargetScope === 'CUSTOM'
-                            ? chatId || OFFICIAL_STREAM_GROUP_ID
-                            : tgTargetScope;
+                          const effectiveBotProfile: 'primary' | 'partner' =
+                            tgBotProfile === 'partner' ? 'partner' : 'primary';
+                          const effectiveToken =
+                            effectivePartnerOnly || effectiveBotProfile === 'partner' ? '' : token;
+                          const chosenTarget =
+                            effectivePartnerOnly || effectiveBotProfile === 'partner'
+                              ? getEffectiveTelegramTargets(tgTargetScope)
+                              : tgTargetScope === 'CUSTOM'
+                              ? chatId || OFFICIAL_STREAM_GROUP_ID
+                              : getEffectiveTelegramTargets(tgTargetScope);
                           if (!chosenTarget) {
                             setTgControllerFeedback({
                               type: 'error',
@@ -6862,6 +7139,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             chatId: targetChatIds[0] || OFFICIAL_STREAM_GROUP_ID,
                             chatIds: targetChatIds,
                             botToken: effectiveToken,
+                            botProfile: effectiveBotProfile,
+                            allowedPartnerChatIds: partnerChannelTargets,
                             pinAfterSend: tgComposePin,
                           });
                           setTgSentHistory(getTelegramSentHistory());
@@ -6921,7 +7200,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         {visibleTgHistory.map((item) => {
                           const isEditing = editingTgMessageId === item.messageId;
                           const { token: ownerToken } = getResolvedStreamReleaseDestination(botDraft);
-                          const token = effectivePartnerOnly ? '' : ownerToken;
+                          const manageBotProfile: 'primary' | 'partner' =
+                            effectivePartnerOnly || isPartnerTargetChat(item.chatId || '')
+                              ? tgBotProfile === 'partner' || effectivePartnerOnly
+                                ? 'partner'
+                                : 'primary'
+                              : 'primary';
+                          const token =
+                            effectivePartnerOnly || manageBotProfile === 'partner' ? '' : ownerToken;
                           return (
                             <div
                               key={item.id}
@@ -6957,6 +7243,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                         messageId: item.messageId,
                                         chatId: item.chatId,
                                         botToken: token,
+                                        botProfile: manageBotProfile,
                                       });
                                       setTgSentHistory(getTelegramSentHistory());
                                       setTgControllerFeedback({
@@ -6978,6 +7265,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                         messageId: item.messageId,
                                         chatId: item.chatId,
                                         botToken: token,
+                                        botProfile: manageBotProfile,
                                       });
                                       setTgSentHistory(getTelegramSentHistory());
                                       setTgControllerFeedback({
@@ -7012,6 +7300,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                         chatId: item.chatId,
                                         text: editingTgText,
                                         botToken: token,
+                                        botProfile: manageBotProfile,
                                       });
                                       setTgSentHistory(getTelegramSentHistory());
                                       if (res.ok) {
@@ -7731,6 +8020,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-black text-white truncate">{ch.name}</span>
                             <span className="text-[10px] font-mono text-amber-300">{ch.handle}</span>
+                            {ch.chatId && (
+                              <span className="text-[10px] font-mono text-sky-300 bg-sky-500/15 px-1.5 py-0.5 rounded border border-sky-400/30">
+                                {ch.chatId}
+                              </span>
+                            )}
                             <span
                               className={`px-1.5 py-0.5 rounded text-[9px] font-black border ${
                                 ch.active !== false
@@ -7780,7 +8074,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     ))}
                   </div>
 
-                  <form onSubmit={handleAddPartnerChannel} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+                  <form onSubmit={handleAddPartnerChannel} className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-1">
                     <input
                       type="text"
                       value={newPartnerChName}
@@ -7792,14 +8086,21 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       type="text"
                       value={newPartnerChHandle}
                       onChange={(e) => setNewPartnerChHandle(e.target.value)}
-                      placeholder="@handle"
+                      placeholder="@handle or label"
+                      className="px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-amber-400 font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={newPartnerChChatId}
+                      onChange={(e) => setNewPartnerChChatId(e.target.value)}
+                      placeholder="Chat ID (e.g. -100...)"
                       className="px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-amber-400 font-mono"
                     />
                     <input
                       type="url"
                       value={newPartnerChUrl}
                       onChange={(e) => setNewPartnerChUrl(e.target.value)}
-                      placeholder="https://t.me/channel"
+                      placeholder="https://t.me/+invite"
                       className="px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-amber-400 font-mono"
                     />
                     <button

@@ -538,6 +538,7 @@ export interface PartnerTelegramChannel {
   name: string;
   handle: string;
   url: string;
+  chatId?: string;
   active: boolean;
 }
 
@@ -548,10 +549,27 @@ export const DEFAULT_PARTNER_SHEET_URL =
 
 export const DEFAULT_PARTNER_TELEGRAM_CHANNELS: PartnerTelegramChannel[] = [
   {
+    id: 'partner-kdrama-by-pamir',
+    name: 'Kdram by pamir',
+    handle: 'Kdram by pamir',
+    url: 'https://t.me/+BI32IVpwtqUzM2E1',
+    chatId: '-1003910670695',
+    active: true,
+  },
+  {
+    id: 'partner-pamir-channel-2',
+    name: 'Pamir Channel 2',
+    handle: 'Pamir Channel 2',
+    url: 'https://t.me/+bzp22wC1mkw3NjY1',
+    chatId: '-1004478664202',
+    active: true,
+  },
+  {
     id: 'partner-pamirkumar',
     name: 'Pamir Kumar Official',
     handle: '@pamirkumar',
     url: 'https://t.me/pamirkumar',
+    chatId: '@pamirkumar',
     active: true,
   },
   {
@@ -559,6 +577,7 @@ export const DEFAULT_PARTNER_TELEGRAM_CHANNELS: PartnerTelegramChannel[] = [
     name: 'Pamir K Mixx',
     handle: '@Pamirkmixx',
     url: 'https://t.me/Pamirkmixx',
+    chatId: '@Pamirkmixx',
     active: true,
   },
   {
@@ -566,6 +585,7 @@ export const DEFAULT_PARTNER_TELEGRAM_CHANNELS: PartnerTelegramChannel[] = [
     name: 'Drama Mod',
     handle: '@Drama_Mod',
     url: 'https://t.me/Drama_Mod',
+    chatId: '@Drama_Mod',
     active: true,
   },
 ];
@@ -614,6 +634,9 @@ export interface AdConfig {
   primarySheetUrl?: string;
   partnerSheetUrl?: string;
   partnerChannels?: PartnerTelegramChannel[];
+  partnerMainChannelUrl?: string;
+  partnerIndexUrl?: string;
+  partnerCreditName?: string;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -625,7 +648,7 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   banner728Key: 'feba36fe11182be18bd172b85f043722',
   adDomain: 'bancadeltempoidea.org',
   nativeScriptSrc: 'https://bancadeltempoidea.org/21/bb8e0cf142cc695370f42b82967f601b',
-  nativeContainerId: 'container-bb8e0cf142cc695370f42b82967f601b',
+  nativeContainerId: 'container-bb8e0cf142cc695370f42b85f043722',
   customBannerHtml: '',
   customNativeHtml: '',
   showHomeBanner: true,
@@ -649,6 +672,9 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   primarySheetUrl: DEFAULT_PRIMARY_SHEET_URL,
   partnerSheetUrl: DEFAULT_PARTNER_SHEET_URL,
   partnerChannels: DEFAULT_PARTNER_TELEGRAM_CHANNELS,
+  partnerMainChannelUrl: 'https://t.me/+bzp22wC1mkw3NjY1',
+  partnerIndexUrl: 'https://asiaflixprime.pages.dev/',
+  partnerCreditName: 'Kdrama by Pamir',
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -768,6 +794,14 @@ function normalizeAdConfig(raw: any): AdConfig {
 
   const cleanPrimarySheetUrl = sanitizeHttpUrl(raw.primarySheetUrl) || DEFAULT_PRIMARY_SHEET_URL;
   const cleanPartnerSheetUrl = sanitizeHttpUrl(raw.partnerSheetUrl) || DEFAULT_PARTNER_SHEET_URL;
+  const cleanPartnerMainChannelUrl =
+    sanitizeHttpUrl(raw.partnerMainChannelUrl) || DEFAULT_AD_CONFIG.partnerMainChannelUrl;
+  const cleanPartnerIndexUrl =
+    sanitizeHttpUrl(raw.partnerIndexUrl) || DEFAULT_AD_CONFIG.partnerIndexUrl;
+  const cleanPartnerCreditName =
+    typeof raw.partnerCreditName === 'string' && raw.partnerCreditName.trim()
+      ? raw.partnerCreditName.trim().slice(0, 80)
+      : DEFAULT_AD_CONFIG.partnerCreditName;
 
   const cleanPartnerChannels: PartnerTelegramChannel[] = Array.isArray(raw.partnerChannels)
     ? raw.partnerChannels
@@ -776,17 +810,22 @@ function normalizeAdConfig(raw: any): AdConfig {
           const name = typeof ch.name === 'string' ? ch.name.trim().slice(0, 80) : '';
           const rawHandle = typeof ch.handle === 'string' ? ch.handle.trim().slice(0, 60) : '';
           const safeUrl = sanitizeHttpUrl(ch.url);
+          const rawChatId = typeof ch.chatId === 'string' ? ch.chatId.trim() : '';
+          const validChatId = /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(rawChatId)
+            ? rawChatId
+            : undefined;
           if (!name || !safeUrl) return null;
           const handle = rawHandle
-            ? rawHandle.startsWith('@')
-              ? rawHandle
-              : `@${rawHandle}`
-            : `@${name.toLowerCase().replace(/[^a-z0-9_]/g, '') || `partner${idx + 1}`}`;
+            ? rawHandle
+            : validChatId && validChatId.startsWith('@')
+            ? validChatId
+            : name;
           return {
             id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim().slice(0, 64) : `partner-ch-${idx + 1}`,
             name,
             handle,
             url: safeUrl,
+            ...(validChatId ? { chatId: validChatId } : {}),
             active: ch.active !== undefined ? Boolean(ch.active) : true,
           };
         })
@@ -831,6 +870,9 @@ function normalizeAdConfig(raw: any): AdConfig {
     primarySheetUrl: cleanPrimarySheetUrl,
     partnerSheetUrl: cleanPartnerSheetUrl,
     partnerChannels: cleanPartnerChannels,
+    partnerMainChannelUrl: cleanPartnerMainChannelUrl,
+    partnerIndexUrl: cleanPartnerIndexUrl,
+    partnerCreditName: cleanPartnerCreditName,
   };
 }
 

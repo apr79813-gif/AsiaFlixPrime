@@ -2885,7 +2885,7 @@ function AppContent() {
     const nextSig = result
       .map(
         (d) =>
-          `${d.id}:${d.episodes.length}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
+          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
       )
       .join('|');
     if (nextSig === lastCatalogSignatureRef.current) {
@@ -4889,19 +4889,25 @@ function AppContent() {
       // or introduces net-new Partner-only series (tagged sourceOrigin: 'partner').
       const primaryOrdered = [...primaryParsed.dramas].reverse();
       const primarySlugMap = new Map<string, DramaItem>();
-      const getDramaSlugKey = (item: DramaItem) =>
-        (item.id || '')
-          .replace(/^sheet-/, '')
-          .toLowerCase()
-          .trim() ||
-        item.title
+      const primaryTitleSlugMap = new Map<string, DramaItem>();
+      const normalizeTitleToSlug = (titleStr: string) =>
+        (titleStr || '')
           .toLowerCase()
           .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, '')
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-+|-+$/g, '');
+      const getDramaSlugKey = (item: DramaItem) =>
+        (item.id || '')
+          .replace(/^sheet-/, '')
+          .toLowerCase()
+          .trim() || normalizeTitleToSlug(item.title);
 
       primaryOrdered.forEach((d) => {
         primarySlugMap.set(getDramaSlugKey(d), d);
+        const tSlug = normalizeTitleToSlug(d.title);
+        if (tSlug && !primaryTitleSlugMap.has(tSlug)) {
+          primaryTitleSlugMap.set(tSlug, d);
+        }
       });
 
       const partnerOnlyDramas: DramaItem[] = [];
@@ -4909,13 +4915,14 @@ function AppContent() {
 
       partnerOrdered.forEach((pItem) => {
         const slugKey = getDramaSlugKey(pItem);
-        const primaryMatch = primarySlugMap.get(slugKey);
+        const titleSlugKey = normalizeTitleToSlug(pItem.title);
+        const primaryMatch = primarySlugMap.get(slugKey) || (titleSlugKey ? primaryTitleSlugMap.get(titleSlugKey) : undefined);
         if (!primaryMatch) {
           partnerOnlyDramas.push({ ...pItem, sourceOrigin: 'partner', catalogSource: 'partner' });
           return;
         }
 
-        // Fill only missing track telegram URLs & movie streams; never overwrite Primary values
+        // Fill only missing track telegram URLs & movie streams; Primary ALWAYS wins when non-empty
         if (pItem.telegramHindi && !primaryMatch.telegramHindi) {
           primaryMatch.telegramHindi = pItem.telegramHindi;
         }
@@ -4936,10 +4943,23 @@ function AppContent() {
         }
 
         // Append non-duplicate episodes/tracks from Partner row without altering existing Primary episodes
+        const normalizeTrackKey = (aud: unknown): string => {
+          const low = String(aud || '').toLowerCase();
+          if (low.includes('fan')) return 'fandub';
+          if (low.includes('hindi')) return 'hindi';
+          if (low.includes('orig') || low.includes('eng')) return 'orig';
+          return low.trim();
+        };
+        const normalizeEpKey = (epNum: unknown): string => {
+          const raw = String(epNum ?? '').trim().toLowerCase();
+          if (!raw) return '1';
+          if (/full\s*movie|^movie$/i.test(raw)) return 'full movie';
+          const numMatch = raw.match(/^(?:ep(?:isode)?\s*#?\s*)?0*(\d+)$/i);
+          if (numMatch) return String(parseInt(numMatch[1], 10));
+          return raw;
+        };
         const makeEpSignature = (ep: EpisodeItem) => {
-          const epVal = String(ep.episodeNumber).trim().toLowerCase();
-          const audVal = String(ep.audio).toLowerCase().replace('fan dubbed', 'hindi fan dubbed');
-          return `${ep.seasonNumber || 1}::${audVal}::${epVal}`;
+          return `${ep.seasonNumber || 1}::${normalizeTrackKey(ep.audio)}::${normalizeEpKey(ep.episodeNumber)}`;
         };
 
         const existingEpBySig = new Map<string, EpisodeItem>();
@@ -4961,14 +4981,41 @@ function AppContent() {
             if (!primaryMatch.availableAudios.includes(clonedEp.audio)) {
               primaryMatch.availableAudios.push(clonedEp.audio);
             }
+            if (primaryMatch.seasons && primaryMatch.seasons.length > 0) {
+              const targetSeason = primaryMatch.seasons.find(
+                (s) => s.seasonNumber === (clonedEp.seasonNumber || 1)
+              );
+              if (targetSeason && !targetSeason.episodes.some((se) => makeEpSignature(se) === sig)) {
+                targetSeason.episodes.push(clonedEp);
+              }
+            }
             addedNewPartnerEp = true;
           } else {
-            if (pEp.streamLink && !existingPrimaryEp.streamLink) existingPrimaryEp.streamLink = pEp.streamLink;
-            if (pEp.hindiFanDubStreamLink && !existingPrimaryEp.hindiFanDubStreamLink) existingPrimaryEp.hindiFanDubStreamLink = pEp.hindiFanDubStreamLink;
-            if (pEp.engSubStreamLink && !existingPrimaryEp.engSubStreamLink) existingPrimaryEp.engSubStreamLink = pEp.engSubStreamLink;
-            if (pEp.hindiCustomAudioLink && !existingPrimaryEp.hindiCustomAudioLink) existingPrimaryEp.hindiCustomAudioLink = pEp.hindiCustomAudioLink;
-            if (pEp.fanDubCustomAudioLink && !existingPrimaryEp.fanDubCustomAudioLink) existingPrimaryEp.fanDubCustomAudioLink = pEp.fanDubCustomAudioLink;
-            if (pEp.origCustomAudioLink && !existingPrimaryEp.origCustomAudioLink) existingPrimaryEp.origCustomAudioLink = pEp.origCustomAudioLink;
+            // Primary ALWAYS wins if Primary episode already has a stream link for that track
+            const primaryTrackHasStream = Boolean(
+              (existingPrimaryEp.audio === 'Hindi Dubbed' && existingPrimaryEp.streamLink) ||
+                ((existingPrimaryEp.audio === 'Hindi Fan Dubbed' || existingPrimaryEp.audio === 'Fan Dubbed') &&
+                  existingPrimaryEp.hindiFanDubStreamLink) ||
+                (existingPrimaryEp.audio === 'Original / Eng Sub' && existingPrimaryEp.engSubStreamLink)
+            );
+            if (!primaryTrackHasStream) {
+              if (pEp.streamLink && !existingPrimaryEp.streamLink) existingPrimaryEp.streamLink = pEp.streamLink;
+              if (pEp.hindiFanDubStreamLink && !existingPrimaryEp.hindiFanDubStreamLink) {
+                existingPrimaryEp.hindiFanDubStreamLink = pEp.hindiFanDubStreamLink;
+              }
+              if (pEp.engSubStreamLink && !existingPrimaryEp.engSubStreamLink) {
+                existingPrimaryEp.engSubStreamLink = pEp.engSubStreamLink;
+              }
+            }
+            if (pEp.hindiCustomAudioLink && !existingPrimaryEp.hindiCustomAudioLink) {
+              existingPrimaryEp.hindiCustomAudioLink = pEp.hindiCustomAudioLink;
+            }
+            if (pEp.fanDubCustomAudioLink && !existingPrimaryEp.fanDubCustomAudioLink) {
+              existingPrimaryEp.fanDubCustomAudioLink = pEp.fanDubCustomAudioLink;
+            }
+            if (pEp.origCustomAudioLink && !existingPrimaryEp.origCustomAudioLink) {
+              existingPrimaryEp.origCustomAudioLink = pEp.origCustomAudioLink;
+            }
             if (pEp.telegramUrl && !existingPrimaryEp.telegramUrl) existingPrimaryEp.telegramUrl = pEp.telegramUrl;
           }
         });

@@ -22,6 +22,11 @@ import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
+import {
+  resolvePermanentImageUrl,
+  mirrorExternalImageInBackground,
+  POSTER_MIRROR_UPDATED_EVENT,
+} from '../services/imageVaultService';
 
 interface AppPosterCardProps {
   drama: DramaItem;
@@ -45,15 +50,59 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   rowAudio,
 }) => {
   const ageInfo = getAgeRatingMeta(drama.ageRating);
-  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2>(0);
+  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2 | 3>(0);
+  const [mirrorTick, setMirrorTick] = useState(0);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  const primaryRaw = (drama.poster || drama.backdrop || drama.thumbnailUrl || drama.heroBanner2 || '').trim();
+
   useEffect(() => {
     setPosterErrorStage(0);
-  }, [drama.id, drama.poster]);
-  const primaryPosterUrl = (drama.poster || drama.backdrop || '').trim();
-  const proxyPosterUrl =
-    primaryPosterUrl && /^https?:\/\//i.test(primaryPosterUrl) && !primaryPosterUrl.includes('wsrv.nl')
-      ? `https://wsrv.nl/?url=${encodeURIComponent(primaryPosterUrl)}&w=500&h=750&fit=cover&output=jpg`
-      : primaryPosterUrl;
+    if (primaryRaw) {
+      mirrorExternalImageInBackground(primaryRaw);
+    }
+  }, [drama.id, primaryRaw]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMirror = () => setMirrorTick((n) => n + 1);
+    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
+    return () => {
+      window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
+    };
+  }, []);
+
+  const activePosterSrc = useMemo(() => {
+    void mirrorTick;
+    if (!primaryRaw) return '';
+    const vaulted = resolvePermanentImageUrl(primaryRaw);
+    if (posterErrorStage === 0) return vaulted || primaryRaw;
+    const candidate = vaulted || primaryRaw;
+    if (posterErrorStage === 1) {
+      if (/^https?:\/\//i.test(candidate) && !candidate.includes('/api/image-proxy')) {
+        return `/api/image-proxy?url=${encodeURIComponent(candidate)}`;
+      }
+      return candidate;
+    }
+    if (posterErrorStage === 2) {
+      if (/^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')) {
+        return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
+      }
+      return candidate;
+    }
+    return '';
+  }, [primaryRaw, posterErrorStage, mirrorTick]);
+
+  useEffect(() => {
+    if (posterErrorStage !== 0 || !activePosterSrc) return;
+    const timer = window.setTimeout(() => {
+      if (imgRef.current && (!imgRef.current.complete || imgRef.current.naturalWidth === 0)) {
+        setPosterErrorStage(1);
+      }
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [posterErrorStage, activePosterSrc]);
+
   const watchTs = showProgressBar ? getWatchTimestampForDrama(drama.id) : null;
   const progressPct = showProgressBar
     ? watchTs && watchTs.duration > 0
@@ -110,16 +159,17 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
       }`}
     >
       <div className="relative aspect-[2/3] w-full bg-zinc-900 overflow-hidden">
-        {posterErrorStage < 2 && (posterErrorStage === 0 ? primaryPosterUrl : proxyPosterUrl) ? (
+        {posterErrorStage < 3 && activePosterSrc ? (
           <img
-            src={posterErrorStage === 0 ? primaryPosterUrl : proxyPosterUrl}
+            ref={imgRef}
+            src={activePosterSrc}
             alt={drama.title}
             referrerPolicy="no-referrer"
             loading="lazy"
             decoding="async"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             onError={() => {
-              setPosterErrorStage((prev) => (prev === 0 && proxyPosterUrl !== primaryPosterUrl ? 1 : 2));
+              setPosterErrorStage((prev) => (prev < 3 ? ((prev + 1) as 0 | 1 | 2 | 3) : 3));
             }}
           />
         ) : (

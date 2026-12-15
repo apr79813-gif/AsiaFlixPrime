@@ -206,19 +206,22 @@ import {
 
 const OFFICIAL_LOGO_URL = '/logo-watermark.png';
 
-let sessionWatermarkAudioBlobUrl: string | null = null;
-let sessionWatermarkFetchPromise: Promise<string | null> | null = null;
+const sessionWatermarkAudioCache = new Map<string, string>();
+const sessionWatermarkFetchMap = new Map<string, Promise<string | null>>();
 
-async function prefetchSessionAudioWatermark(): Promise<string | null> {
-  if (sessionWatermarkAudioBlobUrl) return sessionWatermarkAudioBlobUrl;
-  if (sessionWatermarkFetchPromise) return sessionWatermarkFetchPromise;
+async function prefetchSessionAudioWatermark(phrase: string): Promise<string | null> {
+  const cleanPhrase = (phrase || 'AsiaFlix Prime').trim() || 'AsiaFlix Prime';
+  const cachedUrl = sessionWatermarkAudioCache.get(cleanPhrase);
+  if (cachedUrl) return cachedUrl;
+  const inflight = sessionWatermarkFetchMap.get(cleanPhrase);
+  if (inflight) return inflight;
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
 
-  sessionWatermarkFetchPromise = fetch('/api/neural-tts', {
+  const reqPromise = fetch('/api/neural-tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      text: 'AsiaFlix Prime',
+      text: cleanPhrase,
       lang: 'en',
       gender: 'female',
       emotion: 'calm',
@@ -231,23 +234,24 @@ async function prefetchSessionAudioWatermark(): Promise<string | null> {
       if (ct && !ct.includes('audio')) return null;
       const blob = await res.blob();
       if (!blob || blob.size < 200) return null;
-      sessionWatermarkAudioBlobUrl = URL.createObjectURL(blob);
-      return sessionWatermarkAudioBlobUrl;
+      const objUrl = URL.createObjectURL(blob);
+      sessionWatermarkAudioCache.set(cleanPhrase, objUrl);
+      return objUrl;
     })
     .catch(() => null)
     .finally(() => {
-      if (!sessionWatermarkAudioBlobUrl) {
-        sessionWatermarkFetchPromise = null;
-      }
+      sessionWatermarkFetchMap.delete(cleanPhrase);
     });
 
-  return sessionWatermarkFetchPromise;
+  sessionWatermarkFetchMap.set(cleanPhrase, reqPromise);
+  return reqPromise;
 }
 
-function speakAudioWatermarkFallback(volume: number): void {
+function speakAudioWatermarkFallback(volume: number, phrase: string): void {
+  const cleanPhrase = (phrase || 'AsiaFlix Prime').trim() || 'AsiaFlix Prime';
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
-    const utter = new SpeechSynthesisUtterance('AsiaFlix Prime');
+    const utter = new SpeechSynthesisUtterance(cleanPhrase);
     utter.lang = 'en-US';
     utter.volume = Math.min(1, Math.max(0.05, volume));
     utter.rate = 0.95;
@@ -1177,10 +1181,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setActiveMidRollAd(null);
   }, [drama?.id, activeStreamEp, activeAudio]);
 
+  const currentDubbedByCredit =
+    (
+      (drama?.id ? adConfig?.perSeriesDubbedByMap?.[drama.id] : '') ||
+      adConfig?.defaultDubbedByName ||
+      'AsiaFlix Prime'
+    ).trim() || 'AsiaFlix Prime';
+  const activeWatermarkPhrase = activeAudio.includes('Fan')
+    ? `Dubbed by ${currentDubbedByCredit}`
+    : 'AsiaFlix Prime';
+
   useEffect(() => {
     if (adConfig?.audioWatermarkEnabled === false) return;
-    void prefetchSessionAudioWatermark();
-  }, [adConfig?.audioWatermarkEnabled]);
+    void prefetchSessionAudioWatermark(activeWatermarkPhrase);
+  }, [adConfig?.audioWatermarkEnabled, activeWatermarkPhrase, drama?.id, activeAudio]);
 
   useEffect(() => {
     if (!isStreamUnlocked) {
@@ -4335,15 +4349,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       ? '🎙️ FAN DUBBED'
       : '💬 ORIGINAL';
 
-  const effectiveDubbedBy = (
-    adConfig?.perSeriesDubbedByMap?.[drama.id] ||
-    adConfig?.defaultDubbedByName ||
-    'AsiaFlix Prime'
-  ).trim();
-  const isDubbedAudioTrack =
-    activeAudio === 'Hindi Dubbed' ||
-    activeAudio === 'Hindi Fan Dubbed' ||
-    activeAudio === 'Fan Dubbed';
+  const effectiveDubbedBy =
+    (
+      adConfig?.perSeriesDubbedByMap?.[drama.id] ||
+      adConfig?.defaultDubbedByName ||
+      'AsiaFlix Prime'
+    ).trim() || 'AsiaFlix Prime';
 
   const handleSwitchPlayerTrack = (nextTrack: AudioType) => {
     if (activeAiDubTrack) {
@@ -6626,7 +6637,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }
                   }
 
-                  // Mid-Scene Subtle Spoken Audio Brand Watermark ("AsiaFlix Prime")
+                  // Mid-Scene Subtle Spoken Audio Brand Watermark ("Dubbed by ..." on Fan Dubbed, "AsiaFlix Prime" on other tracks)
                   const watermarkDur =
                     Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : videoDuration;
                   const isPlayerAudiblyUnmuted =
@@ -6653,27 +6664,34 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         !firedAudioWatermarkIdxRef.current.has(wmIdx)
                       ) {
                         firedAudioWatermarkIdxRef.current.add(wmIdx);
-                        if (sessionWatermarkAudioBlobUrl) {
+                        const cachedWmUrl = sessionWatermarkAudioCache.get(activeWatermarkPhrase);
+                        if (cachedWmUrl) {
                           try {
-                            const wmAudio = new Audio(sessionWatermarkAudioBlobUrl);
+                            const wmAudio = new Audio(cachedWmUrl);
                             wmAudio.volume = wmVol;
-                            wmAudio.play().catch(() => speakAudioWatermarkFallback(wmVol));
+                            wmAudio
+                              .play()
+                              .catch(() => speakAudioWatermarkFallback(wmVol, activeWatermarkPhrase));
                           } catch {
-                            speakAudioWatermarkFallback(wmVol);
+                            speakAudioWatermarkFallback(wmVol, activeWatermarkPhrase);
                           }
                         } else {
-                          void prefetchSessionAudioWatermark().then((blobUrl) => {
+                          void prefetchSessionAudioWatermark(activeWatermarkPhrase).then((blobUrl) => {
                             if (blobUrl) {
                               try {
                                 const wmAudio = new Audio(blobUrl);
                                 wmAudio.volume = wmVol;
-                                wmAudio.play().catch(() => speakAudioWatermarkFallback(wmVol));
+                                wmAudio
+                                  .play()
+                                  .catch(() =>
+                                    speakAudioWatermarkFallback(wmVol, activeWatermarkPhrase)
+                                  );
                                 return;
                               } catch {
                                 // fall back below
                               }
                             }
-                            speakAudioWatermarkFallback(wmVol);
+                            speakAudioWatermarkFallback(wmVol, activeWatermarkPhrase);
                           });
                         }
                         break;
@@ -7578,10 +7596,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     );
   };
 
-  // Sleek Cinema Audio Attribution Credit Bar (shown below player & title on dubbed tracks only)
+  // Sleek Cinema Audio Attribution Credit Bar (shown below player & title across all audio tracks)
   const renderDubbingCreditStrip = () => {
-    if (!isDubbedAudioTrack || !effectiveDubbedBy) return null;
     const isFanDub = activeAudio.includes('Fan');
+    const isOfficialHindi = activeAudio === 'Hindi Dubbed';
+    const eyebrowLabel = isFanDub ? 'FAN DUB CREDIT' : 'OFFICIAL CHANNEL STREAM';
+    const rightBadgeLabel = isFanDub
+      ? '🎙️ Fan Dub'
+      : isOfficialHindi
+      ? '✨ Official Hindi'
+      : '🌐 Original Audio';
+    const highlightName = isFanDub ? effectiveDubbedBy || 'AsiaFlix Prime' : 'AsiaFlix Prime';
+
     return (
       <div className="w-full rounded-xl px-3.5 py-2.5 bg-gradient-to-r from-[#16101d] via-[#1f0e17] to-[#111320] border border-[#ff1e56]/25 shadow-[0_6px_24px_rgba(0,0,0,0.45)] flex items-center justify-between gap-2.5 flex-wrap">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -7590,18 +7616,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           </div>
           <div className="min-w-0">
             <div className="text-[9px] font-black uppercase tracking-[0.16em] text-amber-300/90 leading-tight">
-              {isFanDub ? 'FAN DUB CREDIT' : 'OFFICIAL AUDIO CREDIT'}
+              {eyebrowLabel}
             </div>
             <div className="text-xs sm:text-[13px] font-extrabold text-white leading-snug break-words">
-              Dubbed by{' '}
+              {isFanDub ? 'Dubbed by ' : 'Now Streaming on '}
               <span className="bg-gradient-to-r from-amber-200 via-pink-200 to-white bg-clip-text text-transparent">
-                {effectiveDubbedBy}
+                {highlightName}
               </span>
             </div>
           </div>
         </div>
         <div className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[10px] font-bold text-zinc-200 flex items-center gap-1 shrink-0">
-          <span>{isFanDub ? '🎙️ Fan Dub' : '✨ Studio Hindi'}</span>
+          <span>{rightBadgeLabel}</span>
         </div>
       </div>
     );
@@ -10651,7 +10677,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
 
             <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
-            {!isTouchLocked && isDubbedAudioTrack && effectiveDubbedBy && (
+            {!isTouchLocked && (
               <div className="px-2 pt-2 bg-[#0b0d17]/65">
                 {renderDubbingCreditStrip()}
               </div>
@@ -11014,11 +11040,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 {drama.originalTitle && (
                   <p className="text-zinc-400 text-xs font-semibold mt-0.5">{drama.originalTitle}</p>
                 )}
-                {isDubbedAudioTrack && effectiveDubbedBy && (
-                  <div className="mt-3">
-                    {renderDubbingCreditStrip()}
-                  </div>
-                )}
+                <div className="mt-3">
+                  {renderDubbingCreditStrip()}
+                </div>
               </div>
 
               {/* Quick Actions */}

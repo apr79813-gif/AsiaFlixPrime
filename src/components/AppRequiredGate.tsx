@@ -7,7 +7,6 @@ import {
   Download,
   ExternalLink,
   Film,
-  Play,
   Rocket,
   ShieldCheck,
   Smartphone,
@@ -55,7 +54,6 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   installStatus = 'idle',
   onLaunchInstalledApp,
   onInstallOfficialApp,
-  onWatchHereNow,
   onBackToPortal,
   onOpenAsiaFlixUse,
   installHintToast,
@@ -379,17 +377,6 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
               >
                 <ExternalLink className="w-4 h-4 shrink-0" />
                 <span>Open in Chrome to Launch App</span>
-              </button>
-            )}
-
-            {hasDeepLink && !isInstallPage && onWatchHereNow && (
-              <button
-                type="button"
-                onClick={onWatchHereNow}
-                className="w-full py-3 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/20 text-zinc-100 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-all"
-              >
-                <Play className="w-4 h-4 fill-current text-[#ff1e56] shrink-0" />
-                <span>Watch Here Now</span>
               </button>
             )}
 

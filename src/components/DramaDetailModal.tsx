@@ -208,6 +208,9 @@ import {
 } from '../services/supabaseService';
 import {
   resolvePermanentImageUrl,
+  resolveDisplayImageUrl,
+  isBlockedImageHost,
+  isPermanentVaultUrl,
   mirrorExternalImageInBackground,
   POSTER_MIRROR_UPDATED_EVENT,
 } from '../services/imageVaultService';
@@ -954,15 +957,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       const candidate = (raw || '').trim();
       if (!candidate || !/^(https?:\/\/|\/|data:)/i.test(candidate)) continue;
       const resolved = resolvePermanentImageUrl(candidate);
-      if (resolved) pushUnique(resolved);
-      if (resolved !== candidate) pushUnique(candidate);
-      if (
-        /^https?:\/\//i.test(candidate) &&
-        !candidate.includes('/api/image-proxy') &&
-        !candidate.includes('wsrv.nl')
-      ) {
-        pushUnique(`/api/image-proxy?url=${encodeURIComponent(candidate)}`);
-        pushUnique(`https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=1200&output=webp`);
+      const proxyImmediately =
+        Boolean(resolved) &&
+        !isPermanentVaultUrl(resolved) &&
+        isBlockedImageHost(resolved) &&
+        !resolved.includes('/api/image-proxy');
+
+      if (proxyImmediately) {
+        pushUnique(resolveDisplayImageUrl(resolved));
+        if (/^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')) {
+          pushUnique(`https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=1200&output=webp`);
+        }
+        pushUnique(resolved);
+        if (resolved !== candidate) pushUnique(candidate);
+      } else {
+        if (resolved) pushUnique(resolved);
+        if (resolved !== candidate) pushUnique(candidate);
+        if (
+          /^https?:\/\//i.test(candidate) &&
+          !candidate.includes('/api/image-proxy') &&
+          !candidate.includes('wsrv.nl')
+        ) {
+          pushUnique(`/api/image-proxy?url=${encodeURIComponent(candidate)}`);
+          pushUnique(`https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=1200&output=webp`);
+        }
       }
     }
     return out;

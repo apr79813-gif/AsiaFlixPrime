@@ -12,6 +12,9 @@ import {
 } from '../services/vipPlayerHelper';
 import {
   resolvePermanentImageUrl,
+  resolveDisplayImageUrl,
+  isBlockedImageHost,
+  isPermanentVaultUrl,
   mirrorExternalImageInBackground,
   POSTER_MIRROR_UPDATED_EVENT,
 } from '../services/imageVaultService';
@@ -309,14 +312,26 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
     const raw = (drama.poster || drama.thumbnailUrl || drama.heroBanner2 || drama.backdrop || '').trim();
     const vaulted = resolvePermanentImageUrl(raw);
     const candidate = vaulted || raw;
-    if (posterErrorStage === 0 && candidate) return candidate;
+    const proxyImmediately =
+      Boolean(candidate) && !isPermanentVaultUrl(candidate) && isBlockedImageHost(candidate);
+    if (posterErrorStage === 0 && candidate) {
+      return proxyImmediately ? resolveDisplayImageUrl(candidate) : candidate;
+    }
     if (posterErrorStage === 1 && candidate) {
+      if (proxyImmediately) {
+        return /^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')
+          ? `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`
+          : candidate;
+      }
       if (/^https?:\/\//i.test(candidate) && !candidate.includes('/api/image-proxy')) {
         return `/api/image-proxy?url=${encodeURIComponent(candidate)}`;
       }
       return candidate;
     }
     if (posterErrorStage === 2 && candidate) {
+      if (proxyImmediately) {
+        return candidate;
+      }
       if (/^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')) {
         return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
       }

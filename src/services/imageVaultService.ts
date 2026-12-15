@@ -75,6 +75,38 @@ export function resolvePermanentImageUrl(url?: string): string {
   return MEMORY_MAP.get(clean) || clean;
 }
 
+export function isBlockedImageHost(url?: string): boolean {
+  const clean = (url || '').trim();
+  if (!/^https?:\/\//i.test(clean)) return false;
+  try {
+    const host = new URL(clean).hostname.toLowerCase();
+    return (
+      host === 'files.catbox.moe' ||
+      host === 'catbox.moe' ||
+      host.endsWith('.catbox.moe') ||
+      host === 'asianwiki.com' ||
+      host.endsWith('.asianwiki.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function resolveDisplayImageUrl(url?: string): string {
+  const clean = (url || '').trim();
+  if (!clean) return '';
+  const resolved = resolvePermanentImageUrl(clean);
+  if (
+    resolved &&
+    !isPermanentVaultUrl(resolved) &&
+    isBlockedImageHost(resolved) &&
+    !resolved.includes('/api/image-proxy')
+  ) {
+    return `/api/image-proxy?url=${encodeURIComponent(resolved)}`;
+  }
+  return resolved;
+}
+
 /**
  * Load existing permanent mappings from Supabase table 'poster_mirror_cache'.
  */

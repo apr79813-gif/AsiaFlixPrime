@@ -18,6 +18,9 @@ import { useAppTranslation } from '../services/i18nEngine';
 import { getPosterTitleStyleClass } from '../services/vipPlayerHelper';
 import {
   resolvePermanentImageUrl,
+  resolveDisplayImageUrl,
+  isBlockedImageHost,
+  isPermanentVaultUrl,
   mirrorExternalImageInBackground,
   POSTER_MIRROR_UPDATED_EVENT,
 } from '../services/imageVaultService';
@@ -54,7 +57,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
+  const [bannerErrorStage, setBannerErrorStage] = useState<0 | 1 | 2>(0);
   const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setBannerErrorStage(0);
+  }, [currentIndex, isPhoneViewport]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -164,7 +172,38 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   }, [rawPhoneBannerUrl, rawLaptopBannerUrl]);
 
   void mirrorTick;
-  const resolvedBannerImg = resolvePermanentImageUrl(isPhoneViewport ? rawPhoneBannerUrl : rawLaptopBannerUrl);
+  const rawBannerTarget = isPhoneViewport ? rawPhoneBannerUrl : rawLaptopBannerUrl;
+  const vaultedBannerTarget = resolvePermanentImageUrl(rawBannerTarget);
+  const proxyBannerImmediately =
+    Boolean(vaultedBannerTarget) &&
+    !isPermanentVaultUrl(vaultedBannerTarget) &&
+    isBlockedImageHost(vaultedBannerTarget);
+  const resolvedBannerImg = (() => {
+    if (!vaultedBannerTarget) return '';
+    if (bannerErrorStage === 0) {
+      return proxyBannerImmediately
+        ? resolveDisplayImageUrl(vaultedBannerTarget)
+        : vaultedBannerTarget;
+    }
+    if (bannerErrorStage === 1) {
+      if (proxyBannerImmediately) {
+        return /^https?:\/\//i.test(vaultedBannerTarget) && !vaultedBannerTarget.includes('wsrv.nl')
+          ? `https://wsrv.nl/?url=${encodeURIComponent(vaultedBannerTarget)}&w=1400&output=webp`
+          : vaultedBannerTarget;
+      }
+      if (/^https?:\/\//i.test(vaultedBannerTarget) && !vaultedBannerTarget.includes('/api/image-proxy')) {
+        return `/api/image-proxy?url=${encodeURIComponent(vaultedBannerTarget)}`;
+      }
+      return vaultedBannerTarget;
+    }
+    if (proxyBannerImmediately) {
+      return vaultedBannerTarget;
+    }
+    if (/^https?:\/\//i.test(vaultedBannerTarget) && !vaultedBannerTarget.includes('wsrv.nl')) {
+      return `https://wsrv.nl/?url=${encodeURIComponent(vaultedBannerTarget)}&w=1400&output=webp`;
+    }
+    return vaultedBannerTarget;
+  })();
 
   return (
     <div className={isWebPortal ? 'w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-2 sm:pt-3' : 'w-full'}>
@@ -200,6 +239,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           referrerPolicy="no-referrer"
           fetchPriority="high"
           decoding="async"
+          onError={() => setBannerErrorStage((s) => (s < 2 ? ((s + 1) as 0 | 1 | 2) : s))}
           className="w-full h-full object-cover object-center transition-all duration-1000"
         />
         <div

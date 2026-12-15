@@ -648,7 +648,7 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   banner728Key: 'feba36fe11182be18bd172b85f043722',
   adDomain: 'bancadeltempoidea.org',
   nativeScriptSrc: 'https://bancadeltempoidea.org/21/bb8e0cf142cc695370f42b82967f601b',
-  nativeContainerId: 'container-bb8e0cf142cc695370f42b85f043722',
+  nativeContainerId: 'container-bb8e0cf142cc695370f42b82967f601b',
   customBannerHtml: '',
   customNativeHtml: '',
   showHomeBanner: true,

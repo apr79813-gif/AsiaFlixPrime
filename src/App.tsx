@@ -5357,15 +5357,9 @@ function AppContent() {
           // Refresh notifications from Supabase so every browser gets live cloud updates (preserving seen/read state)
           const cloudNotifs = await fetchNotificationsFromSupabase();
 
-          // Save newly detected local episode drops to Supabase & auto-post branded Telegram updates
+          // Save newly detected local episode drops to Supabase (manual Studio posts only — never auto-blast on sheet sync)
           if (localEpNotifs.length > 0 && localEpNotifs.length <= 5) {
-            const streamDest = getResolvedStreamReleaseDestination(telegramBotSettings);
-            const canAutoPostTelegram =
-              isAdminAuthenticated === true &&
-              Boolean(prevLocalEpSnap) &&
-              localEpNotifs.length <= 3 &&
-              isAutoBroadcastTelegramEnabled() &&
-              Boolean(streamDest.chatId);
+            const canAutoPostTelegram = false;
 
             for (const epNotif of localEpNotifs) {
               const alreadyInCloud = (cloudNotifs || []).some(
@@ -5376,6 +5370,7 @@ function AppContent() {
               if (!alreadyInCloud) {
                 await createNotificationInSupabase(epNotif.title, epNotif.message);
                 if (canAutoPostTelegram) {
+                  const streamDest = getResolvedStreamReleaseDestination(telegramBotSettings);
                   const matchedDrama = uniqueParsed.find((d) => d.id === epNotif.dramaId);
                   if (matchedDrama) {
                     const epMatch = epNotif.message.match(/Ep\s+(\d+)/i);

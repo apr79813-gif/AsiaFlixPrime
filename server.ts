@@ -712,7 +712,11 @@ async function startServer(): Promise<void> {
     botProfile: 'primary' | 'partner' = 'primary'
   ): string[] => {
     if (botProfile === 'partner') {
-      const partnerTok = (process.env.TELEGRAM_PARTNER_BOT_TOKEN || '').trim();
+      const partnerTok = (
+        process.env.TELEGRAM_PARTNER_BOT_TOKEN ||
+        process.env.PARTNER_TELEGRAM_BOT_TOKEN ||
+        ''
+      ).trim();
       return partnerTok && isValidBotTokenFormat(partnerTok) ? [partnerTok] : [];
     }
     const extraTokens = (process.env.TELEGRAM_BOT_TOKENS || '')
@@ -977,55 +981,79 @@ async function startServer(): Promise<void> {
 
   // Self-Contained Telegram Bot Webhook Guard & Bidirectional Request/Reply Router
   app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
-    const update = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const msg = (update.message || update.edited_message) as Record<string, unknown> | undefined;
-
-    if (
-      !msg ||
-      msg.new_chat_members ||
-      msg.left_chat_member ||
-      msg.group_chat_created ||
-      msg.supergroup_chat_created ||
-      msg.channel_chat_created ||
-      msg.pinned_message
-    ) {
-      res.status(200).json({ ok: true, ignored: true });
-      return;
-    }
-
-    const chatObj = (msg.chat || {}) as Record<string, unknown>;
-    const chatType = typeof chatObj.type === 'string' ? chatObj.type : '';
-    const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
-    const supportGroupId = (process.env.TELEGRAM_SUPPORT_CHAT_ID || '-1004303101631').trim();
-    const tokens = collectTelegramTokens(undefined, true);
-    const msgText = typeof msg.text === 'string' ? msg.text.trim() : '';
-
-    if (chatIdStr === supportGroupId) {
-      const replied = msg.reply_to_message as Record<string, unknown> | undefined;
-      const repliedText =
-        (typeof replied?.text === 'string' ? replied.text : '') ||
-        (typeof replied?.caption === 'string' ? replied.caption : '');
-      const userIdMatch = repliedText.match(/User ID:\s*(\d{5,20})/i);
-      if (userIdMatch && msgText && tokens.length > 0) {
-        const delivered = await sendWebhookMessage(
-          tokens,
-          userIdMatch[1],
-          `💬 <b>AsiaFlix Prime Support Reply:</b>\n\n${escapeXml(msgText)}`
-        );
-        res.status(200).json({ ok: true, forwardedReply: delivered });
+    try {
+      const update = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      if (
+        update.channel_post ||
+        update.edited_channel_post ||
+        update.my_chat_member ||
+        update.chat_member ||
+        update.chat_join_request ||
+        update.callback_query ||
+        update.inline_query
+      ) {
+        res.status(200).json({ ok: true, ignored: true });
         return;
       }
-      res.status(200).json({ ok: true, ignored: true });
-      return;
-    }
 
-    if (chatType !== 'private') {
-      res.status(200).json({ ok: true, ignored: true });
-      return;
-    }
+      const msg = (update.message || update.edited_message) as Record<string, unknown> | undefined;
 
-    const fromObj = (msg.from || {}) as Record<string, unknown>;
-    const fromId = fromObj.id !== undefined ? String(fromObj.id) : '';
+      if (
+        !msg ||
+        msg.new_chat_members ||
+        msg.left_chat_member ||
+        msg.group_chat_created ||
+        msg.supergroup_chat_created ||
+        msg.channel_chat_created ||
+        msg.pinned_message
+      ) {
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const fromObj = (msg.from || {}) as Record<string, unknown>;
+      if (fromObj.is_bot === true) {
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const chatObj = (msg.chat || {}) as Record<string, unknown>;
+      const chatType = typeof chatObj.type === 'string' ? chatObj.type : '';
+      const chatIdStr = chatObj.id !== undefined ? String(chatObj.id) : '';
+      const supportGroupId = (process.env.TELEGRAM_SUPPORT_CHAT_ID || '-1004303101631').trim();
+      const tokens = collectTelegramTokens(undefined, true);
+      const msgText = typeof msg.text === 'string' ? msg.text.trim() : '';
+
+      if (chatType !== 'private' && chatIdStr !== supportGroupId) {
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      if (chatIdStr === supportGroupId) {
+        const replied = msg.reply_to_message as Record<string, unknown> | undefined;
+        const repliedText =
+          (typeof replied?.text === 'string' ? replied.text : '') ||
+          (typeof replied?.caption === 'string' ? replied.caption : '');
+        const userIdMatch = repliedText.match(/User ID:\s*(\d{5,20})/i);
+        if (userIdMatch && msgText && tokens.length > 0) {
+          const delivered = await sendWebhookMessage(
+            tokens,
+            userIdMatch[1],
+            `💬 <b>AsiaFlix Prime Support Reply:</b>\n\n${escapeXml(msgText)}`
+          );
+          res.status(200).json({ ok: true, forwardedReply: delivered });
+          return;
+        }
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      if (chatType !== 'private') {
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const fromId = fromObj.id !== undefined ? String(fromObj.id) : '';
     const fromName =
       [fromObj.first_name, fromObj.last_name]
         .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
@@ -1102,7 +1130,10 @@ async function startServer(): Promise<void> {
       );
     }
 
-    res.status(200).json({ ok: true, received: true });
+      res.status(200).json({ ok: true, received: true });
+    } catch {
+      res.status(200).json({ ok: true, ignored: true });
+    }
   });
 
   app.post('/api/telegram/setup-webhook', async (req: Request, res: Response) => {
@@ -3262,12 +3293,14 @@ async function startServer(): Promise<void> {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.status(204).end();
   });
 
   app.get('/api/image-proxy', async (req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawUrl || rawUrl.length > 3000) {

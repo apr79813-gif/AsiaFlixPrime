@@ -24,6 +24,9 @@ import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChann
 import { useAppTranslation } from '../services/i18nEngine';
 import {
   resolvePermanentImageUrl,
+  resolveDisplayImageUrl,
+  isBlockedImageHost,
+  isPermanentVaultUrl,
   mirrorExternalImageInBackground,
   POSTER_MIRROR_UPDATED_EVENT,
 } from '../services/imageVaultService';
@@ -76,15 +79,27 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
     void mirrorTick;
     if (!primaryRaw) return '';
     const vaulted = resolvePermanentImageUrl(primaryRaw);
-    if (posterErrorStage === 0) return vaulted || primaryRaw;
     const candidate = vaulted || primaryRaw;
+    const proxyImmediately =
+      Boolean(candidate) && !isPermanentVaultUrl(candidate) && isBlockedImageHost(candidate);
+    if (posterErrorStage === 0) {
+      return proxyImmediately ? resolveDisplayImageUrl(candidate) : candidate;
+    }
     if (posterErrorStage === 1) {
+      if (proxyImmediately) {
+        return /^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')
+          ? `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`
+          : candidate;
+      }
       if (/^https?:\/\//i.test(candidate) && !candidate.includes('/api/image-proxy')) {
         return `/api/image-proxy?url=${encodeURIComponent(candidate)}`;
       }
       return candidate;
     }
     if (posterErrorStage === 2) {
+      if (proxyImmediately) {
+        return candidate;
+      }
       if (/^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')) {
         return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
       }

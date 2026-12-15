@@ -399,6 +399,11 @@ const isPublicChannelHandleOrUrl = (val: string): boolean => {
 
 export function resolveReleaseTargetChatIds(primaryChatId?: string): string[] {
   const raw = (primaryChatId || '').trim();
+  if (raw.toUpperCase() === 'ALL_OFFICIAL_AND_PARTNER') {
+    return Array.from(
+      new Set([...OFFICIAL_RELEASE_CHAT_IDS, '-1003910670695', '-1004478664202'])
+    );
+  }
   if (
     !raw ||
     raw.toUpperCase() === 'ALL_OFFICIAL' ||

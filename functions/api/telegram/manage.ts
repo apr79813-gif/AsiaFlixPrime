@@ -8,6 +8,7 @@ interface CfPagesContext {
     TELEGRAM_BACKUP_BOT_TOKEN?: string;
     TELEGRAM_BOT_TOKENS?: string;
     TELEGRAM_PARTNER_BOT_TOKEN?: string;
+    PARTNER_TELEGRAM_BOT_TOKEN?: string;
   };
 }
 
@@ -30,7 +31,11 @@ const collectCandidateTokens = (
   botProfile: 'primary' | 'partner'
 ): string[] => {
   if (botProfile === 'partner') {
-    const partnerTok = (env?.TELEGRAM_PARTNER_BOT_TOKEN || '').trim();
+    const partnerTok = (
+      env?.TELEGRAM_PARTNER_BOT_TOKEN ||
+      env?.PARTNER_TELEGRAM_BOT_TOKEN ||
+      ''
+    ).trim();
     return partnerTok && isValidBotTokenFormat(partnerTok) ? [partnerTok] : [];
   }
   const extraTokens = (env?.TELEGRAM_BOT_TOKENS || '')

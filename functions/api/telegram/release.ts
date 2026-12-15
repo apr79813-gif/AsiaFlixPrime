@@ -7,6 +7,7 @@ interface Env {
   TELEGRAM_REQUEST_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKENS?: string;
   TELEGRAM_PARTNER_BOT_TOKEN?: string;
+  PARTNER_TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_STREAM_CHAT_ID?: string;
   TELEGRAM_MAIN_CHANNEL_ID?: string;
 }
@@ -442,7 +443,11 @@ const collectCandidateTokens = (
   botProfile: 'primary' | 'partner'
 ): string[] => {
   if (botProfile === 'partner') {
-    const partnerTok = (env.TELEGRAM_PARTNER_BOT_TOKEN || '').trim();
+    const partnerTok = (
+      env.TELEGRAM_PARTNER_BOT_TOKEN ||
+      env.PARTNER_TELEGRAM_BOT_TOKEN ||
+      ''
+    ).trim();
     return partnerTok && isValidBotTokenFormat(partnerTok) ? [partnerTok] : [];
   }
   const extraTokens = (env.TELEGRAM_BOT_TOKENS || '')

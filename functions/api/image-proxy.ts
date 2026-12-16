@@ -116,7 +116,8 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
       method: 'GET',
       redirect: 'follow',
       headers: {
-        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.1',
+        Referer: `${target.origin}/`,
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
         'User-Agent': BROWSER_USER_AGENT,
       },
       signal: controller.signal,
@@ -132,15 +133,14 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
         method: 'GET',
         redirect: 'follow',
         headers: {
-          Referer: `${target.origin}/`,
-          Accept: 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
           'User-Agent': BROWSER_USER_AGENT,
         },
         signal: controller.signal,
       });
     }
 
-    if (!upstream.ok) {
+    if (upstream.status !== 200) {
       return new Response(JSON.stringify({ ok: false, error: `Upstream returned ${upstream.status}` }), {
         status: upstream.status >= 400 ? upstream.status : 502,
         headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
@@ -164,6 +164,12 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
     const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
     if (contentType.includes('svg')) {
       return new Response(JSON.stringify({ ok: false, error: 'SVG images are not allowed' }), {
+        status: 415,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      });
+    }
+    if (contentType.includes('text/html') || contentType.includes('application/json') || contentType.includes('text/plain')) {
+      return new Response(JSON.stringify({ ok: false, error: 'Upstream returned non-image document' }), {
         status: 415,
         headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
       });

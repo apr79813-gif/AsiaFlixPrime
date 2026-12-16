@@ -1,7 +1,7 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-v4.1.0';
+const CACHE_NAME = 'asiaflix-prime-v4.2.0';
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
@@ -232,7 +232,7 @@ self.addEventListener('install', (event) => {
         Promise.allSettled(
           CORE_PRECACHE_URLS.map((url) =>
             fetchWithTimeout(url, { cache: 'reload' }, SW_NAV_FETCH_TIMEOUT_MS).then((res) => {
-              if (res && res.ok) return cache.put(url, res);
+              if (res && res.ok && res.status === 200 && res.type !== 'opaque') return cache.put(url, res);
               return undefined;
             })
           )
@@ -276,6 +276,7 @@ self.addEventListener('fetch', (event) => {
   const matchesBypassDomain = (domain) =>
     hostname === domain || hostname.endsWith('.' + domain);
   if (
+    url.pathname.startsWith('/api/image-proxy') ||
     url.pathname.startsWith('/api/okru-proxy') ||
     url.pathname.startsWith('/api/okru-stream') ||
     matchesBypassDomain('ok.ru') ||
@@ -284,6 +285,7 @@ self.addEventListener('fetch', (event) => {
     matchesBypassDomain('vkvideo.ru') ||
     matchesBypassDomain('voe.sx') ||
     matchesBypassDomain('archive.org') ||
+    req.destination === 'image' ||
     req.destination === 'video' ||
     req.headers.has('range')
   ) {
@@ -304,7 +306,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetchWithTimeout(req, { cache: 'no-cache' }, SW_NAV_FETCH_TIMEOUT_MS)
         .then((networkRes) => {
-          if (networkRes && networkRes.ok && networkRes.status === 200 && !networkRes.redirected) {
+          if (
+            networkRes &&
+            networkRes.ok &&
+            networkRes.status === 200 &&
+            networkRes.type !== 'opaque' &&
+            !networkRes.redirected
+          ) {
             const clone = networkRes.clone();
             caches
               .open(CACHE_NAME)
@@ -336,7 +344,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetchWithTimeout(new Request(req, { cache: 'no-cache' }))
       .then((networkRes) => {
-        if (networkRes && networkRes.ok && networkRes.status === 200) {
+        if (networkRes && networkRes.ok && networkRes.status === 200 && networkRes.type !== 'opaque') {
           const clone = networkRes.clone();
           caches
             .open(CACHE_NAME)

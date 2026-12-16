@@ -687,38 +687,10 @@ async function startServer(): Promise<void> {
 
   const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
   const isValidChatIdFormat = (c: string): boolean => /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(c);
-  const BUILTIN_PARTNER_CHANNEL_IDS = ['-1003910670695', '-1004478664202'];
-  const ASIAFLIX_LOCKED_CHANNEL_IDS = new Set([
-    '-1003730319875',
-    '-1005611533450',
-    '-1004303101631',
-    '-1005623977250',
-    '@asiaflixprimeofficial',
-    '@aisaflixprime',
-    '9127939787',
-  ]);
-  const isAsiaFlixLockedTarget = (target: string): boolean => {
-    const low = target.trim().toLowerCase();
-    return (
-      ASIAFLIX_LOCKED_CHANNEL_IDS.has(low) ||
-      low.includes('asiaflix') ||
-      low.includes('aisaflix')
-    );
-  };
-
   const collectTelegramTokens = (
     bodyToken: unknown,
-    preferSupport = false,
-    botProfile: 'primary' | 'partner' = 'primary'
+    preferSupport = false
   ): string[] => {
-    if (botProfile === 'partner') {
-      const partnerTok = (
-        process.env.TELEGRAM_PARTNER_BOT_TOKEN ||
-        process.env.PARTNER_TELEGRAM_BOT_TOKEN ||
-        ''
-      ).trim();
-      return partnerTok && isValidBotTokenFormat(partnerTok) ? [partnerTok] : [];
-    }
     const extraTokens = (process.env.TELEGRAM_BOT_TOKENS || '')
       .split(/[\s,;]+/)
       .map((t) => t.trim());
@@ -752,10 +724,7 @@ async function startServer(): Promise<void> {
     return valid;
   };
 
-  const collectReleaseChatIds = (
-    body: Record<string, unknown>,
-    botProfile: 'primary' | 'partner' = 'primary'
-  ): { targets: string[]; blockedPartnerTarget: boolean } => {
+  const collectReleaseChatIds = (body: Record<string, unknown>): string[] => {
     const rawTargets: string[] = [];
     if (Array.isArray(body.chatIds)) {
       for (const item of body.chatIds) {
@@ -766,41 +735,6 @@ async function startServer(): Promise<void> {
     }
     if (typeof body.chatId === 'string' && body.chatId.trim()) {
       body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
-    }
-    const callerExplicitlySpecifiedTargets = rawTargets.some((t) => Boolean(t));
-
-    if (botProfile === 'partner') {
-      const allowedSet = new Set<string>(BUILTIN_PARTNER_CHANNEL_IDS.map((id) => id.toLowerCase()));
-      if (Array.isArray(body.allowedPartnerChatIds)) {
-        for (const item of body.allowedPartnerChatIds) {
-          if (typeof item === 'string') {
-            const clean = item.trim();
-            if (clean && isValidChatIdFormat(clean) && !isAsiaFlixLockedTarget(clean)) {
-              allowedSet.add(clean.toLowerCase());
-            }
-          }
-        }
-      }
-      const candidateList = callerExplicitlySpecifiedTargets ? rawTargets : BUILTIN_PARTNER_CHANNEL_IDS;
-      const seen = new Set<string>();
-      const valid: string[] = [];
-      let sawLockedOfficial = false;
-      for (const raw of candidateList) {
-        if (!raw) continue;
-        if (isAsiaFlixLockedTarget(raw)) {
-          sawLockedOfficial = true;
-          continue;
-        }
-        const key = raw.toLowerCase();
-        if (isValidChatIdFormat(raw) && allowedSet.has(key) && !seen.has(key)) {
-          seen.add(key);
-          valid.push(raw);
-        }
-      }
-      return {
-        targets: valid,
-        blockedPartnerTarget: callerExplicitlySpecifiedTargets && valid.length === 0 && sawLockedOfficial,
-      };
     }
 
     if (rawTargets.length === 0) {
@@ -1182,9 +1116,6 @@ async function startServer(): Promise<void> {
   app.post('/api/telegram/release', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
-      const botProfile: 'primary' | 'partner' = body.botProfile === 'partner' ? 'partner' : 'primary';
-      const postFormat: 'asiaflix' | 'partner_pamir' =
-        body.postFormat === 'partner_pamir' ? 'partner_pamir' : 'asiaflix';
       const rawCaption =
         typeof body.caption === 'string' && body.caption.trim()
           ? body.caption.trim()
@@ -1192,19 +1123,11 @@ async function startServer(): Promise<void> {
           ? body.text.trim()
           : '';
       const caption = rawCaption.slice(0, 4096);
-      const { targets: targetChatIds, blockedPartnerTarget } = collectReleaseChatIds(body, botProfile);
-      const candidateTokens = collectTelegramTokens(body.botToken, false, botProfile);
+      const targetChatIds = collectReleaseChatIds(body);
+      const candidateTokens = collectTelegramTokens(body.botToken, false);
 
       if (!caption) {
         res.status(400).json({ ok: false, error: 'Release caption or text is required.' });
-        return;
-      }
-      if (blockedPartnerTarget) {
-        res.status(403).json({
-          ok: false,
-          error:
-            'Partner bot (@DRAMASERIALAI_bot) is restricted to Partner channels and cannot post to AsiaFlix official channels.',
-        });
         return;
       }
       if (targetChatIds.length === 0) {
@@ -1225,15 +1148,13 @@ async function startServer(): Promise<void> {
         res.status(500).json({
           ok: false,
           error:
-            botProfile === 'partner'
-              ? 'Partner Telegram bot token not configured on server. Add TELEGRAM_PARTNER_BOT_TOKEN in server environment variables.'
-              : 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+            'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
         });
         return;
       }
 
       const structuredTitle = typeof body.title === 'string' ? body.title.trim() : '';
-      const dedupKey = `${botProfile}|${postFormat}|${targetChatIds.slice().sort().join(',')}|${(structuredTitle || caption.slice(0, 120)).toLowerCase()}|${caption.length}`;
+      const dedupKey = `${targetChatIds.slice().sort().join(',')}|${(structuredTitle || caption.slice(0, 120)).toLowerCase()}|${caption.length}`;
       const nowMs = Date.now();
       for (const [k, ts] of releaseDedupMap.entries()) {
         if (nowMs - ts > 30_000) releaseDedupMap.delete(k);
@@ -1573,11 +1494,9 @@ async function startServer(): Promise<void> {
         replyMarkup?: unknown;
         disableNotification?: boolean;
         botToken?: string;
-        botProfile?: 'primary' | 'partner';
       };
 
-      const botProfile: 'primary' | 'partner' = body.botProfile === 'partner' ? 'partner' : 'primary';
-      const candidateTokens = collectTelegramTokens(body.botToken, false, botProfile);
+      const candidateTokens = collectTelegramTokens(body.botToken, false);
 
       const rawTargets: string[] = [];
       if (Array.isArray(body.chatIds)) {
@@ -1587,23 +1506,9 @@ async function startServer(): Promise<void> {
         body.chatId.split(',').forEach((s) => rawTargets.push(s.trim()));
       }
       if (rawTargets.length === 0) {
-        if (botProfile === 'partner') {
-          rawTargets.push(...BUILTIN_PARTNER_CHANNEL_IDS);
-        } else {
-          rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1003730319875');
-        }
+        rawTargets.push(process.env.TELEGRAM_MAIN_CHANNEL_ID?.trim() || '-1003730319875');
       }
-      let targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
-      if (botProfile === 'partner') {
-        targetChats = targetChats.filter((c) => !isAsiaFlixLockedTarget(c));
-        if (targetChats.length === 0) {
-          res.status(403).json({
-            ok: false,
-            error: 'Partner bot cannot manage messages in official AsiaFlix channels.',
-          });
-          return;
-        }
-      }
+      const targetChats = Array.from(new Set(rawTargets.filter((c) => isValidChatIdFormat(c))));
       if (targetChats.length === 0) {
         res.status(400).json({ ok: false, error: 'Valid Telegram chatId is required.' });
         return;
@@ -1621,9 +1526,7 @@ async function startServer(): Promise<void> {
         res.status(500).json({
           ok: false,
           error:
-            botProfile === 'partner'
-              ? 'Partner Telegram bot token not configured on server. Add TELEGRAM_PARTNER_BOT_TOKEN in server environment variables.'
-              : 'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
+            'Telegram bot token not configured on server. Add TELEGRAM_BOT_TOKEN or TELEGRAM_REQUEST_BOT_TOKEN in server environment variables.',
         });
         return;
       }
@@ -3346,7 +3249,8 @@ async function startServer(): Promise<void> {
         method: 'GET',
         redirect: 'follow',
         headers: {
-          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.1',
+          Referer: `${parsed.origin}/`,
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
           'User-Agent': browserUa,
         },
         signal: controller.signal,
@@ -3362,15 +3266,14 @@ async function startServer(): Promise<void> {
           method: 'GET',
           redirect: 'follow',
           headers: {
-            Referer: `${parsed.origin}/`,
-            Accept: 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
+            Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
             'User-Agent': browserUa,
           },
           signal: controller.signal,
         });
       }
 
-      if (!upstream.ok) {
+      if (upstream.status !== 200) {
         res.status(upstream.status >= 400 ? upstream.status : 502).json({
           ok: false,
           error: `Upstream returned ${upstream.status}`,
@@ -3385,6 +3288,10 @@ async function startServer(): Promise<void> {
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
       if (contentType.includes('svg')) {
         res.status(415).json({ ok: false, error: 'SVG images are not allowed' });
+        return;
+      }
+      if (contentType.includes('text/html') || contentType.includes('application/json') || contentType.includes('text/plain')) {
+        res.status(415).json({ ok: false, error: 'Upstream returned non-image document' });
         return;
       }
 

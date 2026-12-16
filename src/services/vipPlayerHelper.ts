@@ -4578,30 +4578,44 @@ export interface VideoEngagementMetrics {
   viewsCount: number;
 }
 
-const ENGAGEMENT_EPOCH_KEY = 'asiaflix_engagement_first_seen_v1';
+const ENGAGEMENT_EPOCH_KEY = 'asiaflix_link_added_epoch_v2';
 
-function resolveReleaseAgeHours(itemId: string, releasedAtMs?: number, seedHash = 0): number {
-  if (releasedAtMs && Number.isFinite(releasedAtMs) && releasedAtMs > 0) {
-    return Math.max(0.15, (Date.now() - releasedAtMs) / 3600000);
+export function getOrInitLinkAddedTimestamp(
+  itemId: string,
+  explicitAddedAtMs?: number,
+  hasStreamLink = true
+): number | null {
+  if (!hasStreamLink || !itemId) return null;
+  const now = Date.now();
+  if (explicitAddedAtMs && Number.isFinite(explicitAddedAtMs) && explicitAddedAtMs > 0) {
+    return Math.min(now, explicitAddedAtMs);
   }
-  // Stable realistic age between 36h and 420h (~1.5 to 17.5 days) seeded by itemId if no explicit release timestamp exists
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem(ENGAGEMENT_EPOCH_KEY);
       const map: Record<string, number> = raw ? JSON.parse(raw) : {};
-      if (map[itemId]) {
-        return Math.max(0.25, (Date.now() - map[itemId]) / 3600000);
+      const existing = Number(map[itemId]);
+      if (Number.isFinite(existing) && existing > 0 && existing <= now) {
+        return existing;
       }
-      // Seed most catalog titles as realistic 3 to 24 day old streaming items
-      const seededAgeHours = 48 + (seedHash % 520);
-      map[itemId] = Date.now() - seededAgeHours * 3600000;
+      map[itemId] = now;
       localStorage.setItem(ENGAGEMENT_EPOCH_KEY, JSON.stringify(map));
-      return seededAgeHours;
+      return now;
     } catch {
       // ignore storage quota errors
     }
   }
-  return 72 + (seedHash % 360);
+  return now;
+}
+
+function resolveReleaseAgeHours(
+  itemId: string,
+  releasedAtMs?: number,
+  hasStreamLink = true
+): number {
+  const anchorMs = getOrInitLinkAddedTimestamp(itemId, releasedAtMs, hasStreamLink);
+  if (!anchorMs) return 0;
+  return Math.max(0, (Date.now() - anchorMs) / 3_600_000);
 }
 
 export function getDynamicVideoEngagement(params: {
@@ -4610,91 +4624,121 @@ export function getDynamicVideoEngagement(params: {
   releasedAtMs?: number;
   titleSeed?: string;
   isShortClip?: boolean;
+  hasStreamLink?: boolean;
 }): VideoEngagementMetrics {
+  const hasStream = params.hasStreamLink !== false;
+  if (!hasStream) {
+    return {
+      likes: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      savesCount: 0,
+      downloadsCount: 0,
+      viewsCount: 0,
+    };
+  }
+
   const seed = hashMetricSeed(`${params.itemId}|${params.titleSeed || ''}`);
   const jitter = (offset: number) => ((seed >> offset) % 1000) / 1000;
-  const ageHours = resolveReleaseAgeHours(params.itemId, params.releasedAtMs, seed);
+  const ageHours = resolveReleaseAgeHours(params.itemId, params.releasedAtMs, hasStream);
+  const ageMinutes = ageHours * 60;
   const rating = typeof params.rating === 'number' && Number.isFinite(params.rating) ? params.rating : 8.8;
 
-  // Timeline curve along real elapsed hours:
-  // 0-0.5h: 50-200
-  // 0.5-2h: 2,000-3,200
-  // 2-6h: 40,000-50,000
-  // 6-12h: 100,000-200,000
-  // 12-36h: 200,000-599,000
-  // 36h - 1 week (168h): 600K - 2.4M (super-hit >=9.6 reaches 1M+ in 3-5 days)
-  // 1 - 3+ weeks (168h - 720h): scales into Millions up to strict 30M - 40M ceiling
-  let rawLikes = 120;
-  if (ageHours <= 0.5) {
-    rawLikes = 55 + jitter(2) * 145;
-  } else if (ageHours <= 2) {
-    const p = (ageHours - 0.5) / 1.5;
-    rawLikes = 2000 + p * 1200 * (0.85 + jitter(4) * 0.15);
-  } else if (ageHours <= 6) {
-    const p = (ageHours - 2) / 4;
-    rawLikes = 40000 + p * 10000 * (0.65 + jitter(6) * 0.35);
-  } else if (ageHours <= 12) {
-    const p = (ageHours - 6) / 6;
-    rawLikes = 100000 + p * 100000 * (0.7 + jitter(8) * 0.3);
-  } else if (ageHours <= 36) {
-    const p = (ageHours - 12) / 24;
-    rawLikes = 200000 + p * 399000 * (0.75 + jitter(10) * 0.25);
-  } else if (ageHours <= 168) {
-    // 1.5 days to 7 days
-    const p = (ageHours - 36) / 132;
-    const superHitBoost = rating >= 9.6 ? 1.85 : 1.0;
-    rawLikes = (600000 + p * 1_450_000 * superHitBoost) * (0.8 + jitter(12) * 0.25);
-  } else {
-    // 1 week to 4+ weeks (max 30M - 40M cap)
-    const weeks = (ageHours - 168) / 168;
-    const curve = Math.min(1, weeks / 3.2);
-    const maxMegaCap = 30_000_000 + jitter(14) * 10_000_000; // 30M - 40M strict ceiling
-    const baseAtOneWeek = rating >= 9.6 ? 2_200_000 : 880_000;
-    rawLikes = baseAtOneWeek + Math.pow(curve, 1.15) * (maxMegaCap - baseAtOneWeek);
+  // Brand-new link (< 1 minute old): starts strictly at 0
+  if (ageMinutes < 1) {
+    return {
+      likes: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      savesCount: 0,
+      downloadsCount: 0,
+      viewsCount: 0,
+    };
   }
 
-  // Strict Rating Caps for Full Episodes, Movies & Music Videos (Exempt for Short Clips)
-  if (!params.isShortClip) {
-    if (rating < 6.0) {
-      // Strictly NEVER exceeds 38,000 regardless of age
-      const lowCap = 12_000 + jitter(5) * 23_000; // 12K - 35K max
-      rawLikes = Math.min(rawLikes, lowCap, 38_000);
-      if (ageHours > 2) rawLikes = Math.max(1100, Math.min(rawLikes, lowCap));
-    } else if (rating < 8.0) {
-      // Strictly capped between 450K and 1,000,000 max
-      const midCap = 499_000 + jitter(7) * 501_000;
-      rawLikes = Math.min(rawLikes, midCap, 1_000_000);
-    } else if (rating < 9.6) {
-      // 8.0 - 9.59: stays under ~950K during week 1, crosses 1M+ after 2-3 weeks up to 30M-40M
-      if (ageHours < 260) {
-        rawLikes = Math.min(rawLikes, 940_000);
-      }
-      rawLikes = Math.min(rawLikes, 38_500_000);
+  let viewsCount = 0;
+  let rawLikes = 0;
+  let commentsCount = 0;
+  let sharesCount = 0;
+  let savesCount = 0;
+  let downloadsCount = 0;
+
+  if (ageMinutes < 5) {
+    const p = (ageMinutes - 1) / 4;
+    viewsCount = Math.max(1, Math.round(2 + p * (8 + jitter(1) * 6)));
+    rawLikes = Math.round(p * (2 + jitter(2) * 2));
+    commentsCount = ageMinutes >= 2 ? Math.round(p * (1 + jitter(3))) : 0;
+    sharesCount = ageMinutes >= 3 ? Math.round(p * 1) : 0;
+    savesCount = ageMinutes >= 2 ? Math.round(p * (1 + jitter(4))) : 0;
+    downloadsCount = ageMinutes >= 3 ? Math.round(p * 1) : 0;
+  } else if (ageMinutes < 30) {
+    const p = (ageMinutes - 5) / 25;
+    viewsCount = Math.round(14 + p * (55 + jitter(1) * 20));
+    rawLikes = Math.round(3 + p * (14 + jitter(2) * 6));
+    commentsCount = Math.round(1 + p * (4 + jitter(3) * 2));
+    sharesCount = Math.round(1 + p * 3);
+    savesCount = Math.round(2 + p * 5);
+    downloadsCount = Math.round(1 + p * 3);
+  } else if (ageHours < 1) {
+    const p = (ageMinutes - 30) / 30;
+    viewsCount = Math.round(80 + p * (95 + jitter(1) * 35));
+    rawLikes = Math.round(20 + p * (26 + jitter(2) * 10));
+    commentsCount = Math.round(6 + p * (7 + jitter(3) * 3));
+    sharesCount = Math.round(4 + p * 6);
+    savesCount = Math.round(7 + p * 8);
+    downloadsCount = Math.round(4 + p * 6);
+  } else {
+    if (ageHours <= 6) {
+      const p = (ageHours - 1) / 5;
+      rawLikes = 48 + p * (260 + jitter(2) * 90);
+    } else if (ageHours <= 24) {
+      const p = (ageHours - 6) / 18;
+      rawLikes = 320 + p * (1450 + jitter(4) * 450);
+    } else if (ageHours <= 168) {
+      const p = (ageHours - 24) / 144;
+      const superHitBoost = rating >= 9.6 ? 1.65 : rating >= 8.5 ? 1.15 : 0.85;
+      rawLikes = (1800 + p * 26000 * superHitBoost) * (0.85 + jitter(6) * 0.25);
     } else {
-      // 9.6+: crosses 1M+ easily within 3-5 days (72h+) up to 30M-40M max
-      if (ageHours >= 72 && rawLikes < 1_050_000) {
-        rawLikes = 1_050_000 + jitter(9) * 350_000;
-      }
-      rawLikes = Math.min(rawLikes, 40_000_000);
+      const weeks = (ageHours - 168) / 168;
+      const curve = Math.min(1, weeks / 3.5);
+      const maxMegaCap = rating >= 9.6 ? 2_200_000 + jitter(14) * 800_000 : 850_000 + jitter(14) * 450_000;
+      const baseAtOneWeek = rating >= 9.6 ? 45_000 : 28_000;
+      rawLikes = baseAtOneWeek + Math.pow(curve, 1.2) * (maxMegaCap - baseAtOneWeek);
     }
-  } else {
-    rawLikes = Math.min(rawLikes, 40_000_000);
-  }
 
-  const likes = Math.max(50, Math.round(rawLikes));
-  // Realistic 20%-30% engagement ratios
-  const cRatio = 0.21 + jitter(3) * 0.08;
-  const sRatio = 0.22 + jitter(9) * 0.07;
-  const svRatio = 0.24 + jitter(11) * 0.06;
-  const dlRatio = 0.20 + jitter(15) * 0.08;
+    if (!params.isShortClip) {
+      if (rating < 6.0) {
+        const lowCap = 12_000 + jitter(5) * 18_000;
+        rawLikes = Math.min(rawLikes, lowCap, 32_000);
+      } else if (rating < 8.0) {
+        const midCap = 320_000 + jitter(7) * 280_000;
+        rawLikes = Math.min(rawLikes, midCap, 600_000);
+      }
+    }
+
+    const likes = Math.max(0, Math.round(rawLikes));
+    const cRatio = 0.16 + jitter(3) * 0.06;
+    const sRatio = 0.14 + jitter(9) * 0.05;
+    const svRatio = 0.18 + jitter(11) * 0.06;
+    const dlRatio = 0.15 + jitter(15) * 0.05;
+
+    return {
+      likes,
+      commentsCount: Math.max(0, Math.round(likes * cRatio)),
+      sharesCount: Math.max(0, Math.round(likes * sRatio)),
+      savesCount: Math.max(0, Math.round(likes * svRatio)),
+      downloadsCount: Math.max(0, Math.round(likes * dlRatio)),
+      viewsCount: Math.max(likes, Math.round(likes * (3.6 + jitter(1) * 1.4))),
+    };
+  }
 
   return {
-    likes,
-    commentsCount: Math.max(12, Math.round(likes * cRatio)),
-    sharesCount: Math.max(10, Math.round(likes * sRatio)),
-    savesCount: Math.max(14, Math.round(likes * svRatio)),
-    downloadsCount: Math.max(11, Math.round(likes * dlRatio)),
-    viewsCount: Math.round(likes * (3.2 + jitter(1) * 1.4)),
+    likes: Math.max(0, Math.round(rawLikes)),
+    commentsCount: Math.max(0, commentsCount),
+    sharesCount: Math.max(0, sharesCount),
+    savesCount: Math.max(0, savesCount),
+    downloadsCount: Math.max(0, downloadsCount),
+    viewsCount: Math.max(0, viewsCount),
   };
 }
 
@@ -4847,29 +4891,34 @@ const COMMENT_AVATAR_COLORS = [
   'from-sky-500 to-blue-600',
 ];
 
-const APP_LAUNCH_EPOCH_MS = Date.UTC(2026, 10, 1); // November 1, 2026 launch anchor
-
-function formatAppAnchoredRelativeTime(hoursBack: number, releasedAtMs?: number): string {
-  const now = Date.now();
-  const uploadAnchor = Math.max(APP_LAUNCH_EPOCH_MS, releasedAtMs && releasedAtMs > 0 ? releasedAtMs : APP_LAUNCH_EPOCH_MS);
-  const minAllowedMs = Math.min(now, uploadAnchor);
-  const availableSpanMs = Math.max(60_000, now - minAllowedMs);
-  const requestedBackMs = Math.max(0.05, hoursBack) * 3_600_000;
-  const clampedMs = Math.max(minAllowedMs, now - (requestedBackMs % availableSpanMs));
-  const elapsedMin = Math.max(1, Math.floor((now - clampedMs) / 60_000));
-  if (elapsedMin < 5) return 'Just now';
+function formatElapsedRelativeTime(elapsedSec: number): string {
+  const safeSec = Math.max(0, Math.floor(elapsedSec));
+  if (safeSec < 60) return 'Just now';
+  const elapsedMin = Math.floor(safeSec / 60);
   if (elapsedMin < 60) return `${elapsedMin}m ago`;
   const elapsedHours = Math.floor(elapsedMin / 60);
   if (elapsedHours < 24) return `${elapsedHours} ${elapsedHours === 1 ? 'hour' : 'hours'} ago`;
   const elapsedDays = Math.floor(elapsedHours / 24);
   if (elapsedDays < 7) return `${elapsedDays} ${elapsedDays === 1 ? 'day' : 'days'} ago`;
   const elapsedWeeks = Math.floor(elapsedDays / 7);
-  return `${Math.min(4, Math.max(1, elapsedWeeks))} ${elapsedWeeks === 1 ? 'week' : 'weeks'} ago`;
+  return `${Math.min(52, Math.max(1, elapsedWeeks))} ${elapsedWeeks === 1 ? 'week' : 'weeks'} ago`;
 }
 
 export function getSeededCommentsTotalPool(itemId: string): number {
   const seed = hashMetricSeed(itemId || 'af');
-  return 10000 + (seed % 2001); // Deterministic 10,000 - 12,000 comment pool
+  return 10000 + (seed % 2001);
+}
+
+function getAvailableSeededCommentCount(ageMinutes: number, hasStreamLink = true): number {
+  if (!hasStreamLink || ageMinutes < 2) return 0;
+  if (ageMinutes < 5) return 1;
+  if (ageMinutes < 15) return 2;
+  if (ageMinutes < 30) return 4;
+  if (ageMinutes < 60) return 8;
+  if (ageMinutes < 360) return 18;
+  if (ageMinutes < 1440) return 60;
+  if (ageMinutes < 10080) return 450;
+  return 12000;
 }
 
 function buildAllSeededVideoComments(params: {
@@ -4878,47 +4927,70 @@ function buildAllSeededVideoComments(params: {
   baseLikes: number;
   isMusic?: boolean;
   releasedAtMs?: number;
+  hasStreamLink?: boolean;
   dramaMeta?: VideoCommentDramaMeta;
   maxRegularCount?: number;
 }): { pinnedComment: VideoCommentEntry | null; regularComments: VideoCommentEntry[] } {
-  const seed = hashMetricSeed(params.itemId);
-  const totalPoolSize = getSeededCommentsTotalPool(params.itemId);
-  const countToBuild = Math.min(totalPoolSize, Math.max(25, params.maxRegularCount ?? 25));
-  const ratioCap = Math.max(18, Math.round(params.baseLikes * 0.26));
-  const scaleLike = (preferred: number, fallbackRatio: number) =>
-    params.baseLikes >= preferred * 2 ? preferred : Math.max(6, Math.round(ratioCap * fallbackRatio));
+  const hasStream = params.hasStreamLink !== false;
+  const anchorMs = getOrInitLinkAddedTimestamp(params.itemId, params.releasedAtMs, hasStream);
+  if (!anchorMs) {
+    return { pinnedComment: null, regularComments: [] };
+  }
 
-  const parsedYear = Number(params.dramaMeta?.releaseYear) || 2025;
+  const ageSec = Math.max(0, (Date.now() - anchorMs) / 1000);
+  const ageMinutes = ageSec / 60;
+  const availableCap = getAvailableSeededCommentCount(ageMinutes, hasStream);
+  if (availableCap <= 0) {
+    return { pinnedComment: null, regularComments: [] };
+  }
+
+  const seed = hashMetricSeed(params.itemId);
+  const totalPoolSize = Math.min(getSeededCommentsTotalPool(params.itemId), availableCap);
+  const countToBuild = Math.min(totalPoolSize, Math.max(1, params.maxRegularCount ?? 25));
+  const ratioCap = Math.max(0, Math.round(params.baseLikes * 0.25));
+  const scaleLike = (preferred: number, fallbackRatio: number) => {
+    if (params.baseLikes <= 1) return 0;
+    return params.baseLikes >= preferred * 2 ? preferred : Math.max(1, Math.round(ratioCap * fallbackRatio));
+  };
+
+  const parsedYear = Number(params.dramaMeta?.releaseYear) || 2026;
   const primaryCast = params.dramaMeta?.cast?.[0]?.trim() || 'the lead';
 
   const topUser = COMMENT_INDIAN_USERS[seed % COMMENT_INDIAN_USERS.length];
   const topViewerHandle = topUser.handle;
 
-  const pinnedComment: VideoCommentEntry = {
-    id: `seed-pinned-${params.itemId}`,
-    author: topUser.name,
-    username: topViewerHandle,
-    avatarUrl: `https://i.pravatar.cc/100?img=${(seed % 62) + 4}`,
-    avatarColor: 'from-[#e50914] to-[#ff7a00]',
-    pinned: true,
-    text: params.isMusic
-      ? `${params.title} in crystal clear 1080p hits different at midnight ❤️🎧`
-      : `Finally watching ${params.title} (${parsedYear}) in 1080p HD! ${primaryCast} nailed this scene 🔥`,
-    timeAgo: formatAppAnchoredRelativeTime(48 + (seed % 180), params.releasedAtMs),
-    likes: scaleLike(185_000, 0.34),
-    replies: [
-      {
-        id: `seed-pinned-reply-${params.itemId}`,
-        author: 'AsiaFlix Prime',
-        avatarUrl: '/logo-watermark.png',
-        isOfficialReply: true,
-        text: params.isMusic
-          ? `Thanks for vibing with AsiaFlix Music! ❤️✨`
-          : `Glad you're loving ${params.title} on AsiaFlix Prime! 🎬🔥`,
-        timeAgo: formatAppAnchoredRelativeTime(24 + (seed % 96), params.releasedAtMs),
-      },
-    ],
-  };
+  // Show pinned highlight only once episode link has existed >= 15 minutes
+  const pinnedAgeSec = Math.max(60, Math.min(ageSec * 0.85, Math.max(120, ageSec - 60)));
+  const pinnedReplyAgeSec = Math.max(30, pinnedAgeSec * 0.65);
+
+  const pinnedComment: VideoCommentEntry | null =
+    ageMinutes >= 15
+      ? {
+          id: `seed-pinned-${params.itemId}`,
+          author: topUser.name,
+          username: topViewerHandle,
+          avatarUrl: `https://i.pravatar.cc/100?img=${(seed % 62) + 4}`,
+          avatarColor: 'from-[#e50914] to-[#ff7a00]',
+          pinned: true,
+          text: params.isMusic
+            ? `${params.title} in crystal clear 1080p hits different at midnight ❤️🎧`
+            : `Finally watching ${params.title} (${parsedYear}) in 1080p HD! ${primaryCast} nailed this scene 🔥`,
+          timeAgo: formatElapsedRelativeTime(pinnedAgeSec),
+          likes: scaleLike(185_000, 0.34),
+          replies: [
+            {
+              id: `seed-pinned-reply-${params.itemId}`,
+              author: 'AsiaFlix Prime',
+              avatarUrl: '/logo-watermark.png',
+              isOfficialReply: true,
+              text: params.isMusic
+                ? `Thanks for vibing with AsiaFlix Music! ❤️✨`
+                : `Glad you're loving ${params.title} on AsiaFlix Prime! 🎬🔥`,
+              timeAgo: formatElapsedRelativeTime(pinnedReplyAgeSec),
+            },
+          ],
+        }
+      : null;
 
   const indianShortMusic = [
     `Listening on repeat tonight, pure sukoon 🎧✨`,
@@ -4950,15 +5022,16 @@ function buildAllSeededVideoComments(params: {
         ? scaleLike(34_000, 0.15)
         : i < 5
         ? scaleLike(9_500, 0.09)
-        : Math.max(2, Math.round((420 / ((i % 90) + 1)) * (1 + ((seed + i) % 5) * 0.35)));
+        : Math.min(
+            Math.max(0, params.baseLikes),
+            Math.max(0, Math.round((Math.min(420, Math.max(1, params.baseLikes * 0.12)) / ((i % 90) + 1)) * (1 + ((seed + i) % 5) * 0.25)))
+          );
 
-    const anchorHours =
-      likesFloor >= 5000
-        ? 4 + ((seed + i * 17) % 140)
-        : ((seed + i * 7) % 360) + 0.2;
-    const timeAgo = formatAppAnchoredRelativeTime(anchorHours, params.releasedAtMs);
+    // Strictly bounded after linkAddedAtMs (never exceeds ageSec)
+    const frac = ((seed + i * 37) % 920) / 1000;
+    const commentElapsedSec = Math.max(15, Math.min(ageSec, Math.round(ageSec * (0.08 + frac * 0.88))));
+    const timeAgo = formatElapsedRelativeTime(commentElapsedSec);
 
-    // ~80% Indian viewers (index % 5 !== 0) / ~20% native-script international viewers (index % 5 === 0)
     const isInternational = i % 5 === 4;
     let displayName: string;
     let handle: string;
@@ -5004,6 +5077,7 @@ export function getSeededVideoComments(params: {
   baseLikes: number;
   isMusic?: boolean;
   releasedAtMs?: number;
+  hasStreamLink?: boolean;
   dramaMeta?: VideoCommentDramaMeta;
   limit?: number;
 }): VideoCommentEntry[] {
@@ -5040,8 +5114,18 @@ export function getSeededVideoComments(params: {
 export function getVideoCommentsHasMore(params: {
   itemId: string;
   loadedRegularCount: number;
+  releasedAtMs?: number;
+  hasStreamLink?: boolean;
 }): boolean {
-  return params.loadedRegularCount < getSeededCommentsTotalPool(params.itemId);
+  const hasStream = params.hasStreamLink !== false;
+  const anchorMs = getOrInitLinkAddedTimestamp(params.itemId, params.releasedAtMs, hasStream);
+  if (!anchorMs) return false;
+  const ageMinutes = Math.max(0, (Date.now() - anchorMs) / 60_000);
+  const maxAvailable = Math.min(
+    getSeededCommentsTotalPool(params.itemId),
+    getAvailableSeededCommentCount(ageMinutes, hasStream)
+  );
+  return params.loadedRegularCount < maxAvailable;
 }
 
 export function addUserVideoComment(

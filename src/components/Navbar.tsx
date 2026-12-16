@@ -188,7 +188,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   backgroundColor: 'transparent',
                   mixBlendMode: 'screen',
                 }}
-                className="h-8 sm:h-10 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0 opacity-100 transition-opacity duration-150"
+                className="h-8 sm:h-10 w-auto object-contain select-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] shrink-0 opacity-100 transition-opacity duration-150"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -337,7 +337,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
                 style={{ backgroundColor: 'transparent', mixBlendMode: 'screen' }}
-                className="h-8 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] group-hover:scale-105 transition-all shrink-0 opacity-100"
+                className="h-8 sm:h-11 w-auto object-contain select-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] group-hover:scale-105 transition-all shrink-0 opacity-100"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1 text-xs animate-bounce drop-shadow">

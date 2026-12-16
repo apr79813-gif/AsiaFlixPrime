@@ -10,14 +10,7 @@ import {
   TIMESTAMPS_UPDATED_EVENT,
   WatchTimestampEntry,
 } from '../services/vipPlayerHelper';
-import {
-  resolvePermanentImageUrl,
-  resolveDisplayImageUrl,
-  isBlockedImageHost,
-  isPermanentVaultUrl,
-  mirrorExternalImageInBackground,
-  POSTER_MIRROR_UPDATED_EVENT,
-} from '../services/imageVaultService';
+import { SmartImage } from './SmartImage';
 import { AD_CONFIG_UPDATED_EVENT, getLocalAdConfig } from '../services/supabaseService';
 
 const detectPhoneOrPortrait = (): boolean => {
@@ -70,32 +63,24 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   const [savedProgress, setSavedProgress] = useState<WatchTimestampEntry | null>(() =>
     getWatchTimestampForDrama(drama.id)
   );
-  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2 | 3>(0);
-  const [mirrorTick, setMirrorTick] = useState(0);
-  const posterImgRef = useRef<HTMLImageElement | null>(null);
+  const [posterExhausted, setPosterExhausted] = useState(false);
   const [hideTelegramSeriesLinks, setHideTelegramSeriesLinks] = useState<boolean>(
     () => getLocalAdConfig().hideTelegramSeriesLinks !== false
   );
 
   useEffect(() => {
-    setPosterErrorStage(0);
-    if (drama.poster) {
-      mirrorExternalImageInBackground(drama.poster);
-    }
-  }, [drama.id, drama.poster]);
+    setPosterExhausted(false);
+  }, [drama.id, drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.backdrop]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onMirror = () => setMirrorTick((n) => n + 1);
     const onAdConfigUpdated = () => {
       setHideTelegramSeriesLinks(getLocalAdConfig().hideTelegramSeriesLinks !== false);
     };
     onAdConfigUpdated();
-    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
     window.addEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
     window.addEventListener('storage', onAdConfigUpdated);
     return () => {
-      window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
       window.removeEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
       window.removeEventListener('storage', onAdConfigUpdated);
     };
@@ -307,48 +292,13 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
     return 'Ongoing';
   })();
 
-  const resolvedPosterSrc = (() => {
-    void mirrorTick;
-    const raw = (drama.poster || drama.thumbnailUrl || drama.heroBanner2 || drama.backdrop || '').trim();
-    const vaulted = resolvePermanentImageUrl(raw);
-    const candidate = vaulted || raw;
-    const proxyImmediately =
-      Boolean(candidate) && !isPermanentVaultUrl(candidate) && isBlockedImageHost(candidate);
-    if (posterErrorStage === 0 && candidate) {
-      return proxyImmediately ? resolveDisplayImageUrl(candidate) : candidate;
-    }
-    if (posterErrorStage === 1 && candidate) {
-      if (proxyImmediately) {
-        return /^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')
-          ? `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`
-          : candidate;
-      }
-      if (/^https?:\/\//i.test(candidate) && !candidate.includes('/api/image-proxy')) {
-        return `/api/image-proxy?url=${encodeURIComponent(candidate)}`;
-      }
-      return candidate;
-    }
-    if (posterErrorStage === 2 && candidate) {
-      if (proxyImmediately) {
-        return candidate;
-      }
-      if (/^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')) {
-        return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
-      }
-      return candidate;
-    }
-    return '';
-  })();
-
-  useEffect(() => {
-    if (posterErrorStage !== 0 || !resolvedPosterSrc) return;
-    const timer = window.setTimeout(() => {
-      if (posterImgRef.current && (!posterImgRef.current.complete || posterImgRef.current.naturalWidth === 0)) {
-        setPosterErrorStage(1);
-      }
-    }, 6000);
-    return () => window.clearTimeout(timer);
-  }, [posterErrorStage, resolvedPosterSrc]);
+  const posterCandidateUrls = [
+    drama.poster,
+    drama.thumbnailUrl,
+    drama.heroBanner2,
+    drama.heroBanner,
+    drama.backdrop,
+  ];
 
   const categoryLabel = drama.category;
   const ageInfo = getAgeRatingMeta(drama.ageRating);
@@ -397,18 +347,27 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           isWebPortal ? 'aspect-[2/3]' : effectiveIsPhone ? '' : 'h-[250px]'
         }`}
       >
-        {posterErrorStage < 3 && resolvedPosterSrc ? (
-          <img
-            ref={posterImgRef}
-            src={resolvedPosterSrc}
+        {!posterExhausted ? (
+          <SmartImage
+            urls={posterCandidateUrls}
             alt={drama.title}
-            referrerPolicy="no-referrer"
+            wsrvSuffix="&w=500&h=750&fit=cover&output=webp&n=-1"
             className="w-full h-full object-cover object-center block opacity-100 group-hover:scale-105 transition-transform duration-500"
             loading={isWebPortal ? 'eager' : 'lazy'}
-            decoding="async"
-            onError={() => {
-              setPosterErrorStage((s) => (s < 3 ? ((s + 1) as 0 | 1 | 2 | 3) : 3));
-            }}
+            onAllFailed={() => setPosterExhausted(true)}
+            renderFallback={() => (
+              <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#08080e] flex flex-col items-center justify-center p-4 text-center">
+                <span className="text-[10px] font-black uppercase tracking-[0.22em] text-amber-300/80 mb-1.5">
+                  AsiaFlix Prime
+                </span>
+                <span className="text-sm sm:text-base font-black text-white leading-snug line-clamp-3">
+                  {drama.title}
+                </span>
+                {drama.releaseYear && (
+                  <span className="text-[11px] font-bold text-[#ff4d6d] mt-1">{drama.releaseYear}</span>
+                )}
+              </div>
+            )}
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#08080e] flex flex-col items-center justify-center p-4 text-center">
@@ -465,15 +424,6 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               }`}
             >
               ▶ STREAM
-            </span>
-          )}
-          {(drama.catalogSource === 'partner' || drama.sourceOrigin === 'partner') && (
-            <span
-              className={`bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-400 text-black font-black uppercase tracking-wider rounded border border-amber-200/80 shadow-[0_0_10px_rgba(251,191,36,0.55)] flex items-center gap-1 ${
-                effectiveIsPhone ? 'text-[13px] px-2.5 py-1' : 'text-[8.5px] px-1.5 py-0.5'
-              }`}
-            >
-              🤝 Partner
             </span>
           )}
         </div>

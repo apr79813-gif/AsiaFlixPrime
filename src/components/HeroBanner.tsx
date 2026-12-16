@@ -16,14 +16,7 @@ import {
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { useAppTranslation } from '../services/i18nEngine';
 import { getPosterTitleStyleClass } from '../services/vipPlayerHelper';
-import {
-  resolvePermanentImageUrl,
-  resolveDisplayImageUrl,
-  isBlockedImageHost,
-  isPermanentVaultUrl,
-  mirrorExternalImageInBackground,
-  POSTER_MIRROR_UPDATED_EVENT,
-} from '../services/imageVaultService';
+import { SmartImage } from './SmartImage';
 import { AD_CONFIG_UPDATED_EVENT, getLocalAdConfig } from '../services/supabaseService';
 
 interface HeroBannerProps {
@@ -50,32 +43,23 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const { t } = useAppTranslation();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [mirrorTick, setMirrorTick] = useState(0);
   const [hideTelegramSeriesLinks, setHideTelegramSeriesLinks] = useState<boolean>(
     () => getLocalAdConfig().hideTelegramSeriesLinks !== false
   );
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
-  const [bannerErrorStage, setBannerErrorStage] = useState<0 | 1 | 2>(0);
   const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setBannerErrorStage(0);
-  }, [currentIndex, isPhoneViewport]);
-
-  useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onMirrorUpdated = () => setMirrorTick((n) => n + 1);
     const onAdConfigUpdated = () => {
       setHideTelegramSeriesLinks(getLocalAdConfig().hideTelegramSeriesLinks !== false);
     };
     onAdConfigUpdated();
-    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
     window.addEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
     window.addEventListener('storage', onAdConfigUpdated);
     return () => {
-      window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
       window.removeEventListener(AD_CONFIG_UPDATED_EVENT, onAdConfigUpdated);
       window.removeEventListener('storage', onAdConfigUpdated);
     };
@@ -146,64 +130,27 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   const inWatchlist = associatedDrama ? isWatchlisted(associatedDrama.id) : false;
   const isTopOne = currentIndex === 0 || currentSlide.badge?.includes('TOP 1');
 
-  const rawPhoneBannerUrl =
-    currentSlide.backdropUrl2?.trim() ||
-    associatedDrama?.heroBanner2?.trim() ||
-    currentSlide.backdropUrl?.trim() ||
-    associatedDrama?.heroBanner?.trim() ||
-    associatedDrama?.thumbnailUrl?.trim() ||
-    associatedDrama?.poster?.trim() ||
-    currentSlide.posterUrl?.trim() ||
-    '';
-
-  const rawLaptopBannerUrl =
-    currentSlide.backdropUrl?.trim() ||
-    associatedDrama?.heroBanner?.trim() ||
-    currentSlide.backdropUrl2?.trim() ||
-    associatedDrama?.heroBanner2?.trim() ||
-    associatedDrama?.thumbnailUrl?.trim() ||
-    associatedDrama?.poster?.trim() ||
-    currentSlide.posterUrl?.trim() ||
-    '';
-
-  useEffect(() => {
-    if (rawPhoneBannerUrl) mirrorExternalImageInBackground(rawPhoneBannerUrl);
-    if (rawLaptopBannerUrl) mirrorExternalImageInBackground(rawLaptopBannerUrl);
-  }, [rawPhoneBannerUrl, rawLaptopBannerUrl]);
-
-  void mirrorTick;
-  const rawBannerTarget = isPhoneViewport ? rawPhoneBannerUrl : rawLaptopBannerUrl;
-  const vaultedBannerTarget = resolvePermanentImageUrl(rawBannerTarget);
-  const proxyBannerImmediately =
-    Boolean(vaultedBannerTarget) &&
-    !isPermanentVaultUrl(vaultedBannerTarget) &&
-    isBlockedImageHost(vaultedBannerTarget);
-  const resolvedBannerImg = (() => {
-    if (!vaultedBannerTarget) return '';
-    if (bannerErrorStage === 0) {
-      return proxyBannerImmediately
-        ? resolveDisplayImageUrl(vaultedBannerTarget)
-        : vaultedBannerTarget;
-    }
-    if (bannerErrorStage === 1) {
-      if (proxyBannerImmediately) {
-        return /^https?:\/\//i.test(vaultedBannerTarget) && !vaultedBannerTarget.includes('wsrv.nl')
-          ? `https://wsrv.nl/?url=${encodeURIComponent(vaultedBannerTarget)}&w=1400&output=webp`
-          : vaultedBannerTarget;
-      }
-      if (/^https?:\/\//i.test(vaultedBannerTarget) && !vaultedBannerTarget.includes('/api/image-proxy')) {
-        return `/api/image-proxy?url=${encodeURIComponent(vaultedBannerTarget)}`;
-      }
-      return vaultedBannerTarget;
-    }
-    if (proxyBannerImmediately) {
-      return vaultedBannerTarget;
-    }
-    if (/^https?:\/\//i.test(vaultedBannerTarget) && !vaultedBannerTarget.includes('wsrv.nl')) {
-      return `https://wsrv.nl/?url=${encodeURIComponent(vaultedBannerTarget)}&w=1400&output=webp`;
-    }
-    return vaultedBannerTarget;
-  })();
+  const bannerCandidateUrls = isPhoneViewport
+    ? [
+        currentSlide.backdropUrl2,
+        associatedDrama?.heroBanner2,
+        currentSlide.backdropUrl,
+        associatedDrama?.heroBanner,
+        associatedDrama?.thumbnailUrl,
+        associatedDrama?.backdrop,
+        associatedDrama?.poster,
+        currentSlide.posterUrl,
+      ]
+    : [
+        currentSlide.backdropUrl,
+        associatedDrama?.heroBanner,
+        currentSlide.backdropUrl2,
+        associatedDrama?.heroBanner2,
+        associatedDrama?.backdrop,
+        associatedDrama?.thumbnailUrl,
+        associatedDrama?.poster,
+        currentSlide.posterUrl,
+      ];
 
   return (
     <div className={isWebPortal ? 'w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-2 sm:pt-3' : 'w-full'}>
@@ -232,15 +179,17 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
       >
       {/* Responsive 16:9 Phone (Hero Banner 2 / Home Banner 2) vs Desktop Hero Banner */}
       <div className="absolute inset-0 z-0">
-        <img
-          key={currentSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + resolvedBannerImg}
-          src={resolvedBannerImg}
+        <SmartImage
+          key={currentSlide.id + (isPhoneViewport ? '-phone' : '-desktop')}
+          urls={bannerCandidateUrls}
           alt={currentSlide.title}
-          referrerPolicy="no-referrer"
+          loading="eager"
           fetchPriority="high"
-          decoding="async"
-          onError={() => setBannerErrorStage((s) => (s < 2 ? ((s + 1) as 0 | 1 | 2) : s))}
+          wsrvSuffix="&w=1400&output=webp&n=-1"
           className="w-full h-full object-cover object-center transition-all duration-1000"
+          renderFallback={() => (
+            <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#07070c]" />
+          )}
         />
         <div
           className={`absolute inset-0 bg-gradient-to-r ${

@@ -11,6 +11,7 @@ import {
   getTrackEpisodeCounts
 } from '../services/scheduleHelper';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
+import { SmartImage } from './SmartImage';
 
 const detectPhoneOrPortrait = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -233,16 +234,19 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                         }`}
                       >
                         <div className="relative aspect-[2/3] w-full bg-zinc-900 overflow-hidden">
-                          <img
-                            src={drama.poster}
+                          <SmartImage
+                            urls={[drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop]}
                             alt={drama.title}
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
+                            wsrvSuffix="&w=500&h=750&fit=cover&output=webp&n=-1"
                             className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src =
-                                'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700';
-                            }}
+                            renderFallback={() => (
+                              <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#08080e] flex flex-col items-center justify-center p-3 text-center">
+                                <span className="text-[9px] font-black uppercase tracking-widest text-amber-300/80 mb-1">
+                                  AsiaFlix Prime
+                                </span>
+                                <span className="text-xs font-black text-white line-clamp-3">{drama.title}</span>
+                              </div>
+                            )}
                           />
                           <div className="absolute inset-0 bg-gradient-to-t from-[#08090e] via-transparent to-black/20" />
                           {droppingToday && (
@@ -567,16 +571,23 @@ export const WeekendMegaLineupSection: React.FC<WeekendMegaLineupSectionProps> =
                         isMobileWeb ? 'aspect-video' : effectiveIsPhone ? '' : 'h-[240px]'
                       }`}
                     >
-                      <img
-                        src={cardThumbSrc}
+                      <SmartImage
+                        urls={
+                          isMobileWeb
+                            ? [drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop, drama.poster]
+                            : [drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop]
+                        }
                         alt={drama.title}
-                        referrerPolicy="no-referrer"
+                        wsrvSuffix="&w=600&output=webp&n=-1"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        loading="lazy"
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src =
-                            'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700';
-                        }}
+                        renderFallback={() => (
+                          <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#08080e] flex flex-col items-center justify-center p-4 text-center">
+                            <span className="text-[10px] font-black uppercase tracking-widest text-amber-300/80 mb-1">
+                              AsiaFlix Prime
+                            </span>
+                            <span className="text-sm font-black text-white line-clamp-3">{drama.title}</span>
+                          </div>
+                        )}
                       />
 
                       <div className="absolute inset-0 bg-gradient-to-t from-[#090a10] via-[#090a10]/30 to-transparent" />

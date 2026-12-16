@@ -107,12 +107,9 @@ import {
   getScreenTimeChartData,
   getScreenTimeStatus,
 } from '../services/screenTimeService';
-import { ADMIN_EMAIL, ADMIN_EMAILS, PARTNER_EMAIL, PARTNER_EMAILS } from '../lib/supabase';
+import { ADMIN_EMAIL, ADMIN_EMAILS } from '../lib/supabase';
 import {
-  DEFAULT_PARTNER_TELEGRAM_CHANNELS,
-  PartnerTelegramChannel,
   loginWithSupabaseAuth,
-  sanitizeHttpUrl,
   signOutFromSupabase,
   syncAppUserProfileToSupabase,
   logUserInAppActivity,
@@ -536,10 +533,6 @@ interface UserProfileModalProps {
   onOpenAdmin?: () => void;
   onAdminAuthSuccess?: () => void;
   isAdminAuthenticated?: boolean;
-  onPartnerAuthSuccess?: () => void;
-  isPartnerAuthenticated?: boolean;
-  onOpenPartnerStudio?: () => void;
-  partnerChannels?: PartnerTelegramChannel[];
   customLogoUrl?: string;
   onOpenAppUpdate?: () => void;
   hasAppUpdate?: boolean;
@@ -572,10 +565,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenAdmin,
   onAdminAuthSuccess,
   isAdminAuthenticated = false,
-  onPartnerAuthSuccess,
-  isPartnerAuthenticated = false,
-  onOpenPartnerStudio,
-  partnerChannels,
   customLogoUrl,
   onOpenAppUpdate,
   hasAppUpdate = false,
@@ -1093,19 +1082,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         profile.username?.trim().toLowerCase() === 'asiaflixprimeofficial')
   );
 
-  const isOfficialPartnerProfile = Boolean(
-    profile &&
-      !isOfficialAdminProfile &&
-      isPartnerAuthenticated &&
-      (profile.contact?.trim().toLowerCase() === PARTNER_EMAIL.toLowerCase() ||
-        profile.username?.trim().toLowerCase() === 'asiaflixprimepartner')
-  );
-
-  const activePartnerChannels = useMemo(() => {
-    const source = Array.isArray(partnerChannels) ? partnerChannels : DEFAULT_PARTNER_TELEGRAM_CHANNELS;
-    return source.filter((ch) => ch.active !== false && Boolean(sanitizeHttpUrl(ch.url)));
-  }, [partnerChannels]);
-
   const buildOfficialAdminProfile = (
     userId?: string,
     existingMeta?: VipProfile
@@ -1115,27 +1091,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     username: 'asiaflixprimeofficial',
     dob: '2007-08-30',
     contact: ADMIN_EMAIL,
-    pinOrPassword: '',
-    avatar: existingMeta?.avatar || avatarPhotoInput || '',
-    coverBannerUrl: existingMeta?.coverBannerUrl || coverBannerInput || '',
-    defaultAudio: existingMeta?.defaultAudio || audioInput || 'Hindi Dubbed',
-    preferredSubLang: existingMeta?.preferredSubLang || subLangInput || 'off',
-    autoPlayNext: existingMeta?.autoPlayNext ?? autoPlayNextInput,
-    autoSkipIntro: existingMeta?.autoSkipIntro ?? autoSkipIntroInput,
-    dataSaverDefault: existingMeta?.dataSaverDefault ?? dataSaverInput,
-    createdAt: existingMeta?.createdAt || Date.now(),
-    updatedAt: Date.now(),
-  });
-
-  const buildOfficialPartnerProfile = (
-    userId?: string,
-    existingMeta?: VipProfile
-  ): VipProfile => ({
-    id: userId || existingMeta?.id || 'AFP-PARTNER-PAMIR',
-    name: 'Pamir Kumar',
-    username: 'asiaflixprimepartner',
-    dob: '2008-01-01',
-    contact: PARTNER_EMAIL,
     pinOrPassword: '',
     avatar: existingMeta?.avatar || avatarPhotoInput || '',
     coverBannerUrl: existingMeta?.coverBannerUrl || coverBannerInput || '',
@@ -1169,11 +1124,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         identUsername === 'asiaflixprimeofficial' ||
         identLower === ADMIN_EMAIL.toLowerCase() ||
         ADMIN_EMAILS.some((adm) => adm.toLowerCase() === identLower);
-
-      const mappedPartnerLogin =
-        identUsername === 'asiaflixprimepartner' ||
-        identLower === PARTNER_EMAIL.toLowerCase() ||
-        PARTNER_EMAILS.some((p) => p.toLowerCase() === identLower);
 
       // 1. Official Admin Login via real Supabase Auth (zero hardcoded passwords)
       if (mappedAdminLogin) {
@@ -1219,55 +1169,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           activityType: 'sign_in',
           title: 'Official Admin Signed In',
           details: ADMIN_EMAIL,
-        });
-        if (forceGate) onClose();
-        return;
-      }
-
-      // 1B. Official Partner Login via real Supabase Auth (zero hardcoded passwords)
-      if (mappedPartnerLogin) {
-        const targetPartnerEmail =
-          identUsername === 'asiaflixprimepartner' ? PARTNER_EMAIL : identLower;
-        const { user, isPartner, error } = await loginWithSupabaseAuth(
-          targetPartnerEmail,
-          pinInput
-        );
-        if (error || !user || !isPartner) {
-          setAuthError(
-            error ||
-              'Authentication failed. Only verified Supabase Partner credentials are accepted.'
-          );
-          return;
-        }
-        let existingMeta: VipProfile | undefined;
-        try {
-          const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
-          const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
-          existingMeta = reg[PARTNER_EMAIL.toLowerCase()];
-        } catch {
-          existingMeta = undefined;
-        }
-        const partnerProfile = buildOfficialPartnerProfile(user.id, existingMeta);
-        saveVipProfile(partnerProfile);
-        onSaveProfile(partnerProfile);
-        onPartnerAuthSuccess?.();
-        void syncAppUserProfileToSupabase({
-          userId: partnerProfile.id,
-          email: PARTNER_EMAIL,
-          username: 'asiaflixprimepartner',
-          firstName: 'Pamir',
-          lastName: 'Kumar',
-          name: 'Pamir Kumar',
-          dob: '2008-01-01',
-          avatar: partnerProfile.avatar,
-          isInstalled: isAppInstalled,
-          totalWatchMinutes: vipStats.totalMinutes,
-        });
-        void logUserInAppActivity({
-          userId: partnerProfile.id,
-          activityType: 'sign_in',
-          title: 'Official Partner Signed In',
-          details: PARTNER_EMAIL,
         });
         if (forceGate) onClose();
         return;
@@ -1379,7 +1280,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
       // Fallback Supabase email+password sign-in for cross-device accounts
       if (identLower.includes('@')) {
-        const { user, isAdmin, isPartner, error } = await loginWithSupabaseAuth(identLower, pinInput);
+        const { user, isAdmin, error } = await loginWithSupabaseAuth(identLower, pinInput);
         if (user && !error) {
           if (isAdmin) {
             const adminProfile = buildOfficialAdminProfile(user.id);
@@ -1403,32 +1304,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               activityType: 'sign_in',
               title: 'Official Admin Signed In',
               details: ADMIN_EMAIL,
-            });
-            if (forceGate) onClose();
-            return;
-          }
-          if (isPartner) {
-            const partnerProfile = buildOfficialPartnerProfile(user.id);
-            saveVipProfile(partnerProfile);
-            onSaveProfile(partnerProfile);
-            onPartnerAuthSuccess?.();
-            void syncAppUserProfileToSupabase({
-              userId: partnerProfile.id,
-              email: PARTNER_EMAIL,
-              username: 'asiaflixprimepartner',
-              firstName: 'Pamir',
-              lastName: 'Kumar',
-              name: 'Pamir Kumar',
-              dob: '2008-01-01',
-              avatar: partnerProfile.avatar,
-              isInstalled: isAppInstalled,
-              totalWatchMinutes: vipStats.totalMinutes,
-            });
-            void logUserInAppActivity({
-              userId: partnerProfile.id,
-              activityType: 'sign_in',
-              title: 'Official Partner Signed In',
-              details: PARTNER_EMAIL,
             });
             if (forceGate) onClose();
             return;
@@ -1528,9 +1403,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
     if (
       ADMIN_EMAILS.some((adm) => adm.toLowerCase() === cleanEmail) ||
-      cleanHandle.toLowerCase() === 'asiaflixprimeofficial' ||
-      PARTNER_EMAILS.some((p) => p.toLowerCase() === cleanEmail) ||
-      cleanHandle.toLowerCase() === 'asiaflixprimepartner'
+      cleanHandle.toLowerCase() === 'asiaflixprimeofficial'
     ) {
       setAuthError('This reserved Official identity can only be accessed via Sign In.');
       return;
@@ -1611,11 +1484,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const completeGoogleSignIn = (name: string, email: string, avatar?: string) => {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
-    if (
-      ADMIN_EMAILS.some((adm) => adm.toLowerCase() === cleanEmail) ||
-      PARTNER_EMAILS.some((p) => p.toLowerCase() === cleanEmail)
-    ) {
-      setGoogleSheetError('Official Admin and Partner accounts must sign in with password.');
+    if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === cleanEmail)) {
+      setGoogleSheetError('Official Admin accounts must sign in with password.');
       return;
     }
     const cleanHandle =
@@ -3133,10 +3003,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <ShieldCheck className="w-3.5 h-3.5 text-amber-200" />
                       <span>OFFICIAL ADMIN</span>
                     </span>
-                  ) : isOfficialPartnerProfile ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-500 via-[#ff7a00] to-[#ff1e56] border border-amber-300/70 text-white text-[11px] font-black shadow-[0_0_18px_rgba(255,122,0,0.45)]">
-                      <span>🤝 ASIAFLIX PARTNER</span>
-                    </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 border border-[#ff1e56]/45 text-pink-100 text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.3)]">
                       <Crown className="w-3 h-3 text-[#ff7a00] fill-[#ff7a00]" />
@@ -3785,30 +3651,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </button>
                   )}
 
-                  {isOfficialPartnerProfile && (onOpenPartnerStudio || onOpenAdmin) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        (onOpenPartnerStudio || onOpenAdmin)?.();
-                      }}
-                      className="w-full px-4 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500/25 via-[#ff7a00]/20 to-[#ff1e56]/20 hover:from-amber-500/35 hover:to-[#ff1e56]/30 border border-amber-400/60 flex items-center justify-between gap-3 text-left cursor-pointer transition-all shadow-[0_0_24px_rgba(255,122,0,0.26)]"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-[#ff1e56] text-white flex items-center justify-center shrink-0 shadow text-base">
-                          🤝
-                        </span>
-                        <div className="min-w-0">
-                          <span className="block text-sm font-black text-white">Open Partner Studio</span>
-                          <span className="block text-[11px] text-amber-200/90 truncate">
-                            Manage Partner Google Sheet &amp; Partner Telegram Channels
-                          </span>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-amber-200 shrink-0" />
-                    </button>
-                  )}
-
                   <button
                     type="button"
                     onClick={() => setSubView('edit')}
@@ -4025,43 +3867,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       </span>
                     </button>
                 </div>
-
-                {activePartnerChannels.length > 0 && (
-                  <div className="mt-4 p-3.5 rounded-2xl bg-gradient-to-br from-amber-500/10 via-white/[0.04] to-[#ff1e56]/10 border border-amber-400/30 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-xs font-black text-amber-200 uppercase tracking-wider flex items-center gap-1.5">
-                        <span>🤝 Partner Telegram Channels</span>
-                      </h4>
-                      <span className="text-[10px] font-bold text-zinc-400">
-                        {activePartnerChannels.length} Official
-                      </span>
-                    </div>
-                    <div className="space-y-1.5">
-                      {activePartnerChannels.map((ch) => {
-                        const safeHref = sanitizeHttpUrl(ch.url);
-                        if (!safeHref) return null;
-                        return (
-                          <a
-                            key={ch.id}
-                            href={safeHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-full px-3 py-2 rounded-xl bg-black/35 hover:bg-black/55 border border-white/10 hover:border-amber-400/45 flex items-center justify-between gap-2 transition-all text-left"
-                          >
-                            <div className="min-w-0 flex items-center gap-2.5">
-                              <Send className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                              <div className="min-w-0">
-                                <span className="block text-xs font-bold text-white truncate">{ch.name}</span>
-                                <span className="block text-[10px] text-amber-200/80 font-mono truncate">{ch.handle}</span>
-                              </div>
-                            </div>
-                            <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                          </a>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Centered Bottom Outlined Sign Out & Delete My Account Controls */}
@@ -4996,37 +4801,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <Send className="w-4 h-4 text-[#ff7a00]" />
                     <span>Join Telegram VIP Group</span>
                   </a>
-
-                  {activePartnerChannels.length > 0 && (
-                    <div className="pt-2 space-y-2 border-t border-white/10 text-left">
-                      <p className="text-[11px] font-black uppercase tracking-wider text-amber-300 px-1">
-                        🤝 Partner Telegram Channels
-                      </p>
-                      <div className="space-y-1.5">
-                        {activePartnerChannels.map((ch) => {
-                          const safeHref = sanitizeHttpUrl(ch.url);
-                          if (!safeHref) return null;
-                          return (
-                            <a
-                              key={ch.id}
-                              href={safeHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-full p-2.5 rounded-xl bg-[#07070c] border border-amber-400/25 hover:border-amber-400/60 text-amber-100 text-xs font-bold flex items-center justify-between gap-2"
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <Send className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                <span className="truncate">{ch.name}</span>
-                              </span>
-                              <span className="text-[10px] font-mono text-amber-300/90 shrink-0">
-                                {ch.handle}
-                              </span>
-                            </a>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>

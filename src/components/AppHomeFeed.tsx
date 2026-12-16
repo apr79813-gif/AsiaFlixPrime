@@ -22,14 +22,7 @@ import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
-import {
-  resolvePermanentImageUrl,
-  resolveDisplayImageUrl,
-  isBlockedImageHost,
-  isPermanentVaultUrl,
-  mirrorExternalImageInBackground,
-  POSTER_MIRROR_UPDATED_EVENT,
-} from '../services/imageVaultService';
+import { SmartImage } from './SmartImage';
 
 interface AppPosterCardProps {
   drama: DramaItem;
@@ -53,70 +46,16 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   rowAudio,
 }) => {
   const ageInfo = getAgeRatingMeta(drama.ageRating);
-  const [posterErrorStage, setPosterErrorStage] = useState<0 | 1 | 2 | 3>(0);
-  const [mirrorTick, setMirrorTick] = useState(0);
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [posterExhausted, setPosterExhausted] = useState(false);
 
-  const primaryRaw = (drama.poster || drama.backdrop || drama.thumbnailUrl || drama.heroBanner2 || '').trim();
-
-  useEffect(() => {
-    setPosterErrorStage(0);
-    if (primaryRaw) {
-      mirrorExternalImageInBackground(primaryRaw);
-    }
-  }, [drama.id, primaryRaw]);
+  const posterCandidateUrls = useMemo(
+    () => [drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop],
+    [drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop]
+  );
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onMirror = () => setMirrorTick((n) => n + 1);
-    window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
-    return () => {
-      window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
-    };
-  }, []);
-
-  const activePosterSrc = useMemo(() => {
-    void mirrorTick;
-    if (!primaryRaw) return '';
-    const vaulted = resolvePermanentImageUrl(primaryRaw);
-    const candidate = vaulted || primaryRaw;
-    const proxyImmediately =
-      Boolean(candidate) && !isPermanentVaultUrl(candidate) && isBlockedImageHost(candidate);
-    if (posterErrorStage === 0) {
-      return proxyImmediately ? resolveDisplayImageUrl(candidate) : candidate;
-    }
-    if (posterErrorStage === 1) {
-      if (proxyImmediately) {
-        return /^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')
-          ? `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`
-          : candidate;
-      }
-      if (/^https?:\/\//i.test(candidate) && !candidate.includes('/api/image-proxy')) {
-        return `/api/image-proxy?url=${encodeURIComponent(candidate)}`;
-      }
-      return candidate;
-    }
-    if (posterErrorStage === 2) {
-      if (proxyImmediately) {
-        return candidate;
-      }
-      if (/^https?:\/\//i.test(candidate) && !candidate.includes('wsrv.nl')) {
-        return `https://wsrv.nl/?url=${encodeURIComponent(candidate)}&w=500&h=750&fit=cover&output=jpg`;
-      }
-      return candidate;
-    }
-    return '';
-  }, [primaryRaw, posterErrorStage, mirrorTick]);
-
-  useEffect(() => {
-    if (posterErrorStage !== 0 || !activePosterSrc) return;
-    const timer = window.setTimeout(() => {
-      if (imgRef.current && (!imgRef.current.complete || imgRef.current.naturalWidth === 0)) {
-        setPosterErrorStage(1);
-      }
-    }, 6000);
-    return () => window.clearTimeout(timer);
-  }, [posterErrorStage, activePosterSrc]);
+    setPosterExhausted(false);
+  }, [drama.id, drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.backdrop]);
 
   const watchTs = showProgressBar ? getWatchTimestampForDrama(drama.id) : null;
   const progressPct = showProgressBar
@@ -174,18 +113,23 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
       }`}
     >
       <div className="relative aspect-[2/3] w-full bg-zinc-900 overflow-hidden">
-        {posterErrorStage < 3 && activePosterSrc ? (
-          <img
-            ref={imgRef}
-            src={activePosterSrc}
+        {!posterExhausted ? (
+          <SmartImage
+            urls={posterCandidateUrls}
             alt={drama.title}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            decoding="async"
+            wsrvSuffix="&w=500&h=750&fit=cover&output=webp&n=-1"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            onError={() => {
-              setPosterErrorStage((prev) => (prev < 3 ? ((prev + 1) as 0 | 1 | 2 | 3) : 3));
-            }}
+            onAllFailed={() => setPosterExhausted(true)}
+            renderFallback={() => (
+              <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#13070e] to-[#2b1a06] flex flex-col items-center justify-center p-3 text-center">
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300/90 mb-1.5">
+                  {drama.releaseYear || '2026'}
+                </span>
+                <span className="text-xs font-extrabold text-white line-clamp-3 leading-snug drop-shadow">
+                  {drama.title}
+                </span>
+              </div>
+            )}
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#13070e] to-[#2b1a06] flex flex-col items-center justify-center p-3 text-center">
@@ -814,7 +758,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
                 style={{ background: 'transparent', mixBlendMode: 'screen' }}
-                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_2px_8px_rgba(255,30,86,0.35)] shrink-0 opacity-100"
+                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] shrink-0 opacity-100"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -939,30 +883,39 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   className="afp-hero-stage w-full aspect-video md:aspect-auto md:h-[68vh] lg:h-[72vh] max-h-[620px] relative rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 overflow-hidden shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
                 >
                   {/* Strict Phone (16:9 Hero Banner 2 / Home Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
-                  <img
-                    key={activeSlide.id + (isPhoneViewport ? '-phone-' : '-desktop-') + (activeSlide.backdropUrl2 || activeSlide.backdropUrl)}
-                    src={
+                  <SmartImage
+                    key={activeSlide.id + (isPhoneViewport ? '-phone' : '-desktop')}
+                    urls={
                       isPhoneViewport
-                        ? activeSlide.backdropUrl2?.trim() ||
-                          heroDrama.heroBanner2?.trim() ||
-                          heroDrama.thumbnailUrl?.trim() ||
-                          activeSlide.backdropUrl?.trim() ||
-                          heroDrama.heroBanner?.trim() ||
-                          heroDrama.backdrop?.trim() ||
-                          heroDrama.poster
-                        : activeSlide.backdropUrl?.trim() ||
-                          heroDrama.heroBanner?.trim() ||
-                          activeSlide.backdropUrl2?.trim() ||
-                          heroDrama.heroBanner2?.trim() ||
-                          heroDrama.backdrop?.trim() ||
-                          heroDrama.thumbnailUrl?.trim() ||
-                          heroDrama.poster
+                        ? [
+                            activeSlide.backdropUrl2,
+                            heroDrama.heroBanner2,
+                            heroDrama.thumbnailUrl,
+                            activeSlide.backdropUrl,
+                            heroDrama.heroBanner,
+                            heroDrama.backdrop,
+                            heroDrama.poster,
+                            activeSlide.posterUrl,
+                          ]
+                        : [
+                            activeSlide.backdropUrl,
+                            heroDrama.heroBanner,
+                            activeSlide.backdropUrl2,
+                            heroDrama.heroBanner2,
+                            heroDrama.backdrop,
+                            heroDrama.thumbnailUrl,
+                            heroDrama.poster,
+                            activeSlide.posterUrl,
+                          ]
                     }
                     alt={activeSlide.title}
-                    referrerPolicy="no-referrer"
+                    loading="eager"
                     fetchPriority="high"
-                    decoding="async"
+                    wsrvSuffix="&w=1400&output=webp&n=-1"
                     className="absolute inset-0 w-full h-full object-cover object-center transition-all duration-700"
+                    renderFallback={() => (
+                      <div className="absolute inset-0 bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#07070c]" />
+                    )}
                   />
 
                   {/* Smooth Dark Gradient ONLY on Left 50% and Bottom 35% (Right Faces Stay Bright) */}
@@ -1076,18 +1029,19 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 className="flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 shadow-xl cursor-pointer group transition-all"
               >
                 <div className="relative w-32 sm:w-44 aspect-video rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
-                  <img
-                    src={
-                      primaryContinueDrama.thumbnailUrl ||
-                      (primaryContinueTs?.ep
+                  <SmartImage
+                    urls={[
+                      primaryContinueDrama.thumbnailUrl,
+                      primaryContinueTs?.ep
                         ? primaryContinueDrama.episodeThumbnails?.[primaryContinueTs.ep]
-                        : undefined) ||
-                      primaryContinueDrama.heroBanner2 ||
-                      primaryContinueDrama.heroBanner ||
-                      primaryContinueDrama.poster
-                    }
+                        : undefined,
+                      primaryContinueDrama.heroBanner2,
+                      primaryContinueDrama.heroBanner,
+                      primaryContinueDrama.backdrop,
+                      primaryContinueDrama.poster,
+                    ]}
                     alt={primaryContinueDrama.title}
-                    referrerPolicy="no-referrer"
+                    wsrvSuffix="&w=640&output=webp&n=-1"
                     className="w-full h-full object-cover object-[center_18%] group-hover:scale-105 transition-transform duration-300"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />

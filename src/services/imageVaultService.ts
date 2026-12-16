@@ -1,9 +1,11 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from '../lib/supabase';
 
 const MIRROR_STORAGE_KEY = 'asiaflix_poster_mirror_map_v1';
+const FAILED_VAULT_STORAGE_KEY = 'asiaflix_failed_vault_urls_v1';
 export const POSTER_MIRROR_UPDATED_EVENT = 'asiaflix:poster-mirror-updated';
 
 const MEMORY_MAP = new Map<string, string>();
+const FAILED_VAULT_URLS = new Set<string>();
 const IN_FLIGHT = new Set<string>();
 const FAILED_ONCE = new Set<string>();
 const MIRROR_QUEUE: string[] = [];
@@ -16,12 +18,27 @@ function ensureLocalStorageHydrated(): void {
   if (hydratedFromStorage || typeof window === 'undefined') return;
   hydratedFromStorage = true;
   try {
+    const failedRaw = window.localStorage.getItem(FAILED_VAULT_STORAGE_KEY);
+    if (failedRaw) {
+      const parsedFailed = JSON.parse(failedRaw) as string[];
+      if (Array.isArray(parsedFailed)) {
+        parsedFailed.forEach((u) => {
+          if (typeof u === 'string' && u.startsWith('http')) {
+            FAILED_VAULT_URLS.add(u);
+          }
+        });
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  try {
     const raw = window.localStorage.getItem(MIRROR_STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Record<string, string>;
     if (parsed && typeof parsed === 'object') {
       Object.entries(parsed).forEach(([src, perm]) => {
-        if (src && perm && typeof perm === 'string' && perm.startsWith('http')) {
+        if (src && perm && typeof perm === 'string' && perm.startsWith('http') && !FAILED_VAULT_URLS.has(perm)) {
           MEMORY_MAP.set(src, perm);
         }
       });
@@ -36,6 +53,16 @@ function persistLocalStorageMap(): void {
   try {
     const entries = Array.from(MEMORY_MAP.entries()).slice(-600);
     window.localStorage.setItem(MIRROR_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function persistFailedVaultUrls(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const entries = Array.from(FAILED_VAULT_URLS).slice(-250);
+    window.localStorage.setItem(FAILED_VAULT_STORAGE_KEY, JSON.stringify(entries));
   } catch {
     // Ignore quota errors
   }
@@ -72,7 +99,50 @@ export function resolvePermanentImageUrl(url?: string): string {
   if (!clean) return '';
   ensureLocalStorageHydrated();
   if (isPermanentVaultUrl(clean)) return clean;
-  return MEMORY_MAP.get(clean) || clean;
+  const cached = MEMORY_MAP.get(clean);
+  if (cached && FAILED_VAULT_URLS.has(cached)) {
+    MEMORY_MAP.delete(clean);
+    return clean;
+  }
+  return cached || clean;
+}
+
+export function isFailedVaultUrl(url?: string): boolean {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  ensureLocalStorageHydrated();
+  return FAILED_VAULT_URLS.has(clean);
+}
+
+/**
+ * Mark a broken Supabase Vault URL as failed so cards/banners immediately evict it
+ * and fall back to /api/image-proxy and wsrv.nl for the original source URL.
+ */
+export function markImageUrlFailed(failedUrl?: string, sourceHint?: string): void {
+  const cleanFailed = (failedUrl || '').trim();
+  if (!cleanFailed) return;
+  ensureLocalStorageHydrated();
+
+  if (isPermanentVaultUrl(cleanFailed)) {
+    FAILED_VAULT_URLS.add(cleanFailed);
+    let mutated = false;
+    for (const [src, perm] of MEMORY_MAP.entries()) {
+      if (perm === cleanFailed) {
+        MEMORY_MAP.delete(src);
+        FAILED_ONCE.add(src);
+        mutated = true;
+      }
+    }
+    if (sourceHint && sourceHint.trim()) {
+      MEMORY_MAP.delete(sourceHint.trim());
+      FAILED_ONCE.add(sourceHint.trim());
+      mutated = true;
+    }
+    persistFailedVaultUrls();
+    if (mutated) {
+      persistLocalStorageMap();
+    }
+  }
 }
 
 export function isBlockedImageHost(url?: string): boolean {
@@ -108,6 +178,78 @@ export function resolveDisplayImageUrl(url?: string): string {
 }
 
 /**
+ * Deterministic 4-stage image URL chain across every image field provided:
+ * Stage 0: Healthy Supabase Vault URL (if any) OR smart initial URL (proxy for hotlink-blocked hosts, direct otherwise)
+ * Stage 1: /api/image-proxy?url=<encodedOriginal>
+ * Stage 2: https://wsrv.nl/?url=<encodedOriginal>&output=webp&n=-1
+ * Stage 3: Remaining direct URL / next series artwork field (poster, backdrop, etc.)
+ */
+export function buildImageFallbackCandidates(
+  rawUrls: Array<string | undefined | null>,
+  options?: { wsrvSuffix?: string }
+): string[] {
+  ensureLocalStorageHydrated();
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (val?: string) => {
+    const clean = (val || '').trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+
+  const wsrvSuffix = options?.wsrvSuffix || '&output=webp&n=-1';
+
+  for (const rawInput of rawUrls) {
+    const raw = (rawInput || '').trim();
+    if (!raw || !/^(https?:\/\/|\/|data:image\/)/i.test(raw)) continue;
+
+    if (raw.startsWith('/') || raw.startsWith('data:image/')) {
+      push(raw);
+      continue;
+    }
+
+    const vaulted = resolvePermanentImageUrl(raw);
+    const hasHealthyVault =
+      Boolean(vaulted) &&
+      vaulted !== raw &&
+      isPermanentVaultUrl(vaulted) &&
+      !FAILED_VAULT_URLS.has(vaulted);
+
+    if (hasHealthyVault) {
+      push(vaulted);
+    }
+
+    const proxyImmediately = isBlockedImageHost(raw) && !raw.includes('/api/image-proxy');
+    const proxyUrl = `/api/image-proxy?url=${encodeURIComponent(raw)}`;
+    const wsrvUrl = !raw.includes('wsrv.nl')
+      ? `https://wsrv.nl/?url=${encodeURIComponent(raw)}${wsrvSuffix}`
+      : '';
+
+    if (isPermanentVaultUrl(raw)) {
+      if (!FAILED_VAULT_URLS.has(raw)) {
+        push(raw);
+      }
+      push(proxyUrl);
+      if (wsrvUrl) push(wsrvUrl);
+      continue;
+    }
+
+    if (proxyImmediately) {
+      push(proxyUrl);
+      if (wsrvUrl) push(wsrvUrl);
+      push(raw);
+    } else {
+      push(raw);
+      push(proxyUrl);
+      if (wsrvUrl) push(wsrvUrl);
+    }
+  }
+
+  return out;
+}
+
+/**
  * Load existing permanent mappings from Supabase table 'poster_mirror_cache'.
  */
 export async function hydratePosterMirrorCache(force = false): Promise<number> {
@@ -125,7 +267,7 @@ export async function hydratePosterMirrorCache(force = false): Promise<number> {
       for (const row of data) {
         const src = typeof row.source_url === 'string' ? row.source_url.trim() : '';
         const perm = typeof row.permanent_url === 'string' ? row.permanent_url.trim() : '';
-        if (src && perm && perm.startsWith('http')) {
+        if (src && perm && perm.startsWith('http') && !FAILED_VAULT_URLS.has(perm)) {
           if (MEMORY_MAP.get(src) !== perm) {
             MEMORY_MAP.set(src, perm);
             added++;

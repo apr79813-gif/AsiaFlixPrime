@@ -657,12 +657,8 @@ export interface BrandedEpisodePostPayload {
   installUrl?: string;
   channelLink?: string;
   logoUrl?: string;
-  botProfile?: 'primary' | 'partner';
-  postFormat?: 'asiaflix' | 'partner_pamir';
   bottomCredit?: string;
-  partnerMainChannelUrl?: string;
-  partnerIndexUrl?: string;
-  allowedPartnerChatIds?: string[];
+  isPixelDrainPost?: boolean;
 }
 
 export function stripRawMediaUrls(str?: string): string {
@@ -1300,94 +1296,12 @@ function buildSeriesEpisodeProgressLine(payload: BrandedEpisodePostPayload): str
   return totalEps > 0 ? `📺 Episodes: Total ${totalEps}` : null;
 }
 
-const sanitizeTelegramHttpUrl = (raw?: string): string => {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
-    }
-  } catch {
-    // Reject invalid URLs
-  }
-  return '';
-};
-
-function buildPartnerPamirCaptionAndMarkup(payload: BrandedEpisodePostPayload): {
-  caption: string;
-  replyMarkupObj: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
-  watchInAppUrl: string;
-  isMoviePost: boolean;
-} {
-  const cleanTitle = (stripRawMediaUrls(payload.title) || payload.title || 'Asian Drama').trim();
-  const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
-  const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
-  const statusSource = `${payload.statusText || ''} ${payload.episodeRangeLabel || ''}`.toLowerCase();
-  const isOngoing =
-    !payload.isCompleteSeries &&
-    !isMoviePost &&
-    (statusSource.includes('ongoing') || statusSource.includes('airing') || statusSource.includes('streaming now'));
-  const statusBadge = isOngoing ? '⏳ ONGOING' : '✅ COMPLETED';
-  const audioLabel = (stripRawMediaUrls(payload.audioLabel) || 'HINDI DUBBED').toUpperCase();
-  const filesCount = isMoviePost
-    ? '1 MOVIE'
-    : payload.totalEpisodesCount && payload.totalEpisodesCount > 0
-    ? String(payload.totalEpisodesCount)
-    : payload.episodeRangeLabel
-    ? stripRawMediaUrls(payload.episodeRangeLabel)
-    : String(payload.episodeNumber || '1');
-  const rawSynopsis = (
-    stripRawMediaUrls(payload.synopsis || payload.storyline) ||
-    `${cleanTitle} now streaming in HD with English & Hindi subtitles.`
-  )
-    .replace(/\s+/g, ' ')
-    .trim();
-  const safeSynopsis = rawSynopsis.length > 260 ? `${rawSynopsis.slice(0, 257).trimEnd()}...` : rawSynopsis;
-  const creditName = stripRawMediaUrls(payload.bottomCredit) || 'Kdrama by Pamir';
-
-  const watchInAppUrl = sanitizeTelegramHttpUrl(buildCanonicalWatchInAppUrl(payload)) || 'https://asiaflixprime.pages.dev/';
-  const mainChannelUrl = sanitizeTelegramHttpUrl(payload.partnerMainChannelUrl) || 'https://t.me/+bzp22wC1mkw3NjY1';
-  const indexUrl = sanitizeTelegramHttpUrl(payload.partnerIndexUrl) || 'https://asiaflixprime.pages.dev/';
-
-  const caption = [
-    '🆕 <b>NEW DRAMA UPLOADED!</b>',
-    '',
-    `🎬 <b>${escapeTelegramHtml(cleanTitle)}</b> (${escapeTelegramHtml(statusBadge)})`,
-    `🔊 <b>AUDIO:</b> ${escapeTelegramHtml(audioLabel)}`,
-    '💬 <b>SUBS:</b> ENGLISH + HINDI',
-    `🎞 <b>QUALITY:</b> 480P • 720P • 1080P | 📦 <b>FILES:</b> ${escapeTelegramHtml(filesCount)}`,
-    '✨ <b>By:</b> Pamir K-Mix',
-    '',
-    '⚡ <b>Announcement:</b>',
-    `<blockquote>${escapeTelegramHtml(safeSynopsis)}</blockquote>`,
-    '',
-    `<b>${escapeTelegramHtml(creditName)}</b>`,
-  ].join('\n');
-
-  const replyMarkupObj = {
-    inline_keyboard: [
-      [
-        { text: '❤️ Download/watch ❤️', url: watchInAppUrl },
-        { text: 'Main Channel', url: mainChannelUrl },
-      ],
-      [{ text: 'Index', url: indexUrl }],
-    ],
-  };
-
-  return { caption, replyMarkupObj, watchInAppUrl, isMoviePost };
-}
-
 function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload): {
   caption: string;
   replyMarkupObj: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
   watchInAppUrl: string;
   isMoviePost: boolean;
 } {
-  if (payload.postFormat === 'partner_pamir') {
-    return buildPartnerPamirCaptionAndMarkup(payload);
-  }
 
   const spacedTitleWithYear = buildSpacedTelegramTitle(payload.title, payload.releaseYear);
   const spacedSeasonEpisodeLine = buildSpacedSeasonEpisodeLine(payload);
@@ -1405,36 +1319,72 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
   const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
   const bottomCredit = stripRawMediaUrls(payload.bottomCredit) || 'AsiaFlix Prime ✦';
 
-  const caption = [
-    `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
-    `\u2003\u2003${escapeTelegramHtml(spacedSeasonEpisodeLine)}`,
-    '',
-    '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
-    '',
-    `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
-    ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
-    `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
-    `👥 ${escapeTelegramHtml(top2CastNames)}`,
-    '',
-    '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
-    '',
-    `▶️ <a href="${escapeTelegramHtml(watchInAppUrl)}">${isMoviePost ? 'WATCH FULL MOVIE IN APP' : 'WATCH EPISODE IN APP'}</a>`,
-    '',
-    `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
-    '',
-    `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Public Channel (${OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</a> • 🛡️ <a href="${escapeTelegramHtml(vipGroupUrl)}">Backup Channel</a>`,
-    '',
-    escapeTelegramHtml(bottomCredit),
-  ].join('\n');
+  const isPixelDrainPost = Boolean(payload.isPixelDrainPost);
 
-  const replyMarkupObj = {
-    inline_keyboard: [
-      [
-        { text: '📲 Install App', url: installUrl },
-        { text: '📢 Official Channel', url: channelUrl },
-      ],
-    ],
-  };
+  const caption = isPixelDrainPost
+    ? [
+        `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
+        `\u2003\u2003${escapeTelegramHtml(spacedSeasonEpisodeLine)}`,
+        '',
+        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+        '',
+        `🔊 ${escapeTelegramHtml(audioLabel)} • 720p / 1080p HD`,
+        ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
+        `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
+        `👥 ${escapeTelegramHtml(top2CastNames)}`,
+        `🔥 Direct Chrome Watch &amp; High-Speed Download`,
+        `🛡️ 3-Step Quick Verify Access → Instant Chrome Link`,
+        '',
+        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+        '',
+        `🔥 <a href="${escapeTelegramHtml(watchInAppUrl)}">WATCH / DOWNLOAD IN CHROME (${isMoviePost ? 'FULL MOVIE' : 'HD LINK'})</a>`,
+        '',
+        `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
+        '',
+        `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Public Channel (${OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</a> • 🛡️ <a href="${escapeTelegramHtml(vipGroupUrl)}">Backup Channel</a>`,
+        '',
+        escapeTelegramHtml(bottomCredit),
+      ].join('\n')
+    : [
+        `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
+        `\u2003\u2003${escapeTelegramHtml(spacedSeasonEpisodeLine)}`,
+        '',
+        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+        '',
+        `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
+        ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
+        `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
+        `👥 ${escapeTelegramHtml(top2CastNames)}`,
+        '',
+        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
+        '',
+        `▶️ <a href="${escapeTelegramHtml(watchInAppUrl)}">${isMoviePost ? 'WATCH FULL MOVIE IN APP' : 'WATCH EPISODE IN APP'}</a>`,
+        '',
+        `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
+        '',
+        `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Public Channel (${OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</a> • 🛡️ <a href="${escapeTelegramHtml(vipGroupUrl)}">Backup Channel</a>`,
+        '',
+        escapeTelegramHtml(bottomCredit),
+      ].join('\n');
+
+  const replyMarkupObj = isPixelDrainPost
+    ? {
+        inline_keyboard: [
+          [{ text: '🔥 Watch / Download HD', url: watchInAppUrl }],
+          [
+            { text: '📲 Install App', url: installUrl },
+            { text: '📢 Official Channel', url: channelUrl },
+          ],
+        ],
+      }
+    : {
+        inline_keyboard: [
+          [
+            { text: '📲 Install App', url: installUrl },
+            { text: '📢 Official Channel', url: channelUrl },
+          ],
+        ],
+      };
 
   return { caption, replyMarkupObj, watchInAppUrl, isMoviePost };
 }
@@ -1681,67 +1631,86 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillText(epPillLabel, leftMargin + 16, epPillY + epPillH / 2 + 1);
   ctx.restore();
 
-  // 7. Bottom-Right: Sleek Glowing "▶ WATCH NOW" Pill Button
+  // 7. Bottom-Right: Frosted Glass-Flame "WATCH NOW" Graphic with ~270deg Open Play Arc
   ctx.save();
-  const watchBtnX = 960;
-  const watchBtnY = 615;
-  const watchBtnW = 275;
-  const watchBtnH = 64;
-  const watchBtnR = 32;
+  const watchBtnX = 950;
+  const watchBtnY = 612;
+  const watchBtnW = 290;
+  const watchBtnH = 66;
+  const watchBtnR = 33;
 
-  ctx.shadowColor = 'rgba(229, 9, 20, 0.78)';
+  // Outer crimson-orange flame glow + frosted dark glass fill
+  ctx.shadowColor = 'rgba(255, 45, 32, 0.65)';
   ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 6;
-
-  const watchBtnGrad = ctx.createLinearGradient(
-    watchBtnX,
-    watchBtnY,
-    watchBtnX + watchBtnW,
-    watchBtnY + watchBtnH
-  );
-  watchBtnGrad.addColorStop(0, '#ff1e56');
-  watchBtnGrad.addColorStop(0.55, '#e50914');
-  watchBtnGrad.addColorStop(1, '#ff6b35');
-  ctx.fillStyle = watchBtnGrad;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = 'rgba(14, 14, 22, 0.78)';
   drawRoundedRectPath(ctx, watchBtnX, watchBtnY, watchBtnW, watchBtnH, watchBtnR);
   ctx.fill();
 
-  ctx.shadowBlur = 0;
+  // Warm flame rim stroke
+  ctx.shadowBlur = 12;
   ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.shadowColor = 'rgba(255, 68, 34, 0.55)';
+  ctx.strokeStyle = 'rgba(255, 110, 64, 0.72)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Subtle top glossy highlight inside pill
-  const watchGloss = ctx.createLinearGradient(watchBtnX, watchBtnY, watchBtnX, watchBtnY + watchBtnH / 2);
-  watchGloss.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+  // Subtle top frosted glass sheen
+  ctx.shadowBlur = 0;
+  const watchGloss = ctx.createLinearGradient(watchBtnX, watchBtnY, watchBtnX, watchBtnY + watchBtnH * 0.55);
+  watchGloss.addColorStop(0, 'rgba(255, 255, 255, 0.20)');
   watchGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = watchGloss;
-  drawRoundedRectPath(ctx, watchBtnX + 2, watchBtnY + 2, watchBtnW - 4, watchBtnH / 2, watchBtnR - 2);
+  drawRoundedRectPath(ctx, watchBtnX + 2, watchBtnY + 2, watchBtnW - 4, watchBtnH * 0.52, watchBtnR - 2);
   ctx.fill();
 
-  // Play triangle + "WATCH NOW" text centered inside pill
-  const labelText = 'WATCH NOW';
-  ctx.font = '900 22px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
-  const labelW = ctx.measureText(labelText).width;
-  const iconSize = 18;
-  const iconTextGap = 12;
-  const totalInnerW = iconSize + iconTextGap + labelW;
-  const innerStartX = watchBtnX + (watchBtnW - totalInnerW) / 2;
   const centerY = watchBtnY + watchBtnH / 2;
-
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = 6;
-  ctx.beginPath();
-  ctx.moveTo(innerStartX, centerY - 10);
-  ctx.lineTo(innerStartX + iconSize, centerY);
-  ctx.lineTo(innerStartX, centerY + 10);
-  ctx.closePath();
-  ctx.fill();
+  ctx.font = '900 22px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  const watchWord = 'WATCH';
+  const nowWord = ' NOW';
+  const watchW = ctx.measureText(watchWord).width;
+  const nowW = ctx.measureText(nowWord).width;
+  const ringRadius = 15;
+  const ringGap = 14;
+  const totalInnerW = watchW + nowW + ringGap + ringRadius * 2;
+  const innerStartX = watchBtnX + (watchBtnW - totalInnerW) / 2;
 
   ctx.textBaseline = 'middle';
-  ctx.fillText(labelText, innerStartX + iconSize + iconTextGap, centerY + 1);
+  ctx.textAlign = 'left';
+
+  // Bold crimson "WATCH"
+  ctx.shadowColor = 'rgba(255, 30, 60, 0.75)';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#FF1E3C';
+  ctx.fillText(watchWord, innerStartX, centerY + 1);
+
+  // Crisp white "NOW"
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 6;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(nowWord, innerStartX + watchW, centerY + 1);
+
+  // Right-side ~270deg red open arc ring enclosing solid red play triangle
+  const ringCx = innerStartX + watchW + nowW + ringGap + ringRadius;
+  const ringCy = centerY;
+  ctx.shadowColor = 'rgba(255, 30, 60, 0.8)';
+  ctx.shadowBlur = 10;
+  ctx.strokeStyle = '#FF1E3C';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(ringCx, ringCy, ringRadius, -Math.PI * 0.35, Math.PI * 1.15);
+  ctx.stroke();
+
+  // Solid red play triangle inside open ring
+  ctx.shadowBlur = 6;
+  ctx.fillStyle = '#FF1E3C';
+  ctx.beginPath();
+  ctx.moveTo(ringCx - 4, ringCy - 7);
+  ctx.lineTo(ringCx + 7, ringCy);
+  ctx.lineTo(ringCx - 4, ringCy + 7);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 
   return await new Promise((resolve) => {
@@ -1760,16 +1729,14 @@ export async function sendBrandedTelegramEpisodePost(
   channelId: string,
   payload: BrandedEpisodePostPayload
 ): Promise<TelegramBroadcastResult> {
-  const botProfile = payload.botProfile === 'partner' ? 'partner' : 'primary';
-  const postFormat = payload.postFormat === 'partner_pamir' ? 'partner_pamir' : 'asiaflix';
-  const cleanToken = botProfile === 'partner' ? '' : (botToken || '').trim();
+  const cleanToken = (botToken || '').trim();
   const cleanChannel = (channelId || '').trim() || OFFICIAL_STREAM_GROUP_ID;
   const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
   const replyMarkup = JSON.stringify(replyMarkupObj);
   const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
   const primaryTarget = targetChatIds[0] || cleanChannel;
 
-  const dedupKey = `branded|${botProfile}|${postFormat}|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
+  const dedupKey = `branded|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
   if (isDuplicateClientReleasePost(dedupKey)) {
     return { success: true };
   }
@@ -1800,14 +1767,7 @@ export async function sendBrandedTelegramEpisodePost(
             toTelegram16x9ProxyUrl(resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean))) ||
             resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean)),
           replyMarkup: replyMarkupObj,
-          botProfile,
-          postFormat,
           ...(payload.bottomCredit ? { bottomCredit: payload.bottomCredit } : {}),
-          ...(payload.partnerMainChannelUrl ? { partnerMainChannelUrl: payload.partnerMainChannelUrl } : {}),
-          ...(payload.partnerIndexUrl ? { partnerIndexUrl: payload.partnerIndexUrl } : {}),
-          ...(Array.isArray(payload.allowedPartnerChatIds) && payload.allowedPartnerChatIds.length > 0
-            ? { allowedPartnerChatIds: payload.allowedPartnerChatIds }
-            : {}),
           ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
       });
@@ -1826,11 +1786,11 @@ export async function sendBrandedTelegramEpisodePost(
           results: proxyData.results,
         };
       }
-      if (!cleanToken || botProfile === 'partner') {
+      if (!cleanToken) {
         return { success: false, error: proxyData.error || 'Built-in Telegram release endpoint failed.' };
       }
     } catch {
-      if (!cleanToken || botProfile === 'partner') {
+      if (!cleanToken) {
         return { success: false, error: 'Network error reaching built-in Telegram release endpoint.' };
       }
     }
@@ -2076,16 +2036,14 @@ export async function sendVegaStyleTelegramReleasePost(
   channelId: string,
   payload: BrandedEpisodePostPayload
 ): Promise<TelegramBroadcastResult> {
-  const botProfile = payload.botProfile === 'partner' ? 'partner' : 'primary';
-  const postFormat = payload.postFormat === 'partner_pamir' ? 'partner_pamir' : 'asiaflix';
-  const cleanToken = botProfile === 'partner' ? '' : (botToken || '').trim();
+  const cleanToken = (botToken || '').trim();
   const cleanChannel = (channelId || '').trim() || OFFICIAL_STREAM_GROUP_ID;
   const { caption, replyMarkupObj, watchInAppUrl, isMoviePost } = buildBrandedTelegramCaptionAndMarkup(payload);
   const epLabel = isMoviePost ? 'Full Movie' : payload.episodeNumber ? `Episode ${payload.episodeNumber}` : 'Episode';
   const targetChatIds = resolveReleaseTargetChatIds(cleanChannel);
   const primaryTarget = targetChatIds[0] || cleanChannel;
 
-  const dedupKey = `vega|${botProfile}|${postFormat}|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
+  const dedupKey = `vega|${targetChatIds.slice().sort().join(',')}|${payload.title.trim().toLowerCase()}|${String(payload.episodeRangeLabel || payload.episodeNumber || 'movie')}|${payload.audioLabel || ''}`;
   if (isDuplicateClientReleasePost(dedupKey)) {
     return { success: true };
   }
@@ -2116,14 +2074,7 @@ export async function sendVegaStyleTelegramReleasePost(
             toTelegram16x9ProxyUrl(resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean))) ||
             resolvePermanentImageUrl(payload.imageUrl || payload.fallbackImageUrls?.find(Boolean)),
           replyMarkup: replyMarkupObj,
-          botProfile,
-          postFormat,
           ...(payload.bottomCredit ? { bottomCredit: payload.bottomCredit } : {}),
-          ...(payload.partnerMainChannelUrl ? { partnerMainChannelUrl: payload.partnerMainChannelUrl } : {}),
-          ...(payload.partnerIndexUrl ? { partnerIndexUrl: payload.partnerIndexUrl } : {}),
-          ...(Array.isArray(payload.allowedPartnerChatIds) && payload.allowedPartnerChatIds.length > 0
-            ? { allowedPartnerChatIds: payload.allowedPartnerChatIds }
-            : {}),
           ...(cleanToken ? { botToken: cleanToken } : {}),
         }),
       });
@@ -2142,11 +2093,11 @@ export async function sendVegaStyleTelegramReleasePost(
           results: proxyData.results,
         };
       }
-      if (!cleanToken || botProfile === 'partner') {
+      if (!cleanToken) {
         return { success: false, error: proxyData.error || 'Built-in Telegram release endpoint failed.' };
       }
     } catch {
-      if (!cleanToken || botProfile === 'partner') {
+      if (!cleanToken) {
         return { success: false, error: 'Network error reaching built-in Telegram release endpoint.' };
       }
     }
@@ -2409,8 +2360,6 @@ export async function sendCustomTelegramGroupPost(params: {
   chatId?: string;
   chatIds?: string[];
   botToken?: string;
-  botProfile?: 'primary' | 'partner';
-  allowedPartnerChatIds?: string[];
   pinAfterSend?: boolean;
 }): Promise<{
   ok: boolean;
@@ -2418,7 +2367,6 @@ export async function sendCustomTelegramGroupPost(params: {
   messageIds?: Array<{ chatId: string; messageId?: number }>;
   error?: string;
 }> {
-  const botProfile = params.botProfile === 'partner' ? 'partner' : 'primary';
   const targetChatIds =
     Array.isArray(params.chatIds) && params.chatIds.length > 0
       ? params.chatIds.filter((c) => c.trim().toLowerCase() !== OFFICIAL_TELEGRAM_CHANNEL_HANDLE.toLowerCase())
@@ -2429,7 +2377,7 @@ export async function sendCustomTelegramGroupPost(params: {
   const cleanBody = params.bodyText.trim();
   const combinedHtml = cleanTitle ? `<b>${cleanTitle}</b>\n\n${cleanBody}` : cleanBody;
 
-  const customDedupKey = `custom|${botProfile}|${effectiveTargets.slice().sort().join(',')}|${cleanTitle.toLowerCase()}|${cleanBody.slice(0, 80).toLowerCase()}`;
+  const customDedupKey = `custom|${effectiveTargets.slice().sort().join(',')}|${cleanTitle.toLowerCase()}|${cleanBody.slice(0, 80).toLowerCase()}`;
   if (isDuplicateClientReleasePost(customDedupKey)) {
     return { ok: true };
   }
@@ -2456,13 +2404,7 @@ export async function sendCustomTelegramGroupPost(params: {
         replyMarkup,
         chatId: primaryChat,
         chatIds: effectiveTargets,
-        botProfile,
-        ...(Array.isArray(params.allowedPartnerChatIds) && params.allowedPartnerChatIds.length > 0
-          ? { allowedPartnerChatIds: params.allowedPartnerChatIds }
-          : {}),
-        ...(botProfile === 'primary' && params.botToken?.trim()
-          ? { botToken: params.botToken.trim() }
-          : {}),
+        ...(params.botToken?.trim() ? { botToken: params.botToken.trim() } : {}),
       }),
     });
     const data = (await proxyResp.json().catch(() => ({}))) as {
@@ -2511,8 +2453,8 @@ export async function sendCustomTelegramGroupPost(params: {
       return { ok: true, messageId: data.messageId, messageIds: data.messageIds };
     }
 
-    // Direct fallback if admin supplied their own runtime bot token locally (never for partner botProfile)
-    if (botProfile === 'primary' && params.botToken?.trim()) {
+    // Direct fallback if admin supplied their own runtime bot token locally
+    if (params.botToken?.trim()) {
       const tk = params.botToken.trim();
       const usePhoto = Boolean(cleanPhoto && /^https?:\/\//i.test(cleanPhoto));
       const endpoint = usePhoto
@@ -2578,9 +2520,7 @@ export async function manageTelegramMessage(params: {
   text?: string;
   replyMarkup?: unknown;
   botToken?: string;
-  botProfile?: 'primary' | 'partner';
 }): Promise<{ ok: boolean; error?: string }> {
-  const botProfile = params.botProfile === 'partner' ? 'partner' : 'primary';
   const targetChatIds =
     Array.isArray(params.chatIds) && params.chatIds.length > 0
       ? params.chatIds
@@ -2599,10 +2539,7 @@ export async function manageTelegramMessage(params: {
         messageId: params.messageId,
         text: params.text,
         replyMarkup: params.replyMarkup,
-        botProfile,
-        ...(botProfile === 'primary' && params.botToken?.trim()
-          ? { botToken: params.botToken.trim() }
-          : {}),
+        ...(params.botToken?.trim() ? { botToken: params.botToken.trim() } : {}),
       }),
     });
     const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };

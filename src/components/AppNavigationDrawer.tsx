@@ -22,11 +22,6 @@ import {
 import { useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppInstallEnabled } from '../services/videoEditsService';
 import { getLanguageNativeLabel, useAppTranslation } from '../services/i18nEngine';
-import {
-  DEFAULT_PARTNER_TELEGRAM_CHANNELS,
-  PartnerTelegramChannel,
-  sanitizeHttpUrl,
-} from '../services/supabaseService';
 
 interface AppNavigationDrawerProps {
   isOpen: boolean;
@@ -38,7 +33,6 @@ interface AppNavigationDrawerProps {
   selectedAudio: string;
   selectedStatus: string;
   isAdminAuthenticated?: boolean;
-  partnerChannels?: PartnerTelegramChannel[];
   onGoHome: () => void;
   onOpenSearch: () => void;
   onOpenWatchlist: () => void;
@@ -72,7 +66,6 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
   selectedAudio,
   selectedStatus,
   isAdminAuthenticated = false,
-  partnerChannels,
   onGoHome,
   onOpenSearch,
   onOpenWatchlist,
@@ -376,40 +369,6 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <Send className="w-4 h-4 text-amber-400 shrink-0" />
             <span>👑 Join Telegram VIP Group</span>
           </a>
-
-          {(() => {
-            const activePartners = (
-              Array.isArray(partnerChannels) ? partnerChannels : DEFAULT_PARTNER_TELEGRAM_CHANNELS
-            ).filter((ch) => ch.active !== false && Boolean(sanitizeHttpUrl(ch.url)));
-            if (activePartners.length === 0) return null;
-            return (
-              <div className="pt-2 space-y-1.5">
-                <h4 className="text-[10.5px] font-black uppercase tracking-wider text-amber-300 px-2 pt-1">
-                  🤝 Official Partner Channels
-                </h4>
-                {activePartners.map((ch) => {
-                  const safeHref = sanitizeHttpUrl(ch.url);
-                  if (!safeHref) return null;
-                  return (
-                    <a
-                      key={ch.id}
-                      href={safeHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={onClose}
-                      className="w-full px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 text-amber-100 text-xs font-semibold flex items-center justify-between gap-2 transition-colors text-left"
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <Send className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                        <span className="truncate">{ch.name}</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-amber-300/85 shrink-0">{ch.handle}</span>
-                    </a>
-                  );
-                })}
-              </div>
-            );
-          })()}
 
           <button
             type="button"

@@ -1,4 +1,4 @@
-import { supabase, ADMIN_EMAIL, ADMIN_EMAILS, PARTNER_EMAILS } from '../lib/supabase';
+import { supabase, ADMIN_EMAIL, ADMIN_EMAILS } from '../lib/supabase';
 import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, EpisodeItem, WatchlistEntry, SubtitleTrackItem, AsiaFlixUseVideoItem } from '../types/drama';
 import { formatPermanentTimestamp } from './scheduleHelper';
 import { parseSheetSubtitleCell, parseSheetAudioCell, normalizeUniversalAssetUrl } from './vipPlayerHelper';
@@ -533,62 +533,8 @@ export async function saveSheetSnapshotToSupabase(snapshotObj: Record<string, an
   }
 }
 
-export interface PartnerTelegramChannel {
-  id: string;
-  name: string;
-  handle: string;
-  url: string;
-  chatId?: string;
-  active: boolean;
-}
-
 export const DEFAULT_PRIMARY_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U/export?format=csv&gid=0';
-export const DEFAULT_PARTNER_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1mxo8DoOYxFhE2ir84zKzRgySUvvyrTmRGxUMOECoar8/edit?usp=sharing';
-
-export const DEFAULT_PARTNER_TELEGRAM_CHANNELS: PartnerTelegramChannel[] = [
-  {
-    id: 'partner-kdrama-by-pamir',
-    name: 'Kdram by pamir',
-    handle: 'Kdram by pamir',
-    url: 'https://t.me/+BI32IVpwtqUzM2E1',
-    chatId: '-1003910670695',
-    active: true,
-  },
-  {
-    id: 'partner-pamir-channel-2',
-    name: 'Pamir Channel 2',
-    handle: 'Pamir Channel 2',
-    url: 'https://t.me/+bzp22wC1mkw3NjY1',
-    chatId: '-1004478664202',
-    active: true,
-  },
-  {
-    id: 'partner-pamirkumar',
-    name: 'Pamir Kumar Official',
-    handle: '@pamirkumar',
-    url: 'https://t.me/pamirkumar',
-    chatId: '@pamirkumar',
-    active: true,
-  },
-  {
-    id: 'partner-pamirkmixx',
-    name: 'Pamir K Mixx',
-    handle: '@Pamirkmixx',
-    url: 'https://t.me/Pamirkmixx',
-    chatId: '@Pamirkmixx',
-    active: true,
-  },
-  {
-    id: 'partner-drama-mod',
-    name: 'Drama Mod',
-    handle: '@Drama_Mod',
-    url: 'https://t.me/Drama_Mod',
-    chatId: '@Drama_Mod',
-    active: true,
-  },
-];
 
 export function sanitizeHttpUrl(rawUrl: unknown): string {
   if (typeof rawUrl !== 'string') return '';
@@ -632,11 +578,8 @@ export interface AdConfig {
   defaultDubbedByName?: string;
   perSeriesDubbedByMap?: Record<string, string>;
   primarySheetUrl?: string;
-  partnerSheetUrl?: string;
-  partnerChannels?: PartnerTelegramChannel[];
-  partnerMainChannelUrl?: string;
-  partnerIndexUrl?: string;
-  partnerCreditName?: string;
+  installSocialProofBadge?: string;
+  directAdLinkUrl?: string;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -670,11 +613,8 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   defaultDubbedByName: 'AsiaFlix Prime',
   perSeriesDubbedByMap: {},
   primarySheetUrl: DEFAULT_PRIMARY_SHEET_URL,
-  partnerSheetUrl: DEFAULT_PARTNER_SHEET_URL,
-  partnerChannels: DEFAULT_PARTNER_TELEGRAM_CHANNELS,
-  partnerMainChannelUrl: 'https://t.me/+bzp22wC1mkw3NjY1',
-  partnerIndexUrl: 'https://asiaflixprime.pages.dev/',
-  partnerCreditName: 'Kdrama by Pamir',
+  installSocialProofBadge: '1.2M+ Installs • 4.9★',
+  directAdLinkUrl: '',
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -793,45 +733,11 @@ function normalizeAdConfig(raw: any): AdConfig {
   }
 
   const cleanPrimarySheetUrl = sanitizeHttpUrl(raw.primarySheetUrl) || DEFAULT_PRIMARY_SHEET_URL;
-  const cleanPartnerSheetUrl = sanitizeHttpUrl(raw.partnerSheetUrl) || DEFAULT_PARTNER_SHEET_URL;
-  const cleanPartnerMainChannelUrl =
-    sanitizeHttpUrl(raw.partnerMainChannelUrl) || DEFAULT_AD_CONFIG.partnerMainChannelUrl;
-  const cleanPartnerIndexUrl =
-    sanitizeHttpUrl(raw.partnerIndexUrl) || DEFAULT_AD_CONFIG.partnerIndexUrl;
-  const cleanPartnerCreditName =
-    typeof raw.partnerCreditName === 'string' && raw.partnerCreditName.trim()
-      ? raw.partnerCreditName.trim().slice(0, 80)
-      : DEFAULT_AD_CONFIG.partnerCreditName;
-
-  const cleanPartnerChannels: PartnerTelegramChannel[] = Array.isArray(raw.partnerChannels)
-    ? raw.partnerChannels
-        .map((ch: any, idx: number): PartnerTelegramChannel | null => {
-          if (!ch || typeof ch !== 'object') return null;
-          const name = typeof ch.name === 'string' ? ch.name.trim().slice(0, 80) : '';
-          const rawHandle = typeof ch.handle === 'string' ? ch.handle.trim().slice(0, 60) : '';
-          const safeUrl = sanitizeHttpUrl(ch.url);
-          const rawChatId = typeof ch.chatId === 'string' ? ch.chatId.trim() : '';
-          const validChatId = /^(@[a-zA-Z0-9_]{4,64}|-?\d{5,20})$/.test(rawChatId)
-            ? rawChatId
-            : undefined;
-          if (!name || !safeUrl) return null;
-          const handle = rawHandle
-            ? rawHandle
-            : validChatId && validChatId.startsWith('@')
-            ? validChatId
-            : name;
-          return {
-            id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim().slice(0, 64) : `partner-ch-${idx + 1}`,
-            name,
-            handle,
-            url: safeUrl,
-            ...(validChatId ? { chatId: validChatId } : {}),
-            active: ch.active !== undefined ? Boolean(ch.active) : true,
-          };
-        })
-        .filter((ch: PartnerTelegramChannel | null): ch is PartnerTelegramChannel => Boolean(ch))
-        .slice(0, 20)
-    : DEFAULT_PARTNER_TELEGRAM_CHANNELS.map((c) => ({ ...c }));
+  const cleanInstallSocialProofBadge =
+    typeof raw.installSocialProofBadge === 'string' && raw.installSocialProofBadge.trim()
+      ? raw.installSocialProofBadge.trim().slice(0, 80)
+      : DEFAULT_AD_CONFIG.installSocialProofBadge;
+  const cleanDirectAdLinkUrl = sanitizeHttpUrl(raw.directAdLinkUrl);
 
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : false,
@@ -868,11 +774,8 @@ function normalizeAdConfig(raw: any): AdConfig {
     defaultDubbedByName: cleanDefaultDubbedBy,
     perSeriesDubbedByMap: cleanPerSeriesDubbedByMap,
     primarySheetUrl: cleanPrimarySheetUrl,
-    partnerSheetUrl: cleanPartnerSheetUrl,
-    partnerChannels: cleanPartnerChannels,
-    partnerMainChannelUrl: cleanPartnerMainChannelUrl,
-    partnerIndexUrl: cleanPartnerIndexUrl,
-    partnerCreditName: cleanPartnerCreditName,
+    installSocialProofBadge: cleanInstallSocialProofBadge,
+    directAdLinkUrl: cleanDirectAdLinkUrl,
   };
 }
 
@@ -1394,21 +1297,20 @@ export async function saveUserWatchlistToSupabase(
   }
 }
 
-// Supabase Email & Password Login for Admin, Partner, or User
+// Supabase Email & Password Login for Admin or User
 export async function loginWithSupabaseAuth(email: string, password: string) {
   try {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
-    if (error) return { user: null, isAdmin: false, isPartner: false, error: error.message };
+    if (error) return { user: null, isAdmin: false, error: error.message };
 
     const userEmail = data.user?.email?.toLowerCase();
     const isAdmin = Boolean(userEmail && ADMIN_EMAILS.some((e) => e.toLowerCase() === userEmail));
-    const isPartner = Boolean(userEmail && PARTNER_EMAILS.some((e) => e.toLowerCase() === userEmail));
-    return { user: data.user, isAdmin, isPartner, error: null };
+    return { user: data.user, isAdmin, error: null };
   } catch (err: any) {
-    return { user: null, isAdmin: false, isPartner: false, error: err?.message || 'Authentication failed' };
+    return { user: null, isAdmin: false, error: err?.message || 'Authentication failed' };
   }
 }
 

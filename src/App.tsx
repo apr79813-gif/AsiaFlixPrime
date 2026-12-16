@@ -16,6 +16,7 @@ import { WeekendMegaLineupSection } from './components/WeekendMegaLineupSection'
 import { FilterBar } from './components/FilterBar';
 import { DramaRow } from './components/DramaRow';
 import { DramaCard } from './components/DramaCard';
+import { SmartImage } from './components/SmartImage';
 import { DramaDetailModal } from './components/DramaDetailModal';
 import { WatchlistDrawer } from './components/WatchlistDrawer';
 import { NotificationDrawer } from './components/NotificationDrawer';
@@ -126,10 +127,9 @@ import {
   syncAppUserProfileToSupabase,
   logUserInAppActivity,
   DEFAULT_PRIMARY_SHEET_URL,
-  DEFAULT_PARTNER_SHEET_URL,
   sanitizeHttpUrl,
 } from './services/supabaseService';
-import { ADMIN_EMAILS, PARTNER_EMAILS } from './lib/supabase';
+import { ADMIN_EMAILS } from './lib/supabase';
 import {
   isAppInstallEnabled,
   useAppInstallEnabled,
@@ -391,12 +391,9 @@ function AppContent() {
     }
   }, []);
 
-  // --- GOOGLE SHEETS DYNAMIC URL STATE (PRIMARY + PARTNER) ---
+  // --- GOOGLE SHEETS DYNAMIC URL STATE ---
   const [googleSheetUrl, setGoogleSheetUrl] = useState<string>(() => {
     return safeStorageGet('asiaflix_google_sheet_url_v4') || getLocalAdConfig().primarySheetUrl || SHEET_CSV_URL;
-  });
-  const [partnerSheetUrl, setPartnerSheetUrl] = useState<string>(() => {
-    return safeStorageGet('asiaflix_partner_sheet_url_v1') || getLocalAdConfig().partnerSheetUrl || DEFAULT_PARTNER_SHEET_URL;
   });
 
   // --- CUSTOM BRAND LOGO URL (FROM SHEET OR SETTINGS) ---
@@ -896,23 +893,42 @@ function AppContent() {
   const [isAppDrawerOpen, setIsAppDrawerOpen] = useState<boolean>(false);
   const [activeAppTab, setActiveAppTab] = useState<'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile'>('home');
   const [streamYearFilter, setStreamYearFilter] = useState<string>('all');
+  const [streamSearchInput, setStreamSearchInput] = useState<string>('');
+  const [streamSearchQuery, setStreamSearchQuery] = useState<string>('');
   const streamableDramas = useMemo(() => {
+    const q = streamSearchQuery.trim().toLowerCase();
     return dramas.filter((d) => {
       const hasStream = Boolean(
         d.movieStreamLink ||
+          d.moviePixelDrainUrl ||
           d.movieFanDubStreamLink ||
           d.movieEngSubStreamLink ||
           d.episodes?.some(
-            (e) => e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink
+            (e) => e.streamLink || e.pixelDrainUrl || e.hindiFanDubStreamLink || e.engSubStreamLink
           )
       );
       if (!hasStream) return false;
+      if (q) {
+        const haystack = [
+          d.title,
+          d.category,
+          d.subCategory,
+          ...(d.tags || []),
+          ...(d.cast || []),
+          ...(d.leadCast || []),
+          String(d.releaseYear || ''),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
       if (streamYearFilter === 'all') return true;
       const y = Number(d.releaseYear) || 0;
       if (streamYearFilter === 'older') return y > 0 && y < 2022;
       return String(y) === streamYearFilter;
     });
-  }, [dramas, streamYearFilter]);
+  }, [dramas, streamYearFilter, streamSearchQuery]);
   const [installStatusFeedback, setInstallStatusFeedback] = useState<'idle' | 'installing' | 'adding' | 'installed'>('idle');
   const [isInstallPage, setIsInstallPage] = useState<boolean>(
     () => !detectInstalledAppMode() && checkIsInstallRoute()
@@ -1836,9 +1852,6 @@ function AppContent() {
     safeStorageRemove('asiaflix_admin_unlocked');
     return safeSessionGet('asiaflix_admin_session') === 'true';
   });
-  const [isPartnerAuthenticated, setIsPartnerAuthenticated] = useState<boolean>(() => {
-    return safeSessionGet('asiaflix_partner_session') === 'true';
-  });
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
     if (typeof window === 'undefined') return 'admin';
     return safeSessionGet('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
@@ -1853,16 +1866,6 @@ function AppContent() {
     safeSessionSet('asiaflix_admin_view_mode', 'admin');
   };
 
-  const handlePartnerAuthSuccess = () => {
-    setIsPartnerAuthenticated(true);
-    safeSessionSet('asiaflix_partner_session', 'true');
-  };
-
-  const handlePartnerAuthLogout = () => {
-    setIsPartnerAuthenticated(false);
-    safeSessionRemove('asiaflix_partner_session');
-  };
-
   const handleAdminAuthLogout = () => {
     setIsAdminAuthenticated(false);
     setAdminViewMode('admin');
@@ -1871,7 +1874,6 @@ function AppContent() {
     safeSessionRemove('asiaflix_admin_unlocked');
     safeSessionRemove('asiaflix_admin_view_mode');
     safeStorageRemove('asiaflix_admin_unlocked');
-    handlePartnerAuthLogout();
   };
 
   const handleSwitchAdminViewMode = (nextMode: 'admin' | 'user') => {
@@ -1960,10 +1962,6 @@ function AppContent() {
   useEffect(() => {
     safeStorageSet('asiaflix_google_sheet_url_v4', googleSheetUrl);
   }, [googleSheetUrl]);
-
-  useEffect(() => {
-    safeStorageSet('asiaflix_partner_sheet_url_v1', partnerSheetUrl);
-  }, [partnerSheetUrl]);
 
   useEffect(() => {
     safeStorageSet('asiaflix_telegram_bot_settings_v1', JSON.stringify(telegramBotSettings));
@@ -2636,8 +2634,6 @@ function AppContent() {
           safeStorageSet('asiaflix_logged_in_user_v1', JSON.stringify(userObj));
           if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
             handleAdminAuthSuccess();
-          } else if (PARTNER_EMAILS.some((p) => p.toLowerCase() === u.email!.toLowerCase())) {
-            handlePartnerAuthSuccess();
           }
           syncUserAccountWithSupabase(u.email, undefined, 'fetch').then((res) => {
             if (res.success && res.readNotifIds && res.readNotifIds.length > 0) {
@@ -2652,13 +2648,11 @@ function AppContent() {
       });
     }
 
-    // Sync Admin / Partner auth session unconditionally if an active Supabase session exists
+    // Sync Admin auth session unconditionally if an active Supabase session exists
     getActiveSupabaseUser().then((u) => {
       if (!u?.email) return;
       if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
         handleAdminAuthSuccess();
-      } else if (PARTNER_EMAILS.some((p) => p.toLowerCase() === u.email!.toLowerCase())) {
-        handlePartnerAuthSuccess();
       }
     });
 
@@ -2801,9 +2795,6 @@ function AppContent() {
             if (cfg.primarySheetUrl && sanitizeHttpUrl(cfg.primarySheetUrl)) {
               setGoogleSheetUrl(cfg.primarySheetUrl);
             }
-            if (cfg.partnerSheetUrl && sanitizeHttpUrl(cfg.partnerSheetUrl)) {
-              setPartnerSheetUrl(cfg.partnerSheetUrl);
-            }
           }
         })
         .catch(() => {});
@@ -2885,7 +2876,7 @@ function AppContent() {
     const nextSig = result
       .map(
         (d) =>
-          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
+          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.moviePixelDrainUrl || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}:${e.pixelDrainUrl || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
       )
       .join('|');
     if (nextSig === lastCatalogSignatureRef.current) {
@@ -2914,9 +2905,6 @@ function AppContent() {
         setAdConfig(adRes.value);
         if (adRes.value.primarySheetUrl && sanitizeHttpUrl(adRes.value.primarySheetUrl)) {
           setGoogleSheetUrl(adRes.value.primarySheetUrl);
-        }
-        if (adRes.value.partnerSheetUrl && sanitizeHttpUrl(adRes.value.partnerSheetUrl)) {
-          setPartnerSheetUrl(adRes.value.partnerSheetUrl);
         }
       }
     }
@@ -3361,8 +3349,7 @@ function AppContent() {
   };
 
   const parseSheetCsvToDramas = (
-    csvText: string,
-    origin: 'primary' | 'partner'
+    csvText: string
   ): {
     dramas: DramaItem[];
     heroBanners: HeroBannerSlide[];
@@ -3460,6 +3447,15 @@ function AppContent() {
         (h) => h === 't3' || h === 'telegram 3' || h === 'telegram3',
         (h) => isNotEpCol(h) && (h.includes('telegram 3') || h.includes('telegram3') || h.startsWith('t3 ')),
         (h) => isNotEpCol(h) && (h.includes('orig') || h.includes('eng sub')),
+      ]);
+      const pixelDrainIdx = findHeaderCol([
+        (h) =>
+          h === 'pixeldrain' ||
+          h === 'pixel drain' ||
+          h === 'px' ||
+          h === 'pixeldrain link' ||
+          h === 'pixel drain link',
+        (h) => h.includes('pixeldrain') || h.includes('pixel drain'),
       ]);
 
       const scheduleIdx = findHeaderCol([(h) => h.includes('schedule') || h.includes('shedule')]);
@@ -3608,9 +3604,11 @@ function AppContent() {
 
         const rawAudioCell = audioIdx >= 0 ? row[audioIdx]?.trim() || '' : '';
         const rawClipsCell = clipsIdx >= 0 ? row[clipsIdx]?.trim() || '' : '';
+        const rawPixelDrainCell = pixelDrainIdx >= 0 ? row[pixelDrainIdx]?.trim() || '' : '';
         const hasAudioCellHttp = Boolean(rawAudioCell && rawAudioCell.toLowerCase().includes('http'));
         const hasClipsCellHttp = Boolean(rawClipsCell && rawClipsCell.toLowerCase().includes('http'));
-        const hasAnyHttp = hasHindiHttp || hasFanDubHttp || hasOrigHttp || hasAudioCellHttp || hasClipsCellHttp;
+        const hasPixelDrainHttp = Boolean(rawPixelDrainCell && rawPixelDrainCell.toLowerCase().includes('http'));
+        const hasAnyHttp = hasHindiHttp || hasFanDubHttp || hasOrigHttp || hasAudioCellHttp || hasClipsCellHttp || hasPixelDrainHttp;
         const hasAnyComingSoon = isHindiComingSoon || isFanDubComingSoon || isOrigComingSoon;
 
         // Skip row if NO track/audio column has http or coming soon
@@ -3978,6 +3976,68 @@ function AppContent() {
         sortTrackEpisodes(fanEpisodes);
         sortTrackEpisodes(origEpisodes);
 
+        // Parse PixelDrain external Chrome HD links (Px1 = ..., Px2 = ..., Px = ...) strictly under Hindi Dubbed
+        const pixelDrainByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+        let parsedMoviePixelDrain: string | undefined;
+        if (rawPixelDrainCell) {
+          const numberedPxRegex =
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:px|pixel\s*drain|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+          let pxm: RegExpExecArray | null;
+          while ((pxm = numberedPxRegex.exec(rawPixelDrainCell)) !== null) {
+            const sNum = pxm[1] ? Math.max(1, parseInt(pxm[1], 10)) : rowSeasonNumber;
+            const epNum = parseInt(pxm[2], 10);
+            const safePxUrl = sanitizeHttpUrl(pxm[3]);
+            if (!Number.isNaN(epNum) && safePxUrl) {
+              const k = `${sNum}:${epNum}`;
+              if (!pixelDrainByEpKey.has(k)) {
+                pixelDrainByEpKey.set(k, { seasonNumber: sNum, epNum, url: safePxUrl });
+              }
+            }
+          }
+          const strippedPx = rawPixelDrainCell.replace(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:px|pixel\s*drain|ep|episode)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            ' '
+          );
+          const unnumberedPxMatch = strippedPx.match(/(?:\b(?:px|pixel\s*drain)\b\s*[:=\-|]*)?(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (unnumberedPxMatch) {
+            parsedMoviePixelDrain = sanitizeHttpUrl(unnumberedPxMatch[1]) || undefined;
+          }
+          if (!parsedMoviePixelDrain && pixelDrainByEpKey.has(`${rowSeasonNumber}:1`)) {
+            parsedMoviePixelDrain = pixelDrainByEpKey.get(`${rowSeasonNumber}:1`)?.url;
+          } else if (!parsedMoviePixelDrain && pixelDrainByEpKey.size === 1) {
+            parsedMoviePixelDrain = Array.from(pixelDrainByEpKey.values())[0]?.url;
+          }
+
+          pixelDrainByEpKey.forEach(({ seasonNumber: sNum, epNum, url: pxUrl }) => {
+            let hEp = hindiEpisodes.find(
+              (ep) =>
+                getEpNumValue(ep) === epNum &&
+                (ep.seasonNumber || rowSeasonNumber) === sNum
+            );
+            if (!hEp && isFilm && epNum === 1 && hindiEpisodes.length === 1) {
+              hEp = hindiEpisodes[0];
+            }
+            if (!hEp) {
+              hEp = createBorrowedEpisode('Hindi Dubbed', epNum);
+              hEp.seasonNumber = sNum;
+              if (sNum > 1) {
+                hEp.id = `ep-${dramaId}-s${sNum}-HindiDubbed-${isFilm ? 'movie' : epNum}`;
+              }
+              hindiEpisodes.push(hEp);
+            }
+            hEp.pixelDrainUrl = pxUrl;
+          });
+
+          if (parsedMoviePixelDrain && isFilm && hindiEpisodes.length === 0) {
+            const mEp = createBorrowedEpisode('Hindi Dubbed', 1);
+            mEp.pixelDrainUrl = parsedMoviePixelDrain;
+            hindiEpisodes.push(mEp);
+          } else if (parsedMoviePixelDrain && isFilm && hindiEpisodes[0] && !hindiEpisodes[0].pixelDrainUrl) {
+            hindiEpisodes[0].pixelDrainUrl = parsedMoviePixelDrain;
+          }
+          sortTrackEpisodes(hindiEpisodes);
+        }
+
         const resolvedMovieHindiStream =
           hindiParsed.movieStreamUrl ||
           (isFilm && hindiAudioMap.size > 0
@@ -3993,10 +4053,13 @@ function AppContent() {
           (isFilm && origAudioMap.size > 0
             ? origEpisodes[0]?.engSubStreamLink || hindiParsed.movieStreamUrl || fanParsed.movieStreamUrl
             : undefined);
+        const resolvedMoviePixelDrain = parsedMoviePixelDrain;
 
-        // Available audios strictly from T1/T2/T3 http links OR playable paired streams with Column N custom audio
+        // Available audios strictly from T1/T2/T3 http links OR playable paired streams with Column N custom audio OR PixelDrain under Hindi Dubbed
         const hasHindiPlayable =
-          hasHindiHttp || hindiEpisodes.some((ep) => Boolean(ep.streamLink)) || Boolean(resolvedMovieHindiStream);
+          hasHindiHttp ||
+          hindiEpisodes.some((ep) => Boolean(ep.streamLink || ep.pixelDrainUrl)) ||
+          Boolean(resolvedMovieHindiStream || resolvedMoviePixelDrain);
         const hasFanDubPlayable =
           hasFanDubHttp || fanEpisodes.some((ep) => Boolean(ep.hindiFanDubStreamLink)) || Boolean(resolvedMovieFanDubStream);
         const hasOrigPlayable =
@@ -4386,6 +4449,7 @@ function AppContent() {
             } else {
               if (ep.telegramUrl && !existing.telegramUrl) existing.telegramUrl = ep.telegramUrl;
               if (ep.streamLink && !existing.streamLink) existing.streamLink = ep.streamLink;
+              if (ep.pixelDrainUrl && !existing.pixelDrainUrl) existing.pixelDrainUrl = ep.pixelDrainUrl;
               if (ep.hindiFanDubStreamLink && !existing.hindiFanDubStreamLink) existing.hindiFanDubStreamLink = ep.hindiFanDubStreamLink;
               if (ep.engSubStreamLink && !existing.engSubStreamLink) existing.engSubStreamLink = ep.engSubStreamLink;
               if (ep.hindiCustomAudioLink && !existing.hindiCustomAudioLink) existing.hindiCustomAudioLink = ep.hindiCustomAudioLink;
@@ -4449,6 +4513,7 @@ function AppContent() {
             });
           }
           if (resolvedMovieHindiStream && !prev.movieStreamLink) prev.movieStreamLink = resolvedMovieHindiStream;
+          if (resolvedMoviePixelDrain && !prev.moviePixelDrainUrl) prev.moviePixelDrainUrl = resolvedMoviePixelDrain;
           if (resolvedMovieFanDubStream && !prev.movieFanDubStreamLink) prev.movieFanDubStreamLink = resolvedMovieFanDubStream;
           if (resolvedMovieOrigStream && !prev.movieEngSubStreamLink) prev.movieEngSubStreamLink = resolvedMovieOrigStream;
           if (Object.keys(dramaSubtitles).length > 0) {
@@ -4656,6 +4721,7 @@ function AppContent() {
           qualityBadge: subCategory || '1080p FHD',
           telegramUrl: primaryLink,
           movieStreamLink: resolvedMovieHindiStream,
+          moviePixelDrainUrl: resolvedMoviePixelDrain,
           movieFanDubStreamLink: resolvedMovieFanDubStream,
           movieEngSubStreamLink: resolvedMovieOrigStream,
           subtitles: Object.keys(dramaSubtitles).length > 0 ? dramaSubtitles : undefined,
@@ -4676,8 +4742,6 @@ function AppContent() {
           isMovie: isFilm,
           issueText: issueVal || undefined,
           issueFixedText: issueFixedVal || undefined,
-          sourceOrigin: origin,
-          catalogSource: origin,
         };
 
         parsedDramasMap.set(dramaId, item);
@@ -4803,60 +4867,31 @@ function AppContent() {
 
   const fetchGoogleSheetData = async (
     targetUrl?: string,
-    silentBackground = false,
-    targetPartnerUrl?: string
+    silentBackground = false
   ): Promise<{ success: boolean; count?: number; error?: string }> => {
     if (!silentBackground) {
       setSheetSyncState((prev) => ({ ...prev, isSyncing: true }));
     }
     const rawPrimaryUrl = targetUrl || googleSheetUrl || adConfig.primarySheetUrl || SHEET_CSV_URL;
-    const rawPartnerUrl = targetPartnerUrl || partnerSheetUrl || adConfig.partnerSheetUrl || DEFAULT_PARTNER_SHEET_URL;
-
     const primaryCandidates = buildSheetCsvCandidates(rawPrimaryUrl, true);
-    const partnerCandidates = sanitizeHttpUrl(rawPartnerUrl)
-      ? buildSheetCsvCandidates(rawPartnerUrl, false)
-      : [];
 
     try {
-      const fetchPrimaryWithRetry = async () => {
-        let text = await tryFetchSheetCsvFromCandidates(primaryCandidates, 8000);
-        if (!text) {
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
-          text = await tryFetchSheetCsvFromCandidates(primaryCandidates, 7500);
-        }
-        return text;
-      };
-
-      const fetchPartnerSafe = async () => {
-        if (partnerCandidates.length === 0) return '';
-        return await tryFetchSheetCsvFromCandidates(partnerCandidates, 8000);
-      };
-
-      const [text, partnerText] = await Promise.all([fetchPrimaryWithRetry(), fetchPartnerSafe()]);
+      let text = await tryFetchSheetCsvFromCandidates(primaryCandidates, 8000);
+      if (!text) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
+        text = await tryFetchSheetCsvFromCandidates(primaryCandidates, 7500);
+      }
 
       if (!text) {
         setSheetSyncState((prev) => ({ ...prev, isSyncing: false, error: 'Failed to fetch catalog.' }));
         return { success: false, error: 'Google Sheet fetch failed and local catalog unavailable.' };
       }
 
-      const primaryParsed = parseSheetCsvToDramas(text, 'primary');
+      const primaryParsed = parseSheetCsvToDramas(text);
       if (primaryParsed.dramas.length === 0) {
         setSheetSyncState((prev) => ({ ...prev, isSyncing: false, error: 'No rows in sheet.' }));
         return { success: false, error: 'Google Sheet khali hai ya koi rows nahi mili.' };
       }
-
-      const partnerParsed = partnerText
-        ? parseSheetCsvToDramas(partnerText, 'partner')
-        : {
-            dramas: [],
-            heroBanners: [],
-            asiaFlixUseVideos: [],
-            hasAsiaFlixUseCol: false,
-            foundOfficialApkUrl: '',
-            foundNotice: '',
-            foundLogoUrl: '',
-            foundTrendingTitles: [],
-          };
 
       if (primaryParsed.foundNotice) setMarqueeText(primaryParsed.foundNotice);
       if (primaryParsed.foundLogoUrl) setCustomLogoUrl(primaryParsed.foundLogoUrl);
@@ -4884,170 +4919,7 @@ function AppContent() {
         }
       }
 
-      // STRICT PRIMARY-FIRST MERGE BY NORMALIZED TITLE SLUG:
-      // Primary metadata & episodes are 100% protected; Partner only adds non-duplicate missing episodes/tracks
-      // or introduces net-new Partner-only series (tagged sourceOrigin: 'partner').
-      const primaryOrdered = [...primaryParsed.dramas].reverse();
-      const primarySlugMap = new Map<string, DramaItem>();
-      const primaryTitleSlugMap = new Map<string, DramaItem>();
-      const normalizeTitleToSlug = (titleStr: string) =>
-        (titleStr || '')
-          .toLowerCase()
-          .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, '')
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-+|-+$/g, '');
-      const getDramaSlugKey = (item: DramaItem) =>
-        (item.id || '')
-          .replace(/^sheet-/, '')
-          .toLowerCase()
-          .trim() || normalizeTitleToSlug(item.title);
-
-      primaryOrdered.forEach((d) => {
-        primarySlugMap.set(getDramaSlugKey(d), d);
-        const tSlug = normalizeTitleToSlug(d.title);
-        if (tSlug && !primaryTitleSlugMap.has(tSlug)) {
-          primaryTitleSlugMap.set(tSlug, d);
-        }
-      });
-
-      const partnerOnlyDramas: DramaItem[] = [];
-      const partnerOrdered = [...partnerParsed.dramas].reverse();
-
-      partnerOrdered.forEach((pItem) => {
-        const slugKey = getDramaSlugKey(pItem);
-        const titleSlugKey = normalizeTitleToSlug(pItem.title);
-        const primaryMatch = primarySlugMap.get(slugKey) || (titleSlugKey ? primaryTitleSlugMap.get(titleSlugKey) : undefined);
-        if (!primaryMatch) {
-          partnerOnlyDramas.push({ ...pItem, sourceOrigin: 'partner', catalogSource: 'partner' });
-          return;
-        }
-
-        // Fill only missing track telegram URLs & movie streams; Primary ALWAYS wins when non-empty
-        if (pItem.telegramHindi && !primaryMatch.telegramHindi) {
-          primaryMatch.telegramHindi = pItem.telegramHindi;
-        }
-        if (pItem.telegramFanDub && !primaryMatch.telegramFanDub) {
-          primaryMatch.telegramFanDub = pItem.telegramFanDub;
-        }
-        if (pItem.telegramOrig && !primaryMatch.telegramOrig) {
-          primaryMatch.telegramOrig = pItem.telegramOrig;
-        }
-        if (pItem.movieStreamLink && !primaryMatch.movieStreamLink) {
-          primaryMatch.movieStreamLink = pItem.movieStreamLink;
-        }
-        if (pItem.movieFanDubStreamLink && !primaryMatch.movieFanDubStreamLink) {
-          primaryMatch.movieFanDubStreamLink = pItem.movieFanDubStreamLink;
-        }
-        if (pItem.movieEngSubStreamLink && !primaryMatch.movieEngSubStreamLink) {
-          primaryMatch.movieEngSubStreamLink = pItem.movieEngSubStreamLink;
-        }
-
-        // Append non-duplicate episodes/tracks from Partner row without altering existing Primary episodes
-        const normalizeTrackKey = (aud: unknown): string => {
-          const low = String(aud || '').toLowerCase();
-          if (low.includes('fan')) return 'fandub';
-          if (low.includes('hindi')) return 'hindi';
-          if (low.includes('orig') || low.includes('eng')) return 'orig';
-          return low.trim();
-        };
-        const normalizeEpKey = (epNum: unknown): string => {
-          const raw = String(epNum ?? '').trim().toLowerCase();
-          if (!raw) return '1';
-          if (/full\s*movie|^movie$/i.test(raw)) return 'full movie';
-          const numMatch = raw.match(/^(?:ep(?:isode)?\s*#?\s*)?0*(\d+)$/i);
-          if (numMatch) return String(parseInt(numMatch[1], 10));
-          return raw;
-        };
-        const makeEpSignature = (ep: EpisodeItem) => {
-          return `${ep.seasonNumber || 1}::${normalizeTrackKey(ep.audio)}::${normalizeEpKey(ep.episodeNumber)}`;
-        };
-
-        const existingEpBySig = new Map<string, EpisodeItem>();
-        primaryMatch.episodes.forEach((ep) => {
-          existingEpBySig.set(makeEpSignature(ep), ep);
-        });
-
-        let addedNewPartnerEp = false;
-        pItem.episodes.forEach((pEp) => {
-          const sig = makeEpSignature(pEp);
-          const existingPrimaryEp = existingEpBySig.get(sig);
-          if (!existingPrimaryEp) {
-            const clonedEp: EpisodeItem = {
-              ...pEp,
-              id: pEp.id.startsWith('partner-') ? pEp.id : `partner-${pEp.id}`,
-            };
-            primaryMatch.episodes.push(clonedEp);
-            existingEpBySig.set(sig, clonedEp);
-            if (!primaryMatch.availableAudios.includes(clonedEp.audio)) {
-              primaryMatch.availableAudios.push(clonedEp.audio);
-            }
-            if (primaryMatch.seasons && primaryMatch.seasons.length > 0) {
-              const targetSeason = primaryMatch.seasons.find(
-                (s) => s.seasonNumber === (clonedEp.seasonNumber || 1)
-              );
-              if (targetSeason && !targetSeason.episodes.some((se) => makeEpSignature(se) === sig)) {
-                targetSeason.episodes.push(clonedEp);
-              }
-            }
-            addedNewPartnerEp = true;
-          } else {
-            // Primary ALWAYS wins if Primary episode already has a stream link for that track
-            const primaryTrackHasStream = Boolean(
-              (existingPrimaryEp.audio === 'Hindi Dubbed' && existingPrimaryEp.streamLink) ||
-                ((existingPrimaryEp.audio === 'Hindi Fan Dubbed' || existingPrimaryEp.audio === 'Fan Dubbed') &&
-                  existingPrimaryEp.hindiFanDubStreamLink) ||
-                (existingPrimaryEp.audio === 'Original / Eng Sub' && existingPrimaryEp.engSubStreamLink)
-            );
-            if (!primaryTrackHasStream) {
-              if (pEp.streamLink && !existingPrimaryEp.streamLink) existingPrimaryEp.streamLink = pEp.streamLink;
-              if (pEp.hindiFanDubStreamLink && !existingPrimaryEp.hindiFanDubStreamLink) {
-                existingPrimaryEp.hindiFanDubStreamLink = pEp.hindiFanDubStreamLink;
-              }
-              if (pEp.engSubStreamLink && !existingPrimaryEp.engSubStreamLink) {
-                existingPrimaryEp.engSubStreamLink = pEp.engSubStreamLink;
-              }
-            }
-            if (pEp.hindiCustomAudioLink && !existingPrimaryEp.hindiCustomAudioLink) {
-              existingPrimaryEp.hindiCustomAudioLink = pEp.hindiCustomAudioLink;
-            }
-            if (pEp.fanDubCustomAudioLink && !existingPrimaryEp.fanDubCustomAudioLink) {
-              existingPrimaryEp.fanDubCustomAudioLink = pEp.fanDubCustomAudioLink;
-            }
-            if (pEp.origCustomAudioLink && !existingPrimaryEp.origCustomAudioLink) {
-              existingPrimaryEp.origCustomAudioLink = pEp.origCustomAudioLink;
-            }
-            if (pEp.telegramUrl && !existingPrimaryEp.telegramUrl) existingPrimaryEp.telegramUrl = pEp.telegramUrl;
-          }
-        });
-
-        pItem.availableAudios.forEach((aud) => {
-          if (!primaryMatch.availableAudios.includes(aud)) {
-            const hasPlayableTrack = primaryMatch.episodes.some((ep) => {
-              if (aud === 'Hindi Dubbed') return ep.audio === 'Hindi Dubbed' && Boolean(ep.streamLink || ep.telegramUrl);
-              if (aud === 'Hindi Fan Dubbed' || aud === 'Fan Dubbed') {
-                return (ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed') && Boolean(ep.hindiFanDubStreamLink || ep.telegramUrl);
-              }
-              return ep.audio === 'Original / Eng Sub' && Boolean(ep.engSubStreamLink || ep.telegramUrl);
-            });
-            if (hasPlayableTrack) primaryMatch.availableAudios.push(aud);
-          }
-        });
-
-        if (addedNewPartnerEp) {
-          primaryMatch.episodes.sort((a, b) => {
-            const sDiff = (a.seasonNumber || 1) - (b.seasonNumber || 1);
-            if (sDiff !== 0) return sDiff;
-            const aNum = typeof a.episodeNumber === 'number' ? a.episodeNumber : parseInt(String(a.episodeNumber), 10);
-            const bNum = typeof b.episodeNumber === 'number' ? b.episodeNumber : parseInt(String(b.episodeNumber), 10);
-            if (!Number.isNaN(aNum) && !Number.isNaN(bNum)) return aNum - bNum;
-            if (!Number.isNaN(aNum)) return -1;
-            if (!Number.isNaN(bNum)) return 1;
-            return 0;
-          });
-        }
-      });
-
-      const uniqueParsed = [...primaryOrdered, ...partnerOnlyDramas];
+      const uniqueParsed = [...primaryParsed.dramas].reverse();
       const prevValidCount = dramasRef.current.length || loadCachedCatalog()?.length || 0;
       if (prevValidCount > 0 && uniqueParsed.length < Math.ceil(prevValidCount * 0.5)) {
         setSheetSyncState((prev) => ({
@@ -5656,15 +5528,7 @@ function AppContent() {
     setGoogleSheetUrl(clean);
     const nextCfg: AdConfig = { ...adConfig, primarySheetUrl: clean };
     void handleUpdateAdConfig(nextCfg);
-    return await fetchGoogleSheetData(clean, false, partnerSheetUrl);
-  };
-
-  const handleUpdatePartnerSheetUrl = async (newUrl: string) => {
-    const clean = sanitizeHttpUrl(newUrl) || newUrl.trim();
-    setPartnerSheetUrl(clean);
-    const nextCfg: AdConfig = { ...adConfig, partnerSheetUrl: clean };
-    void handleUpdateAdConfig(nextCfg);
-    return await fetchGoogleSheetData(googleSheetUrl, false, clean);
+    return await fetchGoogleSheetData(clean, false);
   };
 
   const handleSubscribeDubAlert = (dramaTitle: string, audio: string) => {
@@ -5859,8 +5723,6 @@ function AppContent() {
   const handleAddDrama = (newDrama: DramaItem) => {
     const taggedDrama: DramaItem = {
       ...newDrama,
-      sourceOrigin: newDrama.sourceOrigin || newDrama.catalogSource || 'primary',
-      catalogSource: newDrama.catalogSource || newDrama.sourceOrigin || 'primary',
     };
     setDramas((prev) => {
       const rest = prev.filter((d) => d.id !== taggedDrama.id);
@@ -6524,6 +6386,7 @@ function AppContent() {
             }}
             onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
             installHintToast={installGuideToast}
+            installSocialProofBadge={adConfig.installSocialProofBadge}
           />
         </div>
       )}
@@ -6560,7 +6423,6 @@ function AppContent() {
             onSubscribeDubAlert={handleSubscribeDubAlert}
             customLogoUrl={customLogoUrl}
             adConfig={adConfig}
-            partnerChannels={adConfig.partnerChannels}
             onReportIssue={() => {
               handleCloseDrama();
               setIsSupportOpen(true);
@@ -6729,6 +6591,49 @@ function AppContent() {
                       </button>
                     </div>
 
+                    {/* Sticky Stream Directory Search Bar */}
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        setStreamSearchQuery(streamSearchInput);
+                      }}
+                      className="sticky top-[58px] z-30 py-2 bg-[#050509]/90 backdrop-blur-xl flex items-center gap-2"
+                    >
+                      <div className="relative flex-1">
+                        <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={streamSearchInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setStreamSearchInput(val);
+                            setStreamSearchQuery(val);
+                          }}
+                          placeholder="Search stream series or movies by title, cast, category..."
+                          className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-white/[0.06] border border-white/15 focus:border-[#e50914] text-xs sm:text-sm text-white placeholder-zinc-400 outline-none transition-colors"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-4 py-2.5 rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white text-xs font-black shrink-0 flex items-center gap-1.5 shadow-[0_0_12px_rgba(229,9,20,0.4)] cursor-pointer"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                        <span>Search</span>
+                      </button>
+                      {(streamSearchInput || streamSearchQuery) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStreamSearchInput('');
+                            setStreamSearchQuery('');
+                          }}
+                          className="px-3 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-zinc-200 text-xs font-bold shrink-0 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </form>
+
                     {/* Release Year Filter Pills */}
                     <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                       {[
@@ -6761,14 +6666,18 @@ function AppContent() {
                     {streamableDramas.length === 0 ? (
                       <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
                         <p className="text-sm font-bold text-zinc-200">
-                          No streamable series found for this year filter.
+                          No streamable series found matching your search or year filter.
                         </p>
                         <button
                           type="button"
-                          onClick={() => setStreamYearFilter('all')}
+                          onClick={() => {
+                            setStreamYearFilter('all');
+                            setStreamSearchInput('');
+                            setStreamSearchQuery('');
+                          }}
                           className="px-4 py-2 rounded-xl bg-[#e50914] text-white text-xs font-bold cursor-pointer"
                         >
-                          Show All Years
+                          Reset Filters
                         </button>
                       </div>
                     ) : (
@@ -6776,7 +6685,7 @@ function AppContent() {
                         {streamableDramas.map((d) => {
                           const isFilm = isMovieContent(d);
                           const streamEpisodes = (d.episodes || []).filter(
-                            (e) => e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink
+                            (e) => e.streamLink || e.pixelDrainUrl || e.hindiFanDubStreamLink || e.engSubStreamLink
                           );
                           const seenEpNums = new Set<number>();
                           const uniqueEpNums: number[] = [];
@@ -6803,17 +6712,10 @@ function AppContent() {
                                 onClick={() => handleOpenDrama(d, uniqueEpNums[0] ?? 1)}
                                 className="relative w-full md:w-72 lg:w-80 aspect-video shrink-0 self-start rounded-xl overflow-hidden bg-black border border-white/10 cursor-pointer group"
                               >
-                                <img
-                                  src={resolvePermanentImageUrl(
-                                    (() => {
-                                      void mirrorVaultTick;
-                                      return d.thumbnailUrl || d.backdrop || d.heroBanner2 || d.poster;
-                                    })()
-                                  )}
+                                <SmartImage
+                                  urls={[d.thumbnailUrl, d.backdrop, d.heroBanner2, d.heroBanner, d.poster]}
                                   alt={d.title}
-                                  referrerPolicy="no-referrer"
-                                  loading="lazy"
-                                  decoding="async"
+                                  wsrvSuffix="&w=640&output=webp&n=-1"
                                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 />
                                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
@@ -7013,7 +6915,6 @@ function AppContent() {
                 onOpenSupport={() => setIsSupportOpen(true)}
                 onOpenRequest={() => setIsRequestOpen(true)}
                 onOpenAdmin={handleAdminEntryTrigger}
-                partnerChannels={adConfig.partnerChannels}
               />
 
               {/* Bottom nav rendered globally for Installed App Mode below so 1-tap switching works from any open modal */}
@@ -7029,7 +6930,6 @@ function AppContent() {
                 selectedAudio={selectedAudio}
                 selectedStatus={selectedStatus}
                 isAdminAuthenticated={effectiveAdminUi}
-                partnerChannels={adConfig.partnerChannels}
                 onGoHome={handleGoHome}
                 onOpenSearch={() => setIsInstantSearchOpen(true)}
                 onOpenWatchlist={() => setIsWatchlistOpen(true)}
@@ -7511,7 +7411,6 @@ function AppContent() {
         onOpenSupport={() => setIsSupportOpen(true)}
         onOpenRequest={() => setIsRequestOpen(true)}
         onOpenAdmin={handleAdminEntryTrigger}
-        partnerChannels={adConfig.partnerChannels}
       />
 
       {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE MODE: Home, Guide, Search ONLY) */}
@@ -7597,15 +7496,10 @@ function AppContent() {
           onUpdateHeroBanners={setHeroBanners}
           initialTab={adminInitialTab}
           isAuthenticatedParent={isAdminAuthenticated}
-          isPartnerOnly={isPartnerAuthenticated && !isAdminAuthenticated}
-          isPartnerAuthenticated={isPartnerAuthenticated}
           onAuthSuccess={handleAdminAuthSuccess}
-          onPartnerAuthSuccess={handlePartnerAuthSuccess}
           onAuthLogout={handleAdminAuthLogout}
           googleSheetUrl={googleSheetUrl}
           onUpdateGoogleSheetUrl={handleUpdateGoogleSheetUrl}
-          partnerSheetUrl={partnerSheetUrl}
-          onUpdatePartnerSheetUrl={handleUpdatePartnerSheetUrl}
           telegramBotSettings={telegramBotSettings}
           onUpdateTelegramBotSettings={setTelegramBotSettings}
           adConfig={adConfig}
@@ -8025,7 +7919,9 @@ function AppContent() {
             {/* Verified Trust Bar */}
             <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/25 flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-200">
               <span>🛡️ Official Single-App Installer • Ad-Free • 1080p HD</span>
-              <span className="font-mono text-emerald-300 shrink-0">PWA</span>
+              <span className="font-mono text-amber-300 shrink-0">
+                {adConfig.installSocialProofBadge || '1.2M+ Installs • 4.9★'}
+              </span>
             </div>
 
             <div className="space-y-3">
@@ -8200,13 +8096,6 @@ function AppContent() {
         }}
         onAdminAuthSuccess={handleAdminAuthSuccess}
         isAdminAuthenticated={effectiveAdminUi}
-        onPartnerAuthSuccess={handlePartnerAuthSuccess}
-        isPartnerAuthenticated={isPartnerAuthenticated}
-        onOpenPartnerStudio={() => {
-          setAdminInitialTab('sheets');
-          setIsAdminOpen(true);
-        }}
-        partnerChannels={adConfig.partnerChannels}
         customLogoUrl={customLogoUrl}
         unreadNotifsCount={unreadCount}
         onOpenNotifications={() => setIsNotificationsOpen(true)}

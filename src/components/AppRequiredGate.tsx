@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { isMovieContent } from '../services/urlHelper';
 import { OFFICIAL_WATERMARK_LOGO_URL } from './AnimatedChannelLogo';
-import { resolvePermanentImageUrl } from '../services/imageVaultService';
+import { SmartImage } from './SmartImage';
 
 interface AppRequiredGateProps {
   logoUrl: string;
@@ -33,6 +33,7 @@ interface AppRequiredGateProps {
   onBackToPortal?: () => void;
   onOpenAsiaFlixUse?: () => void;
   installHintToast?: string | null;
+  installSocialProofBadge?: string;
 }
 
 function formatReadableSlug(slug?: string | null): string {
@@ -57,6 +58,7 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   onBackToPortal,
   onOpenAsiaFlixUse,
   installHintToast,
+  installSocialProofBadge = '1.2M+ Installs • 4.9★',
 }) => {
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
@@ -75,15 +77,15 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
 
   const isCleanLogo = Boolean(logoUrl && logoUrl.startsWith('data:image/png'));
   const hasDeepLink = Boolean(clickedDrama || deepLinkSlug);
-  const poster16x9 = clickedDrama
-    ? resolvePermanentImageUrl(
-        clickedDrama.heroBanner2 ||
-          clickedDrama.thumbnailUrl ||
-          clickedDrama.heroBanner ||
-          clickedDrama.backdrop ||
-          clickedDrama.poster
-      )
-    : '';
+  const posterUrls = clickedDrama
+    ? [
+        clickedDrama.heroBanner2,
+        clickedDrama.thumbnailUrl,
+        clickedDrama.heroBanner,
+        clickedDrama.backdrop,
+        clickedDrama.poster,
+      ]
+    : [];
   const displayTitle =
     clickedDrama?.title || formatReadableSlug(deepLinkSlug) || 'AsiaFlix Prime Official App';
   const showMovieBadge = Boolean(isFullMovie || (clickedDrama && isMovieContent(clickedDrama)));
@@ -160,13 +162,24 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
           {hasDeepLink && !isInstallPage ? (
             <>
               <div className="relative aspect-video w-full rounded-2xl overflow-hidden shadow-2xl border border-white/10 bg-[#0d0e17]">
-                {poster16x9 && !posterFailed ? (
-                  <img
-                    src={poster16x9}
+                {posterUrls.length > 0 && !posterFailed ? (
+                  <SmartImage
+                    urls={posterUrls}
                     alt={displayTitle}
-                    referrerPolicy="no-referrer"
-                    onError={() => setPosterFailed(true)}
+                    loading="eager"
+                    wsrvSuffix="&w=1200&output=webp&n=-1"
+                    onAllFailed={() => setPosterFailed(true)}
                     className="w-full h-full object-cover object-center"
+                    renderFallback={() => (
+                      <div className="w-full h-full bg-gradient-to-br from-[#2b0915] via-[#140c18] to-[#08090f] flex flex-col items-center justify-center p-6 text-center">
+                        <span className="text-xs font-black uppercase tracking-[0.22em] text-amber-300/90 mb-2">
+                          AsiaFlix Prime Exclusive
+                        </span>
+                        <span className="text-xl sm:text-2xl font-black text-white leading-snug max-w-md line-clamp-2">
+                          {displayTitle}
+                        </span>
+                      </div>
+                    )}
                   />
                 ) : (
                   <div className="w-full h-full bg-gradient-to-br from-[#2b0915] via-[#140c18] to-[#08090f] flex flex-col items-center justify-center p-6 text-center">
@@ -232,14 +245,21 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
                   className="pointer-events-none absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-amber-500/15 blur-3xl"
                 />
 
-                <div className="relative z-10 flex items-center justify-between gap-2">
+                <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914] text-white text-[11px] sm:text-xs font-black uppercase tracking-wider shadow-lg">
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Standalone Cinema App</span>
                   </span>
-                  <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-[11px] font-extrabold text-emerald-300">
-                    ⚡ 100% Free • Zero Ads
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {installSocialProofBadge && (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-[11px] font-black text-amber-200 shadow-sm">
+                        🔥 {installSocialProofBadge}
+                      </span>
+                    )}
+                    <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-[11px] font-extrabold text-emerald-300">
+                      ⚡ 100% Free • Zero Ads
+                    </span>
+                  </div>
                 </div>
 
                 <div className="relative z-10 space-y-2 my-auto py-3">
@@ -292,9 +312,16 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
         <aside className="lg:col-span-5 w-full bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl p-5 sm:p-6 lg:p-7 space-y-5 shadow-2xl">
           {/* Official App Badge & Heading */}
           <div className="space-y-2.5">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#ff1e56]/40 text-[#ff4d6d] text-[11px] font-black uppercase tracking-wider">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{isInstallPage ? '1-Click Official App Installer' : 'Official App Exclusive'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/15 border border-[#ff1e56]/40 text-[#ff4d6d] text-[11px] font-black uppercase tracking-wider">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{isInstallPage ? '1-Click Official App Installer' : 'Official App Exclusive'}</span>
+              </div>
+              {installSocialProofBadge && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[11px] font-black">
+                  ⭐ {installSocialProofBadge}
+                </span>
+              )}
             </div>
 
             <h2 className="text-lg sm:text-xl lg:text-2xl font-black tracking-tight text-white leading-snug">

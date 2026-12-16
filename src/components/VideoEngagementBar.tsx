@@ -36,6 +36,7 @@ interface VideoEngagementBarProps {
   title: string;
   rating?: number;
   releasedAtMs?: number;
+  hasStreamLink?: boolean;
   isMusic?: boolean;
   isSaved?: boolean;
   isDownloadedOffline?: boolean;
@@ -50,6 +51,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   title,
   rating = 9.0,
   releasedAtMs,
+  hasStreamLink = true,
   isMusic = false,
   isSaved = false,
   isDownloadedOffline = false,
@@ -64,10 +66,11 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
         itemId,
         rating,
         releasedAtMs,
+        hasStreamLink,
         titleSeed: title,
         isShortClip: false,
       }),
-    [itemId, rating, releasedAtMs, title]
+    [itemId, rating, releasedAtMs, hasStreamLink, title]
   );
 
   const [liked, setLiked] = useState<boolean>(() => isVideoLikedByMe(itemId));
@@ -88,6 +91,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
       baseLikes: baseMetrics.likes,
       isMusic,
       releasedAtMs,
+      hasStreamLink,
       dramaMeta,
       limit: 25,
     })
@@ -106,6 +110,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
         baseLikes: baseMetrics.likes,
         isMusic,
         releasedAtMs,
+        hasStreamLink,
         dramaMeta,
         limit: 25,
       })
@@ -119,6 +124,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
     isMusic,
     isDownloadedOffline,
     releasedAtMs,
+    hasStreamLink,
     dramaMeta?.releaseYear,
     dramaMeta?.director,
     dramaMeta?.genre,
@@ -132,6 +138,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
         baseLikes: baseMetrics.likes,
         isMusic,
         releasedAtMs,
+        hasStreamLink,
         dramaMeta,
         limit: commentLimit,
       })
@@ -145,8 +152,8 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   }, []);
 
   const hasMoreComments = useMemo(
-    () => getVideoCommentsHasMore({ itemId, loadedRegularCount: commentLimit }),
-    [itemId, commentLimit]
+    () => getVideoCommentsHasMore({ itemId, loadedRegularCount: commentLimit, releasedAtMs, hasStreamLink }),
+    [itemId, commentLimit, releasedAtMs, hasStreamLink]
   );
 
   const triggerLoadMoreComments = () => {
@@ -219,6 +226,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
         baseLikes: baseMetrics.likes,
         isMusic,
         releasedAtMs,
+        hasStreamLink,
         dramaMeta,
         limit: commentLimit,
       })
@@ -363,7 +371,11 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
               <span className="text-[#ff7a00]">{formatCompactMetric(displayedComments)}</span>
             </h4>
             <span className="text-[10.5px] font-semibold text-zinc-400">
-              {comments.length} loaded · Scroll for more
+              {comments.length === 0
+                ? 'Fresh release'
+                : hasMoreComments
+                  ? `${comments.length} loaded · Scroll for more`
+                  : `${comments.length} comment${comments.length === 1 ? '' : 's'}`}
             </span>
           </div>
 
@@ -403,7 +415,12 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
             onScroll={handleCommentsScroll}
             className="space-y-3 max-h-72 overflow-y-auto pr-1"
           >
-            {comments.map((c) => (
+            {comments.length === 0 ? (
+              <p className="text-xs text-zinc-400 text-center py-4 font-semibold">
+                Be the first to comment on {title}!
+              </p>
+            ) : (
+              comments.map((c) => (
               <div
                 key={c.id}
                 className={`space-y-1.5 ${
@@ -510,7 +527,8 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
                   </div>
                 </div>
               </div>
-            ))}
+              ))
+            )}
 
             {hasMoreComments && (
               <div className="pt-1 flex justify-center">

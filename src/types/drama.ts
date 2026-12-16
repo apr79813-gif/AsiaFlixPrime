@@ -41,6 +41,7 @@ export interface EpisodeItem {
   audio: AudioType;
   telegramUrl: string;
   streamLink?: string;
+  pixelDrainUrl?: string;
   hindiFanDubStreamLink?: string;
   engSubStreamLink?: string;
   hindiCustomAudioLink?: string;
@@ -56,6 +57,7 @@ export interface EpisodeItem {
   seasonNumber?: number;
   isMerged?: boolean;
   format?: 'single' | 'batch' | 'merged' | 'movie';
+  addedAt?: number;
 }
 
 export interface MusicVideoItem {
@@ -180,6 +182,7 @@ export interface DramaItem {
   musicVideos?: MusicVideoItem[];
   telegramUrl: string; // Direct Telegram post URL (primary)
   movieStreamLink?: string;
+  moviePixelDrainUrl?: string;
   movieFanDubStreamLink?: string;
   movieEngSubStreamLink?: string;
   qualityBadge: string; // "1080p FHD"
@@ -200,8 +203,6 @@ export interface DramaItem {
   comingSoonAudios?: AudioType[]; // Audios promised or in dubbing phase but link not yet dropped
   issueText?: string;          // Column T: Reported / Active Issue
   issueFixedText?: string;     // Column U: Issue Fixed / Resolved
-  sourceOrigin?: 'primary' | 'partner';
-  catalogSource?: 'primary' | 'partner';
   activeTrackSchedules?: Array<{
     key: 't1' | 't2' | 't3';
     audio: AudioType;

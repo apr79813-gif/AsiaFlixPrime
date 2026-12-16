@@ -977,7 +977,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                   const metrics = getDynamicVideoEngagement({
                     itemId: `music:${track.id}`,
                     rating: drama.rating ?? 9.2,
-                    releasedAtMs: Date.UTC(Number(track.releaseYear || drama.releaseYear || 2025), 0, 1),
+                    releasedAtMs: drama.streamAddedAt || undefined,
+                    hasStreamLink: Boolean(track.streamUrl && /^https?:\/\//i.test(track.streamUrl)),
                     titleSeed: `${track.songTitle} • ${track.dramaTitle}`,
                     isShortClip: false,
                   });
@@ -1629,11 +1630,8 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                 itemId={`music:${activeTrack.id}`}
                 title={`${activeTrack.songTitle} • ${activeTrack.dramaTitle}`}
                 rating={activeDrama?.rating ?? 9.2}
-                releasedAtMs={
-                  activeTrack.releaseYear || activeDrama?.releaseYear
-                    ? Date.UTC(Number(activeTrack.releaseYear || activeDrama?.releaseYear) || 2025, 0, 1)
-                    : undefined
-                }
+                releasedAtMs={activeDrama?.streamAddedAt || undefined}
+                hasStreamLink={Boolean(activeTrack?.streamUrl && /^https?:\/\//i.test(activeTrack.streamUrl))}
                 dramaMeta={{
                   releaseYear: activeTrack.releaseYear || activeDrama?.releaseYear,
                   cast: activeTrack.cast?.length ? activeTrack.cast : activeDrama?.cast,

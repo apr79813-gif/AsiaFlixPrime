@@ -1,5 +1,5 @@
 // Cloudflare Pages Function: GET /api/episode-meta?title=...&year=...&season=1
-// Auto-fetches official episode synopses, runtimes, and stills via TMDB (optional key) -> TVMaze -> Wikipedia fallback.
+// Auto-fetches official episode synopses, runtimes, and stills via TMDB (API key or v4 Bearer token with year fallback) -> TVMaze singlesearch/fuzzy search -> Wikipedia fallback.
 
 const FETCH_TIMEOUT_MS = 10000;
 
@@ -45,7 +45,7 @@ export async function onRequestOptions(): Promise<Response> {
 
 export async function onRequestGet(context: {
   request: Request;
-  env?: { TMDB_API_KEY?: string };
+  env?: { TMDB_API_KEY?: string; TMDB_ACCESS_TOKEN?: string };
 }): Promise<Response> {
   const reqUrl = new URL(context.request.url);
   const rawTitle = (reqUrl.searchParams.get('title') || '').trim();
@@ -65,59 +65,69 @@ export async function onRequestGet(context: {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    // 1. Optional TMDB API (when TMDB_API_KEY is configured in environment)
+    // 1. TMDB API (supporting TMDB_API_KEY query param or TMDB_ACCESS_TOKEN v4 Bearer)
     const tmdbKey = (context.env?.TMDB_API_KEY || '').trim();
-    if (tmdbKey) {
+    const tmdbToken = (context.env?.TMDB_ACCESS_TOKEN || '').trim();
+    if (tmdbKey || tmdbToken) {
       try {
-        const searchParams = new URLSearchParams({
-          api_key: tmdbKey,
-          query: queryTitle,
-        });
-        if (rawYear) searchParams.set('first_air_date_year', rawYear);
-        const searchRes = await fetch(`https://api.themoviedb.org/3/search/tv?${searchParams.toString()}`, {
-          signal: controller.signal,
-        });
-        if (searchRes.ok) {
-          const searchJson = (await searchRes.json()) as {
-            results?: Array<{ id?: number }>;
-          };
-          const tvId = searchJson?.results?.[0]?.id;
-          if (tvId) {
-            const seasonRes = await fetch(
-              `https://api.themoviedb.org/3/tv/${tvId}/season/${rawSeason}?api_key=${encodeURIComponent(tmdbKey)}`,
-              { signal: controller.signal }
-            );
-            if (seasonRes.ok) {
-              const seasonJson = (await seasonRes.json()) as {
-                episodes?: Array<{
-                  episode_number?: number;
-                  name?: string;
-                  overview?: string;
-                  runtime?: number;
-                  still_path?: string;
-                }>;
+        const fetchTmdb = async (searchUrl: string) => {
+          const hdrs: Record<string, string> = { Accept: 'application/json' };
+          if (tmdbToken) hdrs['Authorization'] = `Bearer ${tmdbToken}`;
+          const res = await fetch(searchUrl, { headers: hdrs, signal: controller.signal });
+          if (!res.ok) return null;
+          return (await res.json()) as { results?: Array<{ id?: number }> };
+        };
+
+        let tvId: number | undefined;
+        let searchUrlWithYear = `https://api.themoviedb.org/3/search/tv?query=${encodeURIComponent(queryTitle)}`;
+        if (tmdbKey) searchUrlWithYear += `&api_key=${encodeURIComponent(tmdbKey)}`;
+        if (rawYear) searchUrlWithYear += `&first_air_date_year=${encodeURIComponent(rawYear)}`;
+
+        let jsonRes = await fetchTmdb(searchUrlWithYear);
+        if (!jsonRes?.results || jsonRes.results.length === 0 && rawYear) {
+          // Retry without year if zero results
+          let searchUrlNoYear = `https://api.themoviedb.org/3/search/tv?query=${encodeURIComponent(queryTitle)}`;
+          if (tmdbKey) searchUrlNoYear += `&api_key=${encodeURIComponent(tmdbKey)}`;
+          jsonRes = await fetchTmdb(searchUrlNoYear);
+        }
+
+        tvId = jsonRes?.results?.[0]?.id;
+        if (tvId) {
+          let seasonUrl = `https://api.themoviedb.org/3/tv/${tvId}/season/${rawSeason}`;
+          if (tmdbKey) seasonUrl += `?api_key=${encodeURIComponent(tmdbKey)}`;
+          const hdrs: Record<string, string> = { Accept: 'application/json' };
+          if (tmdbToken) hdrs['Authorization'] = `Bearer ${tmdbToken}`;
+          const seasonRes = await fetch(seasonUrl, { headers: hdrs, signal: controller.signal });
+          if (seasonRes.ok) {
+            const seasonJson = (await seasonRes.json()) as {
+              episodes?: Array<{
+                episode_number?: number;
+                name?: string;
+                overview?: string;
+                runtime?: number;
+                still_path?: string;
+              }>;
+            };
+            for (const ep of seasonJson.episodes || []) {
+              const num = Number(ep.episode_number);
+              if (!Number.isFinite(num) || num <= 0) continue;
+              episodes[num] = {
+                title: ep.name ? ep.name.trim() : undefined,
+                summary: ep.overview ? stripHtmlPlainText(ep.overview) : undefined,
+                runtimeMin:
+                  typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
+                stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
               };
-              for (const ep of seasonJson.episodes || []) {
-                const num = Number(ep.episode_number);
-                if (!Number.isFinite(num) || num <= 0) continue;
-                episodes[num] = {
-                  title: ep.name ? ep.name.trim() : undefined,
-                  summary: ep.overview ? stripHtmlPlainText(ep.overview) : undefined,
-                  runtimeMin:
-                    typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
-                  stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
-                };
-              }
-              if (Object.keys(episodes).length > 0) {
-                return new Response(JSON.stringify({ ok: true, source: 'tmdb', episodes }), {
-                  status: 200,
-                  headers: {
-                    'Content-Type': 'application/json; charset=utf-8',
-                    'Cache-Control': 'public, max-age=86400',
-                    ...CORS_HEADERS,
-                  },
-                });
-              }
+            }
+            if (Object.keys(episodes).length > 0) {
+              return new Response(JSON.stringify({ ok: true, source: 'tmdb', episodes }), {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  'Cache-Control': 'public, max-age=86400',
+                  ...CORS_HEADERS,
+                },
+              });
             }
           }
         }
@@ -126,55 +136,79 @@ export async function onRequestGet(context: {
       }
     }
 
-    // 2. TVMaze Singlesearch + Embedded Episodes
+    // 2. TVMaze Singlesearch + Fuzzy search fallback + Embedded Episodes
     try {
-      const tvmazeRes = await fetch(
-        `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed=episodes`,
+      let tvShowId: number | undefined;
+      let showRuntime: number | undefined;
+
+      const singleRes = await fetch(
+        `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}`,
         { signal: controller.signal }
       );
-      if (tvmazeRes.ok) {
-        const showJson = (await tvmazeRes.json()) as {
-          runtime?: number;
-          _embedded?: {
-            episodes?: Array<{
-              season?: number;
-              number?: number;
-              name?: string;
-              summary?: string;
-              runtime?: number;
-              image?: { medium?: string; original?: string };
-            }>;
-          };
-        };
-        const allEps = showJson?._embedded?.episodes || [];
-        const seasonEps = allEps.filter((e) => Number(e.season || 1) === rawSeason);
-        const list = seasonEps.length > 0 ? seasonEps : allEps;
-        for (const ep of list) {
-          const num = Number(ep.number);
-          if (!Number.isFinite(num) || num <= 0) continue;
-          const summaryText = ep.summary ? stripHtmlPlainText(ep.summary) : '';
-          const runtimeVal =
-            typeof ep.runtime === 'number' && ep.runtime > 0
-              ? Math.round(ep.runtime)
-              : typeof showJson.runtime === 'number' && showJson.runtime > 0
-              ? Math.round(showJson.runtime)
-              : undefined;
-          episodes[num] = {
-            title: ep.name ? ep.name.trim() : undefined,
-            summary: summaryText || undefined,
-            runtimeMin: runtimeVal,
-            stillUrl: ep.image?.medium || ep.image?.original || undefined,
-          };
+      if (singleRes.ok) {
+        const showObj = (await singleRes.json()) as { id?: number; runtime?: number };
+        if (showObj?.id) {
+          tvShowId = showObj.id;
+          showRuntime = showObj.runtime;
         }
-        if (Object.keys(episodes).length > 0) {
-          return new Response(JSON.stringify({ ok: true, source: 'tvmaze', episodes }), {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/json; charset=utf-8',
-              'Cache-Control': 'public, max-age=86400',
-              ...CORS_HEADERS,
-            },
-          });
+      }
+
+      if (!tvShowId) {
+        const fuzzyRes = await fetch(
+          `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(queryTitle)}`,
+          { signal: controller.signal }
+        );
+        if (fuzzyRes.ok) {
+          const fuzzyList = (await fuzzyRes.json()) as Array<{ show?: { id?: number; runtime?: number } }>;
+          if (fuzzyList?.[0]?.show?.id) {
+            tvShowId = fuzzyList[0].show.id;
+            showRuntime = fuzzyList[0].show.runtime;
+          }
+        }
+      }
+
+      if (tvShowId) {
+        const epsRes = await fetch(`https://api.tvmaze.com/shows/${tvShowId}/episodes`, {
+          signal: controller.signal,
+        });
+        if (epsRes.ok) {
+          const allEps = (await epsRes.json()) as Array<{
+            season?: number;
+            number?: number;
+            name?: string;
+            summary?: string;
+            runtime?: number;
+            image?: { medium?: string; original?: string };
+          }>;
+          const seasonEps = allEps.filter((e) => Number(e.season || 1) === rawSeason);
+          const list = seasonEps.length > 0 ? seasonEps : allEps;
+          for (const ep of list) {
+            const num = Number(ep.number);
+            if (!Number.isFinite(num) || num <= 0) continue;
+            const summaryText = ep.summary ? stripHtmlPlainText(ep.summary) : '';
+            const runtimeVal =
+              typeof ep.runtime === 'number' && ep.runtime > 0
+                ? Math.round(ep.runtime)
+                : typeof showRuntime === 'number' && showRuntime > 0
+                ? Math.round(showRuntime)
+                : undefined;
+            episodes[num] = {
+              title: ep.name ? ep.name.trim() : undefined,
+              summary: summaryText || undefined,
+              runtimeMin: runtimeVal,
+              stillUrl: ep.image?.medium || ep.image?.original || undefined,
+            };
+          }
+          if (Object.keys(episodes).length > 0) {
+            return new Response(JSON.stringify({ ok: true, source: 'tvmaze', episodes }), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'public, max-age=86400',
+                ...CORS_HEADERS,
+              },
+            });
+          }
         }
       }
     } catch {

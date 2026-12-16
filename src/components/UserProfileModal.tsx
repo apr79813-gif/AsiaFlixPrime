@@ -76,6 +76,11 @@ import {
   removeWatchTimestampItem,
   resolveOfflineCachedStream,
   setAutoSkipIntroPref,
+  getGamificationState,
+  saveGamificationState,
+  checkAndUnlockThemesAndBadges,
+  GamificationState,
+  GAMIFICATION_UPDATED_EVENT,
 } from '../services/vipPlayerHelper';
 import { openTelegramDeepLink } from '../services/videoEditsService';
 import {
@@ -643,6 +648,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   // Live synced sections
   const [vipStats, setVipStats] = useState<VipStats>(() => getVipStats());
+  const [gamification, setGamification] = useState<GamificationState>(() => checkAndUnlockThemesAndBadges());
+
+  useEffect(() => {
+    const handleGamification = (e: Event) => {
+      const detail = (e as CustomEvent).detail as GamificationState;
+      if (detail) setGamification(detail);
+      else setGamification(getGamificationState());
+    };
+    window.addEventListener(GAMIFICATION_UPDATED_EVENT, handleGamification);
+    return () => window.removeEventListener(GAMIFICATION_UPDATED_EVENT, handleGamification);
+  }, []);
   const [likedClips, setLikedClips] = useState<StoredLikedClip[]>(() => getLikedClipsList());
   const [watchMap, setWatchMap] = useState<Record<string, WatchTimestampEntry>>(() =>
     getWatchTimestamps()
@@ -3053,6 +3069,72 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <div className="min-w-0 leading-tight">
                     <div className="text-sm sm:text-lg font-black text-white">{watchTimeLabel}</div>
                     <p className="text-[10px] sm:text-[10.5px] font-semibold text-zinc-400 whitespace-nowrap">{t('watchTime')}</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* GAMIFICATION & UNLOCKABLE THEMES CARD */}
+              <div className="rounded-2xl bg-[#10111a] border border-white/15 p-4 space-y-3.5 shadow-lg">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">🔥</span>
+                    <div>
+                      <h4 className="text-sm font-black text-white">Watch Streak & Themes</h4>
+                      <p className="text-[11px] text-zinc-400">Keep daily watch streak to unlock Seoul Neon, Rainy Cafe & Retro 90s!</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-base font-black text-amber-400">{gamification.watchStreakDays} Days</div>
+                    <div className="text-[10px] text-zinc-500 font-bold">Best: {gamification.bestStreakDays}d · Quiz Wins: {gamification.quizWinsCount}</div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t border-white/10">
+                  <span className="text-xs font-bold text-zinc-300">Unlockable Visual Themes:</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      { id: 'default', label: 'Default', desc: 'Classic Dark', unlocked: true },
+                      { id: 'seoul_neon', label: 'Seoul Neon', desc: '3-Day Streak / 1 Quiz', unlocked: gamification.unlockedThemeIds.includes('seoul_neon') },
+                      { id: 'rainy_cafe', label: 'Rainy Cafe', desc: '5-Day Streak / 2 Quiz', unlocked: gamification.unlockedThemeIds.includes('rainy_cafe') },
+                      { id: 'retro_90s', label: 'Retro 90s', desc: '7-Day Streak / 3 Quiz', unlocked: gamification.unlockedThemeIds.includes('retro_90s') },
+                    ].map((th) => {
+                      const isActive = gamification.activeVisualTheme === th.id;
+                      return (
+                        <button
+                          key={th.id}
+                          disabled={!th.unlocked}
+                          onClick={() => {
+                            const next = { ...gamification, activeVisualTheme: th.id as any };
+                            setGamification(next);
+                            saveGamificationState(next);
+                            try {
+                              document.documentElement.setAttribute('data-theme', th.id);
+                            } catch {}
+                          }}
+                          className={`p-2.5 rounded-xl border text-left transition-all relative ${
+                            isActive
+                              ? 'bg-[#e50914]/25 border-[#e50914] text-white shadow-[0_0_15px_rgba(229,9,20,0.4)]'
+                              : th.unlocked
+                              ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/15 text-zinc-200 cursor-pointer'
+                              : 'bg-black/40 border-white/5 text-zinc-600 opacity-60 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="text-xs font-black truncate">{th.label}</div>
+                          <div className="text-[10px] text-zinc-400 truncate">{th.unlocked ? (isActive ? 'Active Theme' : 'Tap to Equip') : th.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t border-white/10">
+                  <span className="text-xs font-bold text-zinc-300">Unlocked Badges:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {gamification.unlockedBadges.map((b) => (
+                      <span key={b} className="px-2.5 py-1 rounded-full bg-white/[0.07] border border-white/15 text-white text-[11px] font-black inline-flex items-center gap-1 shadow">
+                        {b}
+                      </span>
+                    ))}
                   </div>
                 </div>
               </div>

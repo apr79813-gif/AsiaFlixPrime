@@ -152,6 +152,12 @@ export function isBlockedImageHost(url?: string): boolean {
   try {
     const host = new URL(clean).hostname.toLowerCase();
     return (
+      host === 'i.ibb.co' ||
+      host === 'ibb.co' ||
+      host.endsWith('.ibb.co') ||
+      host === 'i.postimg.cc' ||
+      host === 'postimg.cc' ||
+      host.endsWith('.postimg.cc') ||
       host === 'files.catbox.moe' ||
       host === 'catbox.moe' ||
       host.endsWith('.catbox.moe') ||
@@ -171,19 +177,18 @@ export function resolveDisplayImageUrl(url?: string): string {
     resolved &&
     !isPermanentVaultUrl(resolved) &&
     isBlockedImageHost(resolved) &&
-    !resolved.includes('/api/image-proxy')
+    !resolved.includes('wsrv.nl')
   ) {
-    return `/api/image-proxy?url=${encodeURIComponent(resolved)}`;
+    return `https://wsrv.nl/?url=${encodeURIComponent(resolved)}&output=webp&n=-1&q=82`;
   }
   return resolved;
 }
 
 /**
  * Deterministic 4-stage image URL chain across every image field provided:
- * Stage 0: Healthy Supabase Vault URL (if any) OR smart initial URL (proxy for hotlink-blocked hosts, direct otherwise)
+ * Stage 0: wsrv.nl WebP CDN (FIRST for ImgBB/PostImg/Catbox to prevent half-black truncated images in India)
  * Stage 1: /api/image-proxy?url=<encodedOriginal>
- * Stage 2: https://wsrv.nl/?url=<encodedOriginal>&output=webp&n=-1
- * Stage 3: Remaining direct URL / next series artwork field (poster, backdrop, etc.)
+ * Stage 2: Raw / direct original URL
  */
 export function buildImageFallbackCandidates(
   rawUrls: Array<string | undefined | null>,
@@ -199,7 +204,7 @@ export function buildImageFallbackCandidates(
     out.push(clean);
   };
 
-  const wsrvSuffix = options?.wsrvSuffix || '&output=webp&n=-1';
+  const wsrvSuffix = options?.wsrvSuffix || '&output=webp&n=-1&q=82';
 
   for (const rawInput of rawUrls) {
     const raw = (rawInput || '').trim();
@@ -221,29 +226,28 @@ export function buildImageFallbackCandidates(
       push(vaulted);
     }
 
-    const proxyImmediately = isBlockedImageHost(raw) && !raw.includes('/api/image-proxy');
-    const proxyUrl = `/api/image-proxy?url=${encodeURIComponent(raw)}`;
     const wsrvUrl = !raw.includes('wsrv.nl')
       ? `https://wsrv.nl/?url=${encodeURIComponent(raw)}${wsrvSuffix}`
-      : '';
+      : raw;
+    const proxyUrl = `/api/image-proxy?url=${encodeURIComponent(raw)}`;
 
     if (isPermanentVaultUrl(raw)) {
       if (!FAILED_VAULT_URLS.has(raw)) {
         push(raw);
       }
       push(proxyUrl);
-      if (wsrvUrl) push(wsrvUrl);
+      push(wsrvUrl);
       continue;
     }
 
-    if (proxyImmediately) {
+    if (isBlockedImageHost(raw)) {
+      push(wsrvUrl);
       push(proxyUrl);
-      if (wsrvUrl) push(wsrvUrl);
       push(raw);
     } else {
+      push(wsrvUrl);
       push(raw);
       push(proxyUrl);
-      if (wsrvUrl) push(wsrvUrl);
     }
   }
 

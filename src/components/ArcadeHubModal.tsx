@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Gamepad2, Sparkles, RefreshCw, Trophy } from 'lucide-react';
 import { DramaItem } from '../types/drama';
+import { recordQuizWinGamification } from '../services/vipPlayerHelper';
 
 interface ArcadeHubModalProps {
   isOpen: boolean;
@@ -61,8 +62,14 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
         newCards[i1].matched = true;
         newCards[i2].matched = true;
         setCards([...newCards]);
-        setMatches((m) => m + 1);
+        const nextMatches = matches + 1;
+        setMatches(nextMatches);
         setFlippedIndices([]);
+        if (nextMatches === 6) {
+          try {
+            recordQuizWinGamification();
+          } catch {}
+        }
       } else {
         setTimeout(() => {
           newCards[i1].flipped = false;
@@ -119,7 +126,8 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
     if (selectedOption !== null) return;
     setSelectedOption(opt);
     const isCorrect = opt === defaultQuiz[quizIndex].answer;
-    if (isCorrect) setQuizScore((s) => s + 20);
+    const nextScore = isCorrect ? quizScore + 20 : quizScore;
+    if (isCorrect) setQuizScore(nextScore);
 
     setTimeout(() => {
       if (quizIndex + 1 < defaultQuiz.length) {
@@ -127,6 +135,11 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
         setSelectedOption(null);
       } else {
         setQuizFinished(true);
+        if (nextScore >= 60) {
+          try {
+            recordQuizWinGamification();
+          } catch {}
+        }
       }
     }, 1000);
   };

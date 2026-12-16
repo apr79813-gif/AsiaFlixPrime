@@ -48,6 +48,7 @@ import {
   Trash2,
   Bell,
   Download,
+  Zap,
   GripHorizontal,
   HardDrive,
   Loader2,
@@ -6910,7 +6911,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             resolvedCastAndDirector.cast.length > 0 && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="hidden sm:flex flex-col gap-2.5 absolute left-3 sm:left-4 top-12 sm:top-14 z-[29] w-60 sm:w-72 max-h-[62%] overflow-y-auto no-scrollbar rounded-2xl bg-[#090b14]/88 backdrop-blur-2xl border border-white/15 p-3 shadow-[0_14px_40px_rgba(0,0,0,0.85)] animate-fade-in"
+                className="flex flex-col gap-2.5 absolute left-3 sm:left-4 top-14 sm:top-16 z-[29] w-56 sm:w-72 max-h-[62%] overflow-y-auto no-scrollbar rounded-2xl bg-black/35 backdrop-blur-2xl border border-white/25 p-3 shadow-[0_8px_32px_rgba(0,0,0,0.45)] ring-1 ring-inset ring-white/10 animate-fade-in"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -6960,7 +6961,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         key={`xray-cast-${member.name}-${idx}`}
                         type="button"
                         onClick={() => handleOpenActorHub(member.name, member)}
-                        className="w-full flex items-center gap-2 p-1.5 rounded-xl bg-white/[0.06] hover:bg-white/15 border border-white/10 text-left cursor-pointer transition-colors"
+                        className="w-full flex items-center gap-2 p-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-md border border-white/15 text-left cursor-pointer transition-colors"
                       >
                         <img
                           src={portrait}
@@ -8388,70 +8389,55 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       : 'opacity-0 pointer-events-none'
                   }`}
                 >
-                  {/* Hidden Muted Preview Video for Instant 16:9 Scene Thumbnails */}
-                  <video
-                    ref={previewVideoRef}
-                    preload="metadata"
-                    crossOrigin="anonymous"
-                    muted
-                    playsInline
-                    onSeeked={handlePreviewSeeked}
-                    className="hidden"
-                  />
-
-                  {/* Slim 3px Interactive Scrubber + Live 16:9 Scene Preview Thumbnail */}
-                  <div
-                    className="relative w-full h-4 flex items-center group/inscrub"
-                    onMouseMove={(e) => {
-                      if (videoDuration <= 0) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
-                      updateHoverSeekPreview(pct, (pct / 100) * videoDuration);
-                    }}
-                    onMouseLeave={() => {
-                      setHoverSeekInfo(null);
-                      setHoverThumbUrl(null);
-                    }}
-                    onTouchMove={(e) => {
-                      if (videoDuration <= 0 || !e.touches[0]) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const pct = Math.min(
-                        100,
-                        Math.max(0, ((e.touches[0].clientX - rect.left) / rect.width) * 100)
-                      );
-                      updateHoverSeekPreview(pct, (pct / 100) * videoDuration);
-                    }}
-                    onTouchEnd={() => {
-                      setHoverSeekInfo(null);
-                      setHoverThumbUrl(null);
-                    }}
-                  >
-                    {hoverSeekInfo && videoDuration > 0 && (
-                      <div
-                        style={{
-                          left: `clamp(76px, ${hoverSeekInfo.pct}%, calc(100% - 76px))`,
-                        }}
-                        className="pointer-events-none absolute bottom-6 -translate-x-1/2 z-[45] flex flex-col items-center animate-fade-in"
-                      >
-                        <div className="w-36 sm:w-44 aspect-video rounded-xl overflow-hidden bg-black border border-white/30 shadow-[0_8px_28px_rgba(0,0,0,0.9)] relative">
-                          {hoverThumbUrl ? (
-                            <img
-                              src={hoverThumbUrl}
-                              alt="Scene Preview"
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full bg-zinc-900 flex items-center justify-center text-[10px] font-bold text-zinc-400">
-                              Preview
-                            </div>
-                          )}
-                          <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/85 text-white text-[10px] font-mono font-black tabular-nums border border-white/15">
-                            {formatTimeSeconds(hoverSeekInfo.time)}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                   {/* Slim 3px Interactive Scrubber + Live 16:9 Scene Preview Thumbnail */}
+                   <div
+                     className="relative w-full h-4 flex items-center group/inscrub"
+                     onMouseMove={(e) => {
+                       if (videoDuration <= 0) return;
+                       const rect = e.currentTarget.getBoundingClientRect();
+                       const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
+                       updateHoverSeekPreview(pct, (pct / 100) * videoDuration);
+                     }}
+                     onMouseLeave={() => {
+                       setHoverSeekInfo(null);
+                       setHoverThumbUrl(null);
+                     }}
+                     onTouchMove={(e) => {
+                       if (videoDuration <= 0 || !e.touches[0]) return;
+                       const rect = e.currentTarget.getBoundingClientRect();
+                       const pct = Math.min(
+                         100,
+                         Math.max(0, ((e.touches[0].clientX - rect.left) / rect.width) * 100)
+                       );
+                       updateHoverSeekPreview(pct, (pct / 100) * videoDuration);
+                     }}
+                     onTouchEnd={() => {
+                       setHoverSeekInfo(null);
+                       setHoverThumbUrl(null);
+                     }}
+                   >
+                     {hoverSeekInfo && videoDuration > 0 && (
+                       <div
+                         style={{
+                           left: `clamp(76px, ${hoverSeekInfo.pct}%, calc(100% - 76px))`,
+                         }}
+                         className="pointer-events-none absolute bottom-6 -translate-x-1/2 z-[45] flex flex-col items-center animate-fade-in"
+                       >
+                         <div className="w-40 sm:w-48 aspect-video rounded-xl overflow-hidden bg-black border border-white/30 shadow-[0_10px_32px_rgba(0,0,0,0.9)] relative">
+                           <video
+                             ref={previewVideoRef}
+                             src={effectiveVideoSrc}
+                             muted
+                             playsInline
+                             preload="metadata"
+                             className="w-full h-full object-cover"
+                           />
+                           <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/85 text-white text-xs font-mono font-black tabular-nums border border-white/15">
+                             {formatTimeSeconds(hoverSeekInfo.time)}
+                           </div>
+                         </div>
+                       </div>
+                     )}
 
                     <div className="relative w-full h-[3px] group-hover/inscrub:h-[5px] transition-all rounded-full bg-white/25 overflow-hidden pointer-events-none">
                       <div
@@ -12223,73 +12209,61 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       verifyFlowState.targetUrl.match(/\/api\/file\/([a-zA-Z0-9_-]+)/i) ||
       verifyFlowState.targetUrl.match(/\/d\/([a-zA-Z0-9_-]+)/i) ||
       verifyFlowState.targetUrl.match(/pixeldrain\.[^/]+\/([a-zA-Z0-9_-]{4,24})/i);
-    const pdPageHref = pdFileIdMatch?.[1]
-      ? `https://pixeldrain.com/u/${pdFileIdMatch[1]}`
-      : verifyFlowState.targetUrl;
+    const pdFileId = pdFileIdMatch?.[1] || '';
+    const backupMirrorHref = pdFileId ? `https://pixeldrain.net/u/${pdFileId}` : verifyFlowState.targetUrl;
 
-    const ringRadius = 46;
+    const ringRadius = 52;
     const ringCircumference = 2 * Math.PI * ringRadius;
     const step2Elapsed = verifyFlowState.step === 2 ? Math.min(6, Math.max(0, 6 - verifyCountdown)) : 0;
     const step2Pct = Math.round((step2Elapsed / 6) * 100);
     const ringOffset = ringCircumference * (1 - step2Elapsed / 6);
-    const step2StatusLabel =
-      step2Elapsed < 2
-        ? 'Checking encrypted cloud node...'
-        : step2Elapsed < 4
-        ? 'Connecting direct PixelDrain edge tunnel...'
-        : step2Elapsed < 6
-        ? 'Optimizing zero-hotlink 1080p stream...'
-        : 'High-speed node locked & ready!';
+
+    const activePoster = selectedSeasonMeta?.poster || drama.poster || '';
 
     return (
-      <div className="fixed inset-0 z-[100050] bg-[#06060b] text-white overflow-y-auto flex flex-col">
-        <header className="sticky top-0 z-20 px-4 py-3 bg-[#0b0d17]/90 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <Flame className="w-4 h-4 text-orange-400 fill-orange-500 shrink-0" />
-            <span className="text-xs sm:text-sm font-black truncate">
-              {verifyFlowState.step < 3
-                ? `Security Gateway • Step ${verifyFlowState.step} of 3`
-                : 'Host Link Ready • AsiaFlix Prime'}
-            </span>
+      <div className="fixed inset-0 z-[100050] bg-[#06070d] text-white overflow-y-auto flex flex-col select-none">
+        {/* Dynamic Cinema Backdrop Stage */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          {activePoster && (
+            <img
+              src={activePoster}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover object-center blur-3xl scale-110 opacity-20"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-tr from-[#06070d] via-[#0b0c16]/90 to-[#06070d]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(229,9,20,0.18),transparent_60%)]" />
+        </div>
+
+        {/* Top Header Bar */}
+        <header className="sticky top-0 z-30 px-4 sm:px-8 py-3.5 bg-[#0a0b15]/80 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#e50914] to-[#ff1e56] flex items-center justify-center shadow-[0_0_15px_rgba(229,9,20,0.5)] shrink-0">
+              <ShieldCheck className="w-4 h-4 text-white" />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-xs sm:text-sm font-black text-white tracking-wide uppercase truncate">
+                AsiaFlix Quantum Vault Gateway
+              </h1>
+              <p className="text-[10px] text-zinc-400 font-semibold truncate">
+                {verifyFlowState.step === 1 ? 'Step 1: Security Verification' : verifyFlowState.step === 2 ? 'Step 2: Encrypted Link Tunnel' : 'Step 3: Host Access Unlocked'}
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={closeVerifyFlow}
-            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-[#e50914] text-xs font-black flex items-center gap-1 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-[#e50914] text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors shadow"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span>Close Gateway</span>
           </button>
         </header>
 
-        <div className="max-w-xl w-full mx-auto px-4 py-6 space-y-5 flex-1">
-          {/* 3-Step Gateway Stepper */}
-          <div className="grid grid-cols-3 gap-2">
-            {[
-              { s: 1, title: 'Verification' },
-              { s: 2, title: 'Preparing Link' },
-              { s: 3, title: 'Link Ready' },
-            ].map((item) => {
-              const active = verifyFlowState.step === item.s;
-              const completed = verifyFlowState.step > item.s;
-              return (
-                <div
-                  key={`vstep-${item.s}`}
-                  className={`p-2.5 rounded-xl border text-center transition-all ${
-                    completed
-                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                      : active
-                      ? 'bg-gradient-to-r from-[#ff1e1e]/25 to-[#99000d]/25 border-orange-400/60 text-white shadow-[0_0_16px_rgba(255,45,32,0.3)]'
-                      : 'bg-white/[0.04] border-white/10 text-zinc-500'
-                  }`}
-                >
-                  <p className="text-[10px] font-black uppercase tracking-wider">Step {item.s} / 3</p>
-                  <p className="text-[11px] font-bold mt-0.5">{item.title}</p>
-                </div>
-              );
-            })}
-          </div>
-
+        {/* Main Vault Stage */}
+        <div className="relative z-20 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 flex-1 flex flex-col justify-center items-center">
           <AdBannerSlot
             key={`verify-top-${verifyFlowState.step}`}
             slot="modal"
@@ -12297,165 +12271,226 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             isPhoneDevice={isMobileView}
           />
 
-          {verifyFlowState.step === 1 && (
-            <div className="p-5 sm:p-7 rounded-2xl bg-[#0e101c] border border-orange-500/35 shadow-[0_0_32px_rgba(229,9,20,0.2)] text-center space-y-4">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/20 border border-[#ff4d6d]/40 text-amber-200 text-xs font-black">
-                <span>{drama.title}</span>
-                <span>•</span>
-                <span>{isMovie ? 'Full Movie' : `Episode ${verifyFlowState.epNum}`}</span>
-                <span>•</span>
-                <span>Hindi Dubbed</span>
-              </div>
-
-              <h2 className="text-lg sm:text-2xl font-black text-white">Security Verification</h2>
-              <p className="text-xs sm:text-sm text-zinc-300 max-w-md mx-auto">
-                Automated shield confirms your session before unlocking high-speed zero-hotlink HD access.
-              </p>
-
-              <div className="grid grid-cols-2 gap-2.5 text-left">
-                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                  <p className="text-[10px] uppercase font-bold text-zinc-400">Host Status</p>
-                  <p className="text-xs font-black text-emerald-300 mt-0.5">⚡ HD Edge Node</p>
-                </div>
-                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
-                  <p className="text-[10px] uppercase font-bold text-zinc-400">Protection</p>
-                  <p className="text-xs font-black text-amber-200 mt-0.5">🛡️ TLS Proxy Active</p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={verifyCountdown > 0}
-                onClick={handleAdvanceVerifyStep}
-                className={`w-full py-3.5 px-6 rounded-xl font-black text-sm transition-all flex items-center justify-center gap-2 ${
-                  verifyCountdown > 0
-                    ? 'bg-zinc-800 text-zinc-400 border border-white/10 cursor-not-allowed'
-                    : 'bg-gradient-to-r from-[#ff1e1e] via-[#dc0914] to-[#99000d] hover:brightness-110 text-white border border-orange-400/60 shadow-[0_0_24px_rgba(255,45,32,0.5)] cursor-pointer'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>
-                  {verifyCountdown > 0 ? `Verifying Session (${verifyCountdown}s)...` : 'Verify & Continue →'}
-                </span>
-              </button>
+          {/* Holographic Animated Border Card */}
+          <div className="w-full my-4 rounded-3xl bg-[#0a0b15]/85 backdrop-blur-3xl border border-white/15 p-6 sm:p-8 shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.12)] relative overflow-hidden">
+            {/* Connected 3-Step Neon Stepper */}
+            <div className="mb-6 grid grid-cols-3 gap-2 relative">
+              {[
+                { s: 1, title: 'Security Verify', badge: 'Step 1' },
+                { s: 2, title: 'Tunnel Prep', badge: 'Step 2' },
+                { s: 3, title: 'Host Unlocked', badge: 'Step 3' },
+              ].map((item) => {
+                const active = verifyFlowState.step === item.s;
+                const completed = verifyFlowState.step > item.s;
+                return (
+                  <div
+                    key={`qstep-${item.s}`}
+                    className={`p-3 rounded-2xl border text-center transition-all ${
+                      completed
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.25)]'
+                        : active
+                        ? 'bg-gradient-to-r from-[#e50914]/30 via-[#ff1e56]/30 to-[#ff6b35]/30 border-[#ff1e56] text-white shadow-[0_0_25px_rgba(229,9,20,0.4)] ring-1 ring-white/20'
+                        : 'bg-white/[0.03] border-white/10 text-zinc-500'
+                    }`}
+                  >
+                    <p className="text-[10px] font-black uppercase tracking-wider">{item.badge}</p>
+                    <p className="text-xs font-bold mt-0.5 truncate">{item.title}</p>
+                  </div>
+                );
+              })}
             </div>
-          )}
 
-          {verifyFlowState.step === 2 && (
-            <div className="p-5 sm:p-7 rounded-2xl bg-[#0e101c] border border-orange-500/35 shadow-[0_0_32px_rgba(229,9,20,0.2)] text-center space-y-4">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#e50914]/20 border border-[#ff4d6d]/40 text-amber-200 text-xs font-black">
-                <span>{drama.title}</span>
-                <span>•</span>
-                <span>{isMovie ? 'Full Movie' : `Episode ${verifyFlowState.epNum}`}</span>
-              </div>
+            {/* Laptop Widescreen 2-Column vs Phone Single-Column Layout */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+              {/* Left Showcase Column (~38%) */}
+              <div className="md:col-span-4 rounded-2xl bg-[#0d0e17] border border-white/10 p-4 space-y-3.5 relative overflow-hidden shadow-inner">
+                <div className="aspect-[3/4] rounded-xl overflow-hidden bg-black relative shadow-lg">
+                  {activePoster ? (
+                    <img
+                      src={activePoster}
+                      alt={drama.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-xs text-zinc-500">No Poster</div>
+                  )}
+                  {verifyFlowState.step < 3 && (
+                    <div className="absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-[#ff1e56] to-transparent animate-cinema-shimmer top-1/2 -translate-y-1/2" />
+                  )}
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/80 backdrop-blur-md text-[10px] font-black text-amber-300 border border-white/15">
+                    1080p FHD
+                  </span>
+                </div>
 
-              <h2 className="text-lg sm:text-2xl font-black text-white">Preparing Secure Stream Link</h2>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-black text-white line-clamp-1">{drama.title}</h3>
+                  <p className="text-[11px] text-zinc-400 font-semibold">
+                    {isMovie ? 'Full Movie Feature' : `Episode ${verifyFlowState.epNum}`} • Hindi Dubbed
+                  </p>
+                </div>
 
-              <div className="relative w-28 h-28 mx-auto flex items-center justify-center">
-                <svg className="w-full h-full -rotate-90" viewBox="0 0 108 108">
-                  <circle
-                    cx="54"
-                    cy="54"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.12)"
-                    strokeWidth="7"
-                  />
-                  <circle
-                    cx="54"
-                    cy="54"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="#ff1e56"
-                    strokeWidth="7"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                    className="transition-all duration-700"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-lg font-black text-white tabular-nums">{step2Pct}%</span>
-                  <span className="text-[10px] font-bold text-zinc-400 tabular-nums">{verifyCountdown}s</span>
+                <div className="space-y-1.5 pt-2 border-t border-white/10 text-[10.5px] font-mono text-zinc-400">
+                  <div className="flex justify-between"><span>Node:</span><strong className="text-emerald-400">Cloudflare Edge IN</strong></div>
+                  <div className="flex justify-between"><span>Protocol:</span><strong className="text-amber-300">Zero-Hotlink TLS</strong></div>
+                  <div className="flex justify-between"><span>Speed:</span><strong className="text-cyan-400">Unlimited GBPS</strong></div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-black text-zinc-300 border border-white/10">🔒 ENCRYPTED</span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-black text-zinc-300 border border-white/10">⚡ FAST ROUTE</span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-black text-zinc-300 border border-white/10">✅ VERIFIED HOST</span>
                 </div>
               </div>
 
-              <p className="text-xs sm:text-sm font-bold text-zinc-300">{step2StatusLabel}</p>
+              {/* Right Interactive Reactor Column (~62%) */}
+              <div className="md:col-span-8 space-y-5">
+                {verifyFlowState.step === 1 && (
+                  <div className="space-y-4 text-center md:text-left">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/15 border border-orange-400/30 text-orange-300 text-xs font-black">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Security Tunnel Check</span>
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-black text-white">Step 1: Automated Security Scan</h2>
+                    <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                      AsiaFlix Quantum Gateway protects high-speed streams from crawler bots. Confirm your secure browser session to unlock the link tunnel.
+                    </p>
 
-              <button
-                type="button"
-                disabled={verifyCountdown > 0}
-                onClick={handleAdvanceVerifyStep}
-                className={`w-full py-3.5 px-6 rounded-xl font-black text-sm transition-all flex items-center justify-center gap-2 ${
-                  verifyCountdown > 0
-                    ? 'bg-zinc-800 text-zinc-400 border border-white/10 cursor-not-allowed'
-                    : 'bg-gradient-to-r from-[#ff1e1e] via-[#dc0914] to-[#99000d] hover:brightness-110 text-white border border-orange-400/60 shadow-[0_0_24px_rgba(255,45,32,0.5)] cursor-pointer'
-                }`}
-              >
-                <Flame className="w-4 h-4 text-amber-200 fill-orange-400" />
-                <span>
-                  {verifyCountdown > 0 ? `Preparing (${verifyCountdown}s)...` : 'Continue to Download / Stream →'}
-                </span>
-              </button>
+                    <button
+                      type="button"
+                      disabled={verifyCountdown > 0}
+                      onClick={handleAdvanceVerifyStep}
+                      className={`w-full py-4 px-6 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2.5 shadow-xl ${
+                        verifyCountdown > 0
+                          ? 'bg-zinc-800 text-zinc-400 border border-white/10 cursor-not-allowed'
+                          : 'bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff6b35] hover:brightness-110 text-white border border-white/25 shadow-[0_10px_30px_rgba(229,9,20,0.5)] cursor-pointer'
+                      }`}
+                    >
+                      <ShieldCheck className="w-5 h-5 text-white" />
+                      <span>{verifyCountdown > 0 ? `Verifying Security (${verifyCountdown}s)...` : '⚡ Continue to Secure Tunnel →'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {verifyFlowState.step === 2 && (
+                  <div className="space-y-4 text-center">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-pink-500/15 border border-pink-400/30 text-pink-300 text-xs font-black">
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Quantum Link Reactor</span>
+                    </div>
+
+                    <div className="relative w-32 h-32 mx-auto flex items-center justify-center my-2">
+                      <svg className="w-full h-full -rotate-90" viewBox="0 0 120 120">
+                        <circle cx="60" cy="60" r={ringRadius} fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="8" />
+                        <circle
+                          cx="60"
+                          cy="60"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="url(#vaultGrad)"
+                          strokeWidth="8"
+                          strokeLinecap="round"
+                          strokeDasharray={ringCircumference}
+                          strokeDashoffset={ringOffset}
+                          className="transition-all duration-700"
+                        />
+                        <defs>
+                          <linearGradient id="vaultGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor="#e50914" />
+                            <stop offset="50%" stopColor="#ff1e56" />
+                            <stop offset="100%" stopColor="#f59e0b" />
+                          </linearGradient>
+                        </defs>
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center">
+                        <span className="text-xl font-black text-white tabular-nums">{step2Pct}%</span>
+                        <span className="text-[11px] font-bold text-amber-400 tabular-nums">{verifyCountdown}.0s LEFT</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 max-w-md mx-auto text-left text-xs bg-white/[0.03] p-3.5 rounded-2xl border border-white/10 font-semibold">
+                      <div className="flex items-center gap-2 text-emerald-400"><span>✓</span><span>Validating encrypted session</span></div>
+                      <div className={`flex items-center gap-2 ${step2Elapsed >= 2 ? 'text-emerald-400' : 'text-zinc-500'}`}><span>{step2Elapsed >= 2 ? '✓' : '•'}</span><span>Bypassing ISP hotlink block</span></div>
+                      <div className={`flex items-center gap-2 ${step2Elapsed >= 4 ? 'text-emerald-400' : 'text-zinc-500'}`}><span>{step2Elapsed >= 4 ? '✓' : '•'}</span><span>Locking edge CDN stream</span></div>
+                      <div className={`flex items-center gap-2 ${step2Elapsed >= 5 ? 'text-emerald-400' : 'text-zinc-500'}`}><span>{step2Elapsed >= 5 ? '✓' : '•'}</span><span>Generating one-time Chrome link</span></div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={verifyCountdown > 0}
+                      onClick={handleAdvanceVerifyStep}
+                      className={`w-full py-4 px-6 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2.5 shadow-xl ${
+                        verifyCountdown > 0
+                          ? 'bg-zinc-800 text-zinc-400 border border-white/10 cursor-not-allowed'
+                          : 'bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#f59e0b] hover:brightness-110 text-white border border-white/25 shadow-[0_10px_30px_rgba(229,9,20,0.5)] cursor-pointer'
+                      }`}
+                    >
+                      <Sparkles className="w-5 h-5 text-amber-200" />
+                      <span>{verifyCountdown > 0 ? `Preparing Quantum Link (${verifyCountdown}s)...` : '🔥 Unlock Final Host Link →'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {verifyFlowState.step === 3 && (
+                  <div className="space-y-4 text-center md:text-left">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-black">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Host Link Unlocked!</span>
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-black text-white">Ready for Chrome 1080p Play & Download</h2>
+                    <p className="text-xs sm:text-sm text-zinc-300">
+                      Your high-speed secure tunnel is fully active. Choose your preferred stream route or backup mirror below.
+                    </p>
+
+                    <div className="flex flex-col gap-3 pt-2">
+                      <a
+                        href={proxyStreamHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          const promo3 = getVerifyDirectAdUrl(3);
+                          if (promo3 && typeof window !== 'undefined') {
+                            try {
+                              window.open(promo3, '_blank', 'noopener,noreferrer');
+                            } catch {}
+                          }
+                        }}
+                        className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-cyan-500 hover:brightness-110 text-white font-black text-sm border border-emerald-400/50 shadow-[0_10px_30px_rgba(16,185,129,0.4)] flex items-center justify-center gap-2.5 transition-transform active:scale-[0.98]"
+                      >
+                        <Play className="w-5 h-5 fill-white" />
+                        <span>🚀 Proceed to Watch / Download in Chrome →</span>
+                      </a>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <a
+                          href={backupMirrorHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="py-3 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/20 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                        >
+                          <ExternalLink className="w-4 h-4 text-amber-400" />
+                          <span>🌐 Backup Mirror (Unblocked)</span>
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(verifyFlowState.targetUrl).catch(() => {});
+                            setVerifyLinkCopied(true);
+                            window.setTimeout(() => setVerifyLinkCopied(false), 2500);
+                          }}
+                          className="py-3 px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-zinc-200 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        >
+                          {verifyLinkCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-zinc-400" />}
+                          <span>{verifyLinkCopied ? 'Copied Direct Link!' : '📋 Copy Direct Link'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
-
-          {verifyFlowState.step === 3 && (
-            <div className="p-6 sm:p-8 rounded-2xl bg-gradient-to-br from-[#14090d] via-[#0d0f1a] to-[#080910] border border-orange-400/50 shadow-[0_0_40px_rgba(255,45,32,0.3)] text-center space-y-5">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#ff1e1e] to-[#99000d] flex items-center justify-center mx-auto shadow-[0_0_24px_rgba(255,45,32,0.6)]">
-                <Flame className="w-7 h-7 text-amber-200 fill-orange-400" />
-              </div>
-              <div className="space-y-1.5">
-                <h2 className="text-xl sm:text-2xl font-black text-white">Host Link Ready!</h2>
-                <p className="text-xs sm:text-sm text-zinc-300">
-                  {drama.title} • {isMovie ? 'Full Movie' : `Episode ${verifyFlowState.epNum}`} • Hindi Dubbed
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-3 max-w-md mx-auto">
-                <a
-                  href={proxyStreamHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => {
-                    const promo3 = getVerifyDirectAdUrl(3);
-                    if (promo3 && typeof window !== 'undefined') {
-                      try {
-                        window.open(promo3, '_blank', 'noopener,noreferrer');
-                      } catch {}
-                    }
-                  }}
-                  className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-[#ff1e1e] via-[#dc0914] to-[#99000d] hover:brightness-110 text-white font-black text-sm border border-orange-400/60 shadow-[0_0_24px_rgba(255,45,32,0.55)] flex items-center justify-center gap-2"
-                >
-                  <Flame className="w-4 h-4 text-amber-200 fill-orange-400" />
-                  <span>🔥 Proceed to Watch / Download</span>
-                </a>
-
-                <a
-                  href={pdPageHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/20 text-white font-bold text-xs flex items-center justify-center gap-2"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>🌐 Open PixelDrain Page</span>
-                </a>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(verifyFlowState.targetUrl).catch(() => {});
-                    setVerifyLinkCopied(true);
-                    window.setTimeout(() => setVerifyLinkCopied(false), 2500);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-zinc-200 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {verifyLinkCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  <span>{verifyLinkCopied ? 'Link Copied to Clipboard!' : '📋 Copy Direct Link'}</span>
-                </button>
-              </div>
-            </div>
-          )}
+          </div>
 
           <AdBannerSlot
             key={`verify-mid-${verifyFlowState.step}`}

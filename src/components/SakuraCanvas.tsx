@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 
-export type ParticleMode = 'snow' | 'sakura' | 'embers' | 'off';
+export type ParticleMode = 'snow' | 'sakura' | 'embers' | 'seoul_neon' | 'rainy_cafe' | 'retro_90s' | 'off';
 
 interface SakuraCanvasProps {
   enabled?: boolean;
@@ -67,34 +67,36 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     window.addEventListener('resize', resize);
 
     const isMobileViewport = width < 768;
-    // Cap to 10 crisp particles on mobile for steady 60fps UI scroll, 20 on desktop
-    const count = isMobileViewport ? 10 : 20;
+    const count = isMobileViewport ? 10 : 22;
     const particles: FallingParticle[] = Array.from({ length: count }).map((_, i) => {
       let size = 4;
       if (mode === 'snow') {
-        // 6-point snowflakes: 3px to 6px; Netflix-red micro-sparks: 2px
         size = i % 4 === 0 ? 2 : 3 + Math.random() * 3;
       } else if (mode === 'sakura') {
-        // Crisp ruby-pink petals: 4px to 8px
         size = 4 + Math.random() * 4;
       } else if (mode === 'embers') {
-        // Crisp diamond sparks: 2px to 4px
         size = 2 + Math.random() * 2;
+      } else if (mode === 'seoul_neon') {
+        size = 3 + Math.random() * 5;
+      } else if (mode === 'rainy_cafe') {
+        size = 1.5 + Math.random() * 2.5;
+      } else if (mode === 'retro_90s') {
+        size = 2 + Math.random() * 3;
       }
 
       return {
         x: Math.random() * width,
         y: Math.random() * height,
         size,
-        vy: 0.65 + Math.random() * 0.85,
-        vxDrift: (Math.random() - 0.5) * 0.25,
+        vy: mode === 'rainy_cafe' ? 4.5 + Math.random() * 3.5 : 0.65 + Math.random() * 0.85,
+        vxDrift: mode === 'rainy_cafe' ? 0.35 : (Math.random() - 0.5) * 0.25,
         swayPhase: Math.random() * Math.PI * 2,
         swaySpeed: 0.015 + Math.random() * 0.02,
         swayAmp: 0.35 + Math.random() * 0.45,
         rotation: Math.random() * Math.PI * 2,
         rotSpeed: (Math.random() - 0.5) * 0.025,
         alpha: 0.55 + Math.random() * 0.35,
-        variant: i % 4 === 0 ? 'secondary' : 'primary',
+        variant: i % 3 === 0 ? 'secondary' : 'primary',
       };
     });
 
@@ -104,7 +106,6 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.rotate(p.rotation);
 
       if (p.variant === 'secondary') {
-        // Tiny 2px glowing Netflix-red micro-spark
         ctx.shadowColor = '#e50914';
         ctx.shadowBlur = isMobileViewport ? 0 : 5;
         ctx.fillStyle = `rgba(229, 9, 20, ${p.alpha.toFixed(2)})`;
@@ -116,7 +117,6 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
         ctx.closePath();
         ctx.fill();
       } else {
-        // Sharp 6-point geometric ice-crystal snowflake
         ctx.shadowColor = '#bae6fd';
         ctx.shadowBlur = isMobileViewport ? 0 : 4;
         ctx.strokeStyle = `rgba(224, 242, 254, ${p.alpha.toFixed(2)})`;
@@ -133,11 +133,9 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
           ctx.lineTo(dx, dy);
           ctx.stroke();
         }
-        // Crisp center dot
         ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha.toFixed(2)})`;
         ctx.fillRect(-0.7, -0.7, 1.4, 1.4);
       }
-
       ctx.restore();
     };
 
@@ -151,7 +149,6 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.globalAlpha = p.alpha;
       ctx.fillStyle = color;
 
-      // Crisp small 3D sakura petal shape
       const s = p.size;
       ctx.beginPath();
       ctx.moveTo(0, -s);
@@ -159,7 +156,6 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.bezierCurveTo(-s * 0.7, s * 0.65, -s * 0.85, -s * 0.45, 0, -s);
       ctx.closePath();
       ctx.fill();
-
       ctx.restore();
     };
 
@@ -175,7 +171,6 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
         ? `rgba(245, 158, 11, ${p.alpha.toFixed(2)})`
         : `rgba(229, 9, 20, ${p.alpha.toFixed(2)})`;
 
-      // Sharp diamond spark
       const s = p.size;
       ctx.beginPath();
       ctx.moveTo(0, -s * 1.25);
@@ -184,7 +179,42 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.lineTo(-s * 0.85, 0);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
+    };
 
+    const drawSeoulNeon = (p: FallingParticle) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      const isCyan = p.variant === 'secondary';
+      ctx.shadowColor = isCyan ? '#06b6d4' : '#ec4899';
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = isCyan
+        ? `rgba(6, 182, 212, ${p.alpha.toFixed(2)})`
+        : `rgba(236, 72, 153, ${p.alpha.toFixed(2)})`;
+
+      ctx.beginPath();
+      ctx.arc(0, 0, p.size * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const drawRainyCafe = (p: FallingParticle) => {
+      ctx.save();
+      ctx.strokeStyle = `rgba(245, 158, 11, ${(p.alpha * 0.65).toFixed(2)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x - 2, p.y + p.size * 5);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const drawRetro90s = (p: FallingParticle) => {
+      ctx.save();
+      ctx.shadowColor = '#f59e0b';
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = `rgba(245, 158, 11, ${p.alpha.toFixed(2)})`;
+      ctx.fillRect(p.x, p.y, p.size * 1.2, p.size * 1.2);
       ctx.restore();
     };
 
@@ -212,6 +242,12 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
           drawSakuraPetal(p);
         } else if (mode === 'embers') {
           drawEmberSpark(p);
+        } else if (mode === 'seoul_neon') {
+          drawSeoulNeon(p);
+        } else if (mode === 'rainy_cafe') {
+          drawRainyCafe(p);
+        } else if (mode === 'retro_90s') {
+          drawRetro90s(p);
         }
       }
     };
@@ -220,7 +256,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       renderFrame(false);
     } else {
       let lastFrameTime = 0;
-      const minIntervalMs = isMobileViewport ? 33 : 0; // ~30fps cap on mobile
+      const minIntervalMs = isMobileViewport ? 33 : 0;
       const loop = (now: number) => {
         if (!minIntervalMs || now - lastFrameTime >= minIntervalMs) {
           lastFrameTime = now;

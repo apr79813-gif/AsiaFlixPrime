@@ -5985,4 +5985,131 @@ export function lockHindiAudioTrackOnly(
 
 export const selectHindiAudioTrack = lockHindiAudioTrackOnly;
 
+export interface GamificationState {
+  watchStreakDays: number;
+  bestStreakDays: number;
+  lastWatchDateStr: string;
+  quizWinsCount: number;
+  unlockedThemeIds: string[];
+  activeVisualTheme: 'default' | 'seoul_neon' | 'rainy_cafe' | 'retro_90s';
+  unlockedBadges: string[];
+}
+
+export const GAMIFICATION_STORAGE_KEY = 'asiaflix_gamification_state_v1';
+export const GAMIFICATION_UPDATED_EVENT = 'asiaflix:gamification-updated';
+
+export function getGamificationState(): GamificationState {
+  const fallback: GamificationState = {
+    watchStreakDays: 1,
+    bestStreakDays: 1,
+    lastWatchDateStr: getTodayDateString(),
+    quizWinsCount: 0,
+    unlockedThemeIds: ['default'],
+    activeVisualTheme: 'default',
+    unlockedBadges: ['🔥 1-Day Streaker'],
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(GAMIFICATION_STORAGE_KEY);
+    if (!raw) return fallback;
+    const p = JSON.parse(raw);
+    const watchStreakDays = Math.max(1, Number(p.watchStreakDays) || 1);
+    const bestStreakDays = Math.max(watchStreakDays, Number(p.bestStreakDays) || watchStreakDays);
+    return {
+      watchStreakDays,
+      bestStreakDays,
+      lastWatchDateStr: typeof p.lastWatchDateStr === 'string' ? p.lastWatchDateStr : getTodayDateString(),
+      quizWinsCount: Math.max(0, Number(p.quizWinsCount) || 0),
+      unlockedThemeIds: Array.isArray(p.unlockedThemeIds) ? p.unlockedThemeIds : ['default'],
+      activeVisualTheme: ['default', 'seoul_neon', 'rainy_cafe', 'retro_90s'].includes(p.activeVisualTheme) ? p.activeVisualTheme : 'default',
+      unlockedBadges: Array.isArray(p.unlockedBadges) ? p.unlockedBadges : ['🔥 1-Day Streaker'],
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveGamificationState(state: GamificationState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(GAMIFICATION_STORAGE_KEY, JSON.stringify(state));
+    window.dispatchEvent(new CustomEvent(GAMIFICATION_UPDATED_EVENT, { detail: state }));
+  } catch {}
+}
+
+export function checkAndUnlockThemesAndBadges(): GamificationState {
+  const st = getGamificationState();
+  const themes = new Set(st.unlockedThemeIds);
+  const badges = new Set(st.unlockedBadges);
+
+  themes.add('default');
+  badges.add(`🔥 ${st.watchStreakDays}-Day Streaker`);
+
+  if (st.watchStreakDays >= 3 || st.quizWinsCount >= 1) {
+    themes.add('seoul_neon');
+    badges.add('🌃 Seoul Neon VIP');
+  }
+  if (st.watchStreakDays >= 5 || st.quizWinsCount >= 2) {
+    themes.add('rainy_cafe');
+    badges.add('☕ Rainy Cafe Regular');
+  }
+  if (st.watchStreakDays >= 7 || st.quizWinsCount >= 3) {
+    themes.add('retro_90s');
+    badges.add('📼 Retro 90s Collector');
+  }
+  if (st.quizWinsCount >= 1) {
+    badges.add('🧠 Drama Quiz Master');
+  }
+  if (st.watchStreakDays >= 7) {
+    badges.add('⚡ 7-Day Binge Legend');
+  }
+
+  const nextState: GamificationState = {
+    ...st,
+    bestStreakDays: Math.max(st.bestStreakDays, st.watchStreakDays),
+    unlockedThemeIds: Array.from(themes),
+    unlockedBadges: Array.from(badges),
+  };
+  saveGamificationState(nextState);
+  return nextState;
+}
+
+export function recordQuizWinGamification(): GamificationState {
+  const st = getGamificationState();
+  const next: GamificationState = {
+    ...st,
+    quizWinsCount: st.quizWinsCount + 1,
+  };
+  saveGamificationState(next);
+  return checkAndUnlockThemesAndBadges();
+}
+
+export function recordWatchActivityGamification(): GamificationState {
+  const st = getGamificationState();
+  const today = getTodayDateString();
+  const yesterday = getYesterdayDateString();
+
+  if (st.lastWatchDateStr === today) {
+    return st;
+  }
+
+  let newStreak = st.watchStreakDays;
+  if (st.lastWatchDateStr === yesterday) {
+    newStreak += 1;
+  } else if (st.lastWatchDateStr !== today) {
+    // missed a day or first day
+    newStreak = st.watchStreakDays > 0 ? st.watchStreakDays + 1 : 1;
+  }
+
+  const next: GamificationState = {
+    ...st,
+    watchStreakDays: newStreak,
+    bestStreakDays: Math.max(st.bestStreakDays, newStreak),
+    lastWatchDateStr: today,
+  };
+  saveGamificationState(next);
+  return checkAndUnlockThemesAndBadges();
+}
+
+
 

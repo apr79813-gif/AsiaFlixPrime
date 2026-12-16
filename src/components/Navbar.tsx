@@ -534,6 +534,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                 label: 'Crimson & Gold Embers (Click to switch)',
                 style: 'bg-red-500/15 border-red-400/35 text-amber-200 hover:bg-red-500/25 shadow-[0_0_12px_rgba(229,9,20,0.25)]',
               },
+              seoul_neon: {
+                icon: '🌃',
+                label: 'Seoul Neon VIP Theme',
+                style: 'bg-pink-500/15 border-pink-400/35 text-pink-200 hover:bg-pink-500/25',
+              },
+              rainy_cafe: {
+                icon: '☕',
+                label: 'Rainy Cafe Theme',
+                style: 'bg-amber-500/15 border-amber-400/35 text-amber-200 hover:bg-amber-500/25',
+              },
+              retro_90s: {
+                icon: '📼',
+                label: 'Retro 90s Theme',
+                style: 'bg-yellow-500/15 border-yellow-400/35 text-yellow-200 hover:bg-yellow-500/25',
+              },
               off: {
                 icon: '🚫',
                 label: 'Ambience: Off (Click to enable First Snow)',

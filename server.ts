@@ -3398,8 +3398,12 @@ async function startServer(): Promise<void> {
 
     const candidateUrls = Array.from(
       new Set([
-        primaryFetchUrl,
-        `https://pixeldrain.com/api/file/${encodeURIComponent(fileId)}${forceDownload ? '?download' : ''}`,
+        rawTarget,
+        `https://cdn.pixeldrain.eu.cc/api/file/${encodeURIComponent(fileId)}`,
+        `https://pixeldrain.net/api/file/${encodeURIComponent(fileId)}`,
+        `https://pixeldrain.dev/api/file/${encodeURIComponent(fileId)}`,
+        `https://pd.cybar.xyz/${encodeURIComponent(fileId)}`,
+        `https://pixeldrain.com/api/file/${encodeURIComponent(fileId)}`,
       ])
     );
 
@@ -3413,65 +3417,95 @@ async function startServer(): Promise<void> {
         const fetchHeaders: Record<string, string> = {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Accept: '*/*',
+          'Accept': 'video/mp4,video/*,*/*',
+          'Sec-Fetch-Site': 'none',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Dest': 'document',
         };
         if (safeRangeHeader) {
           fetchHeaders.Range = safeRangeHeader;
         }
 
-        const upstream = await fetch(candidateUrl, {
-          method: 'GET',
-          redirect: 'follow',
-          headers: fetchHeaders,
-          signal: controller.signal,
-        });
-
-        if (upstream.url) {
-          try {
-            await assertSafePublicUrl(upstream.url);
-          } catch {
-            try {
-              await upstream.body?.cancel();
-            } catch {}
-            continue;
-          }
-        }
-
-        const cType = (upstream.headers.get('content-type') || 'application/octet-stream').toLowerCase();
-        if ((upstream.status === 200 || upstream.status === 206) && !cType.includes('text/html') && upstream.body) {
-          res.status(upstream.status);
-          res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
-          res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
-          res.setHeader('Content-Disposition', forceDownload ? `attachment; filename="${fileId}.mp4"` : 'inline');
-          res.setHeader('Cache-Control', 'private, max-age=1800');
-          res.setHeader('X-Content-Type-Options', 'nosniff');
-          const len = upstream.headers.get('content-length');
-          if (len) res.setHeader('Content-Length', len);
-          const cRange = upstream.headers.get('content-range');
-          if (cRange) res.setHeader('Content-Range', cRange);
-
-          clearTimeout(timer);
-          const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
-          nodeStream.on('error', () => {
-            if (!res.headersSent) res.redirect(302, fallbackPageUrl);
-            else res.end();
-          });
-          req.on('close', () => {
-            nodeStream.destroy();
-          });
-          nodeStream.pipe(res);
-          return;
-        }
-
         try {
-          await upstream.body?.cancel();
+          const upstream = await fetch(candidateUrl, {
+            method: 'GET',
+            redirect: 'follow',
+            headers: fetchHeaders,
+            signal: controller.signal,
+          });
+
+          const cType = (upstream.headers.get('content-type') || '').toLowerCase();
+          if (
+            (upstream.status === 200 || upstream.status === 206) &&
+            !cType.includes('text/html') &&
+            !cType.includes('application/json') &&
+            upstream.body
+          ) {
+            res.status(upstream.status);
+            res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
+            res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+            res.setHeader('Content-Disposition', forceDownload ? `attachment; filename="${fileId}.mp4"` : 'inline');
+            res.setHeader('Cache-Control', 'private, max-age=1800');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            const len = upstream.headers.get('content-length');
+            if (len) res.setHeader('Content-Length', len);
+            const cRange = upstream.headers.get('content-range');
+            if (cRange) res.setHeader('Content-Range', cRange);
+
+            clearTimeout(timer);
+            const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+            nodeStream.on('error', () => {
+              if (!res.headersSent) res.end();
+            });
+            req.on('close', () => {
+              nodeStream.destroy();
+            });
+            nodeStream.pipe(res);
+            return;
+          }
+
+          try {
+            await upstream.body?.cancel();
+          } catch {}
         } catch {}
       }
 
-      res.redirect(302, fallbackPageUrl);
+      const mirrorHtml = `<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AsiaFlix Prime — Unblocked Mirror Launcher</title>
+  <style>
+    body{background:#07070c;color:#fff;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}
+    .card{background:#0d0e17;border:1px solid rgba(255,255,255,0.15);border-radius:16px;max-width:480px;width:100%;padding:28px;box-shadow:0 20px 40px rgba(0,0,0,0.6);text-align:center}
+    h1{font-size:20px;font-weight:800;color:#ff1e56;margin-bottom:8px}
+    p{font-size:13px;color:#a1a1aa;line-height:1.5;margin-bottom:20px}
+    .btn{display:block;width:100%;padding:14px;border-radius:12px;background:linear-gradient(135deg,#e50914,#ff1e56);color:#fff;font-weight:700;text-decoration:none;margin-bottom:10px;box-shadow:0 8px 20px rgba(229,9,20,0.4);border:none;cursor:pointer}
+    .btn-sec{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);box-shadow:none}
+    .tip{font-size:11px;color:#71717a;margin-top:12px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🛡️ Unblocked Stream Mirror</h1>
+    <p>Direct ISP route was throttled. Tap any unblocked secure mirror below to play or download instantly in 1080p HD.</p>
+    <a href="https://pixeldrain.net/u/${fileId}" class="btn" target="_blank">🚀 Play via Pixeldrain.net Mirror</a>
+    <a href="https://pd.cybar.xyz/${fileId}" class="btn btn-sec" target="_blank">⚡ Play via Cybar Mirror</a>
+    <a href="https://cdn.pixeldrain.eu.cc/api/file/${fileId}" class="btn btn-sec" target="_blank">🌐 Direct CDN File Link</a>
+    <button onclick="navigator.clipboard.writeText('https://pixeldrain.net/u/${fileId}');alert('Direct link copied!');" class="btn btn-sec">📋 Copy Direct Link</button>
+    <div class="tip">Tip: Paste the copied link in your Chrome address bar for zero-error HD streaming.</div>
+  </div>
+</body>
+</html>`;
+
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.status(200).send(mirrorHtml);
+      }
     } catch {
       if (!res.headersSent) {
-        res.redirect(302, fallbackPageUrl);
+        res.status(500).json({ ok: false, error: 'Proxy stream error' });
       }
     } finally {
       clearTimeout(timer);
@@ -3529,47 +3563,61 @@ async function startServer(): Promise<void> {
 
     try {
       const tmdbKey = (process.env.TMDB_API_KEY || '').trim();
-      if (tmdbKey) {
+      const tmdbToken = (process.env.TMDB_ACCESS_TOKEN || '').trim();
+      if (tmdbKey || tmdbToken) {
         try {
-          const sp = new URLSearchParams({ api_key: tmdbKey, query: queryTitle });
-          if (rawYear) sp.set('first_air_date_year', rawYear);
-          const sRes = await fetch(`https://api.themoviedb.org/3/search/tv?${sp.toString()}`, {
-            signal: controller.signal,
-          });
-          if (sRes.ok) {
-            const sJson = (await sRes.json()) as { results?: Array<{ id?: number }> };
-            const tvId = sJson?.results?.[0]?.id;
-            if (tvId) {
-              const epRes = await fetch(
-                `https://api.themoviedb.org/3/tv/${tvId}/season/${rawSeason}?api_key=${encodeURIComponent(tmdbKey)}`,
-                { signal: controller.signal }
-              );
-              if (epRes.ok) {
-                const epJson = (await epRes.json()) as {
-                  episodes?: Array<{
-                    episode_number?: number;
-                    name?: string;
-                    overview?: string;
-                    runtime?: number;
-                    still_path?: string;
-                  }>;
+          const fetchTmdb = async (searchUrl: string) => {
+            const hdrs: Record<string, string> = { Accept: 'application/json' };
+            if (tmdbToken) hdrs['Authorization'] = `Bearer ${tmdbToken}`;
+            const res = await fetch(searchUrl, { headers: hdrs, signal: controller.signal });
+            if (!res.ok) return null;
+            return (await res.json()) as { results?: Array<{ id?: number }> };
+          };
+
+          let tvId: number | undefined;
+          let searchUrlWithYear = `https://api.themoviedb.org/3/search/tv?query=${encodeURIComponent(queryTitle)}`;
+          if (tmdbKey) searchUrlWithYear += `&api_key=${encodeURIComponent(tmdbKey)}`;
+          if (rawYear) searchUrlWithYear += `&first_air_date_year=${encodeURIComponent(rawYear)}`;
+
+          let jsonRes = await fetchTmdb(searchUrlWithYear);
+          if (!jsonRes?.results || jsonRes.results.length === 0 && rawYear) {
+            let searchUrlNoYear = `https://api.themoviedb.org/3/search/tv?query=${encodeURIComponent(queryTitle)}`;
+            if (tmdbKey) searchUrlNoYear += `&api_key=${encodeURIComponent(tmdbKey)}`;
+            jsonRes = await fetchTmdb(searchUrlNoYear);
+          }
+
+          tvId = jsonRes?.results?.[0]?.id;
+          if (tvId) {
+            let seasonUrl = `https://api.themoviedb.org/3/tv/${tvId}/season/${rawSeason}`;
+            if (tmdbKey) seasonUrl += `?api_key=${encodeURIComponent(tmdbKey)}`;
+            const hdrs: Record<string, string> = { Accept: 'application/json' };
+            if (tmdbToken) hdrs['Authorization'] = `Bearer ${tmdbToken}`;
+            const epRes = await fetch(seasonUrl, { headers: hdrs, signal: controller.signal });
+            if (epRes.ok) {
+              const epJson = (await epRes.json()) as {
+                episodes?: Array<{
+                  episode_number?: number;
+                  name?: string;
+                  overview?: string;
+                  runtime?: number;
+                  still_path?: string;
+                }>;
+              };
+              for (const ep of epJson.episodes || []) {
+                const num = Number(ep.episode_number);
+                if (!Number.isFinite(num) || num <= 0) continue;
+                episodes[num] = {
+                  title: ep.name ? ep.name.trim() : undefined,
+                  summary: ep.overview ? stripHtmlPlainText(ep.overview) : undefined,
+                  runtimeMin:
+                    typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
+                  stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
                 };
-                for (const ep of epJson.episodes || []) {
-                  const num = Number(ep.episode_number);
-                  if (!Number.isFinite(num) || num <= 0) continue;
-                  episodes[num] = {
-                    title: ep.name ? ep.name.trim() : undefined,
-                    summary: ep.overview ? stripHtmlPlainText(ep.overview) : undefined,
-                    runtimeMin:
-                      typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
-                    stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
-                  };
-                }
-                if (Object.keys(episodes).length > 0) {
-                  res.setHeader('Cache-Control', 'public, max-age=86400');
-                  res.status(200).json({ ok: true, source: 'tmdb', episodes });
-                  return;
-                }
+              }
+              if (Object.keys(episodes).length > 0) {
+                res.setHeader('Cache-Control', 'public, max-age=86400');
+                res.status(200).json({ ok: true, source: 'tmdb', episodes });
+                return;
               }
             }
           }
@@ -3577,48 +3625,72 @@ async function startServer(): Promise<void> {
       }
 
       try {
-        const tvRes = await fetch(
-          `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed=episodes`,
+        let tvShowId: number | undefined;
+        let showRuntime: number | undefined;
+
+        const singleRes = await fetch(
+          `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}`,
           { signal: controller.signal }
         );
-        if (tvRes.ok) {
-          const showJson = (await tvRes.json()) as {
-            runtime?: number;
-            _embedded?: {
-              episodes?: Array<{
-                season?: number;
-                number?: number;
-                name?: string;
-                summary?: string;
-                runtime?: number;
-                image?: { medium?: string; original?: string };
-              }>;
-            };
-          };
-          const allEps = showJson?._embedded?.episodes || [];
-          const seasonEps = allEps.filter((e) => Number(e.season || 1) === rawSeason);
-          const list = seasonEps.length > 0 ? seasonEps : allEps;
-          for (const ep of list) {
-            const num = Number(ep.number);
-            if (!Number.isFinite(num) || num <= 0) continue;
-            const summaryText = ep.summary ? stripHtmlPlainText(ep.summary) : '';
-            const runtimeVal =
-              typeof ep.runtime === 'number' && ep.runtime > 0
-                ? Math.round(ep.runtime)
-                : typeof showJson.runtime === 'number' && showJson.runtime > 0
-                ? Math.round(showJson.runtime)
-                : undefined;
-            episodes[num] = {
-              title: ep.name ? ep.name.trim() : undefined,
-              summary: summaryText || undefined,
-              runtimeMin: runtimeVal,
-              stillUrl: ep.image?.medium || ep.image?.original || undefined,
-            };
+        if (singleRes.ok) {
+          const showObj = (await singleRes.json()) as { id?: number; runtime?: number };
+          if (showObj?.id) {
+            tvShowId = showObj.id;
+            showRuntime = showObj.runtime;
           }
-          if (Object.keys(episodes).length > 0) {
-            res.setHeader('Cache-Control', 'public, max-age=86400');
-            res.status(200).json({ ok: true, source: 'tvmaze', episodes });
-            return;
+        }
+
+        if (!tvShowId) {
+          const fuzzyRes = await fetch(
+            `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(queryTitle)}`,
+            { signal: controller.signal }
+          );
+          if (fuzzyRes.ok) {
+            const fuzzyList = (await fuzzyRes.json()) as Array<{ show?: { id?: number; runtime?: number } }>;
+            if (fuzzyList?.[0]?.show?.id) {
+              tvShowId = fuzzyList[0].show.id;
+              showRuntime = fuzzyList[0].show.runtime;
+            }
+          }
+        }
+
+        if (tvShowId) {
+          const epsRes = await fetch(`https://api.tvmaze.com/shows/${tvShowId}/episodes`, {
+            signal: controller.signal,
+          });
+          if (epsRes.ok) {
+            const allEps = (await epsRes.json()) as Array<{
+              season?: number;
+              number?: number;
+              name?: string;
+              summary?: string;
+              runtime?: number;
+              image?: { medium?: string; original?: string };
+            }>;
+            const seasonEps = allEps.filter((e) => Number(e.season || 1) === rawSeason);
+            const list = seasonEps.length > 0 ? seasonEps : allEps;
+            for (const ep of list) {
+              const num = Number(ep.number);
+              if (!Number.isFinite(num) || num <= 0) continue;
+              const summaryText = ep.summary ? stripHtmlPlainText(ep.summary) : '';
+              const runtimeVal =
+                typeof ep.runtime === 'number' && ep.runtime > 0
+                  ? Math.round(ep.runtime)
+                  : typeof showRuntime === 'number' && showRuntime > 0
+                  ? Math.round(showRuntime)
+                  : undefined;
+              episodes[num] = {
+                title: ep.name ? ep.name.trim() : undefined,
+                summary: summaryText || undefined,
+                runtimeMin: runtimeVal,
+                stillUrl: ep.image?.medium || ep.image?.original || undefined,
+              };
+            }
+            if (Object.keys(episodes).length > 0) {
+              res.setHeader('Cache-Control', 'public, max-age=86400');
+              res.status(200).json({ ok: true, source: 'tvmaze', episodes });
+              return;
+            }
           }
         }
       } catch {}

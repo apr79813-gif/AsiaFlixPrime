@@ -99,6 +99,9 @@ import {
   mergeWatchTimestamps,
   FOLLOWED_SERIES_UPDATED_EVENT,
   FollowedSeriesLocalEntry,
+  getGamificationState,
+  GamificationState,
+  GAMIFICATION_UPDATED_EVENT,
 } from './services/vipPlayerHelper';
 import { 
   fetchDramasFromSupabase, 
@@ -865,12 +868,32 @@ function AppContent() {
 
   // --- FALLING PARTICLE AMBIENCE MODE ('snow' | 'sakura' | 'embers' | 'off') ---
   const [particleMode, setParticleMode] = useState<ParticleMode>(() => {
+    try {
+      const g = getGamificationState();
+      if (g.activeVisualTheme === 'seoul_neon') return 'seoul_neon';
+      if (g.activeVisualTheme === 'rainy_cafe') return 'rainy_cafe';
+      if (g.activeVisualTheme === 'retro_90s') return 'retro_90s';
+    } catch {}
     const saved = safeStorageGet('asiaflix_particle_mode');
-    if (saved === 'snow' || saved === 'sakura' || saved === 'embers' || saved === 'off') {
-      return saved;
+    if (saved && ['snow', 'sakura', 'embers', 'seoul_neon', 'rainy_cafe', 'retro_90s', 'off'].includes(saved)) {
+      return saved as ParticleMode;
     }
     return 'snow';
   });
+
+  useEffect(() => {
+    const handleGamification = (e: Event) => {
+      const detail = (e as CustomEvent).detail as GamificationState;
+      if (detail?.activeVisualTheme) {
+        if (detail.activeVisualTheme === 'seoul_neon') setParticleMode('seoul_neon');
+        else if (detail.activeVisualTheme === 'rainy_cafe') setParticleMode('rainy_cafe');
+        else if (detail.activeVisualTheme === 'retro_90s') setParticleMode('retro_90s');
+        else if (detail.activeVisualTheme === 'default') setParticleMode('snow');
+      }
+    };
+    window.addEventListener(GAMIFICATION_UPDATED_EVENT, handleGamification);
+    return () => window.removeEventListener(GAMIFICATION_UPDATED_EVENT, handleGamification);
+  }, []);
 
   useEffect(() => {
     safeStorageSet('asiaflix_particle_mode', particleMode);

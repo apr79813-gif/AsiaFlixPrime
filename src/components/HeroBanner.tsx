@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import { useAppTranslation } from '../services/i18nEngine';
-import { getPosterTitleStyleClass } from '../services/vipPlayerHelper';
+import { formatLiveRating, getPosterTitleStyleClass, useLiveSeriesMeta } from '../services/vipPlayerHelper';
 import { SmartImage } from './SmartImage';
 import { AD_CONFIG_UPDATED_EVENT, getLocalAdConfig } from '../services/supabaseService';
 
@@ -120,12 +120,18 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
     setTimeout(() => setCopied(false), 2500);
   };
 
+  // Find associated drama if available (by id or normalized title match)
+  const associatedDrama = currentSlide?.dramaId
+    ? featuredDramas.find((d) => d.id === currentSlide.dramaId || d.title.toLowerCase() === currentSlide.title.toLowerCase())
+    : currentSlide
+    ? featuredDramas.find((d) => d.title.toLowerCase() === currentSlide.title.toLowerCase()) || featuredDramas[0]
+    : undefined;
+
+  const { meta: liveMeta } = useLiveSeriesMeta(associatedDrama, true);
+
   if (!currentSlide) return null;
 
-  // Find associated drama if available (by id or normalized title match)
-  const associatedDrama = currentSlide.dramaId 
-    ? featuredDramas.find((d) => d.id === currentSlide.dramaId || d.title.toLowerCase() === currentSlide.title.toLowerCase()) 
-    : (featuredDramas.find((d) => d.title.toLowerCase() === currentSlide.title.toLowerCase()) || featuredDramas[0]);
+  const effectiveHeroRating = formatLiveRating(liveMeta?.rating, currentSlide.rating || associatedDrama?.rating);
 
   const inWatchlist = associatedDrama ? isWatchlisted(associatedDrama.id) : false;
   const isTopOne = currentIndex === 0 || currentSlide.badge?.includes('TOP 1');
@@ -281,12 +287,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 {currentSlide.releaseYear}
               </span>
             )}
-            {currentSlide.rating && (
+            {effectiveHeroRating && (
               <>
                 <span className="text-zinc-400 text-[10px] sm:text-xs">·</span>
                 <div className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/70 text-amber-300 text-[10px] sm:text-xs font-extrabold gap-0.5 sm:gap-1 shadow-[0_0_12px_rgba(251,191,36,0.35)]">
                   <Star className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-amber-300 text-amber-300" />
-                  <span>{currentSlide.rating}</span>
+                  <span>{effectiveHeroRating}</span>
                 </div>
               </>
             )}

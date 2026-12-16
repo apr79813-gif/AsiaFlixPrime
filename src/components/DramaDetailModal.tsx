@@ -204,6 +204,11 @@ import {
   toggleFollowSeries,
   markFollowedSeriesSeen,
   FOLLOWED_SERIES_UPDATED_EVENT,
+  recordWatchActivityGamification,
+  useLiveSeriesMeta,
+  saveLiveSeriesMeta,
+  formatLiveRating,
+  formatLiveRatingNumber,
 } from '../services/vipPlayerHelper';
 import { VideoEngagementBar } from './VideoEngagementBar';
 import { useAppTranslation } from '../services/i18nEngine';
@@ -1106,6 +1111,193 @@ const PrimeEmbedFrame: React.FC<PrimeEmbedFrameProps> = React.memo(
     prev.errorMessage === next.errorMessage
 );
 
+const smartHeroVisualsCache = new Map<string, { objectPosition: string; accentRgb: string }>();
+
+function useSmartHeroPosterVisuals(
+  imageSrc: string,
+  dramaId?: string
+): { objectPosition: string; accentRgb: string } {
+  const defaultVisuals = { objectPosition: '50% 18%', accentRgb: '229, 9, 20' };
+  const cacheKey = dramaId || imageSrc;
+  const [visuals, setVisuals] = useState<{ objectPosition: string; accentRgb: string }>(() => {
+    if (cacheKey && smartHeroVisualsCache.has(cacheKey)) {
+      return smartHeroVisualsCache.get(cacheKey)!;
+    }
+    return defaultVisuals;
+  });
+
+  useEffect(() => {
+    const key = dramaId || imageSrc;
+    if (key && smartHeroVisualsCache.has(key)) {
+      setVisuals(smartHeroVisualsCache.get(key)!);
+      return;
+    }
+    setVisuals(defaultVisuals);
+    if (!imageSrc || typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    let cancelled = false;
+    const isAlreadyCorsSafe =
+      imageSrc.startsWith('data:') ||
+      imageSrc.startsWith('/') ||
+      /images\.weserv\.nl|wsrv\.nl/i.test(imageSrc);
+    const corsSafeUrl = isAlreadyCorsSafe
+      ? imageSrc
+      : `https://wsrv.nl/?url=${encodeURIComponent(imageSrc)}&w=256&output=webp&n=-1`;
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+
+    img.onload = async () => {
+      if (cancelled) return;
+      let computedPos = '50% 18%';
+      let accentRgb = '229, 9, 20';
+      let foundFace = false;
+
+      const FaceDetectorCtor = (
+        window as unknown as {
+          FaceDetector?: new (opts?: { fastMode?: boolean; maxDetectedFaces?: number }) => {
+            detect: (imgEl: CanvasImageSource) => Promise<Array<{ boundingBox?: DOMRectReadOnly }>>;
+          };
+        }
+      ).FaceDetector;
+
+      if (FaceDetectorCtor && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        try {
+          const detector = new FaceDetectorCtor({ fastMode: true, maxDetectedFaces: 3 });
+          const faces = await detector.detect(img);
+          if (!cancelled && faces && faces.length > 0) {
+            const primary = faces
+              .filter((f) => f.boundingBox && f.boundingBox.width > 0 && f.boundingBox.height > 0)
+              .sort(
+                (a, b) =>
+                  b.boundingBox!.width * b.boundingBox!.height -
+                  a.boundingBox!.width * a.boundingBox!.height
+              )[0];
+            if (primary?.boundingBox) {
+              const cx = ((primary.boundingBox.x + primary.boundingBox.width * 0.5) / img.naturalWidth) * 100;
+              const cy = ((primary.boundingBox.y + primary.boundingBox.height * 0.35) / img.naturalHeight) * 100;
+              const clampedX = Math.round(Math.min(75, Math.max(25, cx)));
+              const clampedY = Math.round(Math.min(35, Math.max(8, cy)));
+              computedPos = `${clampedX}% ${clampedY}%`;
+              foundFace = true;
+            }
+          }
+        } catch {
+          // fallback to canvas cluster scan
+        }
+      }
+
+      try {
+        const W = 64;
+        const H = 96;
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, W, H);
+          const data = ctx.getImageData(0, 0, W, H).data;
+          let rSum = 0;
+          let gSum = 0;
+          let bSum = 0;
+          let colorWeight = 0;
+          const upperRows = Math.floor(H * 0.65);
+          let faceXSum = 0;
+          let faceYSum = 0;
+          let faceWeight = 0;
+
+          for (let y = 0; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+              const idx = (y * W + x) * 4;
+              const r = data[idx];
+              const g = data[idx + 1];
+              const b = data[idx + 2];
+              const maxC = Math.max(r, g, b);
+              const minC = Math.min(r, g, b);
+              const diff = maxC - minC;
+              const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+              if (luma > 32 && luma < 232 && diff > 22) {
+                const w = (diff / 255) * (luma > 70 && luma < 200 ? 1.5 : 1);
+                rSum += r * w;
+                gSum += g * w;
+                bSum += b * w;
+                colorWeight += w;
+              }
+
+              if (!foundFace && y < upperRows) {
+                const isSkin =
+                  r > 85 &&
+                  g > 40 &&
+                  b > 20 &&
+                  diff > 15 &&
+                  Math.abs(r - g) > 12 &&
+                  r > g &&
+                  r > b;
+                let edgeContrast = 0;
+                if (x > 0 && y > 0) {
+                  const leftIdx = (y * W + (x - 1)) * 4;
+                  const upIdx = ((y - 1) * W + x) * 4;
+                  const lLeft =
+                    0.299 * data[leftIdx] + 0.587 * data[leftIdx + 1] + 0.114 * data[leftIdx + 2];
+                  const lUp =
+                    0.299 * data[upIdx] + 0.587 * data[upIdx + 1] + 0.114 * data[upIdx + 2];
+                  edgeContrast = Math.abs(luma - lLeft) + Math.abs(luma - lUp);
+                }
+                if (isSkin) {
+                  const w = 3 + Math.min(3, edgeContrast / 40);
+                  faceXSum += x * w;
+                  faceYSum += y * w;
+                  faceWeight += w;
+                } else if (edgeContrast > 55 && luma > 45 && luma < 225) {
+                  const w = 0.4;
+                  faceXSum += x * w;
+                  faceYSum += y * w;
+                  faceWeight += w;
+                }
+              }
+            }
+          }
+
+          if (colorWeight > 1) {
+            accentRgb = `${Math.round(rSum / colorWeight)}, ${Math.round(
+              gSum / colorWeight
+            )}, ${Math.round(bSum / colorWeight)}`;
+          }
+          if (!foundFace && faceWeight > 4) {
+            const cx = (faceXSum / faceWeight / W) * 100;
+            const cy = (faceYSum / faceWeight / H) * 100;
+            const clampedX = Math.round(Math.min(75, Math.max(25, cx)));
+            const clampedY = Math.round(Math.min(35, Math.max(8, cy)));
+            computedPos = `${clampedX}% ${clampedY}%`;
+          }
+        }
+      } catch {
+        // tainted canvas or unsupported CORS fallback -> retain defaults
+      }
+
+      if (cancelled) return;
+      const resolved = { objectPosition: computedPos, accentRgb };
+      if (key) {
+        smartHeroVisualsCache.set(key, resolved);
+      }
+      setVisuals(resolved);
+    };
+
+    img.onerror = () => {
+      // keep safe defaults
+    };
+    img.src = corsSafeUrl;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [imageSrc, dramaId]);
+
+  return visuals;
+}
+
 export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   drama,
   allDramas = [],
@@ -1176,6 +1368,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const prevInitialEpisodeRef = useRef<number | null>(initialEpisode);
   const lastSavedTsWallRef = useRef<number>(0);
   const watchSecondsAccRef = useRef<number>(0);
+  const streakWatchSecondsRef = useRef<number>(0);
+  const streakRecordedThisSessionRef = useRef<boolean>(false);
   const screenTimeAccRef = useRef<number>(0);
   const lastPlaybackTickMsRef = useRef<number | null>(null);
   const preloadedNextUrlRef = useRef<string | null>(null);
@@ -1256,16 +1450,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!drama) return [] as string[];
     return buildImageFallbackCandidates(
       [
-        selectedSeasonMeta?.heroBanner2,
-        drama.heroBanner2,
+        selectedSeasonMeta?.poster,
+        drama.poster,
         selectedSeasonMeta?.thumbnailUrl,
         drama.thumbnailUrl,
         selectedSeasonMeta?.heroBanner,
-        selectedSeasonMeta?.backdrop,
         drama.heroBanner,
+        selectedSeasonMeta?.backdrop,
         drama.backdrop,
-        selectedSeasonMeta?.poster,
-        drama.poster,
+        selectedSeasonMeta?.heroBanner2,
+        drama.heroBanner2,
       ],
       { wsrvSuffix: '&w=1200&output=webp&n=-1' }
     );
@@ -1286,6 +1480,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   ]);
 
   const activeHeroArtworkSrc = heroArtworkCandidates[heroArtworkIdx] || '';
+  const { objectPosition: smartHeroFacePos, accentRgb: smartHeroAccentRgb } =
+    useSmartHeroPosterVisuals(activeHeroArtworkSrc, drama?.id);
 
   useEffect(() => {
     setHeroArtworkLoaded(false);
@@ -1974,13 +2170,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
   const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
 
+  const { meta: liveSeriesMeta } = useLiveSeriesMeta(drama, false);
+  const effectiveRating = formatLiveRating(liveSeriesMeta?.rating, drama?.rating);
+  const effectiveRatingNum = formatLiveRatingNumber(liveSeriesMeta?.rating, drama?.rating);
+
   // Part C: Hype Vibe Meter & Anti-Spoiler Shield
   const [hypeState, setHypeState] = useState(() =>
-    drama ? getHypeVotes(drama.id, drama.rating) : { counts: { must_watch: 0, chemistry: 0, mind_blowing: 0, emotional: 0 }, userVoted: { must_watch: false, chemistry: false, mind_blowing: false, emotional: false } }
+    drama ? getHypeVotes(drama.id, effectiveRatingNum ?? drama.rating) : { counts: { must_watch: 0, chemistry: 0, mind_blowing: 0, emotional: 0 }, userVoted: { must_watch: false, chemistry: false, mind_blowing: false, emotional: false } }
   );
   const [isAntiSpoilerOn, setIsAntiSpoilerOn] = useState<boolean>(false);
   const [revealedSpoilerEpKeys, setRevealedSpoilerEpKeys] = useState<Record<string, boolean>>({});
   const [showStoryGuide, setShowStoryGuide] = useState<boolean>(false);
+  const [showBingePlanner, setShowBingePlanner] = useState<boolean>(false);
 
   // Mobile (< 1024px) Segmented Tabs, Subtitle Voice Engine, & Black-Key Transparent Logo Watermark
   const [isMobileView, setIsMobileView] = useState<boolean>(() => {
@@ -2119,38 +2320,51 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   }, [drama?.id, drama?.episodes?.length, activeUserEmail]);
 
   useEffect(() => {
-    if (!drama || isMovieContent(drama)) {
+    if (!drama) {
       setEpisodeMetaMap({});
       return;
     }
+    const isMovieItem = isMovieContent(drama);
     const cacheKey = `${drama.id}::S${selectedSeason}`;
+    let hasFreshEpisodes = false;
     try {
       const rawCache = localStorage.getItem('asiaflix_ep_meta_cache_v1');
       if (rawCache) {
         const parsedCache = JSON.parse(rawCache);
         const cachedEntry = parsedCache?.[cacheKey];
-        if (cachedEntry && cachedEntry.fetchedAt && Date.now() - cachedEntry.fetchedAt < 24 * 60 * 60 * 1000) {
-          setEpisodeMetaMap(cachedEntry.episodes || {});
-          return;
+        if (cachedEntry && cachedEntry.fetchedAt && Date.now() - cachedEntry.fetchedAt < 6 * 60 * 60 * 1000) {
+          if (isMovieItem) {
+            setEpisodeMetaMap({});
+            hasFreshEpisodes = true;
+          } else if (cachedEntry.episodes && Object.keys(cachedEntry.episodes).length > 0) {
+            setEpisodeMetaMap(cachedEntry.episodes);
+            hasFreshEpisodes = true;
+          }
         }
       }
     } catch {}
 
+    if (hasFreshEpisodes && liveSeriesMeta?.updatedAt && Date.now() - liveSeriesMeta.updatedAt < 6 * 60 * 60 * 1000) {
+      return;
+    }
+
     let cancelled = false;
     const yearParam = (drama.releaseYear || '').toString().trim();
+    const mediaType = isMovieItem ? 'movie' : 'tv';
     fetch(
-      `/api/episode-meta?title=${encodeURIComponent(drama.title)}&year=${encodeURIComponent(yearParam)}&season=${selectedSeason}`
+      `/api/episode-meta?title=${encodeURIComponent(drama.title)}&year=${encodeURIComponent(
+        yearParam
+      )}&season=${selectedSeason}&type=${mediaType}`
     )
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (cancelled || !data || !data.episodes) return;
-        setEpisodeMetaMap(data.episodes);
-        try {
-          const rawCache = localStorage.getItem('asiaflix_ep_meta_cache_v1');
-          const parsedCache = rawCache ? JSON.parse(rawCache) : {};
-          parsedCache[cacheKey] = { fetchedAt: Date.now(), episodes: data.episodes };
-          localStorage.setItem('asiaflix_ep_meta_cache_v1', JSON.stringify(parsedCache));
-        } catch {}
+        if (cancelled || !data) return;
+        if (!isMovieItem && data.episodes) {
+          setEpisodeMetaMap(data.episodes);
+        } else if (isMovieItem) {
+          setEpisodeMetaMap({});
+        }
+        saveLiveSeriesMeta(drama.id, data.seriesMeta, !isMovieItem ? data.episodes : undefined, selectedSeason);
       })
       .catch(() => {});
     return () => {
@@ -2186,11 +2400,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!drama) return;
     setSavedDramaProgress(getWatchTimestampForDrama(drama.id));
     setSceneBookmarks(getSceneBookmarks(drama.id));
-    setHypeState(getHypeVotes(drama.id, drama.rating));
+    setHypeState(getHypeVotes(drama.id, effectiveRatingNum ?? drama.rating));
     const syncTs = () => setSavedDramaProgress(getWatchTimestampForDrama(drama.id));
     window.addEventListener(TIMESTAMPS_UPDATED_EVENT, syncTs);
     return () => window.removeEventListener(TIMESTAMPS_UPDATED_EVENT, syncTs);
-  }, [drama?.id]);
+  }, [drama?.id, effectiveRatingNum]);
 
   // Reset server mirror index, embed notice & video overlay state whenever episode or drama changes
   useEffect(() => {
@@ -2617,20 +2831,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         if (aud && !aud.paused) aud.pause();
         return;
       }
-      if (vid.readyState < 3 || vid.seeking) {
+      if (vid.readyState < 2 || vid.seeking) {
         isMidStreamBufferingRef.current = true;
-        if (aud && !aud.paused) aud.pause();
+        if (vid.readyState < 2 && aud && !aud.paused) aud.pause();
         return;
       }
       const advanced = Math.abs(vid.currentTime - lastVideoTimeRef.current.time);
       if (advanced >= 0.02) {
         lastVideoTimeRef.current = { time: vid.currentTime, ts: now };
-        if (isMidStreamBufferingRef.current && vid.readyState >= 3) {
+        if (isMidStreamBufferingRef.current && vid.readyState >= 2) {
           isMidStreamBufferingRef.current = false;
           setIsMidStreamBuffering(false);
           syncAudioToVideo(true, false);
         }
-      } else if (now - lastVideoTimeRef.current.ts >= 350) {
+      } else if (now - lastVideoTimeRef.current.ts >= 1200) {
         if (aud && !aud.paused) aud.pause();
         if (!isMidStreamBufferingRef.current) {
           isMidStreamBufferingRef.current = true;
@@ -2710,17 +2924,70 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     cast: CastMemberProfile[];
     director: DirectorProfile;
     directors: DirectorProfile[];
-  }>(
-    () =>
-      drama
-        ? resolveSeriesCastAndDirector(drama, wikiDetails)
-        : {
-            cast: [],
-            director: { name: 'Studio Director', role: 'Director', knownFor: '', bio: '', filmography: [] },
-            directors: [],
-          },
-    [drama, wikiDetails]
-  );
+  }>(() => {
+    if (!drama) {
+      return {
+        cast: [],
+        director: { name: 'Studio Director', role: 'Director', knownFor: '', bio: '', filmography: [] },
+        directors: [],
+      };
+    }
+    const base = resolveSeriesCastAndDirector(drama, wikiDetails);
+    const mergedCast = [...base.cast];
+    if (liveSeriesMeta?.cast && liveSeriesMeta.cast.length > 0) {
+      const seenNames = new Set(mergedCast.map((c) => c.name.trim().toLowerCase()));
+      liveSeriesMeta.cast.forEach((lc) => {
+        const cleanName = (lc.name || '').trim();
+        if (!cleanName || seenNames.has(cleanName.toLowerCase())) return;
+        seenNames.add(cleanName.toLowerCase());
+        mergedCast.push({
+          name: cleanName,
+          roleType: mergedCast.length < 2 ? 'Main Cast' : 'Supporting',
+          roleTier: mergedCast.length < 2 ? 'Main / Lead' : 'Supporting',
+          characterName: lc.character || 'Starring',
+          photoUrl: lc.photoUrl || undefined,
+        });
+      });
+    }
+    let resolvedDir = base.director;
+    if (
+      liveSeriesMeta?.director &&
+      (!resolvedDir?.name || resolvedDir.name.toLowerCase().includes('studio director'))
+    ) {
+      resolvedDir = {
+        name: liveSeriesMeta.director,
+        role: 'Director',
+        knownFor: drama.title,
+        bio: `${liveSeriesMeta.director} directed ${drama.title}.`,
+        filmography: [],
+      };
+    }
+    return {
+      cast: mergedCast.slice(0, 18),
+      director: resolvedDir,
+      directors: base.directors.length > 0 ? base.directors : resolvedDir ? [resolvedDir] : [],
+    };
+  }, [drama, wikiDetails, liveSeriesMeta]);
+
+  useEffect(() => {
+    if (!liveSeriesMeta) return;
+    if (liveSeriesMeta.cast && liveSeriesMeta.cast.length > 0) {
+      const photoUpdates: Record<string, string | null> = {};
+      liveSeriesMeta.cast.forEach((c) => {
+        if (c.name && c.photoUrl) {
+          photoUpdates[c.name] = c.photoUrl;
+        }
+      });
+      if (Object.keys(photoUpdates).length > 0) {
+        setCastPhotoMap((prev) => ({ ...photoUpdates, ...prev }));
+      }
+    }
+    if (liveSeriesMeta.director && !directorPhotoUrl) {
+      void fetchActorWikiProfile(liveSeriesMeta.director).then((prof) => {
+        if (prof?.photoUrl) setDirectorPhotoUrl(prof.photoUrl);
+      });
+    }
+  }, [liveSeriesMeta, directorPhotoUrl]);
 
   // Auto-Fetch Full Wikipedia Storyline, Production Metadata, Director & HD Cast Portraits
   useEffect(() => {
@@ -2973,10 +3240,23 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     drama.poster;
   const effectiveHeroBanner2 =
     selectedSeasonMeta?.heroBanner2 || drama.heroBanner2 || effectiveHeroBackdrop;
-  const effectiveHeroYear = selectedSeasonMeta?.releaseYear || drama.releaseYear;
-  const effectiveSynopsis = (selectedSeasonMeta?.synopsis || drama.synopsis || '').trim();
-  const effectiveSeasonDetails = selectedSeasonMeta?.details || drama.details;
-  const effectiveSeasonStatus = selectedSeasonMeta?.statusText || drama.statusText || drama.status;
+  const effectiveHeroYear =
+    selectedSeasonMeta?.releaseYear || drama.releaseYear || liveSeriesMeta?.releaseYear || '';
+  const rawBaseSynopsis = (selectedSeasonMeta?.synopsis || drama.synopsis || '').trim();
+  const effectiveSynopsis =
+    rawBaseSynopsis.length >= 60 ? rawBaseSynopsis : liveSeriesMeta?.synopsis || rawBaseSynopsis;
+  const effectiveSeasonDetails =
+    selectedSeasonMeta?.details ||
+    drama.details ||
+    (isMovie
+      ? liveSeriesMeta?.runtimeMin
+        ? `${liveSeriesMeta.runtimeMin}m Full Movie`
+        : undefined
+      : liveSeriesMeta?.totalEpisodes
+      ? `${liveSeriesMeta.totalEpisodes} Episodes`
+      : undefined);
+  const effectiveSeasonStatus =
+    selectedSeasonMeta?.statusText || drama.statusText || liveSeriesMeta?.status || drama.status;
   const effectiveSeasonSchedule =
     selectedSeasonMeta?.schedule !== undefined ? selectedSeasonMeta.schedule : drama.schedule;
 
@@ -4268,26 +4548,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         capLevelToPlayerSize: true,
         startFragPrefetch: !isLowDataQuality,
         startLevel: 0,
-        maxBufferHole: 0.5,
+        maxBufferHole: 0.8,
         highBufferWatchdogPeriod: 2,
         nudgeMaxRetry: 5,
-        maxBufferLength: selectedQuality.includes('360')
-          ? 6
-          : selectedQuality.includes('480')
-          ? 8
-          : selectedQuality.includes('720')
-          ? 15
-          : 25,
-        maxMaxBufferLength: selectedQuality.includes('360')
-          ? 12
-          : selectedQuality.includes('480')
-          ? 16
-          : selectedQuality.includes('720')
-          ? 25
-          : 40,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        backBufferLength: 20,
         manifestLoadingTimeOut: 12000,
         fragLoadingTimeOut: 15000,
-        fragLoadingMaxRetry: 4,
+        fragLoadingMaxRetry: 6,
       });
       hlsInstanceRef.current = hls;
       hls.loadSource(effectiveVideoSrc);
@@ -6463,12 +6732,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     setHoverThumbUrl(fallbackThumb);
     const pVid = previewVideoRef.current;
-    if (!pVid || previewCorsBlockedRef.current || isExternalEmbedActive) return;
+    if (!pVid || isExternalEmbedActive) return;
     const nowMs = Date.now();
-    if (nowMs - previewLastSeekMsRef.current < 180) return;
+    if (nowMs - previewLastSeekMsRef.current < 160) return;
     previewLastSeekMsRef.current = nowMs;
+    if (previewHlsRef.current) {
+      try {
+        previewHlsRef.current.startLoad(Math.max(0, clampedTime - 1));
+      } catch {}
+    }
     try {
-      if (Math.abs(pVid.currentTime - clampedTime) > 1.5 && Number.isFinite(clampedTime)) {
+      if (Math.abs(pVid.currentTime - clampedTime) > 0.75 && Number.isFinite(clampedTime)) {
         pVid.currentTime = clampedTime;
       }
     } catch {}
@@ -6641,14 +6915,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       previewHlsRef.current.destroy();
       previewHlsRef.current = null;
     }
-    if (!pVid || !effectiveVideoSrc || isExternalEmbedActive) return;
+    if (!pVid || !effectiveVideoSrc || isExternalEmbedActive || !isStreamUnlocked) return;
     previewFramesCacheRef.current = {};
     previewCorsBlockedRef.current = false;
     if (isHlsVideoSrc && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         autoStartLoad: false,
-        maxBufferLength: 6,
+        startLevel: 0,
+        maxBufferLength: 3,
       });
       hls.loadSource(effectiveVideoSrc);
       hls.attachMedia(pVid);
@@ -6662,7 +6937,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         previewHlsRef.current = null;
       }
     };
-  }, [effectiveVideoSrc, isHlsVideoSrc, isExternalEmbedActive]);
+  }, [effectiveVideoSrc, isHlsVideoSrc, isExternalEmbedActive, isStreamUnlocked, activeStreamEp]);
   const externalSourceLabel = useMemo(() => {
     const src =
       (isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource?.src) ||
@@ -6940,7 +7215,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       </p>
                     )}
                     <p className="text-zinc-300 font-semibold flex items-center gap-1.5">
-                      <span>⭐ {drama.rating}</span>
+                      <span>⭐ {effectiveRating}</span>
                       {episodeMetaMap[activeEpNumForLookup].runtimeMin ? (
                         <span>• ⏱️ {episodeMetaMap[activeEpNumForLookup].runtimeMin}m</span>
                       ) : null}
@@ -7074,7 +7349,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           {/* Floating Hold-for-2x Speed Pill */}
           {isHolding2x && !isMiniPlayer && (
             <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-[44] px-3.5 py-1.5 rounded-full bg-[#0b0d17]/75 border border-[#ff1e56]/70 text-white text-xs font-black tracking-wide shadow-[0_0_20px_rgba(229,9,20,0.65)] backdrop-blur-xl flex items-center gap-1.5 animate-fade-in">
-              <span>⏩ 2x Fast Forward</span>
+              <span>2x ⏩ Fast Forward</span>
             </div>
           )}
 
@@ -7286,115 +7561,120 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           ) : resolvedPlayerSource.type === 'video' && !isIframeFallbackActive ? (
             <div className="relative w-full h-full bg-black flex items-center justify-center">
-              {/* Clean 1-Tap Play/Pause Surface + Double-Tap Left/Right Seek Gesture Zones (35% Left / 30% Center / 35% Right) */}
-              {!isTouchLocked && !isMiniPlayer && (
-                <>
-                  <div
-                    onClick={() => {
-                      const now = Date.now();
-                      if (now - lastTapLeftRef.current <= 300) {
-                        if (stageSingleTapTimerRef.current) {
-                          window.clearTimeout(stageSingleTapTimerRef.current);
-                          stageSingleTapTimerRef.current = null;
-                        }
-                        handleSeek(-10, '-10s');
-                        lastTapLeftRef.current = 0;
-                        bumpPlayerControlsActivity();
-                      } else {
-                        lastTapLeftRef.current = now;
-                        if (stageSingleTapTimerRef.current) window.clearTimeout(stageSingleTapTimerRef.current);
-                        stageSingleTapTimerRef.current = window.setTimeout(() => {
+              {/* Clean 1-Tap Play/Pause Surface + Double-Tap Left/Right Seek + Full-Stage Hold-for-2x Gesture Zones (35% Left / 30% Center / 35% Right) */}
+              {!isTouchLocked && !isMiniPlayer &&
+                (() => {
+                  const startHold2x = () => {
+                    if (hold2xTimerRef.current) window.clearTimeout(hold2xTimerRef.current);
+                    hold2xActivatedRef.current = false;
+                    hold2xTimerRef.current = window.setTimeout(() => {
+                      const vid = videoRef.current;
+                      if (!vid || vid.paused) return;
+                      hold2xPrevSpeedRef.current = playbackSpeed;
+                      hold2xActivatedRef.current = true;
+                      vid.playbackRate = 2;
+                      if (audioRef.current) audioRef.current.playbackRate = 2;
+                      setIsHolding2x(true);
+                    }, 350);
+                  };
+                  const stopHold2x = (clearActivatedFlag: boolean) => {
+                    if (hold2xTimerRef.current) {
+                      window.clearTimeout(hold2xTimerRef.current);
+                      hold2xTimerRef.current = null;
+                    }
+                    if (hold2xActivatedRef.current) {
+                      const restoreRate = hold2xPrevSpeedRef.current || 1;
+                      if (videoRef.current) videoRef.current.playbackRate = restoreRate;
+                      if (audioRef.current) audioRef.current.playbackRate = restoreRate;
+                      setIsHolding2x(false);
+                      if (clearActivatedFlag) {
+                        hold2xActivatedRef.current = false;
+                      }
+                    }
+                  };
+                  return (
+                    <>
+                      <div
+                        onPointerDown={startHold2x}
+                        onPointerUp={() => stopHold2x(false)}
+                        onPointerLeave={() => stopHold2x(true)}
+                        onPointerCancel={() => stopHold2x(true)}
+                        onContextMenu={(e) => e.preventDefault()}
+                        onClick={() => {
+                          if (hold2xActivatedRef.current) {
+                            hold2xActivatedRef.current = false;
+                            return;
+                          }
+                          const now = Date.now();
+                          if (now - lastTapLeftRef.current <= 300) {
+                            if (stageSingleTapTimerRef.current) {
+                              window.clearTimeout(stageSingleTapTimerRef.current);
+                              stageSingleTapTimerRef.current = null;
+                            }
+                            handleSeek(-10, '-10s');
+                            lastTapLeftRef.current = 0;
+                            bumpPlayerControlsActivity();
+                          } else {
+                            lastTapLeftRef.current = now;
+                            if (stageSingleTapTimerRef.current) window.clearTimeout(stageSingleTapTimerRef.current);
+                            stageSingleTapTimerRef.current = window.setTimeout(() => {
+                              handleTogglePlayPause();
+                            }, 220);
+                          }
+                        }}
+                        className="absolute top-0 bottom-0 left-0 w-[35%] z-20 cursor-pointer"
+                        aria-label="Tap to play or pause, double tap left to rewind 10 seconds, hold for 2x speed"
+                      />
+                      <div
+                        onPointerDown={startHold2x}
+                        onPointerUp={() => stopHold2x(false)}
+                        onPointerLeave={() => stopHold2x(true)}
+                        onPointerCancel={() => stopHold2x(true)}
+                        onContextMenu={(e) => e.preventDefault()}
+                        onClick={() => {
+                          if (hold2xActivatedRef.current) {
+                            hold2xActivatedRef.current = false;
+                            return;
+                          }
                           handleTogglePlayPause();
-                        }, 220);
-                      }
-                    }}
-                    className="absolute top-0 bottom-0 left-0 w-[35%] z-20 cursor-pointer"
-                    aria-label="Tap to play or pause, double tap left to rewind 10 seconds"
-                  />
-                  <div
-                    onClick={handleTogglePlayPause}
-                    className="absolute top-0 bottom-0 left-[35%] right-[35%] z-20 cursor-pointer"
-                    aria-label="Tap center to play or pause video"
-                  />
-                  <div
-                    onPointerDown={() => {
-                      if (hold2xTimerRef.current) window.clearTimeout(hold2xTimerRef.current);
-                      hold2xActivatedRef.current = false;
-                      hold2xTimerRef.current = window.setTimeout(() => {
-                        const vid = videoRef.current;
-                        if (!vid || vid.paused) return;
-                        hold2xPrevSpeedRef.current = playbackSpeed;
-                        hold2xActivatedRef.current = true;
-                        vid.playbackRate = 2;
-                        if (audioRef.current) audioRef.current.playbackRate = 2;
-                        setIsHolding2x(true);
-                      }, 350);
-                    }}
-                    onPointerUp={() => {
-                      if (hold2xTimerRef.current) {
-                        window.clearTimeout(hold2xTimerRef.current);
-                        hold2xTimerRef.current = null;
-                      }
-                      if (hold2xActivatedRef.current) {
-                        const restoreRate = hold2xPrevSpeedRef.current || 1;
-                        if (videoRef.current) videoRef.current.playbackRate = restoreRate;
-                        if (audioRef.current) audioRef.current.playbackRate = restoreRate;
-                        setIsHolding2x(false);
-                      }
-                    }}
-                    onPointerLeave={() => {
-                      if (hold2xTimerRef.current) {
-                        window.clearTimeout(hold2xTimerRef.current);
-                        hold2xTimerRef.current = null;
-                      }
-                      if (hold2xActivatedRef.current) {
-                        const restoreRate = hold2xPrevSpeedRef.current || 1;
-                        if (videoRef.current) videoRef.current.playbackRate = restoreRate;
-                        if (audioRef.current) audioRef.current.playbackRate = restoreRate;
-                        setIsHolding2x(false);
-                        hold2xActivatedRef.current = false;
-                      }
-                    }}
-                    onPointerCancel={() => {
-                      if (hold2xTimerRef.current) {
-                        window.clearTimeout(hold2xTimerRef.current);
-                        hold2xTimerRef.current = null;
-                      }
-                      if (hold2xActivatedRef.current) {
-                        const restoreRate = hold2xPrevSpeedRef.current || 1;
-                        if (videoRef.current) videoRef.current.playbackRate = restoreRate;
-                        if (audioRef.current) audioRef.current.playbackRate = restoreRate;
-                        setIsHolding2x(false);
-                        hold2xActivatedRef.current = false;
-                      }
-                    }}
-                    onClick={() => {
-                      if (hold2xActivatedRef.current) {
-                        hold2xActivatedRef.current = false;
-                        return;
-                      }
-                      const now = Date.now();
-                      if (now - lastTapRightRef.current <= 300) {
-                        if (stageSingleTapTimerRef.current) {
-                          window.clearTimeout(stageSingleTapTimerRef.current);
-                          stageSingleTapTimerRef.current = null;
-                        }
-                        handleSeek(10, '+10s');
-                        lastTapRightRef.current = 0;
-                        bumpPlayerControlsActivity();
-                      } else {
-                        lastTapRightRef.current = now;
-                        if (stageSingleTapTimerRef.current) window.clearTimeout(stageSingleTapTimerRef.current);
-                        stageSingleTapTimerRef.current = window.setTimeout(() => {
-                          handleTogglePlayPause();
-                        }, 220);
-                      }
-                    }}
-                    className="absolute top-0 bottom-0 right-0 w-[35%] z-20 cursor-pointer"
-                    aria-label="Tap to play or pause, double tap right to forward 10 seconds, hold for 2x speed"
-                  />
-                </>
-              )}
+                        }}
+                        className="absolute top-0 bottom-0 left-[35%] right-[35%] z-20 cursor-pointer"
+                        aria-label="Tap center to play or pause video, hold for 2x speed"
+                      />
+                      <div
+                        onPointerDown={startHold2x}
+                        onPointerUp={() => stopHold2x(false)}
+                        onPointerLeave={() => stopHold2x(true)}
+                        onPointerCancel={() => stopHold2x(true)}
+                        onContextMenu={(e) => e.preventDefault()}
+                        onClick={() => {
+                          if (hold2xActivatedRef.current) {
+                            hold2xActivatedRef.current = false;
+                            return;
+                          }
+                          const now = Date.now();
+                          if (now - lastTapRightRef.current <= 300) {
+                            if (stageSingleTapTimerRef.current) {
+                              window.clearTimeout(stageSingleTapTimerRef.current);
+                              stageSingleTapTimerRef.current = null;
+                            }
+                            handleSeek(10, '+10s');
+                            lastTapRightRef.current = 0;
+                            bumpPlayerControlsActivity();
+                          } else {
+                            lastTapRightRef.current = now;
+                            if (stageSingleTapTimerRef.current) window.clearTimeout(stageSingleTapTimerRef.current);
+                            stageSingleTapTimerRef.current = window.setTimeout(() => {
+                              handleTogglePlayPause();
+                            }, 220);
+                          }
+                        }}
+                        className="absolute top-0 bottom-0 right-0 w-[35%] z-20 cursor-pointer"
+                        aria-label="Tap to play or pause, double tap right to forward 10 seconds, hold for 2x speed"
+                      />
+                    </>
+                  );
+                })()}
 
               {/* Full-Bleed Episode/Series Thumbnail Backdrop (ONLY before first playback starts — NEVER flashes mid-episode!) */}
               <div
@@ -8124,6 +8404,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           watchSecondsAccRef.current = 0;
                           recordWatchSeconds(flush);
                         }
+                        streakWatchSecondsRef.current += dt;
+                        if (!streakRecordedThisSessionRef.current && streakWatchSecondsRef.current >= 120) {
+                          streakRecordedThisSessionRef.current = true;
+                          recordWatchActivityGamification();
+                        }
                         screenTimeAccRef.current += dt;
                         if (screenTimeAccRef.current >= 5) {
                           const flushScreen = screenTimeAccRef.current;
@@ -8401,6 +8686,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                      onMouseLeave={() => {
                        setHoverSeekInfo(null);
                        setHoverThumbUrl(null);
+                       previewHlsRef.current?.stopLoad();
                      }}
                      onTouchMove={(e) => {
                        if (videoDuration <= 0 || !e.touches[0]) return;
@@ -8414,30 +8700,32 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                      onTouchEnd={() => {
                        setHoverSeekInfo(null);
                        setHoverThumbUrl(null);
+                       previewHlsRef.current?.stopLoad();
                      }}
                    >
-                     {hoverSeekInfo && videoDuration > 0 && (
-                       <div
-                         style={{
-                           left: `clamp(76px, ${hoverSeekInfo.pct}%, calc(100% - 76px))`,
-                         }}
-                         className="pointer-events-none absolute bottom-6 -translate-x-1/2 z-[45] flex flex-col items-center animate-fade-in"
-                       >
-                         <div className="w-40 sm:w-48 aspect-video rounded-xl overflow-hidden bg-black border border-white/30 shadow-[0_10px_32px_rgba(0,0,0,0.9)] relative">
-                           <video
-                             ref={previewVideoRef}
-                             src={effectiveVideoSrc}
-                             muted
-                             playsInline
-                             preload="metadata"
-                             className="w-full h-full object-cover"
-                           />
-                           <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/85 text-white text-xs font-mono font-black tabular-nums border border-white/15">
-                             {formatTimeSeconds(hoverSeekInfo.time)}
-                           </div>
+                     <div
+                       style={{
+                         left: `clamp(76px, ${hoverSeekInfo?.pct ?? 50}%, calc(100% - 76px))`,
+                       }}
+                       className={`pointer-events-none absolute bottom-6 -translate-x-1/2 z-[45] flex flex-col items-center transition-all duration-150 ${
+                         hoverSeekInfo && videoDuration > 0
+                           ? 'opacity-100 scale-100'
+                           : 'opacity-0 scale-95'
+                       }`}
+                     >
+                       <div className="w-40 sm:w-48 aspect-video rounded-xl overflow-hidden bg-black border border-white/30 shadow-[0_10px_32px_rgba(0,0,0,0.9)] relative">
+                         <video
+                           ref={previewVideoRef}
+                           muted
+                           playsInline
+                           preload="metadata"
+                           className="w-full h-full object-cover"
+                         />
+                         <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/85 text-white text-xs font-mono font-black tabular-nums border border-white/15">
+                           {formatTimeSeconds(hoverSeekInfo?.time ?? 0)}
                          </div>
                        </div>
-                     )}
+                     </div>
 
                     <div className="relative w-full h-[3px] group-hover/inscrub:h-[5px] transition-all rounded-full bg-white/25 overflow-hidden pointer-events-none">
                       <div
@@ -11453,7 +11741,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <span className="text-[10px] uppercase font-bold text-zinc-400 block">Rating</span>
                 <span className="text-xs sm:text-sm font-black text-white flex items-center gap-1">
                   <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                  <span>{drama.rating}</span>
+                  <span>{effectiveRating}</span>
                 </span>
               </div>
               <div className="p-2.5 rounded-xl bg-black/40 border border-white/[0.07]">
@@ -11703,6 +11991,106 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   })}
                 </div>
               )}
+              {!isMovie &&
+                (() => {
+                  const epNums = Array.from(
+                    new Set(
+                      episodesForActiveAudio.length > 0
+                        ? episodesForActiveAudio.map((epItem) => extractNumericEp(epItem.episodeNumber))
+                        : Array.from({ length: totalEpisodesNum }, (_, idx) => idx + 1)
+                    )
+                  ).sort((a, b) => a - b);
+                  const allWatched = watchedEpisodes.includes('all');
+                  const watchedSet = new Set(
+                    watchedEpisodes.map((w) => extractNumericEp(w)).filter((n) => Number.isFinite(n) && n > 0)
+                  );
+                  const unwatchedEps = allWatched ? [] : epNums.filter((n) => !watchedSet.has(n));
+                  const remMins = unwatchedEps.reduce(
+                    (acc, n) => acc + (episodeMetaMap[n]?.runtimeMin || liveSeriesMeta?.runtimeMin || 50),
+                    0
+                  );
+                  const hrs = Math.floor(remMins / 60);
+                  const mins = remMins % 60;
+                  const remLabel =
+                    unwatchedEps.length === 0
+                      ? 'All Done'
+                      : hrs > 0
+                      ? `${hrs}h ${mins}m left`
+                      : `${mins}m left`;
+                  const fmtDays = (daysNeeded: number) => {
+                    if (daysNeeded <= 0) return 'Done';
+                    if (daysNeeded === 1) return 'Today';
+                    const d = new Date();
+                    d.setDate(d.getDate() + Math.max(0, daysNeeded - 1));
+                    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                  };
+                  const calcWeekendFinish = (epsLeft: number) => {
+                    if (epsLeft <= 0) return 'Done';
+                    let left = epsLeft;
+                    const d = new Date();
+                    for (let i = 0; i < 365; i++) {
+                      const day = d.getDay();
+                      if (day === 0 || day === 6) {
+                        left -= 4;
+                        if (left <= 0) {
+                          return i === 0
+                            ? 'Today'
+                            : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                        }
+                      }
+                      d.setDate(d.getDate() + 1);
+                    }
+                    return fmtDays(Math.ceil(epsLeft / 2));
+                  };
+                  return (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowBingePlanner((v) => !v)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-black border border-cyan-400/35 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 flex items-center gap-1 cursor-pointer backdrop-blur-xl transition-colors"
+                        title="Smart Binge Finish Planner"
+                      >
+                        <span>⏱️ {remLabel}</span>
+                      </button>
+                      {showBingePlanner && (
+                        <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl bg-[#0b0d17]/95 backdrop-blur-2xl border border-white/15 p-3 shadow-[0_14px_40px_rgba(0,0,0,0.9)] z-40 space-y-2">
+                          <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                            <span className="text-[11px] font-black text-white">⏱️ Binge Finish Planner</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowBingePlanner(false)}
+                              className="text-zinc-400 hover:text-white text-xs cursor-pointer"
+                              aria-label="Close binge planner"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                          <p className="text-[10.5px] text-zinc-400 font-semibold">
+                            {unwatchedEps.length} {unwatchedEps.length === 1 ? 'episode' : 'episodes'} remaining ({remLabel})
+                          </p>
+                          <div className="space-y-1.5 text-[11px]">
+                            <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white/[0.05]">
+                              <span className="text-zinc-300 font-bold">1 Ep/day</span>
+                              <span className="font-black text-amber-300">{fmtDays(unwatchedEps.length)}</span>
+                            </div>
+                            <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white/[0.05]">
+                              <span className="text-zinc-300 font-bold">2 Eps/day</span>
+                              <span className="font-black text-sky-300">
+                                {fmtDays(Math.ceil(unwatchedEps.length / 2))}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white/[0.05]">
+                              <span className="text-zinc-300 font-bold">Weekend Binge</span>
+                              <span className="font-black text-emerald-300">
+                                {calcWeekendFinish(unwatchedEps.length)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               <button
                 type="button"
                 onClick={() => setIsAntiSpoilerOn((v) => !v)}
@@ -11885,7 +12273,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                               </span>
                             </div>
 
-                            <div className="flex-1 min-w-0">
+                            <div className="flex-1 min-w-0 pr-2 sm:pr-4">
                               <h4
                                 onClick={triggerRowPrimaryAction}
                                 className={`text-xs sm:text-sm font-black text-white line-clamp-1 cursor-pointer ${
@@ -11902,7 +12290,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                               </p>
                               {epMeta?.summary && (
                                 <p
-                                  className={`text-[10.5px] text-zinc-400 line-clamp-2 mt-0.5 leading-snug ${
+                                  className={`max-w-full sm:max-w-[420px] md:max-w-[460px] lg:max-w-[500px] text-[11px] sm:text-xs text-zinc-400/95 leading-relaxed mt-1 whitespace-normal break-words line-clamp-2 sm:line-clamp-3 ${
                                     isSpoilerBlurred ? 'blur-sm select-none' : ''
                                   }`}
                                 >
@@ -12125,7 +12513,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <button
                   key={`vibe-${item.key}`}
                   type="button"
-                  onClick={() => setHypeState(toggleHypeVote(drama.id, item.key, drama.rating))}
+                  onClick={() => setHypeState(toggleHypeVote(drama.id, item.key, effectiveRatingNum ?? drama.rating))}
                   className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-2 ${
                     voted ? item.glowClass : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/10 text-zinc-200'
                   }`}
@@ -12561,7 +12949,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
         {!isPlayerActive || !currentPlayingStream ? (
           <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
-          <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
+          <div className="w-full shrink-0 flex flex-col bg-[#07070c] relative overflow-hidden">
+            {/* Dynamic Poster Mood Lighting Ambient Glow */}
+            <div
+              aria-hidden="true"
+              style={{
+                background: `radial-gradient(ellipse 80% 70% at 50% 22%, rgba(${smartHeroAccentRgb}, 0.34), rgba(${smartHeroAccentRgb}, 0.08) 55%, transparent 80%)`,
+              }}
+              className="pointer-events-none absolute -top-6 inset-x-0 h-[360px] blur-2xl transition-all duration-700"
+            />
             {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
             <div className="relative aspect-video w-full overflow-hidden bg-[#0a0a12] shrink-0">
               {activeHeroArtworkSrc ? (
@@ -12570,10 +12966,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   alt={drama.title}
                   referrerPolicy="no-referrer"
                   decoding="async"
-                  className="w-full h-full object-cover object-center"
+                  style={{ objectPosition: smartHeroFacePos }}
+                  className="w-full h-full object-cover transition-[object-position] duration-500"
                   onLoad={() => setHeroArtworkLoaded(true)}
                   onError={() => {
-                    markImageUrlFailed(activeHeroArtworkSrc, drama.heroBanner2 || drama.poster);
+                    markImageUrlFailed(activeHeroArtworkSrc, drama.poster || drama.heroBanner2);
                     setHeroArtworkIdx((idx) => idx + 1);
                   }}
                 />
@@ -12594,7 +12991,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
 
             {/* Metadata, Title & Primary Actions cleanly BELOW the banner */}
-            <div className="px-4 pt-2 pb-3.5 flex flex-col gap-2.5 bg-[#07070c]">
+            <div className="relative z-10 px-4 pt-2 pb-3.5 flex flex-col gap-2.5 bg-gradient-to-b from-transparent to-[#07070c]">
               {/* Compact Metadata Pills */}
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="bg-[#e50914] text-white text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded">
@@ -12616,7 +13013,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </span>
                 <span className="flex items-center gap-1 bg-amber-500/15 text-amber-300 border border-amber-500/35 px-2 py-0.5 rounded text-[10px] font-bold">
                   <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                  <span>{drama.rating}</span>
+                  <span>{effectiveRating}</span>
                 </span>
                 {effectiveSeasonDetails && (
                   <span className="bg-sky-500/20 text-sky-200 border border-sky-400/35 px-2 py-0.5 rounded text-[10px] font-bold">
@@ -12892,7 +13289,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <VideoEngagementBar
                   itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
                   title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
-                  rating={drama.rating}
+                  rating={effectiveRatingNum}
                   releasedAtMs={currentEpObj?.addedAt || drama.streamAddedAt || undefined}
                   hasStreamLink={Boolean(currentPlayingStream?.streamUrl && /^https?:\/\//i.test(currentPlayingStream.streamUrl))}
                   dramaMeta={{
@@ -13088,7 +13485,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       >
         {/* Desktop Pre-Playback Uncovered Banner + Metadata & Actions Cleanly Below */}
         {!isPlayerActive && !isMiniPlayer && (
-          <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
+          <div className="w-full shrink-0 flex flex-col bg-[#07070c] relative overflow-hidden">
+            {/* Dynamic Poster Mood Lighting Ambient Glow */}
+            <div
+              aria-hidden="true"
+              style={{
+                background: `radial-gradient(ellipse 75% 75% at 50% 25%, rgba(${smartHeroAccentRgb}, 0.32), rgba(${smartHeroAccentRgb}, 0.08) 55%, transparent 80%)`,
+              }}
+              className="pointer-events-none absolute -top-10 inset-x-0 h-[560px] blur-3xl transition-all duration-700"
+            />
             <div className="relative aspect-video min-h-[260px] max-h-[460px] w-full overflow-hidden bg-[#0a0a12] sm:rounded-b-2xl shrink-0">
               {activeHeroArtworkSrc ? (
                 <img
@@ -13096,10 +13501,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   alt={drama.title}
                   referrerPolicy="no-referrer"
                   decoding="async"
-                  className="w-full h-full object-cover object-[center_20%]"
+                  style={{ objectPosition: smartHeroFacePos }}
+                  className="w-full h-full object-cover transition-[object-position] duration-500"
                   onLoad={() => setHeroArtworkLoaded(true)}
                   onError={() => {
-                    markImageUrlFailed(activeHeroArtworkSrc, drama.heroBanner2 || drama.poster);
+                    markImageUrlFailed(activeHeroArtworkSrc, drama.poster || drama.heroBanner2);
                     setHeroArtworkIdx((idx) => idx + 1);
                   }}
                 />
@@ -13120,7 +13526,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
 
             {/* Banner Metadata, Title & Quick Actions Cleanly Below the Artwork */}
-            <div className="px-4 sm:px-8 pt-3.5 pb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-[#07070c]">
+            <div className="relative z-10 px-4 sm:px-8 pt-3.5 pb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-gradient-to-b from-transparent to-[#07070c]">
               <div className="max-w-2xl">
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <span className="bg-[#e50914] text-white text-[11px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded shadow">
@@ -13153,7 +13559,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
                   <div className="flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded text-xs font-black">
                     <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                    <span>{drama.rating}</span>
+                    <span>{effectiveRating}</span>
                   </div>
 
                   {/* Exact Details Pill (Episode Count or Runtime) */}
@@ -13647,7 +14053,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     <VideoEngagementBar
                       itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
                       title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
-                      rating={drama.rating}
+                      rating={effectiveRatingNum}
                       releasedAtMs={currentEpObj?.addedAt || drama.streamAddedAt || undefined}
                       hasStreamLink={Boolean(currentPlayingStream?.streamUrl && /^https?:\/\//i.test(currentPlayingStream.streamUrl))}
                       dramaMeta={{

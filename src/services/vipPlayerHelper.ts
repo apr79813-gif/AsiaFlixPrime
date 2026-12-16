@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { AudioType, DramaItem, MusicVideoItem, VideoStreamProvider } from '../types/drama';
-import { parseVoeEmbedUrl, unwrapGoogleRedirectUrl } from './urlHelper';
+import { isMovieContent, parseVoeEmbedUrl, unwrapGoogleRedirectUrl } from './urlHelper';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -6110,6 +6111,274 @@ export function recordWatchActivityGamification(): GamificationState {
   saveGamificationState(next);
   return checkAndUnlockThemesAndBadges();
 }
+
+export interface LiveSeriesMeta {
+  rating?: number | null;
+  voteCount?: number | null;
+  status?: string | null;
+  totalEpisodes?: number | null;
+  runtimeMin?: number | null;
+  genres?: string[];
+  synopsis?: string | null;
+  releaseYear?: string | null;
+  director?: string | null;
+  cast?: Array<{ name: string; character?: string; photoUrl?: string | null }>;
+  source?: string;
+  updatedAt?: number;
+}
+
+export interface LiveEpisodeMeta {
+  title?: string;
+  runtimeMin?: number;
+  summary?: string;
+  stillUrl?: string;
+}
+
+export const LIVE_SERIES_META_CACHE_KEY = 'asiaflix_live_series_meta_v1';
+export const LIVE_EP_META_CACHE_KEY = 'asiaflix_ep_meta_cache_v1';
+export const LIVE_SERIES_META_UPDATED_EVENT = 'asiaflix-live-series-meta-updated';
+const LIVE_META_TTL_MS = 6 * 60 * 60 * 1000;
+
+const liveSeriesMetaMemCache = new Map<string, LiveSeriesMeta>();
+const liveSeriesMetaInflight = new Map<string, Promise<LiveSeriesMeta | null>>();
+let liveMetaMemHydrated = false;
+
+const MAX_CONCURRENT_META_FETCHES = 3;
+let activeMetaFetchCount = 0;
+const metaFetchQueue: Array<() => void> = [];
+
+function runWithMetaFetchSlot<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeMetaFetchCount += 1;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeMetaFetchCount = Math.max(0, activeMetaFetchCount - 1);
+          const next = metaFetchQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeMetaFetchCount < MAX_CONCURRENT_META_FETCHES) {
+      start();
+    } else {
+      metaFetchQueue.push(start);
+    }
+  });
+}
+
+function hydrateLiveSeriesMetaMemCache() {
+  if (liveMetaMemHydrated || typeof window === 'undefined') return;
+  liveMetaMemHydrated = true;
+  try {
+    const raw = localStorage.getItem(LIVE_SERIES_META_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, LiveSeriesMeta>;
+    if (!parsed || typeof parsed !== 'object') return;
+    const now = Date.now();
+    Object.entries(parsed).forEach(([id, entry]) => {
+      if (entry && typeof entry === 'object' && (!entry.updatedAt || now - entry.updatedAt < LIVE_META_TTL_MS * 4)) {
+        liveSeriesMetaMemCache.set(id, entry);
+      }
+    });
+  } catch {
+    // ignore corrupted storage
+  }
+}
+
+export function getCachedLiveSeriesMeta(dramaId?: string | null): LiveSeriesMeta | null {
+  if (!dramaId) return null;
+  hydrateLiveSeriesMetaMemCache();
+  const entry = liveSeriesMetaMemCache.get(dramaId) || null;
+  return entry;
+}
+
+export function isLiveSeriesMetaFresh(entry: LiveSeriesMeta | null | undefined): boolean {
+  if (!entry || !entry.updatedAt) return false;
+  return Date.now() - entry.updatedAt < LIVE_META_TTL_MS;
+}
+
+export function saveLiveSeriesMeta(
+  dramaId: string,
+  seriesMeta: LiveSeriesMeta | null | undefined,
+  episodes?: Record<number, LiveEpisodeMeta>,
+  season = 1
+): void {
+  if (!dramaId || typeof window === 'undefined') return;
+  hydrateLiveSeriesMetaMemCache();
+
+  if (seriesMeta && typeof seriesMeta === 'object') {
+    const normalized: LiveSeriesMeta = {
+      ...seriesMeta,
+      updatedAt: seriesMeta.updatedAt || Date.now(),
+    };
+    liveSeriesMetaMemCache.set(dramaId, normalized);
+    try {
+      const raw = localStorage.getItem(LIVE_SERIES_META_CACHE_KEY);
+      const parsed: Record<string, LiveSeriesMeta> = raw ? JSON.parse(raw) : {};
+      parsed[dramaId] = normalized;
+      // Keep storage bounded to latest 250 titles
+      const entries = Object.entries(parsed);
+      if (entries.length > 250) {
+        entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
+        localStorage.setItem(LIVE_SERIES_META_CACHE_KEY, JSON.stringify(Object.fromEntries(entries.slice(0, 220))));
+      } else {
+        localStorage.setItem(LIVE_SERIES_META_CACHE_KEY, JSON.stringify(parsed));
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }
+
+  if (episodes && typeof episodes === 'object' && Object.keys(episodes).length > 0) {
+    try {
+      const epKey = `${dramaId}::S${season}`;
+      const rawEp = localStorage.getItem(LIVE_EP_META_CACHE_KEY);
+      const parsedEp = rawEp ? JSON.parse(rawEp) : {};
+      parsedEp[epKey] = { fetchedAt: Date.now(), episodes };
+      localStorage.setItem(LIVE_EP_META_CACHE_KEY, JSON.stringify(parsedEp));
+    } catch {
+      // ignore quota errors
+    }
+  }
+
+  if (seriesMeta) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(LIVE_SERIES_META_UPDATED_EVENT, {
+          detail: { dramaId, seriesMeta },
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function fetchLiveSeriesMeta(
+  drama: DramaItem,
+  season = 1,
+  force = false
+): Promise<LiveSeriesMeta | null> {
+  if (!drama || !drama.id || !drama.title || typeof fetch !== 'function') return null;
+
+  const cached = getCachedLiveSeriesMeta(drama.id);
+  if (!force && isLiveSeriesMetaFresh(cached)) {
+    return cached;
+  }
+
+  const inflightKey = `${drama.id}::S${season}`;
+  const existing = liveSeriesMetaInflight.get(inflightKey);
+  if (existing) return existing;
+
+  const reqPromise = runWithMetaFetchSlot(async () => {
+    try {
+      const yearParam = (drama.releaseYear || '').toString().trim();
+      const mediaType = isMovieContent(drama) ? 'movie' : 'tv';
+      const url = `/api/episode-meta?title=${encodeURIComponent(drama.title)}&year=${encodeURIComponent(
+        yearParam
+      )}&season=${season}&type=${mediaType}`;
+      const res = await fetch(url);
+      if (!res.ok) return cached;
+      const data = await res.json();
+      if (!data) return cached;
+      const meta: LiveSeriesMeta | null =
+        data.seriesMeta && typeof data.seriesMeta === 'object'
+          ? {
+              ...data.seriesMeta,
+              source: data.seriesMeta.source || data.source || 'live',
+              updatedAt: data.seriesMeta.updatedAt || Date.now(),
+            }
+          : null;
+      if (meta || (data.episodes && Object.keys(data.episodes).length > 0)) {
+        saveLiveSeriesMeta(drama.id, meta, data.episodes, season);
+      }
+      return meta || cached;
+    } catch {
+      return cached;
+    } finally {
+      liveSeriesMetaInflight.delete(inflightKey);
+    }
+  });
+
+  liveSeriesMetaInflight.set(inflightKey, reqPromise);
+  return reqPromise;
+}
+
+export function formatLiveRating(
+  liveRating: number | null | undefined,
+  fallback?: string | number | null
+): string {
+  if (typeof liveRating === 'number' && Number.isFinite(liveRating) && liveRating > 0) {
+    return liveRating.toFixed(1);
+  }
+  if (fallback !== undefined && fallback !== null && fallback !== '') {
+    return String(fallback);
+  }
+  return '';
+}
+
+export function formatLiveRatingNumber(
+  liveRating: number | null | undefined,
+  fallback?: string | number | null
+): number | undefined {
+  if (typeof liveRating === 'number' && Number.isFinite(liveRating) && liveRating > 0) {
+    return Number(liveRating.toFixed(1));
+  }
+  if (fallback !== undefined && fallback !== null && fallback !== '') {
+    const parsed = Number(fallback);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+export function useLiveSeriesMeta(
+  drama: DramaItem | null | undefined,
+  autoFetch = true
+): { meta: LiveSeriesMeta | null; loading: boolean } {
+  const dramaId = drama?.id || '';
+  const dramaTitle = drama?.title || '';
+  const dramaYear = drama?.releaseYear || '';
+  const dramaSeason = drama?.seasonNumber || 1;
+  const [meta, setMeta] = useState<LiveSeriesMeta | null>(() => getCachedLiveSeriesMeta(dramaId));
+  const [loading, setLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    setMeta(getCachedLiveSeriesMeta(dramaId));
+    if (!dramaId || typeof window === 'undefined') return;
+
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ dramaId?: string; seriesMeta?: LiveSeriesMeta }>).detail;
+      if (detail?.dramaId === dramaId && detail.seriesMeta) {
+        setMeta(detail.seriesMeta);
+      }
+    };
+    window.addEventListener(LIVE_SERIES_META_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(LIVE_SERIES_META_UPDATED_EVENT, onUpdated);
+  }, [dramaId]);
+
+  useEffect(() => {
+    if (!autoFetch || !drama || !dramaId || !dramaTitle) return;
+    const cached = getCachedLiveSeriesMeta(dramaId);
+    if (isLiveSeriesMetaFresh(cached)) {
+      setMeta(cached);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void fetchLiveSeriesMeta(drama, dramaSeason).then((res) => {
+      if (cancelled) return;
+      if (res) setMeta(res);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoFetch, dramaId, dramaTitle, dramaYear, dramaSeason]);
+
+  return { meta, loading };
+}
+
 
 
 

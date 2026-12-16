@@ -21,6 +21,8 @@ import {
   getWatchTimestampForDrama,
   getPosterTitleStyleClass,
   FollowedSeriesLocalEntry,
+  useLiveSeriesMeta,
+  formatLiveRating,
 } from '../services/vipPlayerHelper';
 import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
@@ -49,6 +51,8 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   showProgressBar = false,
   rowAudio,
 }) => {
+  const { meta: liveMeta } = useLiveSeriesMeta(drama, true);
+  const effectiveRating = formatLiveRating(liveMeta?.rating, drama.rating);
   const ageInfo = getAgeRatingMeta(drama.ageRating);
   const [posterExhausted, setPosterExhausted] = useState(false);
 
@@ -196,7 +200,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
           ) : (
             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/75 text-amber-300 text-[10px] font-bold">
               <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-              <span>{drama.rating}</span>
+              <span>{effectiveRating}</span>
             </span>
           )}
           {ageInfo.is18Plus && <AdultsOnlyBadge size="xs" />}
@@ -491,6 +495,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           d.title.toLowerCase() === activeSlide.title.toLowerCase()
       ) || featuredDramas[0]
     : featuredDramas[0];
+  const { meta: heroLiveMeta } = useLiveSeriesMeta(heroDrama, true);
+  const effectiveHeroRating = formatLiveRating(heroLiveMeta?.rating, heroDrama?.rating);
 
   const isFiltered =
     searchQuery.trim() !== '' ||
@@ -942,10 +948,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                           ? `🎬 ${heroDrama.category.toUpperCase()}`
                           : '🎬 SERIES'}
                       </span>
-                      {heroDrama.rating && (
+                      {effectiveHeroRating && (
                         <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/70 text-amber-300 text-[10px] font-extrabold shadow-[0_0_12px_rgba(251,191,36,0.35)]">
                           <span>★</span>
-                          <span>{heroDrama.rating}</span>
+                          <span>{effectiveHeroRating}</span>
                         </span>
                       )}
                     </div>

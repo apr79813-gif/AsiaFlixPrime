@@ -353,7 +353,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             alt={drama.title}
             wsrvSuffix="&w=500&h=750&fit=cover&output=webp&n=-1"
             className="w-full h-full object-cover object-center block opacity-100 group-hover:scale-105 transition-transform duration-500"
-            loading={isWebPortal ? 'eager' : 'lazy'}
+            loading="lazy"
             onAllFailed={() => setPosterExhausted(true)}
             renderFallback={() => (
               <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#08080e] flex flex-col items-center justify-center p-4 text-center">

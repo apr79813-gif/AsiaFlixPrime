@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   buildImageFallbackCandidates,
   markImageUrlFailed,
-  mirrorExternalImageInBackground,
   POSTER_MIRROR_UPDATED_EVENT,
 } from '../services/imageVaultService';
 
@@ -31,16 +30,12 @@ export const SmartImage: React.FC<SmartImageProps> = ({
   decoding = 'async',
   fetchPriority,
   wsrvSuffix,
-  mirrorPrimary = true,
-  watchdogMs = 6000,
   renderFallback,
   onImageLoad,
   onAllFailed,
 }) => {
   const [mirrorTick, setMirrorTick] = useState(0);
   const [idx, setIdx] = useState(0);
-  const [loaded, setLoaded] = useState(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
 
   const rawKey = urls.map((u) => (u || '').trim()).join('||');
   const primaryRaw = useMemo(
@@ -51,11 +46,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
 
   useEffect(() => {
     setIdx(0);
-    setLoaded(false);
-    if (mirrorPrimary && primaryRaw) {
-      mirrorExternalImageInBackground(primaryRaw);
-    }
-  }, [rawKey, mirrorPrimary, primaryRaw]);
+  }, [rawKey]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -72,34 +63,12 @@ export const SmartImage: React.FC<SmartImageProps> = ({
 
   const activeSrc = candidates[idx] || '';
 
-  useEffect(() => {
-    setLoaded(false);
-  }, [activeSrc]);
-
-  useEffect(() => {
-    if (!activeSrc || loaded) return;
-    const timer = window.setTimeout(() => {
-      if (imgRef.current && (!imgRef.current.complete || imgRef.current.naturalWidth === 0)) {
-        markImageUrlFailed(activeSrc, primaryRaw);
-        setIdx((prev) => {
-          const next = prev + 1;
-          if (next >= candidates.length) {
-            onAllFailed?.();
-          }
-          return next;
-        });
-      }
-    }, watchdogMs);
-    return () => window.clearTimeout(timer);
-  }, [activeSrc, loaded, watchdogMs, primaryRaw, candidates.length, onAllFailed]);
-
   if (!activeSrc || idx >= candidates.length) {
     return renderFallback ? <>{renderFallback()}</> : null;
   }
 
   return (
     <img
-      ref={imgRef}
       src={activeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
@@ -109,7 +78,6 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       style={style}
       className={className}
       onLoad={() => {
-        setLoaded(true);
         onImageLoad?.();
       }}
       onError={() => {

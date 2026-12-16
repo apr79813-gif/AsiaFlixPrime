@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { canStartAudioContext } from './services/audioGestureGate';
 import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
@@ -94,6 +94,11 @@ import {
   encodeTelegramVaultCode,
   extractEpisodeNumberFromMediaText,
   maskFilenameToVaultCode,
+  getFollowedSeriesMap,
+  mergeFollowedSeriesMaps,
+  mergeWatchTimestamps,
+  FOLLOWED_SERIES_UPDATED_EVENT,
+  FollowedSeriesLocalEntry,
 } from './services/vipPlayerHelper';
 import { 
   fetchDramasFromSupabase, 
@@ -128,6 +133,7 @@ import {
   logUserInAppActivity,
   DEFAULT_PRIMARY_SHEET_URL,
   sanitizeHttpUrl,
+  loadUserOttSyncFromSupabase,
 } from './services/supabaseService';
 import { ADMIN_EMAILS } from './lib/supabase';
 import {
@@ -139,7 +145,6 @@ import {
 } from './services/videoEditsService';
 import {
   hydratePosterMirrorCache,
-  mirrorCatalogImagesInBackground,
   resolvePermanentImageUrl,
   POSTER_MIRROR_UPDATED_EVENT,
 } from './services/imageVaultService';
@@ -846,6 +851,7 @@ function AppContent() {
         // ignore restricted WebView Notification API
       }
       syncShownIdsToServiceWorker(mergedReadIds);
+      void hydrateOttCloudSync(user.email);
     } else {
       safeStorageRemove('asiaflix_logged_in_user_v1');
     }
@@ -979,6 +985,36 @@ function AppContent() {
   const [isInstantVoiceListening, setIsInstantVoiceListening] = useState<boolean>(false);
   const [isResumeBarDismissed, setIsResumeBarDismissed] = useState<boolean>(false);
   const [watchTimestampsVersion, setWatchTimestampsVersion] = useState<number>(0);
+  const [followedSeriesMap, setFollowedSeriesMap] = useState<Record<string, FollowedSeriesLocalEntry>>(() =>
+    getFollowedSeriesMap()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onFollowedUpdated = () => {
+      setFollowedSeriesMap(getFollowedSeriesMap());
+    };
+    window.addEventListener(FOLLOWED_SERIES_UPDATED_EVENT, onFollowedUpdated);
+    window.addEventListener('storage', onFollowedUpdated);
+    return () => {
+      window.removeEventListener(FOLLOWED_SERIES_UPDATED_EVENT, onFollowedUpdated);
+      window.removeEventListener('storage', onFollowedUpdated);
+    };
+  }, []);
+
+  const hydrateOttCloudSync = useCallback(async (email: string) => {
+    if (!email || !email.includes('@')) return;
+    const sync = await loadUserOttSyncFromSupabase(email);
+    if (!sync) return;
+    if (sync.resumeTimestamps && Object.keys(sync.resumeTimestamps).length > 0) {
+      mergeWatchTimestamps(sync.resumeTimestamps);
+      setWatchTimestampsVersion((v) => v + 1);
+    }
+    if (sync.followedSeriesMap && Object.keys(sync.followedSeriesMap).length > 0) {
+      const merged = mergeFollowedSeriesMaps(sync.followedSeriesMap);
+      setFollowedSeriesMap({ ...merged });
+    }
+  }, []);
   const appInstallEnabled = useAppInstallEnabled();
   const appLockState = useAppLockState();
   const [lockPinInput, setLockPinInput] = useState<string>('');
@@ -2620,6 +2656,7 @@ function AppContent() {
               }
             }
           });
+          void hydrateOttCloudSync(savedUser.email);
         }
       } catch (e) {
         console.warn('Error restoring user session:', e);
@@ -2644,6 +2681,7 @@ function AppContent() {
               setNotifications((prev) => applyReadStateToNotifs(prev, mergedReadIds));
             }
           });
+          void hydrateOttCloudSync(u.email);
         }
       });
     }
@@ -2711,18 +2749,7 @@ function AppContent() {
     return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirrorUpdated);
   }, []);
 
-  useEffect(() => {
-    const urls: Array<string | undefined> = [];
-    dramas.forEach((d) => {
-      urls.push(d.poster, d.backdrop, d.heroBanner, d.heroBanner2, d.thumbnailUrl);
-    });
-    heroBanners.forEach((b) => {
-      urls.push(b.backdropUrl, b.backdropUrl2, b.posterUrl);
-    });
-    if (urls.length > 0) {
-      mirrorCatalogImagesInBackground(urls);
-    }
-  }, [dramas, heroBanners]);
+  // Background catalog mass-mirroring paused on initial load to avoid choking device bandwidth.
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -5929,6 +5956,15 @@ function AppContent() {
     });
   }, [dramas]);
 
+  // Followed Ongoing Series with New Episode Drops
+  const followedNewDropDramas = useMemo(() => {
+    return dramas.filter((d) => {
+      const entry = followedSeriesMap[d.id];
+      if (!entry) return false;
+      return (d.episodes?.length || 0) > (entry.lastSeenEpCount || 0);
+    });
+  }, [dramas, followedSeriesMap]);
+
   // Continue Watching dramas (combines watchlist progress and saved playback timestamps)
   const continueWatchingDramas = useMemo(() => {
     const timestampsMap = getWatchTimestamps();
@@ -6423,6 +6459,7 @@ function AppContent() {
             onSubscribeDubAlert={handleSubscribeDubAlert}
             customLogoUrl={customLogoUrl}
             adConfig={adConfig}
+            userEmail={supabaseUser?.email ?? null}
             onReportIssue={() => {
               handleCloseDrama();
               setIsSupportOpen(true);
@@ -6808,6 +6845,8 @@ function AppContent() {
                 spotlightDramas={spotlightDramas}
                 weekendDramas={weekendDramas}
                 filteredDramas={filteredDramas}
+                followedNewDropDramas={followedNewDropDramas}
+                followedSeriesMap={followedSeriesMap}
                 continueWatchingDramas={continueWatchingDramas}
                 recommendedDramas={recommendedDramas}
                 comingSoonDramas={comingSoonDramas}
@@ -7178,6 +7217,65 @@ function AppContent() {
         ) : (
           /* STANDARD CURATED OTT ROWS */
           <div className="space-y-3 md:space-y-6">
+            {/* 0. Followed Series New Episode Drops */}
+            {followedNewDropDramas.length > 0 && (
+              <section id="sec-followed-drops" className="max-w-[1600px] mx-auto w-full px-3 sm:px-6 lg:px-8 mb-6 md:mb-8">
+                <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-1 h-6 rounded-full bg-gradient-to-b from-[#e50914] to-[#ff2b54] shadow-[0_0_12px_#e50914] shrink-0" />
+                    <div className="min-w-0">
+                      <h2 className="font-black text-white tracking-tight text-base sm:text-xl flex items-center gap-2">
+                        <span>🔔 New Episodes Dropped for You</span>
+                        <span className="text-[11px] font-extrabold text-white bg-[#e50914] px-2 py-0.5 rounded-full">
+                          {followedNewDropDramas.length}
+                        </span>
+                      </h2>
+                      <p className="text-[11px] sm:text-xs text-zinc-400 mt-0.5 truncate">
+                        Fresh episodes arrived in series you follow
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 no-scrollbar">
+                  {followedNewDropDramas.map((d) => {
+                    const fEntry = followedSeriesMap[d.id];
+                    const newDelta = Math.max(1, (d.episodes?.length || 0) - (fEntry?.lastSeenEpCount || 0));
+                    return (
+                      <button
+                        key={`followed-drop-${d.id}`}
+                        type="button"
+                        onClick={() => handleOpenDrama(d)}
+                        className="group w-[160px] sm:w-[190px] shrink-0 text-left rounded-2xl bg-[#11121a] border border-white/10 hover:border-[#ff1e56]/70 overflow-hidden shadow-lg transition-all cursor-pointer flex flex-col"
+                      >
+                        <div className="relative w-full aspect-[2/3] bg-zinc-900 overflow-hidden">
+                          <SmartImage
+                            urls={[d.poster, d.thumbnailUrl, d.heroBanner, d.backdrop]}
+                            alt={d.title}
+                            wsrvSuffix="&w=420&h=630&fit=cover&output=webp&n=-1"
+                            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[10px] font-black tracking-wide shadow-[0_0_12px_rgba(229,9,20,0.6)]">
+                            +{newDelta} NEW EP
+                          </span>
+                        </div>
+                        <div className="p-2.5 flex-1 flex flex-col justify-between gap-1">
+                          <p className="text-xs sm:text-sm font-black text-white line-clamp-2 leading-snug">
+                            {d.title}
+                          </p>
+                          <p className="text-[10px] text-emerald-300 font-bold">
+                            {d.episodes?.length || 0} Episodes Now Live
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* 1. Continue Watching (if user has active progress) */}
             {continueWatchingDramas.length > 0 && (
               <DramaRow

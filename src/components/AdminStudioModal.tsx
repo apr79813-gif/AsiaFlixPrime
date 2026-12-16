@@ -7962,19 +7962,81 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                        Direct Ad / Promo Page URL (Opens on Verify Steps)
-                      </label>
-                      <input
-                        type="url"
-                        value={adDraft.directAdLinkUrl || ''}
-                        onChange={(e) =>
-                          setAdDraft((prev) => ({ ...prev, directAdLinkUrl: e.target.value }))
-                        }
-                        placeholder="https://your-ad-smartlink.com/... (falls back to Sponsor URL or Adsterra domain)"
-                        className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400"
-                      />
+                    <div className="space-y-3 pt-2 border-t border-white/10">
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          Default Direct Ad / Promo Page URL (Fallback if Step 1/2/3 left blank)
+                        </label>
+                        <input
+                          type="url"
+                          value={adDraft.directAdLinkUrl || ''}
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({ ...prev, directAdLinkUrl: e.target.value }))
+                          }
+                          placeholder="https://your-ad-smartlink.com/..."
+                          className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-amber-200 mb-1">
+                            Step 1 Real Direct Ad Link
+                          </label>
+                          <input
+                            type="url"
+                            value={adDraft.verifyDirectAdUrl1 || ''}
+                            onChange={(e) =>
+                              setAdDraft((prev) => ({ ...prev, verifyDirectAdUrl1: e.target.value }))
+                            }
+                            placeholder="https://direct-ad-step1.com/..."
+                            className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-[#ff1e56]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-amber-200 mb-1">
+                            Step 2 Real Direct Ad Link
+                          </label>
+                          <input
+                            type="url"
+                            value={adDraft.verifyDirectAdUrl2 || ''}
+                            onChange={(e) =>
+                              setAdDraft((prev) => ({ ...prev, verifyDirectAdUrl2: e.target.value }))
+                            }
+                            placeholder="https://direct-ad-step2.com/..."
+                            className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-[#ff1e56]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10.5px] font-bold text-amber-200 mb-1">
+                            Step 3 Real Direct Ad Link
+                          </label>
+                          <input
+                            type="url"
+                            value={adDraft.verifyDirectAdUrl3 || ''}
+                            onChange={(e) =>
+                              setAdDraft((prev) => ({ ...prev, verifyDirectAdUrl3: e.target.value }))
+                            }
+                            placeholder="https://direct-ad-step3.com/..."
+                            className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-[#ff1e56]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          Popunder / Social Bar Script Code (Optional Real Gateway Monetag/Adsterra Tag)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={adDraft.popunderScriptCode || ''}
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({ ...prev, popunderScriptCode: e.target.value }))
+                          }
+                          placeholder="<script type='text/javascript' src='//...'></script>"
+                          className="w-full p-2.5 rounded-xl bg-black/60 border border-white/15 text-emerald-200 font-mono text-[11px] outline-none focus:border-emerald-400"
+                        />
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px] gap-3 items-start">

@@ -17,7 +17,11 @@ import {
 } from 'lucide-react';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
-import { getWatchTimestampForDrama, getPosterTitleStyleClass } from '../services/vipPlayerHelper';
+import {
+  getWatchTimestampForDrama,
+  getPosterTitleStyleClass,
+  FollowedSeriesLocalEntry,
+} from '../services/vipPlayerHelper';
 import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
@@ -308,6 +312,8 @@ interface AppHomeFeedProps {
   spotlightDramas: DramaItem[];
   weekendDramas: DramaItem[];
   filteredDramas: DramaItem[];
+  followedNewDropDramas?: DramaItem[];
+  followedSeriesMap?: Record<string, FollowedSeriesLocalEntry>;
   continueWatchingDramas: DramaItem[];
   recommendedDramas: DramaItem[];
   comingSoonDramas: DramaItem[];
@@ -370,6 +376,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   spotlightDramas,
   weekendDramas,
   filteredDramas,
+  followedNewDropDramas = [],
+  followedSeriesMap = {},
   continueWatchingDramas,
   recommendedDramas,
   comingSoonDramas,
@@ -1003,6 +1011,56 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {/* 1B. Followed Series New Episode Drops */}
+          {followedNewDropDramas.length > 0 && (
+            <section id="app-sec-followed-drops" className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight flex items-center gap-2">
+                  <span>🔔 New Episodes Dropped for You</span>
+                  <span className="text-[11px] font-black bg-[#e50914] text-white px-2 py-0.5 rounded-full">
+                    {followedNewDropDramas.length}
+                  </span>
+                </h2>
+              </div>
+              <div className="flex items-stretch gap-3 overflow-x-auto pb-1 no-scrollbar">
+                {followedNewDropDramas.map((d) => {
+                  const fEntry = followedSeriesMap[d.id];
+                  const newDelta = Math.max(1, (d.episodes?.length || 0) - (fEntry?.lastSeenEpCount || 0));
+                  return (
+                    <button
+                      key={`app-followed-drop-${d.id}`}
+                      type="button"
+                      onClick={() => onSelectDrama(d)}
+                      className="w-[132px] sm:w-[152px] shrink-0 text-left rounded-2xl bg-white/[0.05] border border-white/15 hover:border-[#ff1e56]/60 overflow-hidden shadow-lg cursor-pointer group flex flex-col"
+                    >
+                      <div className="relative w-full aspect-[2/3] bg-zinc-900 overflow-hidden">
+                        <SmartImage
+                          urls={[d.poster, d.thumbnailUrl, d.heroBanner, d.backdrop]}
+                          alt={d.title}
+                          wsrvSuffix="&w=360&h=540&fit=cover&output=webp&n=-1"
+                          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                          loading="lazy"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[10px] font-black shadow-md">
+                          +{newDelta} NEW EP
+                        </span>
+                      </div>
+                      <div className="p-2 flex-1 flex flex-col justify-between gap-0.5">
+                        <p className="text-xs font-black text-white line-clamp-2 leading-snug">
+                          {d.title}
+                        </p>
+                        <p className="text-[10px] text-emerald-300 font-bold">
+                          Ep {d.episodes?.length || 0} Live
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           )}
 
           {/* 2. Continue Watching Featured Card + See All */}

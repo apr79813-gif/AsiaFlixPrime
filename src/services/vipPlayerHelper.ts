@@ -285,6 +285,146 @@ export function removeWatchTimestampItem(dramaId: string): Record<string, WatchT
   }
 }
 
+export function mergeWatchTimestamps(
+  remoteMap: Record<string, { ep: number; track: string; currentTime: number; duration: number; updatedAt: number }>
+): Record<string, WatchTimestampEntry> {
+  if (typeof window === 'undefined' || !remoteMap || typeof remoteMap !== 'object') {
+    return getWatchTimestamps();
+  }
+  try {
+    const localMap = getWatchTimestamps();
+    let changed = false;
+    Object.entries(remoteMap).forEach(([dramaId, rEntry]) => {
+      if (!dramaId || !rEntry || !Number.isFinite(Number(rEntry.currentTime))) return;
+      const localEntry = localMap[dramaId];
+      const remoteUpdated = Number(rEntry.updatedAt) || 0;
+      const localUpdated = Number(localEntry?.updatedAt) || 0;
+      if (!localEntry || remoteUpdated > localUpdated) {
+        localMap[dramaId] = {
+          ep: Math.max(1, Number(rEntry.ep) || 1),
+          track: (rEntry.track as AudioType) || 'Hindi Dubbed',
+          currentTime: Math.max(0, Number(rEntry.currentTime) || 0),
+          duration: Math.max(0, Number(rEntry.duration) || 0),
+          updatedAt: remoteUpdated || Date.now(),
+        };
+        changed = true;
+      }
+    });
+    if (changed) {
+      localStorage.setItem(WATCH_TIMESTAMPS_STORAGE_KEY, JSON.stringify(localMap));
+      window.dispatchEvent(new CustomEvent(TIMESTAMPS_UPDATED_EVENT, { detail: { synced: true } }));
+    }
+    return localMap;
+  } catch {
+    return getWatchTimestamps();
+  }
+}
+
+export const FOLLOWED_SERIES_STORAGE_KEY = 'asiaflix_followed_series_v1';
+export const FOLLOWED_SERIES_UPDATED_EVENT = 'asiaflix:followed-series-updated';
+
+export interface FollowedSeriesLocalEntry {
+  dramaId: string;
+  title: string;
+  lastSeenEpCount: number;
+  followedAt: number;
+}
+
+export function getFollowedSeriesMap(): Record<string, FollowedSeriesLocalEntry> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(FOLLOWED_SERIES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isSeriesFollowed(dramaId: string): boolean {
+  if (!dramaId) return false;
+  const map = getFollowedSeriesMap();
+  return Boolean(map[dramaId]);
+}
+
+export function toggleFollowSeries(
+  dramaId: string,
+  title: string,
+  currentEpCount: number
+): { followed: boolean; map: Record<string, FollowedSeriesLocalEntry> } {
+  if (typeof window === 'undefined' || !dramaId) {
+    return { followed: false, map: {} };
+  }
+  const map = getFollowedSeriesMap();
+  let followed = false;
+  if (map[dramaId]) {
+    delete map[dramaId];
+    followed = false;
+  } else {
+    map[dramaId] = {
+      dramaId,
+      title,
+      lastSeenEpCount: Math.max(0, Number(currentEpCount) || 0),
+      followedAt: Date.now(),
+    };
+    followed = true;
+  }
+  try {
+    localStorage.setItem(FOLLOWED_SERIES_STORAGE_KEY, JSON.stringify(map));
+    window.dispatchEvent(new CustomEvent(FOLLOWED_SERIES_UPDATED_EVENT, { detail: { dramaId, followed, map } }));
+  } catch {}
+  return { followed, map };
+}
+
+export function markFollowedSeriesSeen(
+  dramaId: string,
+  currentEpCount: number
+): Record<string, FollowedSeriesLocalEntry> | null {
+  if (typeof window === 'undefined' || !dramaId) return null;
+  const map = getFollowedSeriesMap();
+  const existing = map[dramaId];
+  if (!existing) return null;
+  const safeCount = Math.max(existing.lastSeenEpCount || 0, Number(currentEpCount) || 0);
+  if (safeCount === existing.lastSeenEpCount) return null;
+  map[dramaId] = { ...existing, lastSeenEpCount: safeCount };
+  try {
+    localStorage.setItem(FOLLOWED_SERIES_STORAGE_KEY, JSON.stringify(map));
+    window.dispatchEvent(new CustomEvent(FOLLOWED_SERIES_UPDATED_EVENT, { detail: { dramaId, map } }));
+  } catch {}
+  return map;
+}
+
+export function mergeFollowedSeriesMaps(
+  remoteMap: Record<string, FollowedSeriesLocalEntry>
+): Record<string, FollowedSeriesLocalEntry> {
+  if (typeof window === 'undefined' || !remoteMap || typeof remoteMap !== 'object') {
+    return getFollowedSeriesMap();
+  }
+  const localMap = getFollowedSeriesMap();
+  let changed = false;
+  Object.entries(remoteMap).forEach(([dramaId, entry]) => {
+    if (!dramaId || !entry) return;
+    const prev = localMap[dramaId];
+    if (!prev || (entry.followedAt || 0) >= (prev.followedAt || 0)) {
+      localMap[dramaId] = {
+        dramaId,
+        title: entry.title || prev?.title || '',
+        lastSeenEpCount: Math.max(prev?.lastSeenEpCount || 0, entry.lastSeenEpCount || 0),
+        followedAt: entry.followedAt || prev?.followedAt || Date.now(),
+      };
+      changed = true;
+    }
+  });
+  if (changed) {
+    try {
+      localStorage.setItem(FOLLOWED_SERIES_STORAGE_KEY, JSON.stringify(localMap));
+      window.dispatchEvent(new CustomEvent(FOLLOWED_SERIES_UPDATED_EVENT, { detail: { synced: true, map: localMap } }));
+    } catch {}
+  }
+  return localMap;
+}
+
 export function getSceneBookmarks(dramaId: string): SceneBookmark[] {
   if (typeof window === 'undefined') return [];
   try {

@@ -30,6 +30,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   const nativeIframeRef = useRef<HTMLIFrameElement>(null);
   const nativeContainerRef = useRef<HTMLDivElement>(null);
   const [adUnavailable, setAdUnavailable] = useState(false);
+  const [hasPopulatedAd, setHasPopulatedAd] = useState(false);
   const [isBannerClosed, setIsBannerClosed] = useState(false);
 
   const isSlotVisible = useMemo(() => {
@@ -181,9 +182,10 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     `;
   }, [safeNativeContainerId]);
 
-  // Reset adUnavailable whenever config changes
+  // Reset states whenever config changes
   useEffect(() => {
     setAdUnavailable(false);
+    setHasPopulatedAd(false);
   }, [
     slot,
     adConfig?.enabled,
@@ -270,12 +272,77 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     safeNativeContainerId,
   ]);
 
+  // Auto-hide empty/adblocked boxes: stay collapsed until real ad DOM populates, collapse permanently after 4.2s if empty
+  useEffect(() => {
+    if (!isSlotVisible || adUnavailable || hasPopulatedAd) return;
+
+    const inspectPopulated = (): boolean => {
+      if (isLeaderboardBannerSlot) {
+        try {
+          const doc = iframeRef.current?.contentWindow?.document;
+          const body = doc?.body;
+          if (body) {
+            const hasEl = Boolean(body.querySelector('iframe, img, a, ins, embed, object'));
+            if (hasEl || body.scrollHeight > 20) {
+              return true;
+            }
+          }
+        } catch {
+          // ignore cross-origin inspection error
+        }
+        return false;
+      }
+
+      if (customNativeUsesDocWrite) {
+        try {
+          const doc = nativeIframeRef.current?.contentWindow?.document;
+          const body = doc?.body;
+          if (body && (body.querySelector('iframe, img, a, ins') || body.scrollHeight > 20)) {
+            return true;
+          }
+        } catch {}
+        return false;
+      }
+
+      const host = nativeContainerRef.current;
+      if (host) {
+        const hasVisibleChild = Boolean(host.querySelector('iframe, img, a, ins'));
+        if (hasVisibleChild || host.scrollHeight > 20) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (inspectPopulated()) {
+        setHasPopulatedAd(true);
+        window.clearInterval(intervalId);
+      }
+    }, 350);
+
+    const expireId = window.setTimeout(() => {
+      window.clearInterval(intervalId);
+      if (inspectPopulated()) {
+        setHasPopulatedAd(true);
+      } else {
+        setAdUnavailable(true);
+      }
+    }, 4200);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.clearTimeout(expireId);
+    };
+  }, [isSlotVisible, adUnavailable, hasPopulatedAd, isLeaderboardBannerSlot, customNativeUsesDocWrite]);
+
   if (isBannerClosed || !isSlotVisible || adUnavailable) return null;
 
-  const wrapperClass =
-    slot === 'modal'
-      ? 'w-full my-3'
-      : 'max-w-[1600px] mx-auto my-5 px-4 sm:px-6 lg:px-8 w-full';
+  const wrapperClass = !hasPopulatedAd
+    ? 'h-0 overflow-hidden m-0 p-0 border-0 opacity-0 pointer-events-none'
+    : slot === 'modal'
+    ? 'w-full my-3'
+    : 'max-w-[1600px] mx-auto my-5 px-4 sm:px-6 lg:px-8 w-full';
 
   return (
     <section className={wrapperClass} aria-label={`Sponsored ${slot} slot`}>

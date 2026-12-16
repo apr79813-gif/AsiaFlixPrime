@@ -580,6 +580,10 @@ export interface AdConfig {
   primarySheetUrl?: string;
   installSocialProofBadge?: string;
   directAdLinkUrl?: string;
+  verifyDirectAdUrl1?: string;
+  verifyDirectAdUrl2?: string;
+  verifyDirectAdUrl3?: string;
+  popunderScriptCode?: string;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -615,6 +619,10 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   primarySheetUrl: DEFAULT_PRIMARY_SHEET_URL,
   installSocialProofBadge: '1.2M+ Installs • 4.9★',
   directAdLinkUrl: '',
+  verifyDirectAdUrl1: '',
+  verifyDirectAdUrl2: '',
+  verifyDirectAdUrl3: '',
+  popunderScriptCode: '',
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -738,6 +746,11 @@ function normalizeAdConfig(raw: any): AdConfig {
       ? raw.installSocialProofBadge.trim().slice(0, 80)
       : DEFAULT_AD_CONFIG.installSocialProofBadge;
   const cleanDirectAdLinkUrl = sanitizeHttpUrl(raw.directAdLinkUrl);
+  const cleanVerifyDirectAdUrl1 = sanitizeHttpUrl(raw.verifyDirectAdUrl1);
+  const cleanVerifyDirectAdUrl2 = sanitizeHttpUrl(raw.verifyDirectAdUrl2);
+  const cleanVerifyDirectAdUrl3 = sanitizeHttpUrl(raw.verifyDirectAdUrl3);
+  const cleanPopunderScriptCode =
+    typeof raw.popunderScriptCode === 'string' ? raw.popunderScriptCode.trim().slice(0, 6000) : '';
 
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : false,
@@ -776,6 +789,10 @@ function normalizeAdConfig(raw: any): AdConfig {
     primarySheetUrl: cleanPrimarySheetUrl,
     installSocialProofBadge: cleanInstallSocialProofBadge,
     directAdLinkUrl: cleanDirectAdLinkUrl,
+    verifyDirectAdUrl1: cleanVerifyDirectAdUrl1,
+    verifyDirectAdUrl2: cleanVerifyDirectAdUrl2,
+    verifyDirectAdUrl3: cleanVerifyDirectAdUrl3,
+    popunderScriptCode: cleanPopunderScriptCode,
   };
 }
 
@@ -1293,6 +1310,131 @@ export async function saveUserWatchlistToSupabase(
     }
   } catch (err) {
     console.warn('Error saving user watchlist to Supabase:', err);
+    return false;
+  }
+}
+
+export interface FollowedSeriesCloudEntry {
+  dramaId: string;
+  title: string;
+  lastSeenEpCount: number;
+  followedAt: number;
+}
+
+export interface CloudResumeTimestampEntry {
+  ep: number;
+  track: string;
+  currentTime: number;
+  duration: number;
+  updatedAt: number;
+}
+
+export interface UserOttSyncPayload {
+  followedSeriesMap: Record<string, FollowedSeriesCloudEntry>;
+  resumeTimestamps: Record<string, CloudResumeTimestampEntry>;
+  updatedAt: number;
+}
+
+export async function loadUserOttSyncFromSupabase(email: string): Promise<UserOttSyncPayload | null> {
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) return null;
+    const headingKey = `__USER_OTT_SYNC__:${normalizedEmail}`;
+    const { data, error } = await supabase
+      .from('release_notifications')
+      .select('id, message')
+      .eq('heading', headingKey)
+      .order('published_at', { ascending: false })
+      .limit(1);
+
+    if (error || !data || data.length === 0 || !data[0]?.message) return null;
+    const parsed = JSON.parse(data[0].message) as Partial<UserOttSyncPayload>;
+    return {
+      followedSeriesMap:
+        parsed.followedSeriesMap && typeof parsed.followedSeriesMap === 'object'
+          ? parsed.followedSeriesMap
+          : {},
+      resumeTimestamps:
+        parsed.resumeTimestamps && typeof parsed.resumeTimestamps === 'object'
+          ? parsed.resumeTimestamps
+          : {},
+      updatedAt: Number(parsed.updatedAt) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveUserOttSyncToSupabase(
+  email: string,
+  patch: {
+    followedSeriesMap?: Record<string, FollowedSeriesCloudEntry>;
+    resumeEntry?: { dramaId: string; entry: CloudResumeTimestampEntry };
+  }
+): Promise<boolean> {
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) return false;
+    const headingKey = `__USER_OTT_SYNC__:${normalizedEmail}`;
+
+    const { data: rows } = await supabase
+      .from('release_notifications')
+      .select('id, message')
+      .eq('heading', headingKey)
+      .limit(1);
+
+    const existingRow = rows && rows.length > 0 ? rows[0] : null;
+    let payload: UserOttSyncPayload = {
+      followedSeriesMap: {},
+      resumeTimestamps: {},
+      updatedAt: Date.now(),
+    };
+
+    if (existingRow?.message) {
+      try {
+        const parsed = JSON.parse(existingRow.message) as Partial<UserOttSyncPayload>;
+        payload = {
+          followedSeriesMap:
+            parsed.followedSeriesMap && typeof parsed.followedSeriesMap === 'object'
+              ? parsed.followedSeriesMap
+              : {},
+          resumeTimestamps:
+            parsed.resumeTimestamps && typeof parsed.resumeTimestamps === 'object'
+              ? parsed.resumeTimestamps
+              : {},
+          updatedAt: Date.now(),
+        };
+      } catch {}
+    }
+
+    if (patch.followedSeriesMap !== undefined) {
+      payload.followedSeriesMap = patch.followedSeriesMap;
+    }
+    if (patch.resumeEntry?.dramaId && patch.resumeEntry.entry) {
+      payload.resumeTimestamps[patch.resumeEntry.dramaId] = patch.resumeEntry.entry;
+    }
+    payload.updatedAt = Date.now();
+
+    if (existingRow) {
+      const { error } = await supabase
+        .from('release_notifications')
+        .update({
+          message: JSON.stringify(payload),
+          is_published: true,
+          published_at: new Date().toISOString(),
+        })
+        .eq('id', existingRow.id);
+      return !error;
+    }
+
+    const { error } = await supabase.from('release_notifications').insert({
+      heading: headingKey,
+      message: JSON.stringify(payload),
+      is_published: true,
+      published_at: new Date().toISOString(),
+    });
+    return !error;
+  } catch {
     return false;
   }
 }

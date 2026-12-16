@@ -3334,6 +3334,331 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // 2C-quater-pd. Zero-Hotlink PixelDrain Stream & Download Proxy (GET /api/pd-stream?url=...)
+  app.options('/api/pd-stream', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.status(204).end();
+  });
+
+  app.get('/api/pd-stream', async (req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const forceDownload = req.query.dl === '1';
+    if (!rawUrl || rawUrl.length > 3000) {
+      res.status(400).json({ ok: false, error: 'Missing or invalid url parameter' });
+      return;
+    }
+
+    const allowedPdDomains = ['pixeldrain.com', 'pixeldrain.net', 'pixeldrain.dev', 'pixeldrain.eu.cc'];
+    let parsed: URL;
+    try {
+      parsed = await assertSafePublicUrl(rawUrl);
+      const h = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+      const allowed = allowedPdDomains.some((d) => h === d || h.endsWith(`.${d}`));
+      if (!allowed) {
+        res.status(403).json({ ok: false, error: 'Only PixelDrain hosts are allowed' });
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid PixelDrain URL';
+      res.status(/blocked|private|loopback|local/i.test(msg) ? 403 : 400).json({ ok: false, error: msg });
+      return;
+    }
+
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    let fileId: string | null = null;
+    if (segments[0] === 'api' && segments[1] === 'file' && segments[2]) {
+      fileId = /^[a-zA-Z0-9_-]{4,64}$/.test(segments[2]) ? segments[2] : null;
+    } else if ((segments[0] === 'u' || segments[0] === 'd' || segments[0] === 'file') && segments[1]) {
+      fileId = /^[a-zA-Z0-9_-]{4,64}$/.test(segments[1]) ? segments[1] : null;
+    } else if (segments.length > 0) {
+      const cand = segments[segments.length - 1].replace(/\.[a-z0-9]{2,5}$/i, '').trim();
+      fileId = /^[a-zA-Z0-9_-]{4,64}$/.test(cand) ? cand : null;
+    }
+
+    if (!fileId) {
+      res.status(400).json({ ok: false, error: 'Unable to extract PixelDrain file ID' });
+      return;
+    }
+
+    const fallbackPageUrl = `https://pixeldrain.com/u/${encodeURIComponent(fileId)}`;
+    const rawHost = parsed.hostname.toLowerCase();
+    const isCanonicalPageUrl =
+      /^\/(u|d|file)\//i.test(parsed.pathname) && !parsed.pathname.includes('/api/file/');
+    const primaryFetchUrl = isCanonicalPageUrl
+      ? `https://${rawHost}/api/file/${encodeURIComponent(fileId)}${forceDownload ? '?download' : ''}`
+      : parsed.toString();
+
+    const candidateUrls = Array.from(
+      new Set([
+        primaryFetchUrl,
+        `https://pixeldrain.com/api/file/${encodeURIComponent(fileId)}${forceDownload ? '?download' : ''}`,
+      ])
+    );
+
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    const safeRangeHeader = /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(rangeHeader) ? rangeHeader : '';
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      for (const candidateUrl of candidateUrls) {
+        const fetchHeaders: Record<string, string> = {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: '*/*',
+        };
+        if (safeRangeHeader) {
+          fetchHeaders.Range = safeRangeHeader;
+        }
+
+        const upstream = await fetch(candidateUrl, {
+          method: 'GET',
+          redirect: 'follow',
+          headers: fetchHeaders,
+          signal: controller.signal,
+        });
+
+        if (upstream.url) {
+          try {
+            await assertSafePublicUrl(upstream.url);
+          } catch {
+            try {
+              await upstream.body?.cancel();
+            } catch {}
+            continue;
+          }
+        }
+
+        const cType = (upstream.headers.get('content-type') || 'application/octet-stream').toLowerCase();
+        if ((upstream.status === 200 || upstream.status === 206) && !cType.includes('text/html') && upstream.body) {
+          res.status(upstream.status);
+          res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
+          res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+          res.setHeader('Content-Disposition', forceDownload ? `attachment; filename="${fileId}.mp4"` : 'inline');
+          res.setHeader('Cache-Control', 'private, max-age=1800');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          const len = upstream.headers.get('content-length');
+          if (len) res.setHeader('Content-Length', len);
+          const cRange = upstream.headers.get('content-range');
+          if (cRange) res.setHeader('Content-Range', cRange);
+
+          clearTimeout(timer);
+          const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+          nodeStream.on('error', () => {
+            if (!res.headersSent) res.redirect(302, fallbackPageUrl);
+            else res.end();
+          });
+          req.on('close', () => {
+            nodeStream.destroy();
+          });
+          nodeStream.pipe(res);
+          return;
+        }
+
+        try {
+          await upstream.body?.cancel();
+        } catch {}
+      }
+
+      res.redirect(302, fallbackPageUrl);
+    } catch {
+      if (!res.headersSent) {
+        res.redirect(302, fallbackPageUrl);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // 2C-quater-epmeta. Episode Synopsis, Runtime & Stills Metadata Endpoint (GET /api/episode-meta?title=...&year=...&season=1)
+  app.options('/api/episode-meta', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
+  app.get('/api/episode-meta', async (req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+
+    const rawTitle = typeof req.query.title === 'string' ? req.query.title.trim() : '';
+    const rawYear =
+      typeof req.query.year === 'string' ? req.query.year.trim().replace(/[^0-9]/g, '').slice(0, 4) : '';
+    const rawSeason = Math.max(
+      1,
+      Math.min(30, parseInt(typeof req.query.season === 'string' ? req.query.season : '1', 10) || 1)
+    );
+
+    if (!rawTitle || rawTitle.length > 200) {
+      res.status(400).json({ ok: false, error: 'Missing title parameter', episodes: {} });
+      return;
+    }
+
+    const queryTitle =
+      rawTitle
+        .replace(/\(\s*\d{4}\s*\)/g, ' ')
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/\b(season|part|vol\.?|volume)\s*\d+\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || rawTitle;
+
+    const stripHtmlPlainText = (html: string) =>
+      html
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#039;|&#39;|&apos;/gi, "'")
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const episodes: Record<number, { title?: string; summary?: string; runtimeMin?: number; stillUrl?: string }> = {};
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    try {
+      const tmdbKey = (process.env.TMDB_API_KEY || '').trim();
+      if (tmdbKey) {
+        try {
+          const sp = new URLSearchParams({ api_key: tmdbKey, query: queryTitle });
+          if (rawYear) sp.set('first_air_date_year', rawYear);
+          const sRes = await fetch(`https://api.themoviedb.org/3/search/tv?${sp.toString()}`, {
+            signal: controller.signal,
+          });
+          if (sRes.ok) {
+            const sJson = (await sRes.json()) as { results?: Array<{ id?: number }> };
+            const tvId = sJson?.results?.[0]?.id;
+            if (tvId) {
+              const epRes = await fetch(
+                `https://api.themoviedb.org/3/tv/${tvId}/season/${rawSeason}?api_key=${encodeURIComponent(tmdbKey)}`,
+                { signal: controller.signal }
+              );
+              if (epRes.ok) {
+                const epJson = (await epRes.json()) as {
+                  episodes?: Array<{
+                    episode_number?: number;
+                    name?: string;
+                    overview?: string;
+                    runtime?: number;
+                    still_path?: string;
+                  }>;
+                };
+                for (const ep of epJson.episodes || []) {
+                  const num = Number(ep.episode_number);
+                  if (!Number.isFinite(num) || num <= 0) continue;
+                  episodes[num] = {
+                    title: ep.name ? ep.name.trim() : undefined,
+                    summary: ep.overview ? stripHtmlPlainText(ep.overview) : undefined,
+                    runtimeMin:
+                      typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
+                    stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
+                  };
+                }
+                if (Object.keys(episodes).length > 0) {
+                  res.setHeader('Cache-Control', 'public, max-age=86400');
+                  res.status(200).json({ ok: true, source: 'tmdb', episodes });
+                  return;
+                }
+              }
+            }
+          }
+        } catch {}
+      }
+
+      try {
+        const tvRes = await fetch(
+          `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed=episodes`,
+          { signal: controller.signal }
+        );
+        if (tvRes.ok) {
+          const showJson = (await tvRes.json()) as {
+            runtime?: number;
+            _embedded?: {
+              episodes?: Array<{
+                season?: number;
+                number?: number;
+                name?: string;
+                summary?: string;
+                runtime?: number;
+                image?: { medium?: string; original?: string };
+              }>;
+            };
+          };
+          const allEps = showJson?._embedded?.episodes || [];
+          const seasonEps = allEps.filter((e) => Number(e.season || 1) === rawSeason);
+          const list = seasonEps.length > 0 ? seasonEps : allEps;
+          for (const ep of list) {
+            const num = Number(ep.number);
+            if (!Number.isFinite(num) || num <= 0) continue;
+            const summaryText = ep.summary ? stripHtmlPlainText(ep.summary) : '';
+            const runtimeVal =
+              typeof ep.runtime === 'number' && ep.runtime > 0
+                ? Math.round(ep.runtime)
+                : typeof showJson.runtime === 'number' && showJson.runtime > 0
+                ? Math.round(showJson.runtime)
+                : undefined;
+            episodes[num] = {
+              title: ep.name ? ep.name.trim() : undefined,
+              summary: summaryText || undefined,
+              runtimeMin: runtimeVal,
+              stillUrl: ep.image?.medium || ep.image?.original || undefined,
+            };
+          }
+          if (Object.keys(episodes).length > 0) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.status(200).json({ ok: true, source: 'tvmaze', episodes });
+            return;
+          }
+        }
+      } catch {}
+
+      try {
+        const wikiSearchTerm = `${queryTitle}${rawYear ? ` ${rawYear}` : ''} television series`;
+        const wRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+            wikiSearchTerm
+          )}&format=json&origin=*&srlimit=1`,
+          { signal: controller.signal }
+        );
+        if (wRes.ok) {
+          const wJson = (await wRes.json()) as { query?: { search?: Array<{ pageid?: number }> } };
+          const pageId = wJson?.query?.search?.[0]?.pageid;
+          if (pageId) {
+            const dRes = await fetch(
+              `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&pageids=${pageId}&format=json&origin=*`,
+              { signal: controller.signal }
+            );
+            if (dRes.ok) {
+              const dJson = (await dRes.json()) as {
+                query?: { pages?: Record<string, { extract?: string }> };
+              };
+              const extract = dJson?.query?.pages?.[String(pageId)]?.extract?.trim();
+              if (extract) {
+                episodes[1] = { summary: extract.slice(0, 280) };
+              }
+            }
+          }
+        }
+      } catch {}
+
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.status(200).json({ ok: true, source: 'fallback', episodes });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // 2C-quater. CORS-Safe VAST 2.0/3.0 XML Proxy (GET /api/vast-proxy?url=...) for Third-Party Video Ads
   app.options('/api/vast-proxy', (_req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');

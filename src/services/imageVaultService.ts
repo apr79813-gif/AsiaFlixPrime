@@ -1,7 +1,7 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from '../lib/supabase';
 
 const MIRROR_STORAGE_KEY = 'asiaflix_poster_mirror_map_v1';
-const FAILED_VAULT_STORAGE_KEY = 'asiaflix_failed_vault_urls_v1';
+const FAILED_VAULT_STORAGE_KEY = 'asiaflix_failed_vault_urls_v2';
 export const POSTER_MIRROR_UPDATED_EVENT = 'asiaflix:poster-mirror-updated';
 
 const MEMORY_MAP = new Map<string, string>();
@@ -18,6 +18,7 @@ function ensureLocalStorageHydrated(): void {
   if (hydratedFromStorage || typeof window === 'undefined') return;
   hydratedFromStorage = true;
   try {
+    window.localStorage.removeItem('asiaflix_failed_vault_urls_v1');
     const failedRaw = window.localStorage.getItem(FAILED_VAULT_STORAGE_KEY);
     if (failedRaw) {
       const parsedFailed = JSON.parse(failedRaw) as string[];

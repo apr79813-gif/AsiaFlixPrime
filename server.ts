@@ -3388,22 +3388,84 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const fallbackPageUrl = `https://pixeldrain.com/u/${encodeURIComponent(fileId)}`;
+    const escapeHtmlAttr = (value: string): string =>
+      value
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const sendMirrorFallbackPage = () => {
+      if (res.headersSent) return;
+      const safeId = encodeURIComponent(fileId!);
+      const netMirrorUrl = `https://pixeldrain.net/u/${safeId}`;
+      const cdnMirrorUrl = `https://cdn.pixeldrain.eu.cc/api/file/${safeId}${forceDownload ? '?download' : ''}`;
+      const devMirrorUrl = `https://pixeldrain.dev/u/${safeId}`;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AsiaFlix Prime — Mirror Backup (${escapeHtmlAttr(fileId!)})</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(circle at top,#2b0812,#07070c 60%);color:#fff;font-family:system-ui,-apple-system,sans-serif;}
+    .card{max-width:460px;width:100%;background:rgba(16,17,26,.94);border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.6);}
+    .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:rgba(229,9,20,.2);border:1px solid rgba(229,9,20,.5);color:#fca5a5;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;}
+    h1{margin:12px 0 8px;font-size:20px;font-weight:900;}
+    p{margin:0 0 18px;font-size:13px;line-height:1.5;color:#cbd5e1;}
+    .btn{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;padding:12px 16px;border-radius:12px;font-size:13px;font-weight:800;text-decoration:none;cursor:pointer;border:none;margin-bottom:10px;}
+    .primary{background:linear-gradient(90deg,#e50914,#ff1e56);color:#fff;}
+    .secondary{background:rgba(255,255,255,.08);color:#f8fafc;border:1px solid rgba(255,255,255,.15);}
+    .code{background:#0b0c12;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;font-size:11px;word-break:break-all;color:#93c5fd;margin-bottom:14px;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">AsiaFlix Prime Shield</span>
+    <h1>Direct India-Safe Mirror Ready</h1>
+    <p>Upstream direct streaming is temporarily rate-limited on this node. Open the verified PixelDrain .net mirror or copy the direct link below.</p>
+    <div class="code" id="mirrorUrl">${escapeHtmlAttr(netMirrorUrl)}</div>
+    <a class="btn primary" href="${escapeHtmlAttr(netMirrorUrl)}" rel="noopener noreferrer">Open India-Safe Mirror (.net)</a>
+    <a class="btn secondary" href="${escapeHtmlAttr(cdnMirrorUrl)}" rel="noopener noreferrer">Try CDN Mirror (.eu.cc)</a>
+    <a class="btn secondary" href="${escapeHtmlAttr(devMirrorUrl)}" rel="noopener noreferrer">Try Backup Mirror (.dev)</a>
+    <button class="btn secondary" type="button" id="copyBtn">Copy Mirror Link</button>
+  </div>
+  <script>
+    (function(){
+      var btn = document.getElementById('copyBtn');
+      var txt = document.getElementById('mirrorUrl') ? document.getElementById('mirrorUrl').textContent : '';
+      if(btn && txt){
+        btn.addEventListener('click', function(){
+          if(navigator.clipboard && navigator.clipboard.writeText){
+            navigator.clipboard.writeText(txt).then(function(){ btn.textContent = 'Copied!'; }).catch(function(){});
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>`);
+    };
+
     const rawHost = parsed.hostname.toLowerCase();
     const isCanonicalPageUrl =
       /^\/(u|d|file)\//i.test(parsed.pathname) && !parsed.pathname.includes('/api/file/');
+    const dlSuffix = forceDownload ? '?download' : '';
+    const encodedId = encodeURIComponent(fileId);
     const primaryFetchUrl = isCanonicalPageUrl
-      ? `https://${rawHost}/api/file/${encodeURIComponent(fileId)}${forceDownload ? '?download' : ''}`
+      ? `https://${rawHost}/api/file/${encodedId}${dlSuffix}`
       : parsed.toString();
 
     const candidateUrls = Array.from(
       new Set([
-        rawTarget,
-        `https://cdn.pixeldrain.eu.cc/api/file/${encodeURIComponent(fileId)}`,
-        `https://pixeldrain.net/api/file/${encodeURIComponent(fileId)}`,
-        `https://pixeldrain.dev/api/file/${encodeURIComponent(fileId)}`,
-        `https://pd.cybar.xyz/${encodeURIComponent(fileId)}`,
-        `https://pixeldrain.com/api/file/${encodeURIComponent(fileId)}`,
+        primaryFetchUrl,
+        `https://cdn.pixeldrain.eu.cc/api/file/${encodedId}${dlSuffix}`,
+        `https://pixeldrain.net/api/file/${encodedId}${dlSuffix}`,
+        `https://pixeldrain.dev/api/file/${encodedId}${dlSuffix}`,
+        `https://pixeldrain.com/api/file/${encodedId}${dlSuffix}`,
       ])
     );
 
@@ -3414,19 +3476,19 @@ async function startServer(): Promise<void> {
     const timer = setTimeout(() => controller.abort(), 25000);
     try {
       for (const candidateUrl of candidateUrls) {
-        const fetchHeaders: Record<string, string> = {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          'Accept': 'video/mp4,video/*,*/*',
-          'Sec-Fetch-Site': 'none',
-          'Sec-Fetch-Mode': 'navigate',
-          'Sec-Fetch-Dest': 'document',
-        };
-        if (safeRangeHeader) {
-          fetchHeaders.Range = safeRangeHeader;
-        }
-
         try {
+          const fetchHeaders: Record<string, string> = {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: '*/*',
+            'Sec-Fetch-Site': 'none',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Dest': 'document',
+          };
+          if (safeRangeHeader) {
+            fetchHeaders.Range = safeRangeHeader;
+          }
+
           const upstream = await fetch(candidateUrl, {
             method: 'GET',
             redirect: 'follow',
@@ -3434,7 +3496,18 @@ async function startServer(): Promise<void> {
             signal: controller.signal,
           });
 
-          const cType = (upstream.headers.get('content-type') || '').toLowerCase();
+          if (upstream.url) {
+            try {
+              await assertSafePublicUrl(upstream.url);
+            } catch {
+              try {
+                await upstream.body?.cancel();
+              } catch {}
+              continue;
+            }
+          }
+
+          const cType = (upstream.headers.get('content-type') || 'application/octet-stream').toLowerCase();
           if (
             (upstream.status === 200 || upstream.status === 206) &&
             !cType.includes('text/html') &&
@@ -3455,7 +3528,8 @@ async function startServer(): Promise<void> {
             clearTimeout(timer);
             const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
             nodeStream.on('error', () => {
-              if (!res.headersSent) res.end();
+              if (!res.headersSent) sendMirrorFallbackPage();
+              else res.end();
             });
             req.on('close', () => {
               nodeStream.destroy();
@@ -3467,52 +3541,20 @@ async function startServer(): Promise<void> {
           try {
             await upstream.body?.cancel();
           } catch {}
-        } catch {}
+        } catch {
+          // try next mirror
+        }
       }
 
-      const mirrorHtml = `<!doctype html>
-<html lang="en" class="dark">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AsiaFlix Prime — Unblocked Mirror Launcher</title>
-  <style>
-    body{background:#07070c;color:#fff;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}
-    .card{background:#0d0e17;border:1px solid rgba(255,255,255,0.15);border-radius:16px;max-width:480px;width:100%;padding:28px;box-shadow:0 20px 40px rgba(0,0,0,0.6);text-align:center}
-    h1{font-size:20px;font-weight:800;color:#ff1e56;margin-bottom:8px}
-    p{font-size:13px;color:#a1a1aa;line-height:1.5;margin-bottom:20px}
-    .btn{display:block;width:100%;padding:14px;border-radius:12px;background:linear-gradient(135deg,#e50914,#ff1e56);color:#fff;font-weight:700;text-decoration:none;margin-bottom:10px;box-shadow:0 8px 20px rgba(229,9,20,0.4);border:none;cursor:pointer}
-    .btn-sec{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);box-shadow:none}
-    .tip{font-size:11px;color:#71717a;margin-top:12px}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>🛡️ Unblocked Stream Mirror</h1>
-    <p>Direct ISP route was throttled. Tap any unblocked secure mirror below to play or download instantly in 1080p HD.</p>
-    <a href="https://pixeldrain.net/u/${fileId}" class="btn" target="_blank">🚀 Play via Pixeldrain.net Mirror</a>
-    <a href="https://pd.cybar.xyz/${fileId}" class="btn btn-sec" target="_blank">⚡ Play via Cybar Mirror</a>
-    <a href="https://cdn.pixeldrain.eu.cc/api/file/${fileId}" class="btn btn-sec" target="_blank">🌐 Direct CDN File Link</a>
-    <button onclick="navigator.clipboard.writeText('https://pixeldrain.net/u/${fileId}');alert('Direct link copied!');" class="btn btn-sec">📋 Copy Direct Link</button>
-    <div class="tip">Tip: Paste the copied link in your Chrome address bar for zero-error HD streaming.</div>
-  </div>
-</body>
-</html>`;
-
-      if (!res.headersSent) {
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.status(200).send(mirrorHtml);
-      }
+      sendMirrorFallbackPage();
     } catch {
-      if (!res.headersSent) {
-        res.status(500).json({ ok: false, error: 'Proxy stream error' });
-      }
+      sendMirrorFallbackPage();
     } finally {
       clearTimeout(timer);
     }
   });
 
-  // 2C-quater-epmeta. Episode Synopsis, Runtime, Stills & Live SeriesMeta Endpoint (GET /api/episode-meta?title=...&year=...&season=1&type=tv|movie)
+  // 2C-quater-epmeta. Episode Synopsis, Runtime, Live Ratings & Stills Metadata Endpoint (GET /api/episode-meta?title=...&year=...&season=1&type=tv|movie)
   app.options('/api/episode-meta', (_req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -3531,8 +3573,8 @@ async function startServer(): Promise<void> {
       1,
       Math.min(30, parseInt(typeof req.query.season === 'string' ? req.query.season : '1', 10) || 1)
     );
-    const rawTypeParam = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : '';
-    const reqType: 'movie' | 'tv' = rawTypeParam === 'movie' ? 'movie' : 'tv';
+    const mediaType =
+      typeof req.query.type === 'string' && req.query.type.trim().toLowerCase() === 'movie' ? 'movie' : 'tv';
 
     if (!rawTitle || rawTitle.length > 200) {
       res.status(400).json({ ok: false, error: 'Missing title parameter', episodes: {} });
@@ -3559,309 +3601,253 @@ async function startServer(): Promise<void> {
         .replace(/\s+/g, ' ')
         .trim();
 
-    const normalizeStatusLabel = (raw?: string): string | undefined => {
-      const s = (raw || '').trim();
+    const normalizeStatusLabel = (rawStatus?: string, isMovie = false): string | undefined => {
+      const s = (rawStatus || '').trim().toLowerCase();
       if (!s) return undefined;
-      const low = s.toLowerCase();
-      if (low === 'returning series' || low === 'in production' || low === 'running' || low === 'planned') {
-        return 'Ongoing';
+      if (isMovie && (s === 'released' || s === 'ended')) return 'Completed (Full Movie)';
+      if (s.includes('returning') || s.includes('running') || s.includes('in production')) {
+        return 'Now Streaming (Ongoing)';
       }
-      if (low === 'ended' || low === 'canceled' || low === 'cancelled' || low === 'released') {
-        return 'Completed';
+      if (s === 'ended' || s === 'canceled' || s === 'cancelled') return 'Completed (Full Series)';
+      if (s.includes('planned') || s.includes('announced') || s.includes('development')) {
+        return 'Coming Soon';
       }
-      return s;
+      return rawStatus?.trim();
     };
 
-    interface SeriesMetaCastEntry {
-      name: string;
-      character?: string;
-      photoUrl?: string;
-    }
-    interface SeriesMetaPayload {
-      rating?: number;
-      voteCount?: number;
-      status?: string;
-      totalEpisodes?: number;
-      runtimeMin?: number;
-      genres?: string[];
-      synopsis?: string;
-      releaseYear?: number;
-      director?: string;
-      cast?: SeriesMetaCastEntry[];
-      source: 'tmdb' | 'tvmaze' | 'wikipedia';
-      updatedAt: number;
-    }
-
     const episodes: Record<number, { title?: string; summary?: string; runtimeMin?: number; stillUrl?: string }> = {};
-    let seriesMeta: SeriesMetaPayload | undefined;
+    let seriesMeta:
+      | {
+          rating?: number;
+          voteCount?: number;
+          status?: string;
+          totalEpisodes?: number;
+          runtimeMin?: number;
+          genres?: string[];
+          synopsis?: string;
+          releaseYear?: number;
+          director?: string;
+          cast?: string[];
+          source: 'tmdb' | 'tvmaze' | 'fallback';
+          updatedAt: number;
+        }
+      | undefined;
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
 
     try {
       const tmdbKey = (process.env.TMDB_API_KEY || '').trim();
       const tmdbToken = (process.env.TMDB_ACCESS_TOKEN || '').trim();
+
+      const tmdbFetch = async (apiPath: string, extraParams: Record<string, string> = {}) => {
+        const sp = new URLSearchParams(extraParams);
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (tmdbToken) {
+          headers.Authorization = `Bearer ${tmdbToken}`;
+        } else if (tmdbKey) {
+          sp.set('api_key', tmdbKey);
+        }
+        const qs = sp.toString();
+        return fetch(`https://api.themoviedb.org${apiPath}${qs ? `?${qs}` : ''}`, {
+          headers,
+          signal: controller.signal,
+        });
+      };
+
       if (tmdbKey || tmdbToken) {
         try {
-          const tmdbHeaders: Record<string, string> = { Accept: 'application/json' };
-          if (tmdbToken) tmdbHeaders['Authorization'] = `Bearer ${tmdbToken}`;
-
-          const fetchTmdbJson = async <T>(url: string): Promise<T | null> => {
-            const resp = await fetch(url, { headers: tmdbHeaders, signal: controller.signal });
-            if (!resp.ok) return null;
-            return (await resp.json()) as T;
-          };
-
-          const appendApiKey = (url: string) =>
-            tmdbKey ? `${url}${url.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(tmdbKey)}` : url;
-
-          const tryTmdbMovie = async (): Promise<boolean> => {
-            let searchUrl = appendApiKey(
-              `https://api.themoviedb.org/3/search/movie?query=${encodeURIComponent(queryTitle)}`
-            );
-            if (rawYear) searchUrl += `&year=${encodeURIComponent(rawYear)}`;
-
-            let jsonRes = await fetchTmdbJson<{ results?: Array<{ id?: number }> }>(searchUrl);
-            if ((!jsonRes?.results || jsonRes.results.length === 0) && rawYear) {
-              jsonRes = await fetchTmdbJson<{ results?: Array<{ id?: number }> }>(
-                appendApiKey(`https://api.themoviedb.org/3/search/movie?query=${encodeURIComponent(queryTitle)}`)
-              );
+          if (mediaType === 'movie') {
+            let sRes = await tmdbFetch('/3/search/movie', {
+              query: queryTitle,
+              ...(rawYear ? { year: rawYear } : {}),
+            });
+            let sJson = sRes.ok ? ((await sRes.json()) as { results?: Array<{ id?: number }> }) : undefined;
+            let movieId = sJson?.results?.[0]?.id;
+            if (!movieId && rawYear) {
+              sRes = await tmdbFetch('/3/search/movie', { query: queryTitle });
+              sJson = sRes.ok ? ((await sRes.json()) as { results?: Array<{ id?: number }> }) : undefined;
+              movieId = sJson?.results?.[0]?.id;
             }
-
-            const movieId = jsonRes?.results?.[0]?.id;
-            if (!movieId) return false;
-
-            const detail = await fetchTmdbJson<{
-              vote_average?: number;
-              vote_count?: number;
-              status?: string;
-              runtime?: number;
-              genres?: Array<{ name?: string }>;
-              overview?: string;
-              release_date?: string;
-              credits?: {
-                cast?: Array<{ name?: string; character?: string; profile_path?: string }>;
-                crew?: Array<{ name?: string; job?: string }>;
-              };
-            }>(
-              appendApiKey(`https://api.themoviedb.org/3/movie/${movieId}?append_to_response=credits`)
-            );
-            if (!detail) return false;
-
-            const directorName = detail.credits?.crew?.find(
-              (c) => (c.job || '').toLowerCase() === 'director' && c.name
-            )?.name;
-            const castList: SeriesMetaCastEntry[] = (detail.credits?.cast || [])
-              .filter((c) => Boolean(c?.name))
-              .slice(0, 8)
-              .map((c) => ({
-                name: c.name!.trim(),
-                character: c.character ? c.character.trim() : undefined,
-                photoUrl: c.profile_path ? `https://image.tmdb.org/t/p/w300${c.profile_path}` : undefined,
-              }));
-
-            const yearNum = detail.release_date ? parseInt(detail.release_date.slice(0, 4), 10) : NaN;
-            const ratingVal =
-              typeof detail.vote_average === 'number' && detail.vote_average > 0
-                ? Math.round(detail.vote_average * 10) / 10
-                : undefined;
-
-            seriesMeta = {
-              ...(ratingVal ? { rating: ratingVal } : {}),
-              ...(typeof detail.vote_count === 'number' && detail.vote_count > 0
-                ? { voteCount: Math.round(detail.vote_count) }
-                : {}),
-              status: normalizeStatusLabel(detail.status),
-              totalEpisodes: 1,
-              ...(typeof detail.runtime === 'number' && detail.runtime > 0
-                ? { runtimeMin: Math.round(detail.runtime) }
-                : {}),
-              ...(detail.genres && detail.genres.length > 0
-                ? { genres: detail.genres.map((g) => g.name || '').filter(Boolean) }
-                : {}),
-              ...(detail.overview ? { synopsis: stripHtmlPlainText(detail.overview) } : {}),
-              ...(Number.isFinite(yearNum) && yearNum > 1900 ? { releaseYear: yearNum } : {}),
-              ...(directorName ? { director: directorName.trim() } : {}),
-              ...(castList.length > 0 ? { cast: castList } : {}),
-              source: 'tmdb',
-              updatedAt: Date.now(),
-            };
-            return true;
-          };
-
-          const tryTmdbTv = async (): Promise<boolean> => {
-            let searchUrl = appendApiKey(
-              `https://api.themoviedb.org/3/search/tv?query=${encodeURIComponent(queryTitle)}`
-            );
-            if (rawYear) searchUrl += `&first_air_date_year=${encodeURIComponent(rawYear)}`;
-
-            let jsonRes = await fetchTmdbJson<{ results?: Array<{ id?: number }> }>(searchUrl);
-            if ((!jsonRes?.results || jsonRes.results.length === 0) && rawYear) {
-              jsonRes = await fetchTmdbJson<{ results?: Array<{ id?: number }> }>(
-                appendApiKey(`https://api.themoviedb.org/3/search/tv?query=${encodeURIComponent(queryTitle)}`)
-              );
-            }
-
-            const tvId = jsonRes?.results?.[0]?.id;
-            if (!tvId) return false;
-
-            const [detail, epJson] = await Promise.all([
-              fetchTmdbJson<{
-                vote_average?: number;
-                vote_count?: number;
-                status?: string;
-                number_of_episodes?: number;
-                episode_run_time?: number[];
-                genres?: Array<{ name?: string }>;
-                overview?: string;
-                first_air_date?: string;
-                created_by?: Array<{ name?: string }>;
-                credits?: {
-                  cast?: Array<{ name?: string; character?: string; profile_path?: string }>;
-                  crew?: Array<{ name?: string; job?: string }>;
-                };
-              }>(appendApiKey(`https://api.themoviedb.org/3/tv/${tvId}?append_to_response=credits`)),
-              fetchTmdbJson<{
-                episodes?: Array<{
-                  episode_number?: number;
-                  name?: string;
+            if (movieId) {
+              const dRes = await tmdbFetch(`/3/movie/${movieId}`, { append_to_response: 'credits' });
+              if (dRes.ok) {
+                const mJson = (await dRes.json()) as {
+                  title?: string;
                   overview?: string;
+                  vote_average?: number;
+                  vote_count?: number;
+                  status?: string;
                   runtime?: number;
-                  still_path?: string;
-                }>;
-              }>(appendApiKey(`https://api.themoviedb.org/3/tv/${tvId}/season/${rawSeason}`)),
-            ]);
-
-            const runtimes: number[] = [];
-            for (const ep of epJson?.episodes || []) {
-              const num = Number(ep.episode_number);
-              if (!Number.isFinite(num) || num <= 0) continue;
-              const rt = typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined;
-              if (rt) runtimes.push(rt);
-              episodes[num] = {
-                title: ep.name ? ep.name.trim() : undefined,
-                summary: ep.overview ? stripHtmlPlainText(ep.overview) : undefined,
-                runtimeMin: rt,
-                stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
-              };
+                  release_date?: string;
+                  backdrop_path?: string;
+                  genres?: Array<{ name?: string }>;
+                  credits?: {
+                    cast?: Array<{ name?: string }>;
+                    crew?: Array<{ name?: string; job?: string }>;
+                  };
+                };
+                const cleanSynopsis = mJson.overview ? stripHtmlPlainText(mJson.overview) : undefined;
+                const directorName = mJson.credits?.crew?.find(
+                  (c) => (c.job || '').toLowerCase() === 'director' && c.name
+                )?.name;
+                const castList = (mJson.credits?.cast || [])
+                  .map((c) => c.name?.trim())
+                  .filter((n): n is string => Boolean(n))
+                  .slice(0, 8);
+                const parsedYear = mJson.release_date ? parseInt(mJson.release_date.slice(0, 4), 10) : undefined;
+                seriesMeta = {
+                  rating:
+                    typeof mJson.vote_average === 'number' && mJson.vote_average > 0
+                      ? Math.round(mJson.vote_average * 10) / 10
+                      : undefined,
+                  voteCount:
+                    typeof mJson.vote_count === 'number' && mJson.vote_count > 0
+                      ? Math.round(mJson.vote_count)
+                      : undefined,
+                  status: normalizeStatusLabel(mJson.status, true),
+                  totalEpisodes: 1,
+                  runtimeMin:
+                    typeof mJson.runtime === 'number' && mJson.runtime > 0 ? Math.round(mJson.runtime) : undefined,
+                  genres: (mJson.genres || []).map((g) => g.name?.trim()).filter((n): n is string => Boolean(n)),
+                  synopsis: cleanSynopsis,
+                  releaseYear: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
+                  director: directorName?.trim() || undefined,
+                  cast: castList.length > 0 ? castList : undefined,
+                  source: 'tmdb',
+                  updatedAt: Date.now(),
+                };
+                episodes[1] = {
+                  title: mJson.title?.trim() || queryTitle,
+                  summary: cleanSynopsis,
+                  runtimeMin: seriesMeta.runtimeMin,
+                  stillUrl: mJson.backdrop_path
+                    ? `https://image.tmdb.org/t/p/w780${mJson.backdrop_path}`
+                    : undefined,
+                };
+                res.setHeader('Cache-Control', 'public, max-age=43200');
+                res.status(200).json({ ok: true, source: 'tmdb', seriesMeta, episodes });
+                return;
+              }
             }
-
-            if (detail) {
-              const avgEpRuntime =
-                typeof detail.episode_run_time?.[0] === 'number' && detail.episode_run_time[0] > 0
-                  ? Math.round(detail.episode_run_time[0])
-                  : runtimes.length > 0
-                  ? Math.round(runtimes.reduce((a, b) => a + b, 0) / runtimes.length)
-                  : undefined;
-              const directorName =
-                detail.credits?.crew?.find((c) => (c.job || '').toLowerCase() === 'director' && c.name)?.name ||
-                detail.created_by?.[0]?.name;
-              const castList: SeriesMetaCastEntry[] = (detail.credits?.cast || [])
-                .filter((c) => Boolean(c?.name))
-                .slice(0, 8)
-                .map((c) => ({
-                  name: c.name!.trim(),
-                  character: c.character ? c.character.trim() : undefined,
-                  photoUrl: c.profile_path ? `https://image.tmdb.org/t/p/w300${c.profile_path}` : undefined,
-                }));
-              const yearNum = detail.first_air_date ? parseInt(detail.first_air_date.slice(0, 4), 10) : NaN;
-              const ratingVal =
-                typeof detail.vote_average === 'number' && detail.vote_average > 0
-                  ? Math.round(detail.vote_average * 10) / 10
-                  : undefined;
-
-              seriesMeta = {
-                ...(ratingVal ? { rating: ratingVal } : {}),
-                ...(typeof detail.vote_count === 'number' && detail.vote_count > 0
-                  ? { voteCount: Math.round(detail.vote_count) }
-                  : {}),
-                status: normalizeStatusLabel(detail.status),
-                ...(typeof detail.number_of_episodes === 'number' && detail.number_of_episodes > 0
-                  ? { totalEpisodes: Math.round(detail.number_of_episodes) }
-                  : Object.keys(episodes).length > 0
-                  ? { totalEpisodes: Object.keys(episodes).length }
-                  : {}),
-                ...(avgEpRuntime ? { runtimeMin: avgEpRuntime } : {}),
-                ...(detail.genres && detail.genres.length > 0
-                  ? { genres: detail.genres.map((g) => g.name || '').filter(Boolean) }
-                  : {}),
-                ...(detail.overview ? { synopsis: stripHtmlPlainText(detail.overview) } : {}),
-                ...(Number.isFinite(yearNum) && yearNum > 1900 ? { releaseYear: yearNum } : {}),
-                ...(directorName ? { director: directorName.trim() } : {}),
-                ...(castList.length > 0 ? { cast: castList } : {}),
-                source: 'tmdb',
-                updatedAt: Date.now(),
-              };
+          } else {
+            let sRes = await tmdbFetch('/3/search/tv', {
+              query: queryTitle,
+              ...(rawYear ? { first_air_date_year: rawYear } : {}),
+            });
+            let sJson = sRes.ok ? ((await sRes.json()) as { results?: Array<{ id?: number }> }) : undefined;
+            let tvId = sJson?.results?.[0]?.id;
+            if (!tvId && rawYear) {
+              sRes = await tmdbFetch('/3/search/tv', { query: queryTitle });
+              sJson = sRes.ok ? ((await sRes.json()) as { results?: Array<{ id?: number }> }) : undefined;
+              tvId = sJson?.results?.[0]?.id;
             }
-
-            return Object.keys(episodes).length > 0 || Boolean(seriesMeta);
-          };
-
-          const tmdbFound = reqType === 'movie' ? await tryTmdbMovie() : (await tryTmdbTv()) || (await tryTmdbMovie());
-          if (tmdbFound) {
-            res.setHeader('Cache-Control', 'public, max-age=21600');
-            res.status(200).json({ ok: true, source: 'tmdb', episodes, seriesMeta });
-            return;
+            if (tvId) {
+              const [dRes, epRes] = await Promise.all([
+                tmdbFetch(`/3/tv/${tvId}`, { append_to_response: 'credits' }),
+                tmdbFetch(`/3/tv/${tvId}/season/${rawSeason}`),
+              ]);
+              if (dRes.ok) {
+                const tvJson = (await dRes.json()) as {
+                  overview?: string;
+                  vote_average?: number;
+                  vote_count?: number;
+                  status?: string;
+                  number_of_episodes?: number;
+                  episode_run_time?: number[];
+                  first_air_date?: string;
+                  genres?: Array<{ name?: string }>;
+                  created_by?: Array<{ name?: string }>;
+                  credits?: {
+                    cast?: Array<{ name?: string }>;
+                    crew?: Array<{ name?: string; job?: string; department?: string }>;
+                  };
+                };
+                const creatorName =
+                  tvJson.created_by?.find((c) => c.name)?.name ||
+                  tvJson.credits?.crew?.find(
+                    (c) =>
+                      ((c.job || '').toLowerCase() === 'director' ||
+                        (c.department || '').toLowerCase() === 'directing') &&
+                      c.name
+                  )?.name;
+                const castList = (tvJson.credits?.cast || [])
+                  .map((c) => c.name?.trim())
+                  .filter((n): n is string => Boolean(n))
+                  .slice(0, 8);
+                const parsedYear = tvJson.first_air_date ? parseInt(tvJson.first_air_date.slice(0, 4), 10) : undefined;
+                seriesMeta = {
+                  rating:
+                    typeof tvJson.vote_average === 'number' && tvJson.vote_average > 0
+                      ? Math.round(tvJson.vote_average * 10) / 10
+                      : undefined,
+                  voteCount:
+                    typeof tvJson.vote_count === 'number' && tvJson.vote_count > 0
+                      ? Math.round(tvJson.vote_count)
+                      : undefined,
+                  status: normalizeStatusLabel(tvJson.status, false),
+                  totalEpisodes:
+                    typeof tvJson.number_of_episodes === 'number' && tvJson.number_of_episodes > 0
+                      ? Math.round(tvJson.number_of_episodes)
+                      : undefined,
+                  runtimeMin:
+                    typeof tvJson.episode_run_time?.[0] === 'number' && tvJson.episode_run_time[0] > 0
+                      ? Math.round(tvJson.episode_run_time[0])
+                      : undefined,
+                  genres: (tvJson.genres || []).map((g) => g.name?.trim()).filter((n): n is string => Boolean(n)),
+                  synopsis: tvJson.overview ? stripHtmlPlainText(tvJson.overview) : undefined,
+                  releaseYear: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
+                  director: creatorName?.trim() || undefined,
+                  cast: castList.length > 0 ? castList : undefined,
+                  source: 'tmdb',
+                  updatedAt: Date.now(),
+                };
+              }
+              if (epRes.ok) {
+                const epJson = (await epRes.json()) as {
+                  episodes?: Array<{
+                    episode_number?: number;
+                    name?: string;
+                    overview?: string;
+                    runtime?: number;
+                    still_path?: string;
+                  }>;
+                };
+                for (const ep of epJson.episodes || []) {
+                  const num = Number(ep.episode_number);
+                  if (!Number.isFinite(num) || num <= 0) continue;
+                  episodes[num] = {
+                    title: ep.name ? ep.name.trim() : undefined,
+                    summary: ep.overview ? stripHtmlPlainText(ep.overview) : undefined,
+                    runtimeMin:
+                      typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
+                    stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
+                  };
+                }
+              }
+              if (seriesMeta || Object.keys(episodes).length > 0) {
+                res.setHeader('Cache-Control', 'public, max-age=43200');
+                res.status(200).json({ ok: true, source: 'tmdb', seriesMeta, episodes });
+                return;
+              }
+            }
           }
         } catch {}
       }
 
-      if (reqType !== 'movie') {
+      if (mediaType === 'tv') {
         try {
-          interface TvMazeShow {
+          interface ServerTvMazeJson {
             id?: number;
+            status?: string;
             runtime?: number;
             averageRuntime?: number;
-            status?: string;
+            premiered?: string;
             genres?: string[];
             summary?: string;
-            premiered?: string;
             rating?: { average?: number | null };
             _embedded?: {
-              cast?: Array<{
-                person?: { name?: string; image?: { medium?: string; original?: string } };
-                character?: { name?: string };
-              }>;
-            };
-          }
-
-          let showObj: TvMazeShow | null = null;
-          const singleRes = await fetch(
-            `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed=cast`,
-            { signal: controller.signal }
-          );
-          if (singleRes.ok) {
-            const parsed = (await singleRes.json()) as TvMazeShow;
-            if (parsed?.id) showObj = parsed;
-          }
-
-          if (!showObj?.id) {
-            const fuzzyRes = await fetch(
-              `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(queryTitle)}`,
-              { signal: controller.signal }
-            );
-            if (fuzzyRes.ok) {
-              const fuzzyList = (await fuzzyRes.json()) as Array<{ show?: TvMazeShow }>;
-              const matchedId = fuzzyList?.[0]?.show?.id;
-              if (matchedId) {
-                const showDetailRes = await fetch(
-                  `https://api.tvmaze.com/shows/${matchedId}?embed=cast`,
-                  { signal: controller.signal }
-                );
-                showObj = showDetailRes.ok
-                  ? ((await showDetailRes.json()) as TvMazeShow)
-                  : fuzzyList[0].show || null;
-              }
-            }
-          }
-
-          if (showObj?.id) {
-            const showRuntime = showObj.averageRuntime || showObj.runtime;
-            const epsRes = await fetch(`https://api.tvmaze.com/shows/${showObj.id}/episodes`, {
-              signal: controller.signal,
-            });
-            let totalEpsCount: number | undefined;
-            if (epsRes.ok) {
-              const allEps = (await epsRes.json()) as Array<{
+              episodes?: Array<{
                 season?: number;
                 number?: number;
                 name?: string;
@@ -3869,62 +3855,75 @@ async function startServer(): Promise<void> {
                 runtime?: number;
                 image?: { medium?: string; original?: string };
               }>;
-              const seasonEps = allEps.filter((e) => Number(e.season || 1) === rawSeason);
-              const list = seasonEps.length > 0 ? seasonEps : allEps;
-              totalEpsCount = list.length > 0 ? list.length : undefined;
-              for (const ep of list) {
-                const num = Number(ep.number);
-                if (!Number.isFinite(num) || num <= 0) continue;
-                const summaryText = ep.summary ? stripHtmlPlainText(ep.summary) : '';
-                const runtimeVal =
-                  typeof ep.runtime === 'number' && ep.runtime > 0
-                    ? Math.round(ep.runtime)
-                    : typeof showRuntime === 'number' && showRuntime > 0
-                    ? Math.round(showRuntime)
-                    : undefined;
-                episodes[num] = {
-                  title: ep.name ? ep.name.trim() : undefined,
-                  summary: summaryText || undefined,
-                  runtimeMin: runtimeVal,
-                  stillUrl: ep.image?.medium || ep.image?.original || undefined,
-                };
+            };
+          }
+          let showJson: ServerTvMazeJson | null = null;
+          const tvRes = await fetch(
+            `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed=episodes`,
+            { signal: controller.signal }
+          );
+          if (tvRes.ok) {
+            showJson = (await tvRes.json()) as ServerTvMazeJson;
+          } else {
+            const fuzzyRes = await fetch(
+              `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(queryTitle)}`,
+              { signal: controller.signal }
+            );
+            if (fuzzyRes.ok) {
+              const fuzzyArr = (await fuzzyRes.json()) as Array<{ show?: { id?: number } }>;
+              const matchedId = fuzzyArr?.[0]?.show?.id;
+              if (matchedId) {
+                const detRes = await fetch(`https://api.tvmaze.com/shows/${matchedId}?embed=episodes`, {
+                  signal: controller.signal,
+                });
+                if (detRes.ok) showJson = (await detRes.json()) as ServerTvMazeJson;
               }
             }
-
-            const castList: SeriesMetaCastEntry[] = (showObj._embedded?.cast || [])
-              .filter((c) => Boolean(c.person?.name))
-              .slice(0, 8)
-              .map((c) => ({
-                name: c.person!.name!.trim(),
-                character: c.character?.name ? c.character.name.trim() : undefined,
-                photoUrl: c.person?.image?.medium || c.person?.image?.original || undefined,
-              }));
-
-            const ratingRaw = showObj.rating?.average;
-            const ratingVal =
-              typeof ratingRaw === 'number' && ratingRaw > 0 ? Math.round(ratingRaw * 10) / 10 : undefined;
-            const yearNum = showObj.premiered ? parseInt(showObj.premiered.slice(0, 4), 10) : NaN;
-
+          }
+          if (showJson) {
+            const allEps = showJson._embedded?.episodes || [];
+            const seasonEps = allEps.filter((e) => Number(e.season || 1) === rawSeason);
+            const list = seasonEps.length > 0 ? seasonEps : allEps;
+            for (const ep of list) {
+              const num = Number(ep.number);
+              if (!Number.isFinite(num) || num <= 0) continue;
+              const summaryText = ep.summary ? stripHtmlPlainText(ep.summary) : '';
+              const runtimeVal =
+                typeof ep.runtime === 'number' && ep.runtime > 0
+                  ? Math.round(ep.runtime)
+                  : typeof showJson.runtime === 'number' && showJson.runtime > 0
+                  ? Math.round(showJson.runtime)
+                  : undefined;
+              episodes[num] = {
+                title: ep.name ? ep.name.trim() : undefined,
+                summary: summaryText || undefined,
+                runtimeMin: runtimeVal,
+                stillUrl: ep.image?.medium || ep.image?.original || undefined,
+              };
+            }
+            const mzYear = showJson.premiered ? parseInt(showJson.premiered.slice(0, 4), 10) : undefined;
             seriesMeta = {
-              ...(ratingVal ? { rating: ratingVal } : {}),
-              status: normalizeStatusLabel(showObj.status),
-              ...(totalEpsCount ? { totalEpisodes: totalEpsCount } : {}),
-              ...(typeof showRuntime === 'number' && showRuntime > 0
-                ? { runtimeMin: Math.round(showRuntime) }
-                : {}),
-              ...(Array.isArray(showObj.genres) && showObj.genres.length > 0
-                ? { genres: showObj.genres }
-                : {}),
-              ...(showObj.summary ? { synopsis: stripHtmlPlainText(showObj.summary) } : {}),
-              ...(Number.isFinite(yearNum) && yearNum > 1900 ? { releaseYear: yearNum } : {}),
-              ...(castList.length > 0 ? { cast: castList } : {}),
+              rating:
+                typeof showJson.rating?.average === 'number' && showJson.rating.average > 0
+                  ? Math.round(showJson.rating.average * 10) / 10
+                  : undefined,
+              status: normalizeStatusLabel(showJson.status, false),
+              totalEpisodes: seasonEps.length > 0 ? seasonEps.length : allEps.length || undefined,
+              runtimeMin:
+                typeof showJson.runtime === 'number' && showJson.runtime > 0
+                  ? Math.round(showJson.runtime)
+                  : typeof showJson.averageRuntime === 'number' && showJson.averageRuntime > 0
+                  ? Math.round(showJson.averageRuntime)
+                  : undefined,
+              genres: Array.isArray(showJson.genres) ? showJson.genres.filter(Boolean) : undefined,
+              synopsis: showJson.summary ? stripHtmlPlainText(showJson.summary) : undefined,
+              releaseYear: mzYear && !Number.isNaN(mzYear) ? mzYear : undefined,
               source: 'tvmaze',
               updatedAt: Date.now(),
             };
-
-            if (Object.keys(episodes).length > 0 || seriesMeta) {
-              res.setHeader('Cache-Control', 'public, max-age=21600');
-              res.status(200).json({ ok: true, source: 'tvmaze', episodes, seriesMeta });
+            if (seriesMeta || Object.keys(episodes).length > 0) {
+              res.setHeader('Cache-Control', 'public, max-age=43200');
+              res.status(200).json({ ok: true, source: 'tvmaze', seriesMeta, episodes });
               return;
             }
           }
@@ -3932,8 +3931,8 @@ async function startServer(): Promise<void> {
       }
 
       try {
-        const wikiSuffix = reqType === 'movie' ? 'film' : 'television series';
-        const wikiSearchTerm = `${queryTitle}${rawYear ? ` ${rawYear}` : ''} ${wikiSuffix}`;
+        const wikiKind = mediaType === 'movie' ? 'film' : 'television series';
+        const wikiSearchTerm = `${queryTitle}${rawYear ? ` ${rawYear}` : ''} ${wikiKind}`;
         const wRes = await fetch(
           `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
             wikiSearchTerm
@@ -3954,14 +3953,10 @@ async function startServer(): Promise<void> {
               };
               const extract = dJson?.query?.pages?.[String(pageId)]?.extract?.trim();
               if (extract) {
-                if (reqType !== 'movie') {
-                  episodes[1] = { summary: extract.slice(0, 280) };
-                }
-                const yearMatch = extract.match(/\b((?:19|20)\d{2})\b/);
+                episodes[1] = { summary: extract.slice(0, 280) };
                 seriesMeta = {
-                  synopsis: extract.slice(0, 650),
-                  ...(yearMatch ? { releaseYear: parseInt(yearMatch[1], 10) } : {}),
-                  source: 'wikipedia',
+                  synopsis: extract.slice(0, 360),
+                  source: 'fallback',
                   updatedAt: Date.now(),
                 };
               }
@@ -3970,8 +3965,8 @@ async function startServer(): Promise<void> {
         }
       } catch {}
 
-      res.setHeader('Cache-Control', 'public, max-age=21600');
-      res.status(200).json({ ok: true, source: seriesMeta ? 'wikipedia' : 'fallback', episodes, seriesMeta });
+      res.setHeader('Cache-Control', 'public, max-age=43200');
+      res.status(200).json({ ok: true, source: 'fallback', seriesMeta, episodes });
     } finally {
       clearTimeout(timer);
     }
@@ -4560,21 +4555,6 @@ async function startServer(): Promise<void> {
     /\b(diagram|labelled|labeled|label|human body|anatomy|cell|heart|brain|digestive|respiratory|photosynthesis|water cycle|wave|circuit|solar system|flowchart|structure|cycle)\b/i;
   const SERVER_FRIENDLY_IMAGE_BUSY = 'Image generator is busy right now. Tap Retry in a moment.';
 
-  const getServerPollinationsDimensions = (aspectRatio: string): { width: number; height: number } => {
-    switch (aspectRatio) {
-      case '16:9':
-        return { width: 1280, height: 720 };
-      case '9:16':
-        return { width: 720, height: 1280 };
-      case '4:3':
-        return { width: 1024, height: 768 };
-      case '3:4':
-        return { width: 768, height: 1024 };
-      default:
-        return { width: 1024, height: 1024 };
-    }
-  };
-
   const sanitizeServerSvgMarkup = (rawText: string): string | null => {
     const cleaned = rawText
       .replace(/```(?:svg|xml|html)?/gi, '')
@@ -4657,98 +4637,95 @@ async function startServer(): Promise<void> {
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
       const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
 
-      // PRIORITY 1: PHOTO EDITING PIPELINE via Gemini image models (strict family-safe settings)
+      // PRIORITY 1: PHOTO EDITING PIPELINE via gemini-2.5-flash-image (strict family-safe settings)
       if (refImage) {
         if (!hasGeminiKey) {
           res.status(503).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });
           return;
         }
-        const editModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
-        for (const editModel of editModels) {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 30000);
-          try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${editModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const upstream = await fetch(endpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'User-Agent': 'aistudio-build',
-              },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [
-                      { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
-                      {
-                        text: `Edit this photo safely preserving the subject naturally: ${rawPrompt}. Must remain strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
-                      },
-                    ],
-                  },
-                ],
-                safetySettings: SERVER_GEMINI_STRICT_SAFETY_SETTINGS,
-                generationConfig: {
-                  responseModalities: ['TEXT', 'IMAGE'],
-                  imageConfig: { aspectRatio },
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
+        try {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const upstream = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'aistudio-build',
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
+                    {
+                      text: `Edit this photo safely preserving the subject naturally: ${rawPrompt}. Must remain strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
+                    },
+                  ],
                 },
-              }),
-              signal: controller.signal,
+              ],
+              safetySettings: SERVER_GEMINI_STRICT_SAFETY_SETTINGS,
+              generationConfig: {
+                responseModalities: ['TEXT', 'IMAGE'],
+                imageConfig: { aspectRatio },
+              },
+            }),
+            signal: controller.signal,
+          });
+          const data = (await upstream.json().catch(() => ({}))) as {
+            promptFeedback?: { blockReason?: string };
+            candidates?: Array<{
+              finishReason?: string;
+              content?: {
+                parts?: Array<{
+                  thought?: boolean;
+                  text?: string;
+                  inlineData?: { mimeType?: string; data?: string };
+                }>;
+              };
+            }>;
+          };
+          if (isServerGeminiBlockedResponse(data)) {
+            res.status(400).json({
+              ok: false,
+              blocked: true,
+              error: SERVER_SAFETY_BLOCKED_MSG,
             });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              promptFeedback?: { blockReason?: string };
-              candidates?: Array<{
-                finishReason?: string;
-                content?: {
-                  parts?: Array<{
-                    thought?: boolean;
-                    text?: string;
-                    inlineData?: { mimeType?: string; data?: string };
-                  }>;
-                };
-              }>;
-            };
-            if (isServerGeminiBlockedResponse(data)) {
-              res.status(400).json({
-                ok: false,
-                blocked: true,
-                error: SERVER_SAFETY_BLOCKED_MSG,
+            return;
+          }
+          if (upstream.ok) {
+            const parts = data?.candidates?.[0]?.content?.parts || [];
+            const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+            if (imgPart?.inlineData?.data) {
+              const mime = imgPart.inlineData.mimeType || 'image/png';
+              const caption = parts
+                .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+                .map((p) => p.text!.trim())
+                .join('\n');
+              res.status(200).json({
+                ok: true,
+                format: 'raster',
+                imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+                caption: caption || undefined,
+                model: 'gemini-2.5-flash-image',
+                edited: true,
               });
               return;
             }
-            if (upstream.ok) {
-              const parts = data?.candidates?.[0]?.content?.parts || [];
-              const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-              if (imgPart?.inlineData?.data) {
-                const mime = imgPart.inlineData.mimeType || 'image/png';
-                const caption = parts
-                  .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-                  .map((p) => p.text!.trim())
-                  .join('\n');
-                res.status(200).json({
-                  ok: true,
-                  format: 'raster',
-                  imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-                  caption: caption || undefined,
-                  model: editModel,
-                  edited: true,
-                });
-                return;
-              }
-            }
-          } catch {
-            // Try next edit model; never forward user photo to third-party fallbacks
-          } finally {
-            clearTimeout(timer);
           }
+        } catch {
+          // Do not fall back to unfiltered image providers
+        } finally {
+          clearTimeout(timer);
         }
 
         res.status(502).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });
         return;
       }
 
-      // TEXT-TO-DIAGRAM (Strictly ONLY when explicit diagram/educational keywords are used)
-      if (hasGeminiKey && isDiagram) {
+      // TEXT-TO-DIAGRAM (NCERT SVG Diagram Engine)
+      if (isDiagram && hasGeminiKey) {
         const diagramModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
         const svgSystemPrompt = [
           'You are an NCERT / CBSE textbook illustrator.',
@@ -4827,14 +4804,15 @@ async function startServer(): Promise<void> {
         }
       }
 
-      // PRIORITY 1 & 2: SAFE RASTER GENERATION via Gemini Image models
+      // SAFE RASTER FALLBACK CHAIN:
+      // 1) gemini-2.5-flash-image -> 2) gemini-2.0-flash-exp-image-generation -> 3) imagen-3.0-generate-002 -> 4) safe Pollinations
       if (hasGeminiKey) {
-        const rasterModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
-        for (const rasterModel of rasterModels) {
+        const geminiImageModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+        for (const modelName of geminiImageModels) {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 30000);
           try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${rasterModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
             const upstream = await fetch(endpoint, {
               method: 'POST',
               headers: {
@@ -4889,24 +4867,24 @@ async function startServer(): Promise<void> {
                   format: 'raster',
                   imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
                   caption: caption || undefined,
-                  model: rasterModel,
+                  model: modelName,
                 });
                 return;
               }
             }
           } catch {
-            // Try next safe model
+            // Try next model
           } finally {
             clearTimeout(timer);
           }
         }
 
-        // PRIORITY 3: SAFE RASTER GENERATION via Imagen 3
-        const imagenController = new AbortController();
-        const imagenTimer = setTimeout(() => imagenController.abort(), 28000);
+        // 3) imagen-3.0-generate-002 (:predict)
+        const imgCtrl = new AbortController();
+        const imgTimer = setTimeout(() => imgCtrl.abort(), 30000);
         try {
           const imagenEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(apiKey)}`;
-          const imagenResp = await fetch(imagenEndpoint, {
+          const upstream = await fetch(imagenEndpoint, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -4917,24 +4895,17 @@ async function startServer(): Promise<void> {
               parameters: {
                 sampleCount: 1,
                 aspectRatio,
-                safetySetting: 'block_low_and_above',
+                personGeneration: 'allow_adult',
               },
             }),
-            signal: imagenController.signal,
+            signal: imgCtrl.signal,
           });
-
-          const imagenData = (await imagenResp.json().catch(() => ({}))) as {
+          const data = (await upstream.json().catch(() => ({}))) as {
             error?: { message?: string };
-            predictions?: Array<{
-              bytesBase64Encoded?: string;
-              mimeType?: string;
-              raiFilteredReason?: string;
-            }>;
+            predictions?: Array<{ bytesBase64Encoded?: string; mimeType?: string }>;
           };
-
-          const errMsg = (imagenData?.error?.message || '').toLowerCase();
-          const raiReason = imagenData?.predictions?.[0]?.raiFilteredReason;
-          if (raiReason || /safety|blocked|prohibited|policy|nsfw/i.test(errMsg)) {
+          const errMsg = (data?.error?.message || '').toLowerCase();
+          if (errMsg.includes('safety') || errMsg.includes('prohibited') || errMsg.includes('blocked')) {
             res.status(400).json({
               ok: false,
               blocked: true,
@@ -4942,55 +4913,51 @@ async function startServer(): Promise<void> {
             });
             return;
           }
-
-          const b64 = imagenData?.predictions?.[0]?.bytesBase64Encoded;
-          if (imagenResp.ok && b64) {
-            const mime = imagenData.predictions?.[0]?.mimeType || 'image/png';
+          const pred = data?.predictions?.[0];
+          if (upstream.ok && pred?.bytesBase64Encoded) {
+            const mime = pred.mimeType || 'image/png';
             res.status(200).json({
               ok: true,
               format: 'raster',
-              imageDataUrl: `data:${mime};base64,${b64}`,
+              imageDataUrl: `data:${mime};base64,${pred.bytesBase64Encoded}`,
               model: 'imagen-3.0-generate-002',
             });
             return;
           }
         } catch {
-          // Continue to safe fallback
+          // fall through to Pollinations
         } finally {
-          clearTimeout(imagenTimer);
+          clearTimeout(imgTimer);
         }
       }
 
-      // PRIORITY 4: ZERO-FAIL FAMILY-SAFE FALLBACK (strictly after passing local safety filter & never on Gemini safety blocks)
-      const { width, height } = getServerPollinationsDimensions(aspectRatio);
-      const safeFallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(sanitizedPrompt)}?width=${width}&height=${height}&nologo=true&safe=true`;
-      const fbController = new AbortController();
-      const fbTimer = setTimeout(() => fbController.abort(), 22000);
+      // 4) Family-safe Pollinations fallback (ONLY after local safety pass and NEVER on Gemini safety block)
+      const pollCtrl = new AbortController();
+      const pollTimer = setTimeout(() => pollCtrl.abort(), 25000);
       try {
-        const fbResp = await fetch(safeFallbackUrl, {
-          method: 'GET',
-          headers: { 'User-Agent': 'aistudio-build' },
-          signal: fbController.signal,
-        });
-        const contentType = (fbResp.headers.get('content-type') || '').toLowerCase();
-        if (fbResp.ok && contentType.startsWith('image/')) {
-          const arrBuf = await fbResp.arrayBuffer();
-          if (arrBuf.byteLength >= 512) {
-            const mime = contentType.split(';')[0] || 'image/jpeg';
-            const b64 = Buffer.from(arrBuf).toString('base64');
+        const pollW = aspectRatio === '16:9' ? 1280 : aspectRatio === '9:16' ? 720 : aspectRatio === '4:3' ? 1024 : aspectRatio === '3:4' ? 768 : 1024;
+        const pollH = aspectRatio === '16:9' ? 720 : aspectRatio === '9:16' ? 1280 : aspectRatio === '4:3' ? 768 : aspectRatio === '3:4' ? 1024 : 1024;
+        const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+          sanitizedPrompt
+        )}?width=${pollW}&height=${pollH}&nologo=true&safe=true`;
+        const pollRes = await fetch(pollUrl, { method: 'GET', signal: pollCtrl.signal });
+        const cType = (pollRes.headers.get('content-type') || '').toLowerCase();
+        if (pollRes.ok && cType.startsWith('image/')) {
+          const buf = Buffer.from(await pollRes.arrayBuffer());
+          if (buf.byteLength > 256) {
             res.status(200).json({
               ok: true,
               format: 'raster',
-              imageDataUrl: `data:${mime};base64,${b64}`,
-              model: 'nova-safe-fallback',
+              imageDataUrl: `data:${cType.split(';')[0]};base64,${buf.toString('base64')}`,
+              model: 'nova-safe-pollinations',
             });
             return;
           }
         }
       } catch {
-        // exhausted all tiers
+        // ignore
       } finally {
-        clearTimeout(fbTimer);
+        clearTimeout(pollTimer);
       }
 
       res.status(502).json({ ok: false, error: SERVER_FRIENDLY_IMAGE_BUSY });

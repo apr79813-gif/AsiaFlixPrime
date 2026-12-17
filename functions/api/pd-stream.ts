@@ -1,4 +1,4 @@
-// Cloudflare Pages Function: GET /api/pd-stream — Zero-Hotlink PixelDrain Stream & Download Proxy with India ISP Unblock
+// Cloudflare Pages Function: GET /api/pd-stream — Zero-Hotlink PixelDrain Stream & Download Proxy
 
 const FETCH_TIMEOUT_MS = 25000;
 
@@ -69,6 +69,76 @@ function extractPixelDrainFileId(parsed: URL): string | null {
   return /^[a-zA-Z0-9_-]{4,64}$/.test(candidate) ? candidate : null;
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildMirrorFallbackHtml(fileId: string, forceDownload: boolean): Response {
+  const safeId = encodeURIComponent(fileId);
+  const netMirrorUrl = `https://pixeldrain.net/u/${safeId}`;
+  const cdnMirrorUrl = `https://cdn.pixeldrain.eu.cc/api/file/${safeId}${forceDownload ? '?download' : ''}`;
+  const devMirrorUrl = `https://pixeldrain.dev/u/${safeId}`;
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AsiaFlix Prime — Mirror Backup (${escapeHtmlAttr(fileId)})</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(circle at top,#2b0812,#07070c 60%);color:#fff;font-family:system-ui,-apple-system,sans-serif;}
+    .card{max-width:460px;width:100%;background:rgba(16,17,26,.94);border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.6);}
+    .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:rgba(229,9,20,.2);border:1px solid rgba(229,9,20,.5);color:#fca5a5;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;}
+    h1{margin:12px 0 8px;font-size:20px;font-weight:900;}
+    p{margin:0 0 18px;font-size:13px;line-height:1.5;color:#cbd5e1;}
+    .btn{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;padding:12px 16px;border-radius:12px;font-size:13px;font-weight:800;text-decoration:none;cursor:pointer;border:none;margin-bottom:10px;}
+    .primary{background:linear-gradient(90deg,#e50914,#ff1e56);color:#fff;}
+    .secondary{background:rgba(255,255,255,.08);color:#f8fafc;border:1px solid rgba(255,255,255,.15);}
+    .code{background:#0b0c12;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;font-size:11px;word-break:break-all;color:#93c5fd;margin-bottom:14px;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">AsiaFlix Prime Shield</span>
+    <h1>Direct India-Safe Mirror Ready</h1>
+    <p>Upstream direct streaming is temporarily rate-limited on this node. Open the verified PixelDrain .net mirror or copy the direct link below.</p>
+    <div class="code" id="mirrorUrl">${escapeHtmlAttr(netMirrorUrl)}</div>
+    <a class="btn primary" href="${escapeHtmlAttr(netMirrorUrl)}" rel="noopener noreferrer">Open India-Safe Mirror (.net)</a>
+    <a class="btn secondary" href="${escapeHtmlAttr(cdnMirrorUrl)}" rel="noopener noreferrer">Try CDN Mirror (.eu.cc)</a>
+    <a class="btn secondary" href="${escapeHtmlAttr(devMirrorUrl)}" rel="noopener noreferrer">Try Backup Mirror (.dev)</a>
+    <button class="btn secondary" type="button" id="copyBtn">Copy Mirror Link</button>
+  </div>
+  <script>
+    (function(){
+      var btn = document.getElementById('copyBtn');
+      var txt = document.getElementById('mirrorUrl') ? document.getElementById('mirrorUrl').textContent : '';
+      if(btn && txt){
+        btn.addEventListener('click', function(){
+          if(navigator.clipboard && navigator.clipboard.writeText){
+            navigator.clipboard.writeText(txt).then(function(){ btn.textContent = 'Copied!'; }).catch(function(){});
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
@@ -115,14 +185,22 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
     });
   }
 
+  const rawHost = parsed.hostname.toLowerCase();
+  const isCanonicalPageUrl =
+    /^\/(u|d|file)\//i.test(parsed.pathname) && !parsed.pathname.includes('/api/file/');
+  const dlSuffix = forceDownload ? '?download' : '';
+  const encodedId = encodeURIComponent(fileId);
+  const primaryFetchUrl = isCanonicalPageUrl
+    ? `https://${rawHost}/api/file/${encodedId}${dlSuffix}`
+    : parsed.toString();
+
   const candidateUrls = Array.from(
     new Set([
-      rawTarget,
-      `https://cdn.pixeldrain.eu.cc/api/file/${encodeURIComponent(fileId)}`,
-      `https://pixeldrain.net/api/file/${encodeURIComponent(fileId)}`,
-      `https://pixeldrain.dev/api/file/${encodeURIComponent(fileId)}`,
-      `https://pd.cybar.xyz/${encodeURIComponent(fileId)}`,
-      `https://pixeldrain.com/api/file/${encodeURIComponent(fileId)}`,
+      primaryFetchUrl,
+      `https://cdn.pixeldrain.eu.cc/api/file/${encodedId}${dlSuffix}`,
+      `https://pixeldrain.net/api/file/${encodedId}${dlSuffix}`,
+      `https://pixeldrain.dev/api/file/${encodedId}${dlSuffix}`,
+      `https://pixeldrain.com/api/file/${encodedId}${dlSuffix}`,
     ])
   );
 
@@ -134,18 +212,18 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
 
   try {
     for (const candidateUrl of candidateUrls) {
-      const fetchHeaders: Record<string, string> = {
-        'User-Agent': BROWSER_USER_AGENT,
-        'Accept': 'video/mp4,video/*,*/*',
-        'Sec-Fetch-Site': 'none',
-        'Sec-Fetch-Mode': 'navigate',
-        'Sec-Fetch-Dest': 'document',
-      };
-      if (safeRangeHeader) {
-        fetchHeaders.Range = safeRangeHeader;
-      }
-
       try {
+        const fetchHeaders: Record<string, string> = {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: '*/*',
+          'Sec-Fetch-Site': 'none',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Dest': 'document',
+        };
+        if (safeRangeHeader) {
+          fetchHeaders.Range = safeRangeHeader;
+        }
+
         const upstream = await fetch(candidateUrl, {
           method: 'GET',
           redirect: 'follow',
@@ -153,7 +231,24 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
           signal: controller.signal,
         });
 
-        const cType = (upstream.headers.get('content-type') || '').toLowerCase();
+        if (upstream.url) {
+          try {
+            const finalUrl = new URL(upstream.url);
+            if (
+              (finalUrl.protocol !== 'http:' && finalUrl.protocol !== 'https:') ||
+              isBlockedHostOrIp(finalUrl.hostname)
+            ) {
+              try {
+                await upstream.body?.cancel();
+              } catch {}
+              continue;
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        const cType = (upstream.headers.get('content-type') || 'application/octet-stream').toLowerCase();
         if (
           (upstream.status === 200 || upstream.status === 206) &&
           !cType.includes('text/html') &&
@@ -179,45 +274,18 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
             headers: outHeaders,
           });
         }
+
         try {
           await upstream.body?.cancel();
         } catch {}
-      } catch {}
+      } catch {
+        // try next mirror
+      }
     }
 
-    const mirrorHtml = `<!doctype html>
-<html lang="en" class="dark">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AsiaFlix Prime — Unblocked Mirror Launcher</title>
-  <style>
-    body{background:#07070c;color:#fff;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}
-    .card{background:#0d0e17;border:1px solid rgba(255,255,255,0.15);border-radius:16px;max-width:480px;width:100%;padding:28px;box-shadow:0 20px 40px rgba(0,0,0,0.6);text-align:center}
-    h1{font-size:20px;font-weight:800;color:#ff1e56;margin-bottom:8px}
-    p{font-size:13px;color:#a1a1aa;line-height:1.5;margin-bottom:20px}
-    .btn{display:block;width:100%;padding:14px;border-radius:12px;background:linear-gradient(135deg,#e50914,#ff1e56);color:#fff;font-weight:700;text-decoration:none;margin-bottom:10px;box-shadow:0 8px 20px rgba(229,9,20,0.4);border:none;cursor:pointer}
-    .btn-sec{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);box-shadow:none}
-    .tip{font-size:11px;color:#71717a;margin-top:12px}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>🛡️ Unblocked Stream Mirror</h1>
-    <p>Direct ISP route was throttled. Tap any unblocked secure mirror below to play or download instantly in 1080p HD.</p>
-    <a href="https://pixeldrain.net/u/${fileId}" class="btn" target="_blank">🚀 Play via Pixeldrain.net Mirror</a>
-    <a href="https://pd.cybar.xyz/${fileId}" class="btn btn-sec" target="_blank">⚡ Play via Cybar Mirror</a>
-    <a href="https://cdn.pixeldrain.eu.cc/api/file/${fileId}" class="btn btn-sec" target="_blank">🌐 Direct CDN File Link</a>
-    <button onclick="navigator.clipboard.writeText('https://pixeldrain.net/u/${fileId}');alert('Direct link copied!');" class="btn btn-sec">📋 Copy Direct Link</button>
-    <div class="tip">Tip: Paste the copied link in your Chrome address bar for zero-error HD streaming.</div>
-  </div>
-</body>
-</html>`;
-
-    return new Response(mirrorHtml, {
-      status: 200,
-      headers: { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS },
-    });
+    return buildMirrorFallbackHtml(fileId, forceDownload);
+  } catch {
+    return buildMirrorFallbackHtml(fileId, forceDownload);
   } finally {
     clearTimeout(timer);
   }

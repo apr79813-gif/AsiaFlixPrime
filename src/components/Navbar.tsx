@@ -516,7 +516,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Falling Ambience Mode Cycler (Snow -> Sakura -> Embers -> Off) */}
+          {/* Falling Ambience Mode Cycler (Snow -> Sakura -> Embers -> Unlockable Themes -> Off) */}
           {(() => {
             const modeConfig: Record<ParticleMode, { icon: string; label: string; style: string }> = {
               snow: {
@@ -535,19 +535,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                 style: 'bg-red-500/15 border-red-400/35 text-amber-200 hover:bg-red-500/25 shadow-[0_0_12px_rgba(229,9,20,0.25)]',
               },
               seoul_neon: {
-                icon: '🌃',
-                label: 'Seoul Neon VIP Theme',
-                style: 'bg-pink-500/15 border-pink-400/35 text-pink-200 hover:bg-pink-500/25',
+                icon: '🌆',
+                label: 'Unlocked Theme: Seoul Neon Vibes (Click to switch)',
+                style: 'bg-fuchsia-500/20 border-cyan-400/50 text-cyan-200 hover:bg-fuchsia-500/30 shadow-[0_0_14px_rgba(34,211,238,0.3)]',
               },
               rainy_cafe: {
                 icon: '☕',
-                label: 'Rainy Cafe Theme',
-                style: 'bg-amber-500/15 border-amber-400/35 text-amber-200 hover:bg-amber-500/25',
+                label: 'Unlocked Theme: Rainy Cafe Mood (Click to switch)',
+                style: 'bg-amber-500/20 border-amber-400/45 text-amber-200 hover:bg-amber-500/30 shadow-[0_0_14px_rgba(245,158,11,0.25)]',
               },
               retro_90s: {
                 icon: '📼',
-                label: 'Retro 90s Theme',
-                style: 'bg-yellow-500/15 border-yellow-400/35 text-yellow-200 hover:bg-yellow-500/25',
+                label: 'Unlocked Theme: Retro 90s VHS (Click to switch)',
+                style: 'bg-purple-500/20 border-purple-400/50 text-purple-200 hover:bg-purple-500/30 shadow-[0_0_14px_rgba(192,132,252,0.3)]',
               },
               off: {
                 icon: '🚫',
@@ -555,7 +555,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 style: 'bg-white/[0.03] border-white/10 text-zinc-400 hover:text-white hover:bg-white/[0.08]',
               },
             };
-            const activeCfg = modeConfig[particleMode];
+            const activeCfg = modeConfig[particleMode] || modeConfig.snow;
 
             return (
               <button

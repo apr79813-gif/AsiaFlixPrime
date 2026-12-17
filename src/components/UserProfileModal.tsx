@@ -76,11 +76,13 @@ import {
   removeWatchTimestampItem,
   resolveOfflineCachedStream,
   setAutoSkipIntroPref,
-  getGamificationState,
-  saveGamificationState,
-  checkAndUnlockThemesAndBadges,
-  GamificationState,
   GAMIFICATION_UPDATED_EVENT,
+  GAMIFICATION_BADGE_CATALOG,
+  UNLOCKABLE_THEME_CATALOG,
+  GamificationState,
+  getGamificationState,
+  setActiveVisualTheme,
+  UnlockableThemeId,
 } from '../services/vipPlayerHelper';
 import { openTelegramDeepLink } from '../services/videoEditsService';
 import {
@@ -648,17 +650,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   // Live synced sections
   const [vipStats, setVipStats] = useState<VipStats>(() => getVipStats());
-  const [gamification, setGamification] = useState<GamificationState>(() => checkAndUnlockThemesAndBadges());
-
-  useEffect(() => {
-    const handleGamification = (e: Event) => {
-      const detail = (e as CustomEvent).detail as GamificationState;
-      if (detail) setGamification(detail);
-      else setGamification(getGamificationState());
-    };
-    window.addEventListener(GAMIFICATION_UPDATED_EVENT, handleGamification);
-    return () => window.removeEventListener(GAMIFICATION_UPDATED_EVENT, handleGamification);
-  }, []);
   const [likedClips, setLikedClips] = useState<StoredLikedClip[]>(() => getLikedClipsList());
   const [watchMap, setWatchMap] = useState<Record<string, WatchTimestampEntry>>(() =>
     getWatchTimestamps()
@@ -818,12 +809,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const [screenTimeRange, setScreenTimeRange] = useState<ScreenTimeChartRange>('today');
   const [screenTimeTick, setScreenTimeTick] = useState(0);
+  const [gamification, setGamification] = useState<GamificationState>(() => getGamificationState());
 
   useEffect(() => {
     const syncScreenTime = () => setScreenTimeTick((t) => t + 1);
+    const syncGamification = () => setGamification(getGamificationState());
+    syncGamification();
     window.addEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
-    return () => window.removeEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
-  }, []);
+    window.addEventListener(GAMIFICATION_UPDATED_EVENT, syncGamification);
+    return () => {
+      window.removeEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
+      window.removeEventListener(GAMIFICATION_UPDATED_EVENT, syncGamification);
+    };
+  }, [isOpen]);
 
   const screenTimeStatus = useMemo(
     () => getScreenTimeStatus(profile?.id, profile?.dob),
@@ -1093,8 +1091,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const isOfficialAdminProfile = Boolean(
     profile &&
-      isAdminAuthenticated &&
-      (profile.contact?.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase() ||
+      (isAdminAuthenticated ||
+        profile.contact?.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase() ||
+        ADMIN_EMAILS.some((adm) => adm.toLowerCase() === (profile.contact || '').trim().toLowerCase()) ||
         profile.username?.trim().toLowerCase() === 'asiaflixprimeofficial')
   );
 
@@ -3073,72 +3072,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               </div>
 
-              {/* GAMIFICATION & UNLOCKABLE THEMES CARD */}
-              <div className="rounded-2xl bg-[#10111a] border border-white/15 p-4 space-y-3.5 shadow-lg">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xl">🔥</span>
-                    <div>
-                      <h4 className="text-sm font-black text-white">Watch Streak & Themes</h4>
-                      <p className="text-[11px] text-zinc-400">Keep daily watch streak to unlock Seoul Neon, Rainy Cafe & Retro 90s!</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-base font-black text-amber-400">{gamification.watchStreakDays} Days</div>
-                    <div className="text-[10px] text-zinc-500 font-bold">Best: {gamification.bestStreakDays}d · Quiz Wins: {gamification.quizWinsCount}</div>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 pt-1 border-t border-white/10">
-                  <span className="text-xs font-bold text-zinc-300">Unlockable Visual Themes:</span>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {[
-                      { id: 'default', label: 'Default', desc: 'Classic Dark', unlocked: true },
-                      { id: 'seoul_neon', label: 'Seoul Neon', desc: '3-Day Streak / 1 Quiz', unlocked: gamification.unlockedThemeIds.includes('seoul_neon') },
-                      { id: 'rainy_cafe', label: 'Rainy Cafe', desc: '5-Day Streak / 2 Quiz', unlocked: gamification.unlockedThemeIds.includes('rainy_cafe') },
-                      { id: 'retro_90s', label: 'Retro 90s', desc: '7-Day Streak / 3 Quiz', unlocked: gamification.unlockedThemeIds.includes('retro_90s') },
-                    ].map((th) => {
-                      const isActive = gamification.activeVisualTheme === th.id;
-                      return (
-                        <button
-                          key={th.id}
-                          disabled={!th.unlocked}
-                          onClick={() => {
-                            const next = { ...gamification, activeVisualTheme: th.id as any };
-                            setGamification(next);
-                            saveGamificationState(next);
-                            try {
-                              document.documentElement.setAttribute('data-theme', th.id);
-                            } catch {}
-                          }}
-                          className={`p-2.5 rounded-xl border text-left transition-all relative ${
-                            isActive
-                              ? 'bg-[#e50914]/25 border-[#e50914] text-white shadow-[0_0_15px_rgba(229,9,20,0.4)]'
-                              : th.unlocked
-                              ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/15 text-zinc-200 cursor-pointer'
-                              : 'bg-black/40 border-white/5 text-zinc-600 opacity-60 cursor-not-allowed'
-                          }`}
-                        >
-                          <div className="text-xs font-black truncate">{th.label}</div>
-                          <div className="text-[10px] text-zinc-400 truncate">{th.unlocked ? (isActive ? 'Active Theme' : 'Tap to Equip') : th.desc}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 pt-1 border-t border-white/10">
-                  <span className="text-xs font-bold text-zinc-300">Unlocked Badges:</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {gamification.unlockedBadges.map((b) => (
-                      <span key={b} className="px-2.5 py-1 rounded-full bg-white/[0.07] border border-white/15 text-white text-[11px] font-black inline-flex items-center gap-1 shadow">
-                        {b}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
               {/* SECTION 2: MY WATCH HISTORY WIDE FEATURED BACKDROP CARD */}
               <div className="space-y-2">
                 {featuredHistoryItem ? (
@@ -3690,6 +3623,120 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <p className="text-sm font-bold text-sky-300 mt-0.5 tabular-nums">
                       {formatMinutesReadable(screenTimeChart.dailyAvgMinutes)}
                     </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 3B: DAILY WATCH STREAK, DRAMA BADGES & UNLOCKABLE VISUAL THEMES */}
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-[#12101d] via-[#0d0d16] to-[#170b14] border border-white/15 space-y-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-[0.14em] text-amber-300 flex items-center gap-1.5">
+                      <span>🔥 Watch Streak, Themes &amp; Badges</span>
+                    </h4>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Keep watching daily or win Drama Arcade games to unlock exclusive themes.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs font-black">
+                      🔥 {gamification.streakDays}d Streak
+                    </span>
+                  </div>
+                </div>
+
+                {/* Streak & Arcade Progress Summary */}
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-black/40 border border-white/10 p-2">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">Current</div>
+                    <div className="text-sm font-black text-amber-300 mt-0.5">{gamification.streakDays} Days</div>
+                  </div>
+                  <div className="rounded-xl bg-black/40 border border-white/10 p-2">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">Best Streak</div>
+                    <div className="text-sm font-black text-emerald-300 mt-0.5">{gamification.bestStreak} Days</div>
+                  </div>
+                  <div className="rounded-xl bg-black/40 border border-white/10 p-2">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">Arcade Wins</div>
+                    <div className="text-sm font-black text-sky-300 mt-0.5">{gamification.quizWins} Wins</div>
+                  </div>
+                </div>
+
+                {/* Earned Badges */}
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                    Earned Badges ({gamification.badges.length}/{Object.keys(GAMIFICATION_BADGE_CATALOG).length})
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.values(GAMIFICATION_BADGE_CATALOG).map((badge) => {
+                      const earned = gamification.badges.includes(badge.id);
+                      return (
+                        <span
+                          key={badge.id}
+                          title={badge.description}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                            earned
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.2)]'
+                              : 'bg-white/[0.03] border-white/10 text-zinc-500 opacity-70'
+                          }`}
+                        >
+                          <span>{earned ? badge.emoji : '🔒'}</span>
+                          <span>{badge.label}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Visual Theme Selector */}
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                    App Visual Theme &amp; Ambience
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'snow' as UnlockableThemeId, label: 'First Snow', emoji: '❄️', hint: 'Default' },
+                        { id: 'sakura' as UnlockableThemeId, label: 'Sakura Petals', emoji: '🌸', hint: 'Default' },
+                        { id: 'embers' as UnlockableThemeId, label: 'Crimson Embers', emoji: '🔥', hint: 'Default' },
+                        ...UNLOCKABLE_THEME_CATALOG.map((tMeta) => ({
+                          id: tMeta.id,
+                          label: tMeta.label,
+                          emoji: tMeta.emoji,
+                          hint: tMeta.unlockHint,
+                        })),
+                      ]
+                    ).map((themeOpt) => {
+                      const isUnlocked = gamification.unlockedThemes.includes(themeOpt.id);
+                      const isActive = gamification.activeTheme === themeOpt.id;
+                      return (
+                        <button
+                          key={themeOpt.id}
+                          type="button"
+                          disabled={!isUnlocked}
+                          onClick={() => {
+                            if (!isUnlocked) return;
+                            const next = setActiveVisualTheme(themeOpt.id);
+                            setGamification(next);
+                          }}
+                          title={themeOpt.hint}
+                          className={`p-2 rounded-xl border text-left transition-all flex items-center gap-2 ${
+                            isActive
+                              ? 'bg-[#e50914]/25 border-[#ff1e56] text-white shadow-[0_0_14px_rgba(255,30,86,0.3)] cursor-pointer'
+                              : isUnlocked
+                              ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/15 text-zinc-200 cursor-pointer'
+                              : 'bg-black/30 border-white/5 text-zinc-500 opacity-65 cursor-not-allowed'
+                          }`}
+                        >
+                          <span className="text-base shrink-0">{isUnlocked ? themeOpt.emoji : '🔒'}</span>
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-extrabold truncate">{themeOpt.label}</div>
+                            <div className="text-[9px] text-zinc-400 truncate">
+                              {isActive ? 'Active' : isUnlocked ? 'Tap to apply' : themeOpt.hint}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

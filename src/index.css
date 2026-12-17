@@ -21,6 +21,42 @@
     --text-muted: #cbd5e1;
   }
 
+  html[data-theme="seoul_neon"] {
+    --bg-gradient: radial-gradient(circle at 14% 10%, rgba(236, 72, 153, 0.22), transparent 46%),
+      radial-gradient(circle at 86% 14%, rgba(34, 211, 238, 0.18), transparent 44%),
+      #060711;
+    --card-hover-border: rgba(34, 211, 238, 0.65);
+  }
+
+  html[data-theme="rainy_cafe"] {
+    --bg-gradient: radial-gradient(circle at 18% 12%, rgba(245, 158, 11, 0.18), transparent 46%),
+      radial-gradient(circle at 84% 16%, rgba(148, 163, 184, 0.14), transparent 44%),
+      #09080c;
+    --card-hover-border: rgba(245, 158, 11, 0.6);
+  }
+
+  html[data-theme="retro_90s"] {
+    --bg-gradient: radial-gradient(circle at 20% 10%, rgba(168, 85, 247, 0.22), transparent 46%),
+      radial-gradient(circle at 82% 18%, rgba(244, 63, 94, 0.18), transparent 44%),
+      #0a0612;
+    --card-hover-border: rgba(192, 132, 252, 0.65);
+  }
+
+  html[data-theme="retro_90s"] body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 9;
+    background: repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.018) 0px,
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  }
+
   body {
     background: var(--bg-gradient);
     background-color: #07070c;
@@ -299,29 +335,29 @@
   }
 }
 
-/* 3-Step Holographic Liquid-Glass Gateway Keyframes */
+/* Holographic 3-Level Gateway Animations */
 @keyframes afpSpinBeam {
   0% {
-    transform: rotate(0deg);
+    transform: translate(-50%, -50%) rotate(0deg);
   }
   100% {
-    transform: rotate(360deg);
+    transform: translate(-50%, -50%) rotate(360deg);
   }
 }
 
 @keyframes afpLaserSweep {
   0% {
-    top: -6%;
+    transform: translateY(-10%);
     opacity: 0;
   }
   12% {
-    opacity: 0.9;
+    opacity: 0.95;
   }
   88% {
-    opacity: 0.9;
+    opacity: 0.95;
   }
   100% {
-    top: 102%;
+    transform: translateY(110%);
     opacity: 0;
   }
 }
@@ -329,26 +365,27 @@
 @keyframes afpPulseRipple {
   0% {
     transform: scale(0.92);
-    opacity: 0.65;
+    opacity: 0.72;
   }
   70% {
     transform: scale(1.16);
     opacity: 0;
   }
   100% {
-    transform: scale(1.16);
+    transform: scale(1.18);
     opacity: 0;
   }
 }
 
 .animate-afp-spin-beam {
-  animation: afpSpinBeam 5s linear infinite;
+  animation: afpSpinBeam 5.5s linear infinite;
 }
 
 .animate-afp-laser-sweep {
-  animation: afpLaserSweep 3.2s ease-in-out infinite;
+  animation: afpLaserSweep 2.6s ease-in-out infinite;
 }
 
 .animate-afp-pulse-ripple {
-  animation: afpPulseRipple 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: afpPulseRipple 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
+

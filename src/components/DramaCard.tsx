@@ -10,7 +10,7 @@ import {
   TIMESTAMPS_UPDATED_EVENT,
   WatchTimestampEntry,
   useLiveSeriesMeta,
-  formatLiveRating,
+  formatLiveRatingNumber,
 } from '../services/vipPlayerHelper';
 import { SmartImage } from './SmartImage';
 import { AD_CONFIG_UPDATED_EVENT, getLocalAdConfig } from '../services/supabaseService';
@@ -58,8 +58,6 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   isGrid = false,
   isWebPortal = false,
 }) => {
-  const { meta: liveMeta } = useLiveSeriesMeta(drama, true);
-  const effectiveRating = formatLiveRating(liveMeta?.rating, drama.rating);
   const [detectedPhone, setDetectedPhone] = useState<boolean>(() => detectPhoneOrPortrait());
   const [isNarrowMobile, setIsNarrowMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
@@ -71,6 +69,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
   const [hideTelegramSeriesLinks, setHideTelegramSeriesLinks] = useState<boolean>(
     () => getLocalAdConfig().hideTelegramSeriesLinks !== false
   );
+  const liveMeta = useLiveSeriesMeta(drama);
 
   useEffect(() => {
     setPosterExhausted(false);
@@ -549,7 +548,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             }`}
           >
             <Star className={`${effectiveIsPhone ? 'w-4 h-4' : 'w-2.5 h-2.5'} fill-amber-400 text-amber-400`} />
-            <span>{effectiveRating}</span>
+            <span>{formatLiveRatingNumber(liveMeta?.rating, drama.rating)}</span>
           </span>
         </div>
 

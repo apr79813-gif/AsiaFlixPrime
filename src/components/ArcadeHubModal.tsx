@@ -25,6 +25,8 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
   const [moves, setMoves] = useState(0);
   const [matches, setMatches] = useState(0);
 
+  const [rewardBanner, setRewardBanner] = useState<string | null>(null);
+
   const initMemoryGame = () => {
     const paired = [...icons, ...icons]
       .sort(() => Math.random() - 0.5)
@@ -38,6 +40,7 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
     setFlippedIndices([]);
     setMoves(0);
     setMatches(0);
+    setRewardBanner(null);
   };
 
   useEffect(() => {
@@ -66,9 +69,11 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
         setMatches(nextMatches);
         setFlippedIndices([]);
         if (nextMatches === 6) {
-          try {
-            recordQuizWinGamification();
-          } catch {}
+          const reward = recordQuizWinGamification();
+          setRewardBanner(
+            reward.state.lastUnlockNotice?.label ||
+              `Arcade Win #${reward.state.quizWins} recorded! Check Profile for themes & badges.`
+          );
         }
       } else {
         setTimeout(() => {
@@ -120,14 +125,15 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
     setQuizScore(0);
     setSelectedOption(null);
     setQuizFinished(false);
+    setRewardBanner(null);
   };
 
   const handleSelectQuiz = (opt: string) => {
     if (selectedOption !== null) return;
     setSelectedOption(opt);
     const isCorrect = opt === defaultQuiz[quizIndex].answer;
-    const nextScore = isCorrect ? quizScore + 20 : quizScore;
-    if (isCorrect) setQuizScore(nextScore);
+    const updatedScore = isCorrect ? quizScore + 20 : quizScore;
+    if (isCorrect) setQuizScore(updatedScore);
 
     setTimeout(() => {
       if (quizIndex + 1 < defaultQuiz.length) {
@@ -135,10 +141,12 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
         setSelectedOption(null);
       } else {
         setQuizFinished(true);
-        if (nextScore >= 60) {
-          try {
-            recordQuizWinGamification();
-          } catch {}
+        if (updatedScore >= 60) {
+          const reward = recordQuizWinGamification();
+          setRewardBanner(
+            reward.state.lastUnlockNotice?.label ||
+              `Trivia Win #${reward.state.quizWins} recorded! Check Profile for themes & badges.`
+          );
         }
       }
     }, 1000);
@@ -243,8 +251,11 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
             </div>
 
             {matches === 6 && (
-              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-center text-xs font-bold text-emerald-300">
-                🎉 Great Job! All drama cards matched in {moves} moves!
+              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-center text-xs font-bold text-emerald-300 space-y-1">
+                <div>🎉 Great Job! All drama cards matched in {moves} moves!</div>
+                {rewardBanner && (
+                  <div className="text-[11px] font-black text-amber-300">{rewardBanner}</div>
+                )}
               </div>
             )}
 
@@ -303,6 +314,11 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 <p className="text-xs text-zinc-400">
                   Final Score: <strong className="text-amber-400 text-sm">{quizScore} / 100</strong>
                 </p>
+                {rewardBanner && (
+                  <div className="mx-auto max-w-xs px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[11px] font-black text-amber-200">
+                    ✨ {rewardBanner}
+                  </div>
+                )}
                 <button
                   onClick={resetQuiz}
                   className="px-5 py-2.5 rounded-xl bg-[#e50914] text-white text-xs font-black shadow-lg hover:scale-105 transition-all"

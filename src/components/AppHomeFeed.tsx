@@ -22,7 +22,7 @@ import {
   getPosterTitleStyleClass,
   FollowedSeriesLocalEntry,
   useLiveSeriesMeta,
-  formatLiveRating,
+  formatLiveRatingNumber,
 } from '../services/vipPlayerHelper';
 import { isMovieContent } from '../services/urlHelper';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
@@ -51,10 +51,9 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   showProgressBar = false,
   rowAudio,
 }) => {
-  const { meta: liveMeta } = useLiveSeriesMeta(drama, true);
-  const effectiveRating = formatLiveRating(liveMeta?.rating, drama.rating);
   const ageInfo = getAgeRatingMeta(drama.ageRating);
   const [posterExhausted, setPosterExhausted] = useState(false);
+  const liveMeta = useLiveSeriesMeta(drama);
 
   const posterCandidateUrls = useMemo(
     () => [drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop],
@@ -200,7 +199,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
           ) : (
             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/75 text-amber-300 text-[10px] font-bold">
               <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-              <span>{effectiveRating}</span>
+              <span>{formatLiveRatingNumber(liveMeta?.rating, drama.rating)}</span>
             </span>
           )}
           {ageInfo.is18Plus && <AdultsOnlyBadge size="xs" />}
@@ -495,8 +494,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           d.title.toLowerCase() === activeSlide.title.toLowerCase()
       ) || featuredDramas[0]
     : featuredDramas[0];
-  const { meta: heroLiveMeta } = useLiveSeriesMeta(heroDrama, true);
-  const effectiveHeroRating = formatLiveRating(heroLiveMeta?.rating, heroDrama?.rating);
+
+  const liveHeroMeta = useLiveSeriesMeta(heroDrama);
 
   const isFiltered =
     searchQuery.trim() !== '' ||
@@ -948,10 +947,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                           ? `🎬 ${heroDrama.category.toUpperCase()}`
                           : '🎬 SERIES'}
                       </span>
-                      {effectiveHeroRating && (
+                      {(heroDrama.rating || liveHeroMeta?.rating) && (
                         <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/70 text-amber-300 text-[10px] font-extrabold shadow-[0_0_12px_rgba(251,191,36,0.35)]">
                           <span>★</span>
-                          <span>{effectiveHeroRating}</span>
+                          <span>{formatLiveRatingNumber(liveHeroMeta?.rating, heroDrama.rating)}</span>
                         </span>
                       )}
                     </div>
@@ -971,7 +970,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     )}
 
                     <p className="text-[11px] sm:text-xs text-white/75 line-clamp-2 mt-1 leading-snug drop-shadow">
-                      {heroDrama.synopsis || activeSlide.synopsis}
+                      {heroDrama.synopsis || liveHeroMeta?.overview || activeSlide.synopsis}
                     </p>
 
                     {/* Clean 2-Button Action Row */}

@@ -21,22 +21,29 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
   const [isAdVerifiedLoaded, setIsAdVerifiedLoaded] = useState(false);
   const [dismissedForThisVisit, setDismissedForThisVisit] = useState(false);
   const [renderCycle, setRenderCycle] = useState(0);
-  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
-  );
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hasShownThisVisitRef = useRef(false);
 
+  const [isNarrowPhone, setIsNarrowPhone] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onResize = () => setIsNarrowViewport(window.innerWidth < 768);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsNarrowPhone(e.matches);
+    setIsNarrowPhone(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
   }, []);
 
-  const isMobilePhone = Boolean(isPhoneDevice || isNarrowViewport);
-  const isEnabled = Boolean(adConfig?.enabled && adConfig?.showPopupAd !== false);
+  const isPhoneBlocked = Boolean(isPhoneDevice || isNarrowPhone);
+  const isEnabled = Boolean(!isPhoneBlocked && adConfig?.enabled && adConfig?.showPopupAd !== false);
 
   const safeBannerKey = useMemo(() => {
     const raw = (adConfig?.banner728Key || DEFAULT_AD_CONFIG.banner728Key).trim();
@@ -88,9 +95,9 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
 </html>`;
   }, [adConfig?.customBannerHtml, safeBannerKey, safeAdDomain]);
 
-  const isBlocked = Boolean(isMobilePhone || isPlayerOpen || isDramaModalOpen || isAdminOpen);
+  const isBlocked = Boolean(isPhoneBlocked || isPlayerOpen || isDramaModalOpen || isAdminOpen);
 
-  // Hide immediately if mobile phone, disabled, dismissed, or while Drama Page / Player / Admin Studio is open
+  // Hide immediately if disabled, dismissed, or while Phone / Drama Page / Player / Admin Studio is active
   useEffect(() => {
     if (!isEnabled || dismissedForThisVisit || isBlocked) {
       setIsProbingAd(false);
@@ -100,10 +107,10 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
 
   // Trigger ONCE per page load after initial 8-second delay (probe invisibly first!)
   useEffect(() => {
-    if (isMobilePhone || !isEnabled || dismissedForThisVisit || hasShownThisVisitRef.current || isBlocked) return;
+    if (!isEnabled || dismissedForThisVisit || hasShownThisVisitRef.current || isBlocked) return;
 
     const initialTimer = window.setTimeout(() => {
-      if (isMobilePhone || hasShownThisVisitRef.current || dismissedForThisVisit || isBlocked) {
+      if (hasShownThisVisitRef.current || dismissedForThisVisit || isBlocked) {
         return;
       }
       hasShownThisVisitRef.current = true;
@@ -196,7 +203,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
     setDismissedForThisVisit(true);
   };
 
-  if (isMobilePhone || !isEnabled || dismissedForThisVisit || isBlocked || (!isProbingAd && !isAdVerifiedLoaded)) {
+  if (!isEnabled || dismissedForThisVisit || isBlocked || (!isProbingAd && !isAdVerifiedLoaded)) {
     return null;
   }
 
@@ -215,7 +222,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[820px] max-h-[90vh] overflow-y-auto p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_55px_rgba(229,9,20,0.45)] animate-slide-up"
+        className="w-full max-w-[820px] p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_55px_rgba(229,9,20,0.45)] animate-slide-up"
       >
         <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-4 sm:p-5 relative overflow-hidden">
           {isAdVerifiedLoaded && (

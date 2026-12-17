@@ -48,13 +48,13 @@ export interface EpisodeItem {
   telegramUrl: string;
   streamLink?: string;
   pixelDrainUrl?: string;
-  downloadLinks?: DownloadQualityLinks;
   hindiFanDubStreamLink?: string;
   engSubStreamLink?: string;
   hindiCustomAudioLink?: string;
   fanDubCustomAudioLink?: string;
   fanDubAudioMode?: 'full' | 'voice_only';
   origCustomAudioLink?: string;
+  downloadLinks?: DownloadQualityLinks;
   subtitles?: Record<string, SubtitleTrackItem>;
   subtitleLink?: string;
   subtitleTracks?: SubtitleTrack[];
@@ -190,10 +190,10 @@ export interface DramaItem {
   telegramUrl: string; // Direct Telegram post URL (primary)
   movieStreamLink?: string;
   moviePixelDrainUrl?: string;
-  completeZipDownloads?: DownloadQualityLinks;
-  movieDownloadLinks?: DownloadQualityLinks;
   movieFanDubStreamLink?: string;
   movieEngSubStreamLink?: string;
+  movieDownloadLinks?: DownloadQualityLinks;
+  completeZipDownloads?: DownloadQualityLinks;
   qualityBadge: string; // "1080p FHD"
   
   // --- GOOGLE SHEET COLUMNS (TELEGRAM 1, 2, 3 & NEW SECTIONS) ---

@@ -714,7 +714,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       const hls = new Hls({
         enableWorker: true,
         startLevel: 0,
-        maxBufferLength: isActive ? 12 : 6,
+        maxBufferLength: isActive ? 12 : 4,
       });
       hlsRef.current = hls;
       hls.loadSource(resolvedSrc);
@@ -813,10 +813,6 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
       aud.volume = useExternalAudio && !isMuted && !autoplayMutedFallback ? 1.0 : 0;
     }
 
-    if (hlsRef.current) {
-      hlsRef.current.config.maxBufferLength = isActive ? 12 : 6;
-    }
-
     if (!isActive || isPaused || isPausedExternally) {
       vid.pause();
       aud?.pause();
@@ -866,12 +862,12 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     if (!isBuffering && hasVideoFrame) return;
     const watchdog = window.setInterval(() => {
       const vid = videoRef.current;
-      if (vid && vid.readyState >= 2) {
+      if (vid && vid.readyState >= 2 && (!vid.paused || vid.currentTime > 0 || isActive)) {
         setLoadPercent(100);
         setHasVideoFrame(true);
         setIsBuffering(false);
       }
-    }, 200);
+    }, 250);
     return () => window.clearInterval(watchdog);
   }, [isActive, resolvedType, isBuffering, hasVideoFrame]);
 
@@ -903,7 +899,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
     const vid = videoRef.current;
     if (!vid) return;
     const t = vid.currentTime;
-    if (vid.readyState >= 2) {
+    if (vid.readyState >= 2 && (!vid.paused || vid.currentTime > 0)) {
       setLoadPercent(100);
       setHasVideoFrame(true);
       setIsBuffering(false);
@@ -1092,12 +1088,6 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               onLoadedMetadata={handleVideoLoadedMetadata}
               onProgress={(e) => {
                 const vid = e.currentTarget;
-                if (vid.readyState >= 2) {
-                  setLoadPercent(100);
-                  setHasVideoFrame(true);
-                  setIsBuffering(false);
-                  return;
-                }
                 if (vid.duration > 0 && vid.buffered.length > 0) {
                   const end = vid.buffered.end(vid.buffered.length - 1);
                   const pct = Math.min(96, Math.round((end / vid.duration) * 100));
@@ -1197,18 +1187,18 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               setAutoplayMutedFallback(false);
               onUnmuteFromAutoplayNotice();
             }}
-            className="absolute top-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-white text-[11px] font-black cursor-pointer"
+            className="absolute top-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 text-white text-[11px] font-black shadow-[0_8px_24px_rgba(0,0,0,0.22)] cursor-pointer"
           >
             <VolumeX className="w-3.5 h-3.5 text-[#ff1e56]" />
             <span>Tap for Sound</span>
           </button>
         )}
 
-        {/* Buffering Spinner + Live 1%..100% Preload Progress */}
+        {/* Buffering Spinner + Live 1%..100% Preload Progress (No dark bg-black/25 scrim) */}
         {isActive && isBuffering && resolvedType === 'video' && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-transparent">
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
             <div className="w-11 h-11 rounded-full border-3 border-white/20 border-t-[#ff1e56] animate-spin" />
-            <span className="px-3 py-1 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-[11px] font-black text-white tabular-nums tracking-wide">
+            <span className="px-2.5 py-0.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-[11px] font-black text-white tabular-nums tracking-wide">
               Loading {Math.min(100, Math.max(1, loadPercent))}%
             </span>
           </div>
@@ -1217,7 +1207,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
         {/* Single-Tap Play/Pause Brief Indicator */}
         {tapFeedbackIcon && (
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center animate-ping">
-            <div className="w-16 h-16 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] flex items-center justify-center text-white">
+            <div className="w-16 h-16 rounded-full bg-black/65 backdrop-blur-md border border-white/25 flex items-center justify-center text-white">
               {tapFeedbackIcon === 'pause' ? (
                 <Pause className="w-7 h-7" />
               ) : (
@@ -1405,7 +1395,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               @asiaflix.prime
             </span>
             {clip.audio && (
-              <span className="px-2 py-0.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-white text-[9px] font-extrabold">
+              <span className="px-2 py-0.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-emerald-200 text-[9px] font-extrabold">
                 {clip.audio === 'Hindi Dubbed'
                   ? '🇮🇳 Hindi'
                   : clip.audio === 'Hindi Fan Dubbed'
@@ -1672,15 +1662,15 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         }
       `}</style>
 
-      {/* Clean Minimal Top Header Bar (with Sleek Glassmorphic Network Usage Pill) */}
-      <div className="absolute top-0 inset-x-0 z-40 px-4 sm:px-6 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/35 to-transparent pointer-events-none">
+      {/* Clean Minimal Top Header Bar (with Frosted Liquid-Glass Pills) */}
+      <div className="absolute top-0 inset-x-0 z-40 px-4 sm:px-6 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 via-black/25 to-transparent pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-white">
             <Clapperboard className="w-3.5 h-3.5 text-[#ff1e56]" />
             <span className="text-xs sm:text-sm font-black tracking-tight">🎬 Clips</span>
           </div>
           {isAdminAuthenticated && (
-            <div className="bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/80 font-medium tabular-nums">
+            <div className="bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/90 font-medium tabular-nums">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               <span>{(reelSpeedMbps / 8).toFixed(1)} MB/s</span>
               <span className="opacity-50">•</span>

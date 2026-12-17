@@ -1,6 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 
-export type ParticleMode = 'snow' | 'sakura' | 'embers' | 'seoul_neon' | 'rainy_cafe' | 'retro_90s' | 'off';
+export type ParticleMode =
+  | 'snow'
+  | 'sakura'
+  | 'embers'
+  | 'off'
+  | 'seoul_neon'
+  | 'rainy_cafe'
+  | 'retro_90s';
 
 interface SakuraCanvasProps {
   enabled?: boolean;
@@ -67,9 +74,12 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     window.addEventListener('resize', resize);
 
     const isMobileViewport = width < 768;
-    const count = isMobileViewport ? 10 : 22;
+    // Cap to 10 crisp particles on mobile for steady 60fps UI scroll, 20 on desktop
+    const count = mode === 'rainy_cafe' ? (isMobileViewport ? 16 : 28) : isMobileViewport ? 10 : 20;
     const particles: FallingParticle[] = Array.from({ length: count }).map((_, i) => {
       let size = 4;
+      let vy = 0.65 + Math.random() * 0.85;
+      let vxDrift = (Math.random() - 0.5) * 0.25;
       if (mode === 'snow') {
         size = i % 4 === 0 ? 2 : 3 + Math.random() * 3;
       } else if (mode === 'sakura') {
@@ -77,26 +87,30 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       } else if (mode === 'embers') {
         size = 2 + Math.random() * 2;
       } else if (mode === 'seoul_neon') {
-        size = 3 + Math.random() * 5;
+        size = 3 + Math.random() * 4;
+        vy = -(0.45 + Math.random() * 0.75);
       } else if (mode === 'rainy_cafe') {
-        size = 1.5 + Math.random() * 2.5;
+        size = 10 + Math.random() * 14;
+        vy = 3.8 + Math.random() * 2.4;
+        vxDrift = -0.9;
       } else if (mode === 'retro_90s') {
         size = 2 + Math.random() * 3;
+        vy = 0.4 + Math.random() * 0.5;
       }
 
       return {
         x: Math.random() * width,
         y: Math.random() * height,
         size,
-        vy: mode === 'rainy_cafe' ? 4.5 + Math.random() * 3.5 : 0.65 + Math.random() * 0.85,
-        vxDrift: mode === 'rainy_cafe' ? 0.35 : (Math.random() - 0.5) * 0.25,
+        vy,
+        vxDrift,
         swayPhase: Math.random() * Math.PI * 2,
         swaySpeed: 0.015 + Math.random() * 0.02,
-        swayAmp: 0.35 + Math.random() * 0.45,
+        swayAmp: mode === 'rainy_cafe' ? 0.08 : 0.35 + Math.random() * 0.45,
         rotation: Math.random() * Math.PI * 2,
         rotSpeed: (Math.random() - 0.5) * 0.025,
-        alpha: 0.55 + Math.random() * 0.35,
-        variant: i % 3 === 0 ? 'secondary' : 'primary',
+        alpha: 0.45 + Math.random() * 0.35,
+        variant: i % 4 === 0 ? 'secondary' : 'primary',
       };
     });
 
@@ -136,6 +150,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
         ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha.toFixed(2)})`;
         ctx.fillRect(-0.7, -0.7, 1.4, 1.4);
       }
+
       ctx.restore();
     };
 
@@ -156,6 +171,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.bezierCurveTo(-s * 0.7, s * 0.65, -s * 0.85, -s * 0.45, 0, -s);
       ctx.closePath();
       ctx.fill();
+
       ctx.restore();
     };
 
@@ -179,6 +195,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.lineTo(-s * 0.85, 0);
       ctx.closePath();
       ctx.fill();
+
       ctx.restore();
     };
 
@@ -186,35 +203,40 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.save();
       ctx.translate(p.x, p.y);
       const isCyan = p.variant === 'secondary';
-      ctx.shadowColor = isCyan ? '#06b6d4' : '#ec4899';
-      ctx.shadowBlur = 12;
+      ctx.shadowColor = isCyan ? '#22d3ee' : '#ec4899';
+      ctx.shadowBlur = isMobileViewport ? 0 : 8;
       ctx.fillStyle = isCyan
-        ? `rgba(6, 182, 212, ${p.alpha.toFixed(2)})`
-        : `rgba(236, 72, 153, ${p.alpha.toFixed(2)})`;
-
+        ? `rgba(34, 211, 238, ${(p.alpha * 0.65).toFixed(2)})`
+        : `rgba(236, 72, 153, ${(p.alpha * 0.65).toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(0, 0, p.size * 1.2, 0, Math.PI * 2);
+      ctx.arc(0, 0, p.size, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     };
 
     const drawRainyCafe = (p: FallingParticle) => {
       ctx.save();
-      ctx.strokeStyle = `rgba(245, 158, 11, ${(p.alpha * 0.65).toFixed(2)})`;
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle =
+        p.variant === 'secondary'
+          ? `rgba(251, 191, 36, ${(p.alpha * 0.45).toFixed(2)})`
+          : `rgba(148, 163, 184, ${(p.alpha * 0.48).toFixed(2)})`;
+      ctx.lineWidth = 1.15;
+      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x - 2, p.y + p.size * 5);
+      ctx.lineTo(p.x - p.size * 0.25, p.y + p.size);
       ctx.stroke();
       ctx.restore();
     };
 
     const drawRetro90s = (p: FallingParticle) => {
       ctx.save();
-      ctx.shadowColor = '#f59e0b';
-      ctx.shadowBlur = 8;
-      ctx.fillStyle = `rgba(245, 158, 11, ${p.alpha.toFixed(2)})`;
-      ctx.fillRect(p.x, p.y, p.size * 1.2, p.size * 1.2);
+      ctx.translate(p.x, p.y);
+      const isPurple = p.variant === 'secondary';
+      ctx.fillStyle = isPurple
+        ? `rgba(192, 132, 252, ${(p.alpha * 0.7).toFixed(2)})`
+        : `rgba(244, 63, 94, ${(p.alpha * 0.7).toFixed(2)})`;
+      ctx.fillRect(-p.size, -p.size, p.size * 2, p.size * 2);
       ctx.restore();
     };
 
@@ -228,12 +250,15 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
           p.x += p.vxDrift + Math.sin(p.swayPhase) * p.swayAmp;
           p.rotation += p.rotSpeed;
 
-          if (p.y > height + 14) {
-            p.y = -14;
+          if (p.vy > 0 && p.y > height + 20) {
+            p.y = -20;
+            p.x = Math.random() * width;
+          } else if (p.vy < 0 && p.y < -20) {
+            p.y = height + 20;
             p.x = Math.random() * width;
           }
-          if (p.x < -14) p.x = width + 14;
-          if (p.x > width + 14) p.x = -14;
+          if (p.x < -20) p.x = width + 20;
+          if (p.x > width + 20) p.x = -20;
         }
 
         if (mode === 'snow') {
@@ -256,7 +281,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       renderFrame(false);
     } else {
       let lastFrameTime = 0;
-      const minIntervalMs = isMobileViewport ? 33 : 0;
+      const minIntervalMs = isMobileViewport ? 33 : 0; // ~30fps cap on mobile
       const loop = (now: number) => {
         if (!minIntervalMs || now - lastFrameTime >= minIntervalMs) {
           lastFrameTime = now;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AudioType, DramaItem, MusicVideoItem, VideoStreamProvider } from '../types/drama';
-import { isMovieContent, parseVoeEmbedUrl, unwrapGoogleRedirectUrl } from './urlHelper';
+import { parseVoeEmbedUrl, unwrapGoogleRedirectUrl } from './urlHelper';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -1716,6 +1716,68 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
       type: 'iframe',
       src: trimmed,
       mirrors: [],
+    };
+  }
+
+  // LinkPlay direct stream (/download/ or ?mode=stream) vs LinkPlay embed page
+  if (/linkplay\.in\//i.test(trimmed)) {
+    if (/\/download\//i.test(trimmed) || /[?&]mode=stream/i.test(trimmed)) {
+      return {
+        type: 'video',
+        src: trimmed,
+        mirrors: [{ label: '⚡ Direct HD Stream', url: trimmed }],
+        provider: 'direct',
+        isDirectVideo: true,
+        isExternalEmbed: false,
+      };
+    }
+    return {
+      type: 'iframe',
+      src: trimmed,
+      mirrors: [{ label: '🇮🇳 Main HD Server', url: trimmed }],
+      provider: 'iframe',
+      isDirectVideo: false,
+      isExternalEmbed: true,
+    };
+  }
+
+  // TeraboxDL web player -> clean iframe
+  if (/player\.teraboxdl\.site\//i.test(trimmed)) {
+    return {
+      type: 'iframe',
+      src: trimmed,
+      mirrors: [{ label: '🇮🇳 Main HD Server', url: trimmed }],
+      provider: 'iframe',
+      isDirectVideo: false,
+      isExternalEmbed: true,
+    };
+  }
+
+  // PixelDrain (pixeldrain.com / .net / .dev / .eu / cdn.pixeldrain.eu.cc) -> India-safe pixeldrain.net mirror + pd-stream backup
+  const pixelDrainMatch = trimmed.match(
+    /^https?:\/\/(?:[a-z0-9-]+\.)?pixeldrain\.(?:com|net|dev|eu(?:\.cc)?)\/(u|d|l|api\/file)\/([a-zA-Z0-9_-]{4,})(?:[/?#]|$)/i
+  );
+  if (pixelDrainMatch) {
+    const kind = pixelDrainMatch[1].toLowerCase();
+    const fileId = pixelDrainMatch[2];
+    const isList = kind === 'l';
+    const netUrl = isList ? `https://pixeldrain.net/l/${fileId}` : `https://pixeldrain.net/u/${fileId}`;
+    const mirrors: UniversalMirrorOption[] = [
+      { label: '🇮🇳 India Mirror (PixelDrain Net)', url: netUrl },
+    ];
+    if (!isList) {
+      mirrors.push({
+        label: '⚡ India Proxy Stream',
+        url: `/api/pd-stream?url=${encodeURIComponent(`https://pixeldrain.net/api/file/${fileId}`)}`,
+      });
+    }
+    return {
+      type: 'iframe',
+      src: netUrl,
+      mirrors,
+      provider: 'iframe',
+      isDirectVideo: false,
+      isExternalEmbed: true,
     };
   }
 
@@ -5986,399 +6048,668 @@ export function lockHindiAudioTrackOnly(
 
 export const selectHindiAudioTrack = lockHindiAudioTrackOnly;
 
-export interface GamificationState {
-  watchStreakDays: number;
-  bestStreakDays: number;
-  lastWatchDateStr: string;
-  quizWinsCount: number;
-  unlockedThemeIds: string[];
-  activeVisualTheme: 'default' | 'seoul_neon' | 'rainy_cafe' | 'retro_90s';
-  unlockedBadges: string[];
-}
+// ============================================================================
+// PART 2: LIVE AUTO-UPDATING SERIES METADATA & RATINGS CACHE + HOOK
+// ============================================================================
 
-export const GAMIFICATION_STORAGE_KEY = 'asiaflix_gamification_state_v1';
-export const GAMIFICATION_UPDATED_EVENT = 'asiaflix:gamification-updated';
-
-export function getGamificationState(): GamificationState {
-  const fallback: GamificationState = {
-    watchStreakDays: 1,
-    bestStreakDays: 1,
-    lastWatchDateStr: getTodayDateString(),
-    quizWinsCount: 0,
-    unlockedThemeIds: ['default'],
-    activeVisualTheme: 'default',
-    unlockedBadges: ['🔥 1-Day Streaker'],
-  };
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = localStorage.getItem(GAMIFICATION_STORAGE_KEY);
-    if (!raw) return fallback;
-    const p = JSON.parse(raw);
-    const watchStreakDays = Math.max(1, Number(p.watchStreakDays) || 1);
-    const bestStreakDays = Math.max(watchStreakDays, Number(p.bestStreakDays) || watchStreakDays);
-    return {
-      watchStreakDays,
-      bestStreakDays,
-      lastWatchDateStr: typeof p.lastWatchDateStr === 'string' ? p.lastWatchDateStr : getTodayDateString(),
-      quizWinsCount: Math.max(0, Number(p.quizWinsCount) || 0),
-      unlockedThemeIds: Array.isArray(p.unlockedThemeIds) ? p.unlockedThemeIds : ['default'],
-      activeVisualTheme: ['default', 'seoul_neon', 'rainy_cafe', 'retro_90s'].includes(p.activeVisualTheme) ? p.activeVisualTheme : 'default',
-      unlockedBadges: Array.isArray(p.unlockedBadges) ? p.unlockedBadges : ['🔥 1-Day Streaker'],
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-export function saveGamificationState(state: GamificationState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(GAMIFICATION_STORAGE_KEY, JSON.stringify(state));
-    window.dispatchEvent(new CustomEvent(GAMIFICATION_UPDATED_EVENT, { detail: state }));
-  } catch {}
-}
-
-export function checkAndUnlockThemesAndBadges(): GamificationState {
-  const st = getGamificationState();
-  const themes = new Set(st.unlockedThemeIds);
-  const badges = new Set(st.unlockedBadges);
-
-  themes.add('default');
-  badges.add(`🔥 ${st.watchStreakDays}-Day Streaker`);
-
-  if (st.watchStreakDays >= 3 || st.quizWinsCount >= 1) {
-    themes.add('seoul_neon');
-    badges.add('🌃 Seoul Neon VIP');
-  }
-  if (st.watchStreakDays >= 5 || st.quizWinsCount >= 2) {
-    themes.add('rainy_cafe');
-    badges.add('☕ Rainy Cafe Regular');
-  }
-  if (st.watchStreakDays >= 7 || st.quizWinsCount >= 3) {
-    themes.add('retro_90s');
-    badges.add('📼 Retro 90s Collector');
-  }
-  if (st.quizWinsCount >= 1) {
-    badges.add('🧠 Drama Quiz Master');
-  }
-  if (st.watchStreakDays >= 7) {
-    badges.add('⚡ 7-Day Binge Legend');
-  }
-
-  const nextState: GamificationState = {
-    ...st,
-    bestStreakDays: Math.max(st.bestStreakDays, st.watchStreakDays),
-    unlockedThemeIds: Array.from(themes),
-    unlockedBadges: Array.from(badges),
-  };
-  saveGamificationState(nextState);
-  return nextState;
-}
-
-export function recordQuizWinGamification(): GamificationState {
-  const st = getGamificationState();
-  const next: GamificationState = {
-    ...st,
-    quizWinsCount: st.quizWinsCount + 1,
-  };
-  saveGamificationState(next);
-  return checkAndUnlockThemesAndBadges();
-}
-
-export function recordWatchActivityGamification(): GamificationState {
-  const st = getGamificationState();
-  const today = getTodayDateString();
-  const yesterday = getYesterdayDateString();
-
-  if (st.lastWatchDateStr === today) {
-    return st;
-  }
-
-  let newStreak = st.watchStreakDays;
-  if (st.lastWatchDateStr === yesterday) {
-    newStreak += 1;
-  } else if (st.lastWatchDateStr !== today) {
-    // missed a day or first day
-    newStreak = st.watchStreakDays > 0 ? st.watchStreakDays + 1 : 1;
-  }
-
-  const next: GamificationState = {
-    ...st,
-    watchStreakDays: newStreak,
-    bestStreakDays: Math.max(st.bestStreakDays, newStreak),
-    lastWatchDateStr: today,
-  };
-  saveGamificationState(next);
-  return checkAndUnlockThemesAndBadges();
-}
+export const LIVE_SERIES_META_CACHE_KEY = 'asiaflix_live_meta_cache_v1';
+export const LIVE_SERIES_META_UPDATED_EVENT = 'asiaflix-live-meta-updated';
+const LIVE_META_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const LIVE_META_MISS_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for empty lookup
 
 export interface LiveSeriesMeta {
+  title?: string;
   rating?: number | null;
   voteCount?: number | null;
-  status?: string | null;
-  totalEpisodes?: number | null;
-  runtimeMin?: number | null;
+  popularity?: number | null;
+  releaseYear?: number | null;
+  overview?: string;
+  status?: string;
   genres?: string[];
-  synopsis?: string | null;
-  releaseYear?: string | null;
-  director?: string | null;
-  cast?: Array<{ name: string; character?: string; photoUrl?: string | null }>;
+  cast?: string[];
+  posterUrl?: string;
+  backdropUrl?: string;
   source?: string;
-  updatedAt?: number;
+  totalEpisodes?: number | null;
+  fetchedAt: number;
+  miss?: boolean;
 }
 
-export interface LiveEpisodeMeta {
-  title?: string;
-  runtimeMin?: number;
-  summary?: string;
-  stillUrl?: string;
+const liveMetaMemoryCache = new Map<string, LiveSeriesMeta>();
+const liveMetaInflightMap = new Map<string, Promise<LiveSeriesMeta | null>>();
+let liveMetaStorageHydrated = false;
+let liveMetaActiveFetches = 0;
+const liveMetaFetchQueue: Array<() => void> = [];
+
+function normalizeMetaYear(releaseYear?: number | string | null): number | undefined {
+  if (releaseYear === null || releaseYear === undefined || releaseYear === '') return undefined;
+  const parsed = Number(releaseYear);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : undefined;
 }
 
-export const LIVE_SERIES_META_CACHE_KEY = 'asiaflix_live_series_meta_v1';
-export const LIVE_EP_META_CACHE_KEY = 'asiaflix_ep_meta_cache_v1';
-export const LIVE_SERIES_META_UPDATED_EVENT = 'asiaflix-live-series-meta-updated';
-const LIVE_META_TTL_MS = 6 * 60 * 60 * 1000;
-
-const liveSeriesMetaMemCache = new Map<string, LiveSeriesMeta>();
-const liveSeriesMetaInflight = new Map<string, Promise<LiveSeriesMeta | null>>();
-let liveMetaMemHydrated = false;
-
-const MAX_CONCURRENT_META_FETCHES = 3;
-let activeMetaFetchCount = 0;
-const metaFetchQueue: Array<() => void> = [];
-
-function runWithMetaFetchSlot<T>(task: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const start = () => {
-      activeMetaFetchCount += 1;
-      task()
-        .then(resolve, reject)
-        .finally(() => {
-          activeMetaFetchCount = Math.max(0, activeMetaFetchCount - 1);
-          const next = metaFetchQueue.shift();
-          if (next) next();
-        });
-    };
-    if (activeMetaFetchCount < MAX_CONCURRENT_META_FETCHES) {
-      start();
-    } else {
-      metaFetchQueue.push(start);
-    }
-  });
+function buildLiveMetaKey(title?: string, releaseYear?: number | string | null): string {
+  const cleanTitle = (title || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  const y = normalizeMetaYear(releaseYear);
+  return y ? `${cleanTitle}::${y}` : cleanTitle;
 }
 
-function hydrateLiveSeriesMetaMemCache() {
-  if (liveMetaMemHydrated || typeof window === 'undefined') return;
-  liveMetaMemHydrated = true;
+function hydrateLiveMetaFromStorage(): void {
+  if (liveMetaStorageHydrated || typeof window === 'undefined') return;
+  liveMetaStorageHydrated = true;
   try {
     const raw = localStorage.getItem(LIVE_SERIES_META_CACHE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Record<string, LiveSeriesMeta>;
     if (!parsed || typeof parsed !== 'object') return;
     const now = Date.now();
-    Object.entries(parsed).forEach(([id, entry]) => {
-      if (entry && typeof entry === 'object' && (!entry.updatedAt || now - entry.updatedAt < LIVE_META_TTL_MS * 4)) {
-        liveSeriesMetaMemCache.set(id, entry);
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!v || typeof v !== 'object') continue;
+      const ttl = v.miss ? LIVE_META_MISS_TTL_MS : LIVE_META_TTL_MS;
+      if (now - (Number(v.fetchedAt) || 0) < ttl) {
+        liveMetaMemoryCache.set(k, v);
       }
-    });
+    }
   } catch {
-    // ignore corrupted storage
+    // ignore corrupted cache
   }
 }
 
-export function getCachedLiveSeriesMeta(dramaId?: string | null): LiveSeriesMeta | null {
-  if (!dramaId) return null;
-  hydrateLiveSeriesMetaMemCache();
-  const entry = liveSeriesMetaMemCache.get(dramaId) || null;
-  return entry;
-}
-
-export function isLiveSeriesMetaFresh(entry: LiveSeriesMeta | null | undefined): boolean {
-  if (!entry || !entry.updatedAt) return false;
-  return Date.now() - entry.updatedAt < LIVE_META_TTL_MS;
-}
-
-export function saveLiveSeriesMeta(
-  dramaId: string,
-  seriesMeta: LiveSeriesMeta | null | undefined,
-  episodes?: Record<number, LiveEpisodeMeta>,
-  season = 1
-): void {
-  if (!dramaId || typeof window === 'undefined') return;
-  hydrateLiveSeriesMetaMemCache();
-
-  if (seriesMeta && typeof seriesMeta === 'object') {
-    const normalized: LiveSeriesMeta = {
-      ...seriesMeta,
-      updatedAt: seriesMeta.updatedAt || Date.now(),
-    };
-    liveSeriesMetaMemCache.set(dramaId, normalized);
-    try {
-      const raw = localStorage.getItem(LIVE_SERIES_META_CACHE_KEY);
-      const parsed: Record<string, LiveSeriesMeta> = raw ? JSON.parse(raw) : {};
-      parsed[dramaId] = normalized;
-      // Keep storage bounded to latest 250 titles
-      const entries = Object.entries(parsed);
-      if (entries.length > 250) {
-        entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
-        localStorage.setItem(LIVE_SERIES_META_CACHE_KEY, JSON.stringify(Object.fromEntries(entries.slice(0, 220))));
-      } else {
-        localStorage.setItem(LIVE_SERIES_META_CACHE_KEY, JSON.stringify(parsed));
+function persistLiveMetaToStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const now = Date.now();
+    const out: Record<string, LiveSeriesMeta> = {};
+    let count = 0;
+    for (const [k, v] of liveMetaMemoryCache.entries()) {
+      const ttl = v.miss ? LIVE_META_MISS_TTL_MS : LIVE_META_TTL_MS;
+      if (now - (Number(v.fetchedAt) || 0) < ttl) {
+        out[k] = v;
+        count += 1;
+        if (count >= 250) break;
       }
-    } catch {
-      // ignore quota errors
     }
+    localStorage.setItem(LIVE_SERIES_META_CACHE_KEY, JSON.stringify(out));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function getCachedLiveSeriesMeta(
+  title?: string,
+  releaseYear?: number | string | null
+): LiveSeriesMeta | null {
+  if (!title || !title.trim()) return null;
+  hydrateLiveMetaFromStorage();
+  const key = buildLiveMetaKey(title, releaseYear);
+  const entry = liveMetaMemoryCache.get(key);
+  if (!entry) return null;
+  const ttl = entry.miss ? LIVE_META_MISS_TTL_MS : LIVE_META_TTL_MS;
+  if (Date.now() - (Number(entry.fetchedAt) || 0) > ttl) {
+    liveMetaMemoryCache.delete(key);
+    return null;
+  }
+  return entry.miss ? null : entry;
+}
+
+function isLiveMetaFreshOrNegativeCached(title: string, releaseYear?: number | string | null): boolean {
+  hydrateLiveMetaFromStorage();
+  const key = buildLiveMetaKey(title, releaseYear);
+  const entry = liveMetaMemoryCache.get(key);
+  if (!entry) return false;
+  const ttl = entry.miss ? LIVE_META_MISS_TTL_MS : LIVE_META_TTL_MS;
+  return Date.now() - (Number(entry.fetchedAt) || 0) <= ttl;
+}
+
+function saveLiveSeriesMeta(
+  title: string,
+  releaseYear: number | string | null | undefined,
+  meta: LiveSeriesMeta
+): void {
+  hydrateLiveMetaFromStorage();
+  const key = buildLiveMetaKey(title, releaseYear);
+  liveMetaMemoryCache.set(key, meta);
+  persistLiveMetaToStorage();
+  if (typeof window !== 'undefined' && !meta.miss) {
+    window.dispatchEvent(new CustomEvent(LIVE_SERIES_META_UPDATED_EVENT, { detail: { key, meta } }));
+  }
+}
+
+function runWithLiveMetaConcurrency<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      liveMetaActiveFetches += 1;
+      task()
+        .then(resolve)
+        .catch(reject)
+        .finally(() => {
+          liveMetaActiveFetches = Math.max(0, liveMetaActiveFetches - 1);
+          const next = liveMetaFetchQueue.shift();
+          if (next) next();
+        });
+    };
+    if (liveMetaActiveFetches < 2) {
+      start();
+    } else {
+      liveMetaFetchQueue.push(start);
+    }
+  });
+}
+
+export async function fetchLiveSeriesMeta(
+  drama?: { title?: string | null; releaseYear?: number | string | null; isMovie?: boolean } | null
+): Promise<LiveSeriesMeta | null> {
+  const title = (drama?.title || '').trim();
+  if (!title) return null;
+  const releaseYear = normalizeMetaYear(drama?.releaseYear);
+  const key = buildLiveMetaKey(title, releaseYear);
+
+  if (isLiveMetaFreshOrNegativeCached(title, releaseYear)) {
+    return getCachedLiveSeriesMeta(title, releaseYear);
   }
 
-  if (episodes && typeof episodes === 'object' && Object.keys(episodes).length > 0) {
+  const existingInflight = liveMetaInflightMap.get(key);
+  if (existingInflight) return existingInflight;
+
+  const promise = runWithLiveMetaConcurrency(async () => {
     try {
-      const epKey = `${dramaId}::S${season}`;
-      const rawEp = localStorage.getItem(LIVE_EP_META_CACHE_KEY);
-      const parsedEp = rawEp ? JSON.parse(rawEp) : {};
-      parsedEp[epKey] = { fetchedAt: Date.now(), episodes };
-      localStorage.setItem(LIVE_EP_META_CACHE_KEY, JSON.stringify(parsedEp));
+      const params = new URLSearchParams();
+      params.set('title', title);
+      if (releaseYear && Number.isFinite(releaseYear)) {
+        params.set('year', String(releaseYear));
+      }
+      params.set('type', drama?.isMovie ? 'movie' : 'tv');
+
+      const res = await fetch(`/api/episode-meta?${params.toString()}`);
+      if (!res.ok) {
+        saveLiveSeriesMeta(title, releaseYear, { fetchedAt: Date.now(), miss: true });
+        return null;
+      }
+      const data = await res.json();
+      const seriesMeta = data?.seriesMeta;
+      if (!data?.ok || !seriesMeta) {
+        saveLiveSeriesMeta(title, releaseYear, { fetchedAt: Date.now(), miss: true });
+        return null;
+      }
+
+      const normalized: LiveSeriesMeta = {
+        title: typeof seriesMeta.title === 'string' ? seriesMeta.title : title,
+        rating: typeof seriesMeta.rating === 'number' && Number.isFinite(seriesMeta.rating) ? seriesMeta.rating : null,
+        voteCount: typeof seriesMeta.voteCount === 'number' ? seriesMeta.voteCount : null,
+        popularity: typeof seriesMeta.popularity === 'number' ? seriesMeta.popularity : null,
+        releaseYear: typeof seriesMeta.releaseYear === 'number' ? seriesMeta.releaseYear : releaseYear ?? null,
+        overview: typeof seriesMeta.overview === 'string' ? seriesMeta.overview : undefined,
+        status: typeof seriesMeta.status === 'string' ? seriesMeta.status : undefined,
+        genres: Array.isArray(seriesMeta.genres) ? seriesMeta.genres : undefined,
+        cast: Array.isArray(seriesMeta.cast) ? seriesMeta.cast : undefined,
+        posterUrl: typeof seriesMeta.posterUrl === 'string' ? seriesMeta.posterUrl : undefined,
+        backdropUrl: typeof seriesMeta.backdropUrl === 'string' ? seriesMeta.backdropUrl : undefined,
+        source: typeof seriesMeta.source === 'string' ? seriesMeta.source : undefined,
+        totalEpisodes: typeof seriesMeta.totalEpisodes === 'number' ? seriesMeta.totalEpisodes : null,
+        fetchedAt: Date.now(),
+        miss: false,
+      };
+      saveLiveSeriesMeta(title, releaseYear, normalized);
+      return normalized;
     } catch {
-      // ignore quota errors
+      saveLiveSeriesMeta(title, releaseYear, { fetchedAt: Date.now(), miss: true });
+      return null;
+    } finally {
+      liveMetaInflightMap.delete(key);
+    }
+  });
+
+  liveMetaInflightMap.set(key, promise);
+  return promise;
+}
+
+export function formatLiveRatingNumber(
+  liveRating?: number | string | null,
+  fallbackRating?: number | string | null
+): string {
+  const live = Number(liveRating);
+  if (Number.isFinite(live) && live > 0) {
+    return live.toFixed(1);
+  }
+  const fb = Number(fallbackRating);
+  return Number.isFinite(fb) && fb > 0 ? fb.toFixed(1) : '8.8';
+}
+
+export function formatLiveRating(
+  liveRating?: number | string | null,
+  fallbackRating?: number | string | null
+): string {
+  return `★ ${formatLiveRatingNumber(liveRating, fallbackRating)}`;
+}
+
+export function useLiveSeriesMeta(
+  drama?: { title?: string | null; releaseYear?: number | string | null; rating?: number | string | null; isMovie?: boolean } | null
+): LiveSeriesMeta | null {
+  const title = (drama?.title || '').trim();
+  const releaseYear = normalizeMetaYear(drama?.releaseYear);
+  const isMovie = drama?.isMovie;
+
+  const [meta, setMeta] = useState<LiveSeriesMeta | null>(() =>
+    getCachedLiveSeriesMeta(title, releaseYear)
+  );
+
+  useEffect(() => {
+    if (!title) {
+      setMeta(null);
+      return;
+    }
+
+    const cached = getCachedLiveSeriesMeta(title, releaseYear);
+    if (cached) {
+      setMeta(cached);
+    } else {
+      setMeta(null);
+    }
+
+    let cancelled = false;
+    if (!isLiveMetaFreshOrNegativeCached(title, releaseYear)) {
+      fetchLiveSeriesMeta({ title, releaseYear, isMovie }).then((res) => {
+        if (!cancelled && res) {
+          setMeta(res);
+        }
+      });
+    }
+
+    const targetKey = buildLiveMetaKey(title, releaseYear);
+    const onUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ key: string; meta: LiveSeriesMeta }>).detail;
+      if (detail?.key === targetKey && !detail.meta.miss) {
+        setMeta(detail.meta);
+      }
+    };
+    window.addEventListener(LIVE_SERIES_META_UPDATED_EVENT, onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(LIVE_SERIES_META_UPDATED_EVENT, onUpdated);
+    };
+  }, [title, releaseYear, isMovie]);
+
+  return meta;
+}
+
+// ============================================================================
+// PART 5: DAILY WATCH STREAKS + DRAMA TRIVIA + UNLOCKABLE VISUAL THEMES
+// ============================================================================
+
+export const GAMIFICATION_STORAGE_KEY = 'asiaflix_gamification_v1';
+export const GAMIFICATION_UPDATED_EVENT = 'asiaflix-gamification-updated';
+
+export type UnlockableThemeId =
+  | 'snow'
+  | 'sakura'
+  | 'embers'
+  | 'off'
+  | 'seoul_neon'
+  | 'rainy_cafe'
+  | 'retro_90s';
+
+export interface UnlockableThemeMeta {
+  id: UnlockableThemeId;
+  label: string;
+  emoji: string;
+  description: string;
+  unlockHint: string;
+  isRewardTheme: boolean;
+}
+
+export const UNLOCKABLE_THEME_CATALOG: UnlockableThemeMeta[] = [
+  {
+    id: 'seoul_neon',
+    label: 'Seoul Neon Vibes',
+    emoji: '🌆',
+    description: 'Glowing cyberpunk magenta & cyan skyline mist.',
+    unlockHint: 'Unlock at 3-day Watch Streak or 1 Arcade Win',
+    isRewardTheme: true,
+  },
+  {
+    id: 'rainy_cafe',
+    label: 'Rainy Cafe Mood',
+    emoji: '☕',
+    description: 'Warm amber cafe glow with gentle diagonal rain.',
+    unlockHint: 'Unlock at 5-day Watch Streak or 2 Arcade Wins',
+    isRewardTheme: true,
+  },
+  {
+    id: 'retro_90s',
+    label: 'Retro 90s VHS',
+    emoji: '📼',
+    description: 'Classic synthwave scanlines & nostalgic film grain.',
+    unlockHint: 'Unlock at 7-day Watch Streak or 3 Arcade Wins',
+    isRewardTheme: true,
+  },
+];
+
+export const GAMIFICATION_BADGE_CATALOG: Record<
+  string,
+  { id: string; label: string; emoji: string; description: string }
+> = {
+  first_step: {
+    id: 'first_step',
+    label: 'Day 1 Starter',
+    emoji: '🔥',
+    description: 'Started your daily AsiaFlix watch streak.',
+  },
+  streak_3: {
+    id: 'streak_3',
+    label: '3-Day Binger',
+    emoji: '⚡',
+    description: 'Maintained a 3-day streaming streak.',
+  },
+  streak_5: {
+    id: 'streak_5',
+    label: '5-Day Devotee',
+    emoji: '☕',
+    description: 'Maintained a 5-day streaming streak.',
+  },
+  streak_7: {
+    id: 'streak_7',
+    label: '7-Day Legend',
+    emoji: '👑',
+    description: 'Hit a full 7-day K-Drama marathon streak.',
+  },
+  trivia_rookie: {
+    id: 'trivia_rookie',
+    label: 'Arcade Winner',
+    emoji: '🧠',
+    description: 'Won your first Arcade Trivia or Memory game.',
+  },
+  trivia_master: {
+    id: 'trivia_master',
+    label: 'Drama Scholar',
+    emoji: '🏆',
+    description: 'Earned 3+ wins in the Drama Arcade.',
+  },
+};
+
+export interface GamificationState {
+  streakDays: number;
+  bestStreak: number;
+  lastWatchDate: string;
+  quizWins: number;
+  totalQuizzesPlayed: number;
+  unlockedThemes: UnlockableThemeId[];
+  activeTheme: UnlockableThemeId;
+  badges: string[];
+  lastUnlockNotice?: {
+    themeId?: UnlockableThemeId;
+    label: string;
+    at: number;
+  } | null;
+}
+
+const BASE_FREE_THEMES: UnlockableThemeId[] = [
+  'snow',
+  'sakura',
+  'embers',
+  'off',
+];
+
+function computeUnlockedThemesAndBadges(
+  streakDays: number,
+  quizWins: number,
+  existingThemes: UnlockableThemeId[],
+  existingBadges: string[]
+): {
+  unlockedThemes: UnlockableThemeId[];
+  badges: string[];
+  newlyUnlockedThemes: UnlockableThemeId[];
+  newlyUnlockedBadges: string[];
+} {
+  const themeSet = new Set<UnlockableThemeId>([...BASE_FREE_THEMES, ...existingThemes]);
+  const badgeSet = new Set<string>(existingBadges);
+  const newlyUnlockedThemes: UnlockableThemeId[] = [];
+  const newlyUnlockedBadges: string[] = [];
+
+  const grantTheme = (t: UnlockableThemeId) => {
+    if (!themeSet.has(t)) {
+      themeSet.add(t);
+      newlyUnlockedThemes.push(t);
+    }
+  };
+
+  const grantBadge = (b: string) => {
+    if (!badgeSet.has(b)) {
+      badgeSet.add(b);
+      newlyUnlockedBadges.push(b);
+    }
+  };
+
+  if (streakDays >= 1) grantBadge('first_step');
+  if (streakDays >= 3) grantBadge('streak_3');
+  if (streakDays >= 5) grantBadge('streak_5');
+  if (streakDays >= 7) grantBadge('streak_7');
+  if (quizWins >= 1) grantBadge('trivia_rookie');
+  if (quizWins >= 3) grantBadge('trivia_master');
+
+  if (streakDays >= 3 || quizWins >= 1) grantTheme('seoul_neon');
+  if (streakDays >= 5 || quizWins >= 2) grantTheme('rainy_cafe');
+  if (streakDays >= 7 || quizWins >= 3) grantTheme('retro_90s');
+
+  return {
+    unlockedThemes: Array.from(themeSet),
+    badges: Array.from(badgeSet),
+    newlyUnlockedThemes,
+    newlyUnlockedBadges,
+  };
+}
+
+export function getGamificationState(): GamificationState {
+  const vipStats = getVipStats();
+  const base: GamificationState = {
+    streakDays: Math.max(0, vipStats.streakDays),
+    bestStreak: Math.max(0, vipStats.streakDays),
+    lastWatchDate: vipStats.lastWatchDate || '',
+    quizWins: 0,
+    totalQuizzesPlayed: 0,
+    unlockedThemes: [...BASE_FREE_THEMES],
+    activeTheme: 'snow',
+    badges: [],
+    lastUnlockNotice: null,
+  };
+
+  if (typeof window === 'undefined') return base;
+
+  try {
+    const raw = localStorage.getItem(GAMIFICATION_STORAGE_KEY);
+    const savedMode = (localStorage.getItem('asiaflix_particle_mode') || 'snow') as UnlockableThemeId;
+    if (!raw) {
+      const synced = computeUnlockedThemesAndBadges(base.streakDays, 0, [], []);
+      return {
+        ...base,
+        unlockedThemes: synced.unlockedThemes,
+        badges: synced.badges,
+        activeTheme: synced.unlockedThemes.includes(savedMode) ? savedMode : 'snow',
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<GamificationState>;
+    const mergedStreak = Math.max(Number(parsed.streakDays) || 0, vipStats.streakDays);
+    const quizWins = Math.max(0, Number(parsed.quizWins) || 0);
+    const existingThemes = Array.isArray(parsed.unlockedThemes)
+      ? (parsed.unlockedThemes as UnlockableThemeId[])
+      : [];
+    const existingBadges = Array.isArray(parsed.badges)
+      ? parsed.badges.filter((b): b is string => typeof b === 'string')
+      : [];
+    const synced = computeUnlockedThemesAndBadges(
+      mergedStreak,
+      quizWins,
+      existingThemes,
+      existingBadges
+    );
+    const candidateActive = (parsed.activeTheme || savedMode || 'snow') as UnlockableThemeId;
+    const activeTheme = synced.unlockedThemes.includes(candidateActive) ? candidateActive : 'snow';
+
+    return {
+      streakDays: mergedStreak,
+      bestStreak: Math.max(Number(parsed.bestStreak) || 0, mergedStreak),
+      lastWatchDate:
+        typeof parsed.lastWatchDate === 'string' && parsed.lastWatchDate
+          ? parsed.lastWatchDate
+          : vipStats.lastWatchDate || '',
+      quizWins,
+      totalQuizzesPlayed: Math.max(quizWins, Number(parsed.totalQuizzesPlayed) || 0),
+      unlockedThemes: synced.unlockedThemes,
+      activeTheme,
+      badges: synced.badges,
+      lastUnlockNotice: parsed.lastUnlockNotice || null,
+    };
+  } catch {
+    return base;
+  }
+}
+
+export function saveGamificationState(state: GamificationState): GamificationState {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(GAMIFICATION_STORAGE_KEY, JSON.stringify(state));
+      window.dispatchEvent(new CustomEvent(GAMIFICATION_UPDATED_EVENT, { detail: state }));
+    } catch {
+      // ignore storage quota errors
     }
   }
+  return state;
+}
 
-  if (seriesMeta) {
+export function applyVisualThemeToDocument(themeId: UnlockableThemeId): void {
+  if (typeof document === 'undefined') return;
+  if (
+    themeId === 'seoul_neon' ||
+    themeId === 'rainy_cafe' ||
+    themeId === 'retro_90s'
+  ) {
+    document.documentElement.setAttribute('data-theme', themeId);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+}
+
+export function setActiveVisualTheme(themeId: UnlockableThemeId): GamificationState {
+  const current = getGamificationState();
+  const safeTheme = current.unlockedThemes.includes(themeId) ? themeId : 'snow';
+  const next: GamificationState = {
+    ...current,
+    activeTheme: safeTheme,
+  };
+  if (typeof window !== 'undefined') {
     try {
-      window.dispatchEvent(
-        new CustomEvent(LIVE_SERIES_META_UPDATED_EVENT, {
-          detail: { dramaId, seriesMeta },
-        })
-      );
+      localStorage.setItem('asiaflix_particle_mode', safeTheme);
     } catch {
       // ignore
     }
   }
+  applyVisualThemeToDocument(safeTheme);
+  return saveGamificationState(next);
 }
 
-export async function fetchLiveSeriesMeta(
-  drama: DramaItem,
-  season = 1,
-  force = false
-): Promise<LiveSeriesMeta | null> {
-  if (!drama || !drama.id || !drama.title || typeof fetch !== 'function') return null;
+export function recordWatchActivityGamification(): {
+  state: GamificationState;
+  newlyUnlockedThemes: UnlockableThemeId[];
+  newlyUnlockedBadges: string[];
+} {
+  const current = getGamificationState();
+  const today = getTodayDateString();
+  const yesterday = getYesterdayDateString();
 
-  const cached = getCachedLiveSeriesMeta(drama.id);
-  if (!force && isLiveSeriesMetaFresh(cached)) {
-    return cached;
+  let nextStreak = current.streakDays;
+  if (current.lastWatchDate === today) {
+    nextStreak = Math.max(1, current.streakDays);
+  } else if (current.lastWatchDate === yesterday) {
+    nextStreak = Math.max(1, current.streakDays + 1);
+  } else {
+    nextStreak = 1;
   }
 
-  const inflightKey = `${drama.id}::S${season}`;
-  const existing = liveSeriesMetaInflight.get(inflightKey);
-  if (existing) return existing;
-
-  const reqPromise = runWithMetaFetchSlot(async () => {
-    try {
-      const yearParam = (drama.releaseYear || '').toString().trim();
-      const mediaType = isMovieContent(drama) ? 'movie' : 'tv';
-      const url = `/api/episode-meta?title=${encodeURIComponent(drama.title)}&year=${encodeURIComponent(
-        yearParam
-      )}&season=${season}&type=${mediaType}`;
-      const res = await fetch(url);
-      if (!res.ok) return cached;
-      const data = await res.json();
-      if (!data) return cached;
-      const meta: LiveSeriesMeta | null =
-        data.seriesMeta && typeof data.seriesMeta === 'object'
-          ? {
-              ...data.seriesMeta,
-              source: data.seriesMeta.source || data.source || 'live',
-              updatedAt: data.seriesMeta.updatedAt || Date.now(),
-            }
-          : null;
-      if (meta || (data.episodes && Object.keys(data.episodes).length > 0)) {
-        saveLiveSeriesMeta(drama.id, meta, data.episodes, season);
-      }
-      return meta || cached;
-    } catch {
-      return cached;
-    } finally {
-      liveSeriesMetaInflight.delete(inflightKey);
-    }
-  });
-
-  liveSeriesMetaInflight.set(inflightKey, reqPromise);
-  return reqPromise;
-}
-
-export function formatLiveRating(
-  liveRating: number | null | undefined,
-  fallback?: string | number | null
-): string {
-  if (typeof liveRating === 'number' && Number.isFinite(liveRating) && liveRating > 0) {
-    return liveRating.toFixed(1);
-  }
-  if (fallback !== undefined && fallback !== null && fallback !== '') {
-    return String(fallback);
-  }
-  return '';
-}
-
-export function formatLiveRatingNumber(
-  liveRating: number | null | undefined,
-  fallback?: string | number | null
-): number | undefined {
-  if (typeof liveRating === 'number' && Number.isFinite(liveRating) && liveRating > 0) {
-    return Number(liveRating.toFixed(1));
-  }
-  if (fallback !== undefined && fallback !== null && fallback !== '') {
-    const parsed = Number(fallback);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return undefined;
-}
-
-export function useLiveSeriesMeta(
-  drama: DramaItem | null | undefined,
-  autoFetch = true
-): { meta: LiveSeriesMeta | null; loading: boolean } {
-  const dramaId = drama?.id || '';
-  const dramaTitle = drama?.title || '';
-  const dramaYear = drama?.releaseYear || '';
-  const dramaSeason = drama?.seasonNumber || 1;
-  const [meta, setMeta] = useState<LiveSeriesMeta | null>(() => getCachedLiveSeriesMeta(dramaId));
-  const [loading, setLoading] = useState<boolean>(false);
-
-  useEffect(() => {
-    setMeta(getCachedLiveSeriesMeta(dramaId));
-    if (!dramaId || typeof window === 'undefined') return;
-
-    const onUpdated = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ dramaId?: string; seriesMeta?: LiveSeriesMeta }>).detail;
-      if (detail?.dramaId === dramaId && detail.seriesMeta) {
-        setMeta(detail.seriesMeta);
-      }
-    };
-    window.addEventListener(LIVE_SERIES_META_UPDATED_EVENT, onUpdated);
-    return () => window.removeEventListener(LIVE_SERIES_META_UPDATED_EVENT, onUpdated);
-  }, [dramaId]);
-
-  useEffect(() => {
-    if (!autoFetch || !drama || !dramaId || !dramaTitle) return;
-    const cached = getCachedLiveSeriesMeta(dramaId);
-    if (isLiveSeriesMetaFresh(cached)) {
-      setMeta(cached);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    void fetchLiveSeriesMeta(drama, dramaSeason).then((res) => {
-      if (cancelled) return;
-      if (res) setMeta(res);
-      setLoading(false);
+  // Also sync VipStats daily streak if needed
+  const vipStats = getVipStats();
+  if (vipStats.lastWatchDate !== today || vipStats.streakDays < nextStreak) {
+    saveVipStats({
+      ...vipStats,
+      streakDays: Math.max(vipStats.streakDays, nextStreak),
+      lastWatchDate: today,
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [autoFetch, dramaId, dramaTitle, dramaYear, dramaSeason]);
+  }
 
-  return { meta, loading };
+  const synced = computeUnlockedThemesAndBadges(
+    nextStreak,
+    current.quizWins,
+    current.unlockedThemes,
+    current.badges
+  );
+
+  const firstNewThemeId = synced.newlyUnlockedThemes[0];
+  const themeMeta = firstNewThemeId
+    ? UNLOCKABLE_THEME_CATALOG.find((t) => t.id === firstNewThemeId)
+    : undefined;
+
+  const nextState: GamificationState = {
+    ...current,
+    streakDays: nextStreak,
+    bestStreak: Math.max(current.bestStreak, nextStreak),
+    lastWatchDate: today,
+    unlockedThemes: synced.unlockedThemes,
+    badges: synced.badges,
+    lastUnlockNotice: themeMeta
+      ? {
+          themeId: themeMeta.id,
+          label: `Unlocked ${themeMeta.emoji} ${themeMeta.label}!`,
+          at: Date.now(),
+        }
+      : current.lastUnlockNotice || null,
+  };
+
+  saveGamificationState(nextState);
+  return {
+    state: nextState,
+    newlyUnlockedThemes: synced.newlyUnlockedThemes,
+    newlyUnlockedBadges: synced.newlyUnlockedBadges,
+  };
 }
 
+export function recordQuizWinGamification(): {
+  state: GamificationState;
+  newlyUnlockedThemes: UnlockableThemeId[];
+  newlyUnlockedBadges: string[];
+} {
+  const current = getGamificationState();
+  const nextWins = current.quizWins + 1;
+  const synced = computeUnlockedThemesAndBadges(
+    current.streakDays,
+    nextWins,
+    current.unlockedThemes,
+    current.badges
+  );
 
+  const firstNewThemeId = synced.newlyUnlockedThemes[0];
+  const themeMeta = firstNewThemeId
+    ? UNLOCKABLE_THEME_CATALOG.find((t) => t.id === firstNewThemeId)
+    : undefined;
 
+  const nextState: GamificationState = {
+    ...current,
+    quizWins: nextWins,
+    totalQuizzesPlayed: current.totalQuizzesPlayed + 1,
+    unlockedThemes: synced.unlockedThemes,
+    badges: synced.badges,
+    lastUnlockNotice: themeMeta
+      ? {
+          themeId: themeMeta.id,
+          label: `Unlocked ${themeMeta.emoji} ${themeMeta.label}!`,
+          at: Date.now(),
+        }
+      : current.lastUnlockNotice || null,
+  };
 
+  saveGamificationState(nextState);
+  return {
+    state: nextState,
+    newlyUnlockedThemes: synced.newlyUnlockedThemes,
+    newlyUnlockedBadges: synced.newlyUnlockedBadges,
+  };
+}

@@ -34,6 +34,12 @@ export type DramaCategory =
 
 export type DramaStatus = 'Now Streaming (Ongoing)' | 'Completed (Full Series)' | 'Coming Soon';
 
+export interface DownloadQualityLinks {
+  q480?: string;
+  q720?: string;
+  q1080?: string;
+}
+
 export interface EpisodeItem {
   id: string;
   episodeNumber: number | string;
@@ -42,6 +48,7 @@ export interface EpisodeItem {
   telegramUrl: string;
   streamLink?: string;
   pixelDrainUrl?: string;
+  downloadLinks?: DownloadQualityLinks;
   hindiFanDubStreamLink?: string;
   engSubStreamLink?: string;
   hindiCustomAudioLink?: string;
@@ -183,6 +190,8 @@ export interface DramaItem {
   telegramUrl: string; // Direct Telegram post URL (primary)
   movieStreamLink?: string;
   moviePixelDrainUrl?: string;
+  completeZipDownloads?: DownloadQualityLinks;
+  movieDownloadLinks?: DownloadQualityLinks;
   movieFanDubStreamLink?: string;
   movieEngSubStreamLink?: string;
   qualityBadge: string; // "1080p FHD"

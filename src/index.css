@@ -299,4 +299,56 @@
   }
 }
 
+/* 3-Step Holographic Liquid-Glass Gateway Keyframes */
+@keyframes afpSpinBeam {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
 
+@keyframes afpLaserSweep {
+  0% {
+    top: -6%;
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    top: 102%;
+    opacity: 0;
+  }
+}
+
+@keyframes afpPulseRipple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+.animate-afp-spin-beam {
+  animation: afpSpinBeam 5s linear infinite;
+}
+
+.animate-afp-laser-sweep {
+  animation: afpLaserSweep 3.2s ease-in-out infinite;
+}
+
+.animate-afp-pulse-ripple {
+  animation: afpPulseRipple 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}

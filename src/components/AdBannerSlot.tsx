@@ -179,6 +179,50 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
       #${id} a:hover h4 {
         color: #fcd34d !important;
       }
+      @media (max-width: 639px) {
+        #${id} {
+          width: 100% !important;
+          max-width: 100% !important;
+          overflow: visible !important;
+        }
+        #${id} [class*="container"],
+        #${id} [class*="grid"],
+        #${id} [class*="list"],
+        #${id} [class*="row"],
+        #${id}:has(> a),
+        #${id} > div:has(> a) {
+          display: grid !important;
+          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+          gap: 8px !important;
+          width: 100% !important;
+          max-width: 100% !important;
+        }
+        #${id} [class*="item"],
+        #${id} a {
+          min-width: 0 !important;
+          max-width: 100% !important;
+        }
+        #${id} a {
+          padding: 7px !important;
+          border-radius: 12px !important;
+          gap: 6px !important;
+        }
+        #${id} img {
+          width: 100% !important;
+          height: auto !important;
+          max-width: 100% !important;
+          border-radius: 10px !important;
+        }
+        #${id} [class*="title"],
+        #${id} p,
+        #${id} span,
+        #${id} h3,
+        #${id} h4 {
+          font-size: 11px !important;
+          line-height: 1.25 !important;
+          word-break: break-word !important;
+        }
+      }
     `;
   }, [safeNativeContainerId]);
 
@@ -341,7 +385,11 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   const wrapperClass = !hasPopulatedAd
     ? 'h-0 overflow-hidden m-0 p-0 border-0 opacity-0 pointer-events-none'
     : slot === 'modal'
-    ? 'w-full my-3'
+    ? isPhoneDevice
+      ? 'w-full my-1.5 sm:my-3 px-0 sm:px-4'
+      : 'w-full my-3'
+    : isPhoneDevice
+    ? 'max-w-[1600px] mx-auto my-1.5 sm:my-3 px-0 sm:px-4 w-full'
     : 'max-w-[1600px] mx-auto my-5 px-4 sm:px-6 lg:px-8 w-full';
 
   return (
@@ -351,25 +399,33 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
       {/* Multi-layered Glowing Gradient Border */}
       <div className="p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_35px_rgba(229,9,20,0.22)]">
         {/* Inner Dark Velvet Glass Container */}
-        <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-4 relative overflow-hidden">
+        <div
+          className={`bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] relative overflow-hidden ${
+            isPhoneDevice ? 'p-2.5 sm:p-4' : 'p-4'
+          }`}
+        >
           {/* Subtle Animated Radial Neon Glow Orbs in Corners */}
           <div className="pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full bg-radial from-[#e50914]/25 via-[#a855f7]/10 to-transparent blur-2xl animate-pulse" />
           <div className="pointer-events-none absolute -bottom-16 -right-16 w-52 h-52 rounded-full bg-radial from-[#f59e0b]/25 via-[#a855f7]/15 to-transparent blur-2xl animate-pulse" />
           <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60%] h-24 rounded-full bg-[#a855f7]/[0.06] blur-3xl" />
 
           {/* VIP Neon Spotlight Header Bar */}
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/[0.08]">
+          <div
+            className={`relative z-10 flex items-center justify-between gap-2 border-b border-white/[0.08] ${
+              isPhoneDevice ? 'flex-nowrap pb-2 mb-2 sm:pb-3 sm:mb-3' : 'flex-wrap pb-3 mb-3'
+            }`}
+          >
             <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_16px_rgba(229,9,20,0.45)] ${
-                isPhoneDevice ? 'text-[10px]' : 'text-[10px]'
+              className={`inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_16px_rgba(229,9,20,0.45)] min-w-0 truncate whitespace-nowrap ${
+                isPhoneDevice ? 'px-2.5 py-0.5 text-[9px] sm:px-3 sm:py-1 sm:text-[10px]' : 'px-3 py-1 text-[10px]'
               }`}
             >
-              <span>🔥 VIP PARTNER SPOTLIGHT • SPECIAL OFFER</span>
+              <span className="truncate">🔥 VIP PARTNER SPOTLIGHT • SPECIAL OFFER</span>
             </span>
-            <div className="flex items-center gap-2 shrink-0 ml-auto">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
               <span
-                className={`font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/[0.06] text-amber-300 border border-amber-400/25 ${
-                  isPhoneDevice ? 'text-[9px]' : 'text-[9px]'
+                className={`font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-white/[0.06] text-amber-300 border border-amber-400/25 whitespace-nowrap ${
+                  isPhoneDevice ? 'hidden min-[400px]:inline-flex text-[9px]' : 'text-[9px]'
                 }`}
               >
                 SPONSORED SHOWCASE
@@ -377,7 +433,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               <button
                 type="button"
                 onClick={() => setIsBannerClosed(true)}
-                className="p-1 rounded-lg bg-white/[0.06] hover:bg-[#e50914] text-zinc-400 hover:text-white border border-white/10 transition-colors cursor-pointer"
+                className="p-1 rounded-lg bg-white/[0.06] hover:bg-[#e50914] text-zinc-400 hover:text-white border border-white/10 transition-colors cursor-pointer shrink-0"
                 aria-label="Close Sponsored Banner"
                 title="Close Banner"
               >
@@ -388,7 +444,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
 
           {/* Ad Content Body */}
           {isLeaderboardBannerSlot ? (
-            <div className="relative z-10 w-full flex items-center justify-center gap-4 py-1 overflow-hidden">
+            <div className="relative z-10 w-full flex items-center justify-center gap-4 py-0.5 sm:py-1 overflow-hidden">
               {/* Left VIP Flanking Card (Wide Screens on Home & Mid-Catalog Slots) */}
               {(slot === 'home' || slot === 'mid_1' || slot === 'mid_2') && (
                 <div className="hidden xl:flex flex-col justify-center gap-1 flex-1 min-w-[200px] max-w-[280px] h-[96px] px-4 rounded-xl bg-gradient-to-br from-[#e50914]/15 via-[#14111d]/90 to-[#0e0f17] border border-red-500/30 shadow-[0_0_20px_rgba(229,9,20,0.14)]">
@@ -403,7 +459,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               )}
 
               {/* Centered Scaled 728x90 Leaderboard Banner */}
-              <div className="w-full xl:w-auto min-w-0 flex items-center justify-center h-[54px] sm:h-auto overflow-hidden py-1 px-1 sm:px-2 rounded-xl bg-black/40 border border-white/[0.07] shadow-inner">
+              <div className="w-full xl:w-auto min-w-0 flex items-center justify-center h-[46px] min-[390px]:h-[52px] sm:h-auto overflow-hidden py-0.5 sm:py-1 px-0.5 sm:px-2 rounded-xl bg-black/40 border border-white/[0.07] shadow-inner">
                 <iframe
                   key={`${slot}-${safeBannerKey}-${safeAdDomain}-${adConfig.customBannerHtml ? 'custom' : 'default'}`}
                   ref={iframeRef}
@@ -412,7 +468,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                   frameBorder={0}
                   width={728}
                   height={90}
-                  className={`mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.44] min-[400px]:scale-[0.52] sm:scale-[0.82] md:scale-100 ${
+                  className={`mx-auto w-[728px] h-[90px] shrink-0 overflow-hidden relative z-10 border-0 bg-transparent block transform origin-center scale-[0.40] min-[375px]:scale-[0.46] min-[415px]:scale-[0.51] sm:scale-[0.82] md:scale-100 ${
                     slot === 'modal' ? 'lg:scale-100' : 'lg:scale-105'
                   }`}
                 />
@@ -431,7 +487,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               )}
             </div>
           ) : (
-            <div className="relative z-10 w-full flex items-center justify-center overflow-hidden">
+            <div className="relative z-10 w-full flex items-center justify-center h-auto overflow-visible">
               {customNativeUsesDocWrite ? (
                 <iframe
                   key={`footer-native-iframe-${safeNativeContainerId}`}
@@ -439,12 +495,12 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                   title={`ad-${slot}`}
                   scrolling="no"
                   frameBorder={0}
-                  className="w-full min-h-[120px] border-0 bg-transparent overflow-hidden relative z-10 block"
+                  className="w-full min-h-[140px] h-auto border-0 bg-transparent overflow-visible relative z-10 block"
                 />
               ) : (
                 <div
                   ref={nativeContainerRef}
-                  className="w-full flex items-center justify-center overflow-x-auto no-scrollbar"
+                  className="w-full h-auto flex items-center justify-center overflow-visible"
                 />
               )}
             </div>

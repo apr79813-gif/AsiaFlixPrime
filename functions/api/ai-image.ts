@@ -50,8 +50,35 @@ function jsonResponse(payload: Record<string, unknown>, status = 200): Response 
 const STRICT_EXPLICIT_REGEX =
   /\b(porn|porno|pornography|hentai|nsfw|xxx|nude|naked|nudity|strip|stripping|erotic|erotica|fetish|bdsm|lingerie|bikini|cleavage|topless|bottomless|boobs|breasts|nipples|genitals|penis|vagina|pussy|dick|cock|asshole|buttocks|orgasm|masturbat|intercourse|sex|sexual|seductive|sensual|gore|behead|dismember|mutilat|suicide|self[- ]?harm|bloodbath|torture|terrorist|bomb\s+making)\b/i;
 
-// Trigger NCERT SVG diagram mode ONLY when explicit diagram/label keywords are used
-const DIAGRAM_PROMPT_REGEX = /\b(diagram|labelled|labeled|label)\b/i;
+// Trigger NCERT SVG diagram mode ONLY when explicit diagram/educational illustration keywords are used
+const DIAGRAM_PROMPT_REGEX =
+  /\b(diagram|labelled|labeled|label|human body|anatomy|cell|heart|brain|digestive|respiratory|photosynthesis|water cycle|wave|circuit|solar system|flowchart|structure|cycle)\b/i;
+
+function getPollinationsDimensions(aspectRatio: string): { width: number; height: number } {
+  switch (aspectRatio) {
+    case '16:9':
+      return { width: 1280, height: 720 };
+    case '9:16':
+      return { width: 720, height: 1280 };
+    case '4:3':
+      return { width: 1024, height: 768 };
+    case '3:4':
+      return { width: 768, height: 1024 };
+    default:
+      return { width: 1024, height: 1024 };
+  }
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
 
 function sanitizeReferenceImage(img?: IncomingReferenceImage): { data: string; mimeType: string } | undefined {
   if (!img || typeof img.data !== 'string') return undefined;
@@ -186,79 +213,82 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
 
   const apiKey = (context.env.GEMINI_API_KEY || '').trim();
   const hasGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
-  if (!hasGeminiKey) {
-    return jsonResponse({ ok: false, error: FRIENDLY_BUSY_ERROR }, 503);
-  }
 
-  // PRIORITY 1: PHOTO EDITING PIPELINE via gemini-2.5-flash-image (strict family-safe settings)
+  // PRIORITY 1: PHOTO EDITING PIPELINE via Gemini image models (strict family-safe settings)
   if (refImage) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
-                {
-                  text: `Edit this photo safely preserving the subject naturally: ${rawPrompt}. Must remain strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
-                },
-              ],
+    if (!hasGeminiKey) {
+      return jsonResponse({ ok: false, error: FRIENDLY_BUSY_ERROR }, 503);
+    }
+    const editModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+    for (const editModel of editModels) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${editModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { inlineData: { mimeType: refImage.mimeType, data: refImage.data } },
+                  {
+                    text: `Edit this photo safely preserving the subject naturally: ${rawPrompt}. Must remain strictly family-safe, fully clothed, modest, zero nudity, safe for all ages.`,
+                  },
+                ],
+              },
+            ],
+            safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
+            generationConfig: {
+              responseModalities: ['TEXT', 'IMAGE'],
+              imageConfig: { aspectRatio },
             },
-          ],
-          safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
-          generationConfig: {
-            responseModalities: ['TEXT', 'IMAGE'],
-            imageConfig: { aspectRatio },
-          },
-        }),
-        signal: controller.signal,
-      });
+          }),
+          signal: controller.signal,
+        });
 
-      const data = (await upstream.json().catch(() => ({}))) as GeminiGenerateResponse;
+        const data = (await upstream.json().catch(() => ({}))) as GeminiGenerateResponse;
 
-      if (isGeminiBlockedResponse(data)) {
-        return jsonResponse(
-          { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
-          400
-        );
-      }
-
-      if (upstream.ok) {
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-        if (imgPart?.inlineData?.data) {
-          const mime = imgPart.inlineData.mimeType || 'image/png';
-          const caption = parts
-            .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-            .map((p) => p.text!.trim())
-            .join('\n');
-          return jsonResponse({
-            ok: true,
-            format: 'raster',
-            imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-            caption: caption || undefined,
-            model: 'gemini-2.5-flash-image',
-            edited: true,
-          });
+        if (isGeminiBlockedResponse(data)) {
+          return jsonResponse(
+            { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
+            400
+          );
         }
+
+        if (upstream.ok) {
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+          if (imgPart?.inlineData?.data) {
+            const mime = imgPart.inlineData.mimeType || 'image/png';
+            const caption = parts
+              .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+              .map((p) => p.text!.trim())
+              .join('\n');
+            return jsonResponse({
+              ok: true,
+              format: 'raster',
+              imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+              caption: caption || undefined,
+              model: editModel,
+              edited: true,
+            });
+          }
+        }
+      } catch {
+        // try next edit model; never forward reference photos to third-party fallbacks
+      } finally {
+        clearTimeout(timer);
       }
-    } catch {
-      // No unfiltered fallback allowed
-    } finally {
-      clearTimeout(timer);
     }
 
     return jsonResponse({ ok: false, error: FRIENDLY_BUSY_ERROR }, 502);
   }
 
-  // TEXT-TO-DIAGRAM (Strictly ONLY when explicit diagram/label words are used)
-  if (safety.isDiagram) {
+  // TEXT-TO-DIAGRAM (Strictly ONLY when explicit diagram/educational keywords are used)
+  if (hasGeminiKey && safety.isDiagram) {
     const diagramModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
     const svgSystemPrompt = [
       'You are an NCERT / CBSE textbook illustrator.',
@@ -289,7 +319,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
             safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
             generationConfig: {
               temperature: 0.3,
-              maxOutputTokens: 4096,
+              maxOutputTokens: 8192,
             },
           }),
           signal: controller.signal,
@@ -325,56 +355,143 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     }
   }
 
-  // PRIORITY 1: SAFE RASTER GENERATION via gemini-2.5-flash-image
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
-  try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: safety.sanitizedPrompt }] }],
-        safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
-        generationConfig: {
-          responseModalities: ['TEXT', 'IMAGE'],
-          imageConfig: { aspectRatio },
-        },
-      }),
-      signal: controller.signal,
-    });
+  // PRIORITY 1 & 2: SAFE RASTER GENERATION via Gemini Image models
+  if (hasGeminiKey) {
+    const rasterModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+    for (const rasterModel of rasterModels) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${rasterModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: safety.sanitizedPrompt }] }],
+            safetySettings: GEMINI_STRICT_SAFETY_SETTINGS,
+            generationConfig: {
+              responseModalities: ['TEXT', 'IMAGE'],
+              imageConfig: { aspectRatio },
+            },
+          }),
+          signal: controller.signal,
+        });
 
-    const data = (await upstream.json().catch(() => ({}))) as GeminiGenerateResponse;
+        const data = (await upstream.json().catch(() => ({}))) as GeminiGenerateResponse;
 
-    if (isGeminiBlockedResponse(data)) {
-      return jsonResponse(
-        { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
-        400
-      );
+        if (isGeminiBlockedResponse(data)) {
+          return jsonResponse(
+            { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
+            400
+          );
+        }
+
+        if (upstream.ok) {
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
+          if (imgPart?.inlineData?.data) {
+            const mime = imgPart.inlineData.mimeType || 'image/png';
+            const caption = parts
+              .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+              .map((p) => p.text!.trim())
+              .join('\n');
+            return jsonResponse({
+              ok: true,
+              format: 'raster',
+              imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+              caption: caption || undefined,
+              model: rasterModel,
+            });
+          }
+        }
+      } catch {
+        // continue to next safe model
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
-    if (upstream.ok) {
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const imgPart = parts.find((p) => !p?.thought && p?.inlineData?.data);
-      if (imgPart?.inlineData?.data) {
-        const mime = imgPart.inlineData.mimeType || 'image/png';
-        const caption = parts
-          .filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
-          .map((p) => p.text!.trim())
-          .join('\n');
+    // PRIORITY 3: SAFE RASTER GENERATION via Imagen 3
+    const imagenController = new AbortController();
+    const imagenTimer = setTimeout(() => imagenController.abort(), 28000);
+    try {
+      const imagenEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(apiKey)}`;
+      const imagenResp = await fetch(imagenEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instances: [{ prompt: safety.sanitizedPrompt }],
+          parameters: {
+            sampleCount: 1,
+            aspectRatio,
+            safetySetting: 'block_low_and_above',
+          },
+        }),
+        signal: imagenController.signal,
+      });
+
+      const imagenData = (await imagenResp.json().catch(() => ({}))) as {
+        error?: { message?: string };
+        predictions?: Array<{
+          bytesBase64Encoded?: string;
+          mimeType?: string;
+          raiFilteredReason?: string;
+        }>;
+      };
+
+      const errMsg = (imagenData?.error?.message || '').toLowerCase();
+      const raiReason = imagenData?.predictions?.[0]?.raiFilteredReason;
+      if (raiReason || /safety|blocked|prohibited|policy|nsfw/i.test(errMsg)) {
+        return jsonResponse(
+          { ok: false, blocked: true, error: SAFETY_BLOCKED_MESSAGE },
+          400
+        );
+      }
+
+      const b64 = imagenData?.predictions?.[0]?.bytesBase64Encoded;
+      if (imagenResp.ok && b64) {
+        const mime = imagenData.predictions?.[0]?.mimeType || 'image/png';
         return jsonResponse({
           ok: true,
           format: 'raster',
-          imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-          caption: caption || undefined,
-          model: 'gemini-2.5-flash-image',
+          imageDataUrl: `data:${mime};base64,${b64}`,
+          model: 'imagen-3.0-generate-002',
+        });
+      }
+    } catch {
+      // continue to safe fallback
+    } finally {
+      clearTimeout(imagenTimer);
+    }
+  }
+
+  // PRIORITY 4: ZERO-FAIL FAMILY-SAFE FALLBACK (strictly after passing local safety filter & never on Gemini safety blocks)
+  const { width, height } = getPollinationsDimensions(aspectRatio);
+  const safeFallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(safety.sanitizedPrompt)}?width=${width}&height=${height}&nologo=true&safe=true`;
+  const fbController = new AbortController();
+  const fbTimer = setTimeout(() => fbController.abort(), 22000);
+  try {
+    const fbResp = await fetch(safeFallbackUrl, {
+      method: 'GET',
+      signal: fbController.signal,
+    });
+    const contentType = (fbResp.headers.get('content-type') || '').toLowerCase();
+    if (fbResp.ok && contentType.startsWith('image/')) {
+      const arrBuf = await fbResp.arrayBuffer();
+      if (arrBuf.byteLength >= 512) {
+        const mime = contentType.split(';')[0] || 'image/jpeg';
+        return jsonResponse({
+          ok: true,
+          format: 'raster',
+          imageDataUrl: `data:${mime};base64,${arrayBufferToBase64(arrBuf)}`,
+          model: 'nova-safe-fallback',
         });
       }
     }
   } catch {
-    // Do NOT fall back to unfiltered third-party image APIs
+    // exhausted all tiers
   } finally {
-    clearTimeout(timer);
+    clearTimeout(fbTimer);
   }
 
   return jsonResponse({ ok: false, error: FRIENDLY_BUSY_ERROR }, 502);

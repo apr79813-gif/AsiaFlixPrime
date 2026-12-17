@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { canStartAudioContext } from './services/audioGestureGate';
-import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem } from './types/drama';
+import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem, DownloadQualityLinks } from './types/drama';
 import { INITIAL_DRAMAS, INITIAL_NOTIFICATIONS, INITIAL_TICKETS, INITIAL_HERO_BANNERS } from './data/initialCatalog';
 import { SakuraCanvas, ParticleMode } from './components/SakuraCanvas';
 import { MarqueeNotice } from './components/MarqueeNotice';
@@ -922,12 +922,13 @@ function AppContent() {
   const [isAppDrawerOpen, setIsAppDrawerOpen] = useState<boolean>(false);
   const [activeAppTab, setActiveAppTab] = useState<'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile'>('home');
   const [streamYearFilter, setStreamYearFilter] = useState<string>('all');
+  const [streamDirectoryFilter, setStreamDirectoryFilter] = useState<'all' | 'stream' | 'download'>('all');
   const [streamSearchInput, setStreamSearchInput] = useState<string>('');
   const [streamSearchQuery, setStreamSearchQuery] = useState<string>('');
   const streamableDramas = useMemo(() => {
     const q = streamSearchQuery.trim().toLowerCase();
     return dramas.filter((d) => {
-      const hasStream = Boolean(
+      const hasDirectStream = Boolean(
         d.movieStreamLink ||
           d.moviePixelDrainUrl ||
           d.movieFanDubStreamLink ||
@@ -936,7 +937,20 @@ function AppContent() {
             (e) => e.streamLink || e.pixelDrainUrl || e.hindiFanDubStreamLink || e.engSubStreamLink
           )
       );
-      if (!hasStream) return false;
+      const hasDirectDownload = Boolean(
+        d.completeZipDownloads?.q480 ||
+          d.completeZipDownloads?.q720 ||
+          d.completeZipDownloads?.q1080 ||
+          d.movieDownloadLinks?.q480 ||
+          d.movieDownloadLinks?.q720 ||
+          d.movieDownloadLinks?.q1080 ||
+          d.episodes?.some(
+            (e) => e.downloadLinks?.q480 || e.downloadLinks?.q720 || e.downloadLinks?.q1080
+          )
+      );
+      if (streamDirectoryFilter === 'stream' && !hasDirectStream) return false;
+      if (streamDirectoryFilter === 'download' && !hasDirectDownload) return false;
+      if (streamDirectoryFilter === 'all' && !hasDirectStream && !hasDirectDownload) return false;
       if (q) {
         const haystack = [
           d.title,
@@ -957,7 +971,7 @@ function AppContent() {
       if (streamYearFilter === 'older') return y > 0 && y < 2022;
       return String(y) === streamYearFilter;
     });
-  }, [dramas, streamYearFilter, streamSearchQuery]);
+  }, [dramas, streamYearFilter, streamSearchQuery, streamDirectoryFilter]);
   const [installStatusFeedback, setInstallStatusFeedback] = useState<'idle' | 'installing' | 'adding' | 'installed'>('idle');
   const [isInstallPage, setIsInstallPage] = useState<boolean>(
     () => !detectInstalledAppMode() && checkIsInstallRoute()
@@ -2926,7 +2940,7 @@ function AppContent() {
     const nextSig = result
       .map(
         (d) =>
-          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.moviePixelDrainUrl || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}:${e.pixelDrainUrl || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
+          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.moviePixelDrainUrl || ''}:${d.completeZipDownloads?.q480 || ''}:${d.completeZipDownloads?.q720 || ''}:${d.completeZipDownloads?.q1080 || ''}:${d.movieDownloadLinks?.q480 || ''}:${d.movieDownloadLinks?.q720 || ''}:${d.movieDownloadLinks?.q1080 || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}:${e.pixelDrainUrl || ''}:${e.downloadLinks?.q480 || ''}:${e.downloadLinks?.q720 || ''}:${e.downloadLinks?.q1080 || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
       )
       .join('|');
     if (nextSig === lastCatalogSignatureRef.current) {
@@ -3507,6 +3521,9 @@ function AppContent() {
           h === 'pixel drain link',
         (h) => h.includes('pixeldrain') || h.includes('pixel drain'),
       ]);
+      const downloadIdx = findHeaderCol([
+        (h) => h === 'download' || h === 'downloads' || h === 'download link' || h === 'download links',
+      ]);
 
       const scheduleIdx = findHeaderCol([(h) => h.includes('schedule') || h.includes('shedule')]);
       const statusIdx = findHeaderCol([(h) => h === 'status' || h.includes('status')]);
@@ -3655,10 +3672,12 @@ function AppContent() {
         const rawAudioCell = audioIdx >= 0 ? row[audioIdx]?.trim() || '' : '';
         const rawClipsCell = clipsIdx >= 0 ? row[clipsIdx]?.trim() || '' : '';
         const rawPixelDrainCell = pixelDrainIdx >= 0 ? row[pixelDrainIdx]?.trim() || '' : '';
+        const rawDownloadCell = downloadIdx >= 0 ? row[downloadIdx]?.trim() || '' : '';
         const hasAudioCellHttp = Boolean(rawAudioCell && rawAudioCell.toLowerCase().includes('http'));
         const hasClipsCellHttp = Boolean(rawClipsCell && rawClipsCell.toLowerCase().includes('http'));
         const hasPixelDrainHttp = Boolean(rawPixelDrainCell && rawPixelDrainCell.toLowerCase().includes('http'));
-        const hasAnyHttp = hasHindiHttp || hasFanDubHttp || hasOrigHttp || hasAudioCellHttp || hasClipsCellHttp || hasPixelDrainHttp;
+        const hasDownloadHttp = Boolean(rawDownloadCell && rawDownloadCell.toLowerCase().includes('http'));
+        const hasAnyHttp = hasHindiHttp || hasFanDubHttp || hasOrigHttp || hasAudioCellHttp || hasClipsCellHttp || hasPixelDrainHttp || hasDownloadHttp;
         const hasAnyComingSoon = isHindiComingSoon || isFanDubComingSoon || isOrigComingSoon;
 
         // Skip row if NO track/audio column has http or coming soon
@@ -4105,11 +4124,133 @@ function AppContent() {
             : undefined);
         const resolvedMoviePixelDrain = parsedMoviePixelDrain;
 
-        // Available audios strictly from T1/T2/T3 http links OR playable paired streams with Column N custom audio OR PixelDrain under Hindi Dubbed
+        // Parse Multi-Quality Download column (Dy/Dp/Di episode links + Complete Series ZIP) strictly under Hindi Dubbed
+        const downloadByEpKey = new Map<string, { seasonNumber: number; epNum: number; links: DownloadQualityLinks }>();
+        const parsedCompleteZipDownloads: DownloadQualityLinks = {};
+        const parsedMovieDownloadLinks: DownloadQualityLinks = {};
+
+        const assignQualityUrl = (target: DownloadQualityLinks, qKey: keyof DownloadQualityLinks, url: string) => {
+          if (!url || target[qKey]) return;
+          target[qKey] = url;
+        };
+
+        if (rawDownloadCell) {
+          // 1. Episode-wise codes: Dy<N> (480p), Dp<N> (720p), Di<N> (1080p) with optional S1/Season 1 prefix
+          const numberedDlRegex =
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+          let dlm: RegExpExecArray | null;
+          while ((dlm = numberedDlRegex.exec(rawDownloadCell)) !== null) {
+            const sNum = dlm[1] ? Math.max(1, parseInt(dlm[1], 10)) : rowSeasonNumber;
+            const code = dlm[2].toLowerCase();
+            const epNum = parseInt(dlm[3], 10);
+            const safeDlUrl = sanitizeHttpUrl(dlm[4]);
+            if (!Number.isNaN(epNum) && safeDlUrl) {
+              const k = `${sNum}:${epNum}`;
+              const entry = downloadByEpKey.get(k) || { seasonNumber: sNum, epNum, links: {} };
+              const qKey: keyof DownloadQualityLinks = code === 'dy' ? 'q480' : code === 'di' ? 'q1080' : 'q720';
+              assignQualityUrl(entry.links, qKey, safeDlUrl);
+              downloadByEpKey.set(k, entry);
+            }
+          }
+
+          // Strip numbered matches before extracting unnumbered Complete Series ZIP / Movie codes or raw fallback URLs
+          const strippedDlCell = rawDownloadCell.replace(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:dy|dp|di)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            ' '
+          );
+
+          // 2. Unnumbered Complete Series ZIP or Movie codes: Dy = ... (480p), Dp = ... (720p), Di = ... (1080p)
+          const unnumberedDlCodeRegex = /\b(dy|dp|di)\b\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+          let udlm: RegExpExecArray | null;
+          while ((udlm = unnumberedDlCodeRegex.exec(strippedDlCell)) !== null) {
+            const code = udlm[1].toLowerCase();
+            const safeDlUrl = sanitizeHttpUrl(udlm[2]);
+            if (!safeDlUrl) continue;
+            const qKey: keyof DownloadQualityLinks = code === 'dy' ? 'q480' : code === 'di' ? 'q1080' : 'q720';
+            if (isFilm) {
+              assignQualityUrl(parsedMovieDownloadLinks, qKey, safeDlUrl);
+            } else {
+              assignQualityUrl(parsedCompleteZipDownloads, qKey, safeDlUrl);
+            }
+          }
+
+          // 3. Raw HTTP links without Dy/Dp/Di prefix fallback to q720
+          const strippedCodesCell = strippedDlCell.replace(
+            /\b(?:dy|dp|di)\b\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            ' '
+          );
+          const rawDlLines = strippedCodesCell.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
+          rawDlLines.forEach((rawLine) => {
+            const urlMatch = rawLine.match(/https?:\/\/[^\s,\n|"'<>]+/i);
+            if (!urlMatch) return;
+            const safeRawUrl = sanitizeHttpUrl(urlMatch[0]);
+            if (!safeRawUrl) return;
+            const epMatch = rawLine.match(/\b(?:ep|episode)\s*[-_#:.=]?\s*(\d+)\b/i);
+            if (epMatch) {
+              const sMatch = rawLine.match(/\b(?:season|s)\s*0?(\d{1,2})\b/i);
+              const sNum = sMatch ? Math.max(1, parseInt(sMatch[1], 10)) : rowSeasonNumber;
+              const epNum = parseInt(epMatch[1], 10);
+              const k = `${sNum}:${epNum}`;
+              const entry = downloadByEpKey.get(k) || { seasonNumber: sNum, epNum, links: {} };
+              assignQualityUrl(entry.links, 'q720', safeRawUrl);
+              downloadByEpKey.set(k, entry);
+            } else if (isFilm) {
+              assignQualityUrl(parsedMovieDownloadLinks, 'q720', safeRawUrl);
+            } else {
+              assignQualityUrl(parsedCompleteZipDownloads, 'q720', safeRawUrl);
+            }
+          });
+
+          // Merge episode-wise download links strictly under Hindi Dubbed
+          downloadByEpKey.forEach(({ seasonNumber: sNum, epNum, links }) => {
+            let hEp = hindiEpisodes.find(
+              (ep) =>
+                getEpNumValue(ep) === epNum &&
+                (ep.seasonNumber || rowSeasonNumber) === sNum
+            );
+            if (!hEp && isFilm && epNum === 1 && hindiEpisodes.length === 1) {
+              hEp = hindiEpisodes[0];
+            }
+            if (!hEp) {
+              hEp = createBorrowedEpisode('Hindi Dubbed', epNum);
+              hEp.seasonNumber = sNum;
+              if (sNum > 1) {
+                hEp.id = `ep-${dramaId}-s${sNum}-HindiDubbed-${isFilm ? 'movie' : epNum}`;
+              }
+              hindiEpisodes.push(hEp);
+            }
+            hEp.downloadLinks = { ...(hEp.downloadLinks || {}), ...links };
+          });
+
+          if (isFilm && (parsedMovieDownloadLinks.q480 || parsedMovieDownloadLinks.q720 || parsedMovieDownloadLinks.q1080)) {
+            if (hindiEpisodes.length === 0) {
+              const mEp = createBorrowedEpisode('Hindi Dubbed', 1);
+              mEp.downloadLinks = { ...parsedMovieDownloadLinks };
+              hindiEpisodes.push(mEp);
+            } else if (hindiEpisodes[0]) {
+              hindiEpisodes[0].downloadLinks = {
+                ...(hindiEpisodes[0].downloadLinks || {}),
+                ...parsedMovieDownloadLinks,
+              };
+            }
+          }
+          sortTrackEpisodes(hindiEpisodes);
+        }
+
+        const hasCompleteZipDownloads = Boolean(
+          parsedCompleteZipDownloads.q480 || parsedCompleteZipDownloads.q720 || parsedCompleteZipDownloads.q1080
+        );
+        const hasMovieDownloadLinks = Boolean(
+          parsedMovieDownloadLinks.q480 || parsedMovieDownloadLinks.q720 || parsedMovieDownloadLinks.q1080
+        );
+
+        // Available audios strictly from T1/T2/T3 http links OR playable paired streams with Column N custom audio OR PixelDrain/Downloads under Hindi Dubbed
         const hasHindiPlayable =
           hasHindiHttp ||
-          hindiEpisodes.some((ep) => Boolean(ep.streamLink || ep.pixelDrainUrl)) ||
-          Boolean(resolvedMovieHindiStream || resolvedMoviePixelDrain);
+          hindiEpisodes.some((ep) =>
+            Boolean(ep.streamLink || ep.pixelDrainUrl || ep.downloadLinks?.q480 || ep.downloadLinks?.q720 || ep.downloadLinks?.q1080)
+          ) ||
+          Boolean(resolvedMovieHindiStream || resolvedMoviePixelDrain || hasCompleteZipDownloads || hasMovieDownloadLinks);
         const hasFanDubPlayable =
           hasFanDubHttp || fanEpisodes.some((ep) => Boolean(ep.hindiFanDubStreamLink)) || Boolean(resolvedMovieFanDubStream);
         const hasOrigPlayable =
@@ -4500,6 +4641,9 @@ function AppContent() {
               if (ep.telegramUrl && !existing.telegramUrl) existing.telegramUrl = ep.telegramUrl;
               if (ep.streamLink && !existing.streamLink) existing.streamLink = ep.streamLink;
               if (ep.pixelDrainUrl && !existing.pixelDrainUrl) existing.pixelDrainUrl = ep.pixelDrainUrl;
+              if (ep.downloadLinks) {
+                existing.downloadLinks = { ...ep.downloadLinks, ...(existing.downloadLinks || {}) };
+              }
               if (ep.hindiFanDubStreamLink && !existing.hindiFanDubStreamLink) existing.hindiFanDubStreamLink = ep.hindiFanDubStreamLink;
               if (ep.engSubStreamLink && !existing.engSubStreamLink) existing.engSubStreamLink = ep.engSubStreamLink;
               if (ep.hindiCustomAudioLink && !existing.hindiCustomAudioLink) existing.hindiCustomAudioLink = ep.hindiCustomAudioLink;
@@ -4564,6 +4708,12 @@ function AppContent() {
           }
           if (resolvedMovieHindiStream && !prev.movieStreamLink) prev.movieStreamLink = resolvedMovieHindiStream;
           if (resolvedMoviePixelDrain && !prev.moviePixelDrainUrl) prev.moviePixelDrainUrl = resolvedMoviePixelDrain;
+          if (hasCompleteZipDownloads) {
+            prev.completeZipDownloads = { ...parsedCompleteZipDownloads, ...(prev.completeZipDownloads || {}) };
+          }
+          if (hasMovieDownloadLinks) {
+            prev.movieDownloadLinks = { ...parsedMovieDownloadLinks, ...(prev.movieDownloadLinks || {}) };
+          }
           if (resolvedMovieFanDubStream && !prev.movieFanDubStreamLink) prev.movieFanDubStreamLink = resolvedMovieFanDubStream;
           if (resolvedMovieOrigStream && !prev.movieEngSubStreamLink) prev.movieEngSubStreamLink = resolvedMovieOrigStream;
           if (Object.keys(dramaSubtitles).length > 0) {
@@ -4772,6 +4922,8 @@ function AppContent() {
           telegramUrl: primaryLink,
           movieStreamLink: resolvedMovieHindiStream,
           moviePixelDrainUrl: resolvedMoviePixelDrain,
+          completeZipDownloads: hasCompleteZipDownloads ? parsedCompleteZipDownloads : undefined,
+          movieDownloadLinks: hasMovieDownloadLinks ? parsedMovieDownloadLinks : undefined,
           movieFanDubStreamLink: resolvedMovieFanDubStream,
           movieEngSubStreamLink: resolvedMovieOrigStream,
           subtitles: Object.keys(dramaSubtitles).length > 0 ? dramaSubtitles : undefined,
@@ -6694,6 +6846,33 @@ function AppContent() {
                       )}
                     </form>
 
+                    {/* Stream vs Download Hub Toggle Pill */}
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                      {[
+                        { id: 'all' as const, label: 'All' },
+                        { id: 'stream' as const, label: '▶ Stream HD' },
+                        { id: 'download' as const, label: '⬇️ Download Hub' },
+                      ].map((mode) => {
+                        const isModeActive = streamDirectoryFilter === mode.id;
+                        return (
+                          <button
+                            key={`stream-dir-mode-${mode.id}`}
+                            type="button"
+                            onClick={() => setStreamDirectoryFilter(mode.id)}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-black whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                              isModeActive
+                                ? mode.id === 'download'
+                                  ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-white border-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.45)]'
+                                  : 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff4d6d] shadow-[0_0_14px_rgba(229,9,20,0.45)]'
+                                : 'bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border-white/15'
+                            }`}
+                          >
+                            {mode.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     {/* Release Year Filter Pills */}
                     <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                       {[
@@ -6726,11 +6905,12 @@ function AppContent() {
                     {streamableDramas.length === 0 ? (
                       <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
                         <p className="text-sm font-bold text-zinc-200">
-                          No streamable series found matching your search or year filter.
+                          No series found matching your directory filter, search, or year.
                         </p>
                         <button
                           type="button"
                           onClick={() => {
+                            setStreamDirectoryFilter('all');
                             setStreamYearFilter('all');
                             setStreamSearchInput('');
                             setStreamSearchQuery('');
@@ -6745,11 +6925,24 @@ function AppContent() {
                         {streamableDramas.map((d) => {
                           const isFilm = isMovieContent(d);
                           const streamEpisodes = (d.episodes || []).filter(
-                            (e) => e.streamLink || e.pixelDrainUrl || e.hindiFanDubStreamLink || e.engSubStreamLink
+                            (e) =>
+                              e.streamLink ||
+                              e.pixelDrainUrl ||
+                              e.hindiFanDubStreamLink ||
+                              e.engSubStreamLink ||
+                              e.downloadLinks?.q480 ||
+                              e.downloadLinks?.q720 ||
+                              e.downloadLinks?.q1080
                           );
                           const seenEpNums = new Set<number>();
                           const uniqueEpNums: number[] = [];
                           streamEpisodes.forEach((e, idx) => {
+                            if (
+                              streamDirectoryFilter === 'download' &&
+                              !(e.downloadLinks?.q480 || e.downloadLinks?.q720 || e.downloadLinks?.q1080)
+                            ) {
+                              return;
+                            }
                             const num =
                               typeof e.episodeNumber === 'number'
                                 ? e.episodeNumber
@@ -6806,6 +6999,19 @@ function AppContent() {
                                     <span className="px-2 py-0.5 rounded-full bg-white/10 text-zinc-200 text-[10px] font-bold">
                                       {d.category}
                                     </span>
+                                    {(d.completeZipDownloads?.q480 || d.completeZipDownloads?.q720 || d.completeZipDownloads?.q1080) && (
+                                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black">
+                                        📦 Full ZIP
+                                      </span>
+                                    )}
+                                    {(d.movieDownloadLinks?.q480 ||
+                                      d.movieDownloadLinks?.q720 ||
+                                      d.movieDownloadLinks?.q1080 ||
+                                      d.episodes?.some((ep) => ep.downloadLinks?.q480 || ep.downloadLinks?.q720 || ep.downloadLinks?.q1080)) && (
+                                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[10px] font-black">
+                                        ⬇️ Hindi Download
+                                      </span>
+                                    )}
                                     {d.details && (
                                       <span className="text-[11px] font-semibold text-zinc-400">
                                         • {d.details}
@@ -6824,12 +7030,18 @@ function AppContent() {
                                   {isFilm || uniqueEpNums.length === 0 ? (
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenDrama(d, 1)}
+                                      onClick={() => handleOpenDrama(d, streamDirectoryFilter === 'download' ? null : 1)}
                                       className="w-full px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-[#e50914] border border-white/10 hover:border-[#e50914] text-left text-xs font-bold text-white flex items-center justify-between transition-colors cursor-pointer shrink-0"
                                     >
                                       <span className="flex items-center gap-2">
                                         <Play className="w-3.5 h-3.5 fill-current text-[#ff1e56]" />
-                                        <span>▶ {isFilm ? 'Full Movie' : 'Episode 01'}</span>
+                                        <span>
+                                          {streamDirectoryFilter === 'download'
+                                            ? isFilm
+                                              ? '⬇️ Open Movie Download Hub'
+                                              : '📦 Open Complete ZIP Pack'
+                                            : `▶ ${isFilm ? 'Full Movie' : 'Episode 01'}`}
+                                        </span>
                                       </span>
                                       <span className="text-[10px] text-zinc-300">{d.defaultAudio}</span>
                                     </button>
@@ -6838,15 +7050,19 @@ function AppContent() {
                                       <button
                                         key={`stream-ep-${d.id}-${epNum}`}
                                         type="button"
-                                        onClick={() => handleOpenDrama(d, epNum)}
+                                        onClick={() => handleOpenDrama(d, streamDirectoryFilter === 'download' ? null : epNum)}
                                         className="w-full px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-[#e50914] border border-white/10 hover:border-[#e50914] text-left text-xs font-bold text-white flex items-center justify-between transition-colors cursor-pointer group shrink-0"
                                       >
                                         <span className="flex items-center gap-2">
                                           <Play className="w-3.5 h-3.5 fill-current text-[#ff1e56] group-hover:text-white" />
-                                          <span>▶ Episode {String(epNum).padStart(2, '0')}</span>
+                                          <span>
+                                            {streamDirectoryFilter === 'download'
+                                              ? `⬇️ Episode ${String(epNum).padStart(2, '0')} Download`
+                                              : `▶ Episode ${String(epNum).padStart(2, '0')}`}
+                                          </span>
                                         </span>
                                         <span className="text-[10px] text-zinc-300 group-hover:text-white">
-                                          1080p HD
+                                          {streamDirectoryFilter === 'download' ? '480p / 720p / 1080p' : '1080p HD'}
                                         </span>
                                       </button>
                                     ))

@@ -21,10 +21,21 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
   const [isAdVerifiedLoaded, setIsAdVerifiedLoaded] = useState(false);
   const [dismissedForThisVisit, setDismissedForThisVisit] = useState(false);
   const [renderCycle, setRenderCycle] = useState(0);
+  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hasShownThisVisitRef = useRef(false);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsNarrowViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isMobilePhone = Boolean(isPhoneDevice || isNarrowViewport);
   const isEnabled = Boolean(adConfig?.enabled && adConfig?.showPopupAd !== false);
 
   const safeBannerKey = useMemo(() => {
@@ -77,9 +88,9 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
 </html>`;
   }, [adConfig?.customBannerHtml, safeBannerKey, safeAdDomain]);
 
-  const isBlocked = Boolean(isPlayerOpen || isDramaModalOpen || isAdminOpen);
+  const isBlocked = Boolean(isMobilePhone || isPlayerOpen || isDramaModalOpen || isAdminOpen);
 
-  // Hide immediately if disabled, dismissed, or while Drama Page / Player / Admin Studio is open
+  // Hide immediately if mobile phone, disabled, dismissed, or while Drama Page / Player / Admin Studio is open
   useEffect(() => {
     if (!isEnabled || dismissedForThisVisit || isBlocked) {
       setIsProbingAd(false);
@@ -89,10 +100,10 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
 
   // Trigger ONCE per page load after initial 8-second delay (probe invisibly first!)
   useEffect(() => {
-    if (!isEnabled || dismissedForThisVisit || hasShownThisVisitRef.current || isBlocked) return;
+    if (isMobilePhone || !isEnabled || dismissedForThisVisit || hasShownThisVisitRef.current || isBlocked) return;
 
     const initialTimer = window.setTimeout(() => {
-      if (hasShownThisVisitRef.current || dismissedForThisVisit || isBlocked) {
+      if (isMobilePhone || hasShownThisVisitRef.current || dismissedForThisVisit || isBlocked) {
         return;
       }
       hasShownThisVisitRef.current = true;
@@ -185,7 +196,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
     setDismissedForThisVisit(true);
   };
 
-  if (!isEnabled || dismissedForThisVisit || isBlocked || (!isProbingAd && !isAdVerifiedLoaded)) {
+  if (isMobilePhone || !isEnabled || dismissedForThisVisit || isBlocked || (!isProbingAd && !isAdVerifiedLoaded)) {
     return null;
   }
 
@@ -204,7 +215,7 @@ export const FloatingPopupAd: React.FC<FloatingPopupAdProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[820px] p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_55px_rgba(229,9,20,0.45)] animate-slide-up"
+        className="w-full max-w-[820px] max-h-[90vh] overflow-y-auto p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_55px_rgba(229,9,20,0.45)] animate-slide-up"
       >
         <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-4 sm:p-5 relative overflow-hidden">
           {isAdVerifiedLoaded && (

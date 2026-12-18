@@ -1863,17 +1863,33 @@ async function startServer(): Promise<void> {
     }
   };
 
-  const parseOkMetaFromHtmlServer = (html: string): Record<string, unknown> | null => {
-    const optMatch = html.match(/data-options="([^"]+)"/i) || html.match(/data-options='([^']+)'/i);
-    if (!optMatch) return null;
+  const parseJsonMetaCandidateServer = (raw: string): Record<string, unknown> | null => {
+    if (!raw || !raw.trim()) return null;
     try {
-      const optionsObj = JSON.parse(decodeEntities(optMatch[1])) as Record<string, unknown>;
-      const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
-      if (typeof flashvars.metadata === 'string' && flashvars.metadata.trim()) {
-        return JSON.parse(flashvars.metadata) as Record<string, unknown>;
+      const parsed = JSON.parse(decodeEntities(raw.trim())) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object') return null;
+      const flashvars = (parsed.flashvars as Record<string, unknown> | undefined) || undefined;
+      if (flashvars) {
+        if (typeof flashvars.metadata === 'string' && flashvars.metadata.trim()) {
+          return JSON.parse(flashvars.metadata) as Record<string, unknown>;
+        }
+        if (flashvars.metadata && typeof flashvars.metadata === 'object') {
+          return flashvars.metadata as Record<string, unknown>;
+        }
       }
-      if (flashvars.metadata && typeof flashvars.metadata === 'object') {
-        return flashvars.metadata as Record<string, unknown>;
+      if (typeof parsed.metadata === 'string' && parsed.metadata.trim()) {
+        return JSON.parse(parsed.metadata) as Record<string, unknown>;
+      }
+      if (parsed.metadata && typeof parsed.metadata === 'object') {
+        return parsed.metadata as Record<string, unknown>;
+      }
+      if (
+        Array.isArray(parsed.videos) ||
+        typeof parsed.hlsManifestUrl === 'string' ||
+        typeof parsed.ondemandHls === 'string' ||
+        typeof parsed.hlsMasterPlaylistUrl === 'string'
+      ) {
+        return parsed;
       }
     } catch {
       return null;
@@ -1881,18 +1897,164 @@ async function startServer(): Promise<void> {
     return null;
   };
 
-  const parseOkMetaUrlFromHtmlServer = (html: string): string => {
-    const optMatch = html.match(/data-options="([^"]+)"/i) || html.match(/data-options='([^']+)'/i);
-    if (!optMatch) return '';
-    try {
-      const optionsObj = JSON.parse(decodeEntities(optMatch[1])) as Record<string, unknown>;
-      const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
-      return typeof flashvars.metadataUrl === 'string' && flashvars.metadataUrl.startsWith('http')
-        ? flashvars.metadataUrl
-        : '';
-    } catch {
-      return '';
+  const unescapeOkHtmlServer = (str: string): string =>
+    decodeEntities(str)
+      .replace(/\\"/g, '"')
+      .replace(/\\\//g, '/')
+      .replace(/\\u0026/gi, '&')
+      .replace(/\\u003d/gi, '=')
+      .replace(/\\u002f/gi, '/');
+
+  const parseOkMetaFromAnyHtmlServer = (html: string): Record<string, unknown> | null => {
+    if (!html) return null;
+
+    const attrPatterns = [
+      /data-options="([^"]+)"/gi,
+      /data-options='([^']+)'/gi,
+      /data-video="([^"]+)"/gi,
+      /data-video='([^']+)'/gi,
+      /data-module=["']OKVideo["'][^>]*\sdata-params="([^"]+)"/gi,
+      /data-module=["']OKVideo["'][^>]*\sdata-params='([^']+)'/gi,
+    ];
+    for (const pat of attrPatterns) {
+      for (const m of html.matchAll(pat)) {
+        if (m[1]) {
+          const meta = parseJsonMetaCandidateServer(m[1]);
+          if (meta) return meta;
+        }
+      }
     }
+
+    const decoded = unescapeOkHtmlServer(html);
+    const hlsMatch =
+      decoded.match(/"hlsManifestUrl"\s*:\s*"(https?:[^"]+)"/i) ||
+      decoded.match(/"ondemandHls"\s*:\s*"(https?:[^"]+)"/i) ||
+      decoded.match(/"hlsMasterPlaylistUrl"\s*:\s*"(https?:[^"]+)"/i);
+    const hlsUrl = hlsMatch?.[1]?.trim() || '';
+
+    let videos: Array<Record<string, unknown>> = [];
+    const videosMatch = decoded.match(/"videos"\s*:\s*(\[[\s\S]*?\])/i);
+    if (videosMatch?.[1]) {
+      try {
+        const parsedVideos = JSON.parse(videosMatch[1]);
+        if (Array.isArray(parsedVideos)) {
+          videos = parsedVideos.filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object'));
+        }
+      } catch {
+        // Ignore partial match and check mobile attributes below
+      }
+    }
+
+    if (videos.length === 0) {
+      const mp4Matches = [...decoded.matchAll(/data-mp4src=["'](https?:[^"']+)["']/gi)];
+      for (const m of mp4Matches) {
+        const u = (m[1] || '').trim();
+        if (u && /^https?:\/\//i.test(u)) {
+          const qHint =
+            /type=5|1080/i.test(u) ? 'full' : /type=3|720/i.test(u) ? 'hd' : /type=1|360/i.test(u) ? 'low' : 'sd';
+          videos.push({ name: qHint, url: u });
+        }
+      }
+    }
+
+    if (hlsUrl || videos.length > 0) {
+      return {
+        ...(hlsUrl ? { hlsManifestUrl: hlsUrl } : {}),
+        videos,
+      };
+    }
+
+    return null;
+  };
+
+  const parseOkMetaUrlFromHtmlServer = (html: string): string => {
+    const attrPatterns = [/data-options="([^"]+)"/i, /data-options='([^']+)'/i, /data-video="([^"]+)"/i, /data-video='([^']+)'/i];
+    for (const pat of attrPatterns) {
+      const optMatch = html.match(pat);
+      if (!optMatch?.[1]) continue;
+      try {
+        const optionsObj = JSON.parse(decodeEntities(optMatch[1])) as Record<string, unknown>;
+        const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
+        const candidate =
+          (typeof flashvars.metadataUrl === 'string' && flashvars.metadataUrl) ||
+          (typeof optionsObj.metadataUrl === 'string' && optionsObj.metadataUrl) ||
+          '';
+        if (candidate.startsWith('http')) return candidate;
+      } catch {
+        // Try next pattern
+      }
+    }
+    return '';
+  };
+
+  const parseOkPlaybackRedirectFromHtmlServer = (html: string): string => {
+    const decoded = decodeEntities(html);
+    const m =
+      decoded.match(/href=["']([^"']*moviePlaybackRedirect[^"']*)["']/i) ||
+      unescapeOkHtmlServer(html).match(/["'](https?:\/\/[^"']*moviePlaybackRedirect[^"']*)["']/i);
+    if (!m?.[1]) return '';
+    const raw = m[1].trim();
+    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+    if (raw.startsWith('//')) return `https:${raw}`;
+    if (raw.startsWith('/')) return `https://m.ok.ru${raw}`;
+    return '';
+  };
+
+  const resolveOkPlaybackRedirectServer = async (
+    redirectUrl: string,
+    cookieStr: string,
+    referer: string
+  ): Promise<{ finalUrl: string; extraCookies: string }> => {
+    try {
+      const manualResp = await fetchWithExtractTimeout(redirectUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': OKRU_MOBILE_UA,
+          Accept: '*/*',
+          Referer: referer,
+          ...(cookieStr ? { Cookie: cookieStr } : {}),
+        },
+      });
+      const extraCookies = collectCookiePairsFromHeaders(manualResp.headers);
+      const loc = manualResp.headers.get('location') || '';
+      try {
+        await manualResp.body?.cancel();
+      } catch {}
+      if (loc) {
+        const resolvedLoc = loc.startsWith('//')
+          ? `https:${loc}`
+          : loc.startsWith('/')
+            ? `https://m.ok.ru${loc}`
+            : loc;
+        if (/^https?:\/\//i.test(resolvedLoc) && !/moviePlaybackRedirect/i.test(resolvedLoc)) {
+          return { finalUrl: resolvedLoc, extraCookies };
+        }
+      }
+
+      const followResp = await fetchWithExtractTimeout(redirectUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          'User-Agent': OKRU_MOBILE_UA,
+          Range: 'bytes=0-1',
+          Accept: '*/*',
+          Referer: referer,
+          ...(cookieStr ? { Cookie: cookieStr } : {}),
+        },
+      });
+      const followCookies = collectCookiePairsFromHeaders(followResp.headers);
+      const finalUrl = followResp.url || '';
+      try {
+        await followResp.body?.cancel();
+      } catch {}
+      if (finalUrl && /^https?:\/\//i.test(finalUrl) && !/moviePlaybackRedirect/i.test(finalUrl)) {
+        return { finalUrl, extraCookies: [extraCookies, followCookies].filter(Boolean).join('; ') };
+      }
+    } catch {
+      // Ignore redirect resolution failure
+    }
+    return { finalUrl: '', extraCookies: '' };
   };
 
   const buildOkPayloadServer = (okId: string, metadata: Record<string, unknown>, ckToken: string): Record<string, unknown> | null => {
@@ -1964,14 +2126,24 @@ async function startServer(): Promise<void> {
       }
 
       if (okId) {
+        const watchUrl = `https://ok.ru/video/${okId}`;
         const embedUrl = `https://ok.ru/videoembed/${okId}`;
+        const mobWatchUrl = `https://m.ok.ru/video/${okId}`;
         let cookieStr = '';
         let ckToken = '';
         let payload: Record<string, unknown> | null = null;
 
-        // Tier 1: Desktop Embed Scrape
+        const mergeCookies = (incoming: string) => {
+          const merged = [cookieStr, incoming].filter(Boolean).join('; ');
+          if (merged) {
+            cookieStr = merged;
+            ckToken = Buffer.from(cookieStr, 'utf8').toString('base64url');
+          }
+        };
+
+        // Tier 1: Desktop Watch Page (works even when embedding is disabled)
         try {
-          const upstream = await fetchWithExtractTimeout(embedUrl, {
+          const upstream = await fetchWithExtractTimeout(watchUrl, {
             headers: {
               'User-Agent': OKRU_DESKTOP_UA,
               Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -1980,64 +2152,108 @@ async function startServer(): Promise<void> {
             },
           });
           if (upstream.ok) {
-            cookieStr = collectCookiePairsFromHeaders(upstream.headers);
-            ckToken = cookieStr ? Buffer.from(cookieStr, 'utf8').toString('base64url') : '';
+            mergeCookies(collectCookiePairsFromHeaders(upstream.headers));
             const html = await upstream.text();
-            let metadata = parseOkMetaFromHtmlServer(html);
-            if (!metadata) {
+            let metadata = parseOkMetaFromAnyHtmlServer(html);
+            if (metadata) {
+              payload = buildOkPayloadServer(okId, metadata, ckToken);
+            }
+            if (!payload) {
               const metaUrl = parseOkMetaUrlFromHtmlServer(html);
               if (metaUrl) {
                 const metaResp = await fetchWithExtractTimeout(metaUrl, {
                   method: 'POST',
                   headers: {
                     'User-Agent': OKRU_DESKTOP_UA,
-                    Referer: embedUrl,
+                    Referer: watchUrl,
                     ...(cookieStr ? { Cookie: cookieStr } : {}),
                   },
                 });
                 if (metaResp.ok) {
+                  mergeCookies(collectCookiePairsFromHeaders(metaResp.headers));
                   metadata = (await metaResp.json()) as Record<string, unknown>;
+                  payload = buildOkPayloadServer(okId, metadata, ckToken);
                 }
               }
-            }
-            if (metadata) {
-              payload = buildOkPayloadServer(okId, metadata, ckToken);
             }
           }
         } catch {
           // Fall through to Tier 2
         }
 
-        // Tier 2: Direct OK Metadata API Fallback
+        // Tier 2: Desktop Embed Page
         if (!payload) {
           try {
-            const apiResp = await fetchWithExtractTimeout(`https://ok.ru/dk?cmd=videoPlayerMetadata&mid=${okId}`, {
-              method: 'POST',
+            const upstream = await fetchWithExtractTimeout(embedUrl, {
               headers: {
                 'User-Agent': OKRU_DESKTOP_UA,
-                Referer: embedUrl,
-                Origin: 'https://ok.ru',
-                'X-Requested-With': 'XMLHttpRequest',
-                Accept: 'application/json, text/plain, */*',
+                Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.9',
+                Referer: 'https://ok.ru/',
                 ...(cookieStr ? { Cookie: cookieStr } : {}),
               },
             });
-            if (apiResp.ok) {
-              const apiCookies = collectCookiePairsFromHeaders(apiResp.headers);
-              const mergedCookies = [cookieStr, apiCookies].filter(Boolean).join('; ');
-              const mergedCk = mergedCookies ? Buffer.from(mergedCookies, 'utf8').toString('base64url') : ckToken;
-              const apiMeta = (await apiResp.json()) as Record<string, unknown>;
-              payload = buildOkPayloadServer(okId, apiMeta, mergedCk);
+            if (upstream.ok) {
+              mergeCookies(collectCookiePairsFromHeaders(upstream.headers));
+              const html = await upstream.text();
+              let metadata = parseOkMetaFromAnyHtmlServer(html);
+              if (metadata) {
+                payload = buildOkPayloadServer(okId, metadata, ckToken);
+              }
+              if (!payload) {
+                const metaUrl = parseOkMetaUrlFromHtmlServer(html);
+                if (metaUrl) {
+                  const metaResp = await fetchWithExtractTimeout(metaUrl, {
+                    method: 'POST',
+                    headers: {
+                      'User-Agent': OKRU_DESKTOP_UA,
+                      Referer: embedUrl,
+                      ...(cookieStr ? { Cookie: cookieStr } : {}),
+                    },
+                  });
+                  if (metaResp.ok) {
+                    mergeCookies(collectCookiePairsFromHeaders(metaResp.headers));
+                    metadata = (await metaResp.json()) as Record<string, unknown>;
+                    payload = buildOkPayloadServer(okId, metadata, ckToken);
+                  }
+                }
+              }
             }
           } catch {
             // Fall through to Tier 3
           }
         }
 
-        // Tier 3: Mobile Page Fallback
+        // Tier 3: Watch-Page Metadata API with proper form body & watch Referer
         if (!payload) {
           try {
-            const mobResp = await fetchWithExtractTimeout(`https://m.ok.ru/video/${okId}`, {
+            const apiResp = await fetchWithExtractTimeout(`https://ok.ru/dk?cmd=videoPlayerMetadata&mid=${okId}`, {
+              method: 'POST',
+              headers: {
+                'User-Agent': OKRU_DESKTOP_UA,
+                Referer: watchUrl,
+                Origin: 'https://ok.ru',
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'XMLHttpRequest',
+                Accept: 'application/json, text/plain, */*',
+                ...(cookieStr ? { Cookie: cookieStr } : {}),
+              },
+              body: `st.cmd=videoPlayerMetadata&mid=${okId}`,
+            });
+            if (apiResp.ok) {
+              mergeCookies(collectCookiePairsFromHeaders(apiResp.headers));
+              const apiMeta = (await apiResp.json()) as Record<string, unknown>;
+              payload = buildOkPayloadServer(okId, apiMeta, ckToken);
+            }
+          } catch {
+            // Fall through to Tier 4
+          }
+        }
+
+        // Tier 4: Mobile Watch Page + moviePlaybackRedirect resolution
+        if (!payload) {
+          try {
+            const mobResp = await fetchWithExtractTimeout(mobWatchUrl, {
               headers: {
                 'User-Agent': OKRU_MOBILE_UA,
                 Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -2046,17 +2262,90 @@ async function startServer(): Promise<void> {
               },
             });
             if (mobResp.ok) {
-              const mobCookies = collectCookiePairsFromHeaders(mobResp.headers);
-              const mergedCookies = [mobCookies, cookieStr].filter(Boolean).join('; ');
-              const mergedCk = mergedCookies ? Buffer.from(mergedCookies, 'utf8').toString('base64url') : ckToken;
+              mergeCookies(collectCookiePairsFromHeaders(mobResp.headers));
               const mobHtml = await mobResp.text();
-              const mobMeta = parseOkMetaFromHtmlServer(mobHtml);
+              const mobMeta = parseOkMetaFromAnyHtmlServer(mobHtml);
               if (mobMeta) {
-                payload = buildOkPayloadServer(okId, mobMeta, mergedCk);
+                payload = buildOkPayloadServer(okId, mobMeta, ckToken);
+              }
+              if (!payload) {
+                const mobMetaUrl = parseOkMetaUrlFromHtmlServer(mobHtml);
+                if (mobMetaUrl) {
+                  const mobMetaResp = await fetchWithExtractTimeout(mobMetaUrl, {
+                    method: 'POST',
+                    headers: {
+                      'User-Agent': OKRU_MOBILE_UA,
+                      Referer: mobWatchUrl,
+                      ...(cookieStr ? { Cookie: cookieStr } : {}),
+                    },
+                  });
+                  if (mobMetaResp.ok) {
+                    mergeCookies(collectCookiePairsFromHeaders(mobMetaResp.headers));
+                    const parsedMobMeta = (await mobMetaResp.json()) as Record<string, unknown>;
+                    payload = buildOkPayloadServer(okId, parsedMobMeta, ckToken);
+                  }
+                }
+              }
+              if (!payload) {
+                const redirectCandidate = parseOkPlaybackRedirectFromHtmlServer(mobHtml);
+                if (redirectCandidate) {
+                  const { finalUrl, extraCookies } = await resolveOkPlaybackRedirectServer(
+                    redirectCandidate,
+                    cookieStr,
+                    mobWatchUrl
+                  );
+                  if (finalUrl) {
+                    mergeCookies(extraCookies);
+                    const qHint = /type=5|1080/i.test(finalUrl) ? 'full' : /type=3|720/i.test(finalUrl) ? 'hd' : 'sd';
+                    const mapped = mapOkStreamQuality(qHint);
+                    payload = {
+                      ok: true,
+                      provider: 'okru',
+                      id: okId,
+                      title: '',
+                      streams: [
+                        {
+                          quality: mapped.quality,
+                          label: mapped.label,
+                          height: mapped.height,
+                          mbPerMin: mapped.mbPerMin,
+                          url: finalUrl,
+                          proxiedUrl: buildVideoProxyUrl(finalUrl, ckToken, 'https://m.ok.ru/'),
+                        },
+                      ],
+                    };
+                  }
+                }
               }
             }
           } catch {
-            // All tiers exhausted
+            // Fall through to Tier 5
+          }
+        }
+
+        // Tier 5: Mobile Metadata API
+        if (!payload) {
+          try {
+            const mobApiResp = await fetchWithExtractTimeout(`https://m.ok.ru/dk?cmd=videoPlayerMetadata&mid=${okId}`, {
+              method: 'POST',
+              headers: {
+                'User-Agent': OKRU_MOBILE_UA,
+                Referer: mobWatchUrl,
+                Origin: 'https://m.ok.ru',
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'XMLHttpRequest',
+                Accept: 'application/json, text/plain, */*',
+                ...(cookieStr ? { Cookie: cookieStr } : {}),
+              },
+              body: `st.cmd=videoPlayerMetadata&mid=${okId}`,
+            });
+            if (mobApiResp.ok) {
+              mergeCookies(collectCookiePairsFromHeaders(mobApiResp.headers));
+              const mobApiMeta = (await mobApiResp.json()) as Record<string, unknown>;
+              payload = buildOkPayloadServer(okId, mobApiMeta, ckToken);
+            }
+          } catch {
+            // All 5 tiers exhausted
           }
         }
 

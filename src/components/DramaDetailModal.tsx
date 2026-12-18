@@ -13942,7 +13942,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       verifyFlowState.targetUrl.match(/\/d\/([a-zA-Z0-9_-]+)/i) ||
       verifyFlowState.targetUrl.match(/pixeldrain\.[^/]+\/([a-zA-Z0-9_-]{4,24})/i);
     const pdHref = pdFileIdMatch?.[1]
-      ? `https://pixeldrain.net/api/file/${pdFileIdMatch[1]}?download`
+      ? `https://pixeldrain.net/u/${pdFileIdMatch[1]}`
+      : verifyFlowState.targetUrl;
+    const pdDirectStreamCopyUrl = /\/api\/file\/|cdn\d*\.pixeldrain\./i.test(verifyFlowState.targetUrl)
+      ? verifyFlowState.targetUrl
+      : pdFileIdMatch?.[1]
+      ? `https://pixeldrain.net/api/file/${pdFileIdMatch[1]}`
       : verifyFlowState.targetUrl;
     const isTeraBoxTarget = /terabox|1024tera|teraboxapp|teraboxlink|freeterabox/i.test(
       verifyFlowState.targetUrl
@@ -14254,7 +14259,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          navigator.clipboard?.writeText(verifyFlowState.targetUrl).catch(() => {});
+                          navigator.clipboard?.writeText(pdDirectStreamCopyUrl).catch(() => {});
                           setVerifyLinkCopied(true);
                           showHudFeedback('Link Copied — Paste in Browser to Watch Online');
                           window.setTimeout(() => setVerifyLinkCopied(false), 3000);

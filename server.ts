@@ -1850,6 +1850,97 @@ async function startServer(): Promise<void> {
     return { quality: n || 'sd', label: n.toUpperCase() || 'HD', height: 480, mbPerMin: 3.5 };
   };
 
+  const OKRU_MOBILE_UA =
+    'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+
+  const fetchWithExtractTimeout = async (url: string, init: RequestInit = {}, timeoutMs = 10000): Promise<globalThis.Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const parseOkMetaFromHtmlServer = (html: string): Record<string, unknown> | null => {
+    const optMatch = html.match(/data-options="([^"]+)"/i) || html.match(/data-options='([^']+)'/i);
+    if (!optMatch) return null;
+    try {
+      const optionsObj = JSON.parse(decodeEntities(optMatch[1])) as Record<string, unknown>;
+      const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
+      if (typeof flashvars.metadata === 'string' && flashvars.metadata.trim()) {
+        return JSON.parse(flashvars.metadata) as Record<string, unknown>;
+      }
+      if (flashvars.metadata && typeof flashvars.metadata === 'object') {
+        return flashvars.metadata as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const parseOkMetaUrlFromHtmlServer = (html: string): string => {
+    const optMatch = html.match(/data-options="([^"]+)"/i) || html.match(/data-options='([^']+)'/i);
+    if (!optMatch) return '';
+    try {
+      const optionsObj = JSON.parse(decodeEntities(optMatch[1])) as Record<string, unknown>;
+      const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
+      return typeof flashvars.metadataUrl === 'string' && flashvars.metadataUrl.startsWith('http')
+        ? flashvars.metadataUrl
+        : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const buildOkPayloadServer = (okId: string, metadata: Record<string, unknown>, ckToken: string): Record<string, unknown> | null => {
+    const hlsManifestUrl =
+      (typeof metadata.hlsManifestUrl === 'string' && metadata.hlsManifestUrl) ||
+      (typeof metadata.ondemandHls === 'string' && metadata.ondemandHls) ||
+      (typeof metadata.hlsMasterPlaylistUrl === 'string' && metadata.hlsMasterPlaylistUrl) ||
+      '';
+
+    const rawVideos = Array.isArray(metadata.videos) ? metadata.videos : [];
+    const streams: Array<{ quality: string; label: string; height: number; mbPerMin: number; url: string; proxiedUrl: string }> = [];
+    const seenQ = new Set<string>();
+    for (const item of rawVideos) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const u = typeof rec.url === 'string' ? rec.url.trim() : '';
+      const nm = typeof rec.name === 'string' ? rec.name.trim() : '';
+      if (!u || !/^https?:\/\//i.test(u)) continue;
+      const mapped = mapOkStreamQuality(nm);
+      if (seenQ.has(mapped.quality)) continue;
+      seenQ.add(mapped.quality);
+      streams.push({
+        quality: mapped.quality,
+        label: mapped.label,
+        height: mapped.height,
+        mbPerMin: mapped.mbPerMin,
+        url: u,
+        proxiedUrl: buildVideoProxyUrl(u, ckToken, 'https://ok.ru/'),
+      });
+    }
+    streams.sort((a, b) => b.height - a.height);
+
+    if (streams.length === 0 && !hlsManifestUrl) {
+      return null;
+    }
+
+    const movieObj = (metadata.movie as Record<string, unknown> | undefined) || {};
+    return {
+      ok: true,
+      provider: 'okru',
+      id: okId,
+      title: typeof movieObj.title === 'string' ? movieObj.title : '',
+      hlsUrl: hlsManifestUrl || undefined,
+      proxiedHlsUrl: hlsManifestUrl ? buildVideoProxyUrl(hlsManifestUrl, ckToken, 'https://ok.ru/') : undefined,
+      streams,
+    };
+  };
+
   app.get('/api/okru-stream', async (req: Request, res: Response) => {
     try {
       const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
@@ -1874,96 +1965,106 @@ async function startServer(): Promise<void> {
 
       if (okId) {
         const embedUrl = `https://ok.ru/videoembed/${okId}`;
-        const upstream = await fetch(embedUrl, {
-          headers: {
-            'User-Agent': OKRU_DESKTOP_UA,
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-            Referer: 'https://ok.ru/',
-          },
-        });
-        if (!upstream.ok) {
-          res.status(502).json({ ok: false, error: `OK.ru returned status ${upstream.status}` });
-          return;
-        }
-        const cookieStr = collectCookiePairsFromHeaders(upstream.headers);
-        const ckToken = cookieStr ? Buffer.from(cookieStr, 'utf8').toString('base64url') : '';
-        const html = await upstream.text();
-        const optMatch = html.match(/data-options="([^"]+)"/i) || html.match(/data-options='([^']+)'/i);
-        if (!optMatch) {
-          res.status(404).json({ ok: false, error: 'OK.ru player metadata not found' });
-          return;
-        }
-        const optionsObj = JSON.parse(decodeEntities(optMatch[1])) as Record<string, unknown>;
-        const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
-        let metadata: Record<string, unknown> | null = null;
-        if (typeof flashvars.metadata === 'string' && flashvars.metadata.trim()) {
-          metadata = JSON.parse(flashvars.metadata) as Record<string, unknown>;
-        } else if (flashvars.metadata && typeof flashvars.metadata === 'object') {
-          metadata = flashvars.metadata as Record<string, unknown>;
-        }
-        if (!metadata && typeof flashvars.metadataUrl === 'string' && flashvars.metadataUrl.startsWith('http')) {
-          const metaResp = await fetch(flashvars.metadataUrl, {
-            method: 'POST',
+        let cookieStr = '';
+        let ckToken = '';
+        let payload: Record<string, unknown> | null = null;
+
+        // Tier 1: Desktop Embed Scrape
+        try {
+          const upstream = await fetchWithExtractTimeout(embedUrl, {
             headers: {
               'User-Agent': OKRU_DESKTOP_UA,
-              Referer: embedUrl,
-              ...(cookieStr ? { Cookie: cookieStr } : {}),
+              Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.9',
+              Referer: 'https://ok.ru/',
             },
           });
-          if (metaResp.ok) {
-            metadata = (await metaResp.json()) as Record<string, unknown>;
+          if (upstream.ok) {
+            cookieStr = collectCookiePairsFromHeaders(upstream.headers);
+            ckToken = cookieStr ? Buffer.from(cookieStr, 'utf8').toString('base64url') : '';
+            const html = await upstream.text();
+            let metadata = parseOkMetaFromHtmlServer(html);
+            if (!metadata) {
+              const metaUrl = parseOkMetaUrlFromHtmlServer(html);
+              if (metaUrl) {
+                const metaResp = await fetchWithExtractTimeout(metaUrl, {
+                  method: 'POST',
+                  headers: {
+                    'User-Agent': OKRU_DESKTOP_UA,
+                    Referer: embedUrl,
+                    ...(cookieStr ? { Cookie: cookieStr } : {}),
+                  },
+                });
+                if (metaResp.ok) {
+                  metadata = (await metaResp.json()) as Record<string, unknown>;
+                }
+              }
+            }
+            if (metadata) {
+              payload = buildOkPayloadServer(okId, metadata, ckToken);
+            }
+          }
+        } catch {
+          // Fall through to Tier 2
+        }
+
+        // Tier 2: Direct OK Metadata API Fallback
+        if (!payload) {
+          try {
+            const apiResp = await fetchWithExtractTimeout(`https://ok.ru/dk?cmd=videoPlayerMetadata&mid=${okId}`, {
+              method: 'POST',
+              headers: {
+                'User-Agent': OKRU_DESKTOP_UA,
+                Referer: embedUrl,
+                Origin: 'https://ok.ru',
+                'X-Requested-With': 'XMLHttpRequest',
+                Accept: 'application/json, text/plain, */*',
+                ...(cookieStr ? { Cookie: cookieStr } : {}),
+              },
+            });
+            if (apiResp.ok) {
+              const apiCookies = collectCookiePairsFromHeaders(apiResp.headers);
+              const mergedCookies = [cookieStr, apiCookies].filter(Boolean).join('; ');
+              const mergedCk = mergedCookies ? Buffer.from(mergedCookies, 'utf8').toString('base64url') : ckToken;
+              const apiMeta = (await apiResp.json()) as Record<string, unknown>;
+              payload = buildOkPayloadServer(okId, apiMeta, mergedCk);
+            }
+          } catch {
+            // Fall through to Tier 3
           }
         }
-        if (!metadata) {
-          res.status(404).json({ ok: false, error: 'OK.ru flashvars metadata unavailable' });
+
+        // Tier 3: Mobile Page Fallback
+        if (!payload) {
+          try {
+            const mobResp = await fetchWithExtractTimeout(`https://m.ok.ru/video/${okId}`, {
+              headers: {
+                'User-Agent': OKRU_MOBILE_UA,
+                Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.9',
+                Referer: 'https://m.ok.ru/',
+              },
+            });
+            if (mobResp.ok) {
+              const mobCookies = collectCookiePairsFromHeaders(mobResp.headers);
+              const mergedCookies = [mobCookies, cookieStr].filter(Boolean).join('; ');
+              const mergedCk = mergedCookies ? Buffer.from(mergedCookies, 'utf8').toString('base64url') : ckToken;
+              const mobHtml = await mobResp.text();
+              const mobMeta = parseOkMetaFromHtmlServer(mobHtml);
+              if (mobMeta) {
+                payload = buildOkPayloadServer(okId, mobMeta, mergedCk);
+              }
+            }
+          } catch {
+            // All tiers exhausted
+          }
+        }
+
+        if (!payload) {
+          res.status(502).json({ ok: false, error: 'Stream node temporarily busy. Please retry.' });
           return;
         }
 
-        const hlsManifestUrl =
-          (typeof metadata.hlsManifestUrl === 'string' && metadata.hlsManifestUrl) ||
-          (typeof metadata.ondemandHls === 'string' && metadata.ondemandHls) ||
-          (typeof metadata.hlsMasterPlaylistUrl === 'string' && metadata.hlsMasterPlaylistUrl) ||
-          '';
-
-        const rawVideos = Array.isArray(metadata.videos) ? metadata.videos : [];
-        const streams: Array<{ quality: string; label: string; height: number; mbPerMin: number; url: string; proxiedUrl: string }> = [];
-        const seenQ = new Set<string>();
-        for (const item of rawVideos) {
-          if (!item || typeof item !== 'object') continue;
-          const rec = item as Record<string, unknown>;
-          const u = typeof rec.url === 'string' ? rec.url.trim() : '';
-          const nm = typeof rec.name === 'string' ? rec.name.trim() : '';
-          if (!u || !/^https?:\/\//i.test(u)) continue;
-          const mapped = mapOkStreamQuality(nm);
-          if (seenQ.has(mapped.quality)) continue;
-          seenQ.add(mapped.quality);
-          streams.push({
-            quality: mapped.quality,
-            label: mapped.label,
-            height: mapped.height,
-            mbPerMin: mapped.mbPerMin,
-            url: u,
-            proxiedUrl: buildVideoProxyUrl(u, ckToken, 'https://ok.ru/'),
-          });
-        }
-        streams.sort((a, b) => b.height - a.height);
-
-        if (streams.length === 0 && !hlsManifestUrl) {
-          res.status(404).json({ ok: false, error: 'No playable MP4 or HLS stream found on OK.ru' });
-          return;
-        }
-
-        const movieObj = (metadata.movie as Record<string, unknown> | undefined) || {};
-        const payload = {
-          ok: true,
-          provider: 'okru',
-          id: okId,
-          title: typeof movieObj.title === 'string' ? movieObj.title : '',
-          hlsUrl: hlsManifestUrl || undefined,
-          proxiedHlsUrl: hlsManifestUrl ? buildVideoProxyUrl(hlsManifestUrl, ckToken, 'https://ok.ru/') : undefined,
-          streams,
-        };
         if (cacheKey) {
           okruExtractionCache.set(cacheKey, { expiresAt: Date.now() + 300_000, payload });
         }
@@ -1976,16 +2077,22 @@ async function startServer(): Promise<void> {
       const vkMatch = rawUrl.match(/(?:vk\.com|vkvideo\.ru)\/video(-?\d+)_(\d+)/i);
       if (vkMatch) {
         const embedUrl = `https://vk.com/video_ext.php?oid=${vkMatch[1]}&id=${vkMatch[2]}&hd=2`;
-        const upstream = await fetch(embedUrl, {
-          headers: {
-            'User-Agent': OKRU_DESKTOP_UA,
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-            Referer: 'https://vk.com/',
-          },
-        });
+        let upstream: globalThis.Response;
+        try {
+          upstream = await fetchWithExtractTimeout(embedUrl, {
+            headers: {
+              'User-Agent': OKRU_DESKTOP_UA,
+              Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.9',
+              Referer: 'https://vk.com/',
+            },
+          });
+        } catch {
+          res.status(502).json({ ok: false, error: 'Stream node temporarily busy. Please retry.' });
+          return;
+        }
         if (!upstream.ok) {
-          res.status(502).json({ ok: false, error: `VK returned status ${upstream.status}` });
+          res.status(502).json({ ok: false, error: 'Stream node temporarily busy. Please retry.' });
           return;
         }
         const cookieStr = collectCookiePairsFromHeaders(upstream.headers);
@@ -2025,7 +2132,7 @@ async function startServer(): Promise<void> {
         const hlsUrl = hlsMatch?.[1] ? hlsMatch[1].replace(/\\\//g, '/').replace(/\\u0026/g, '&') : '';
 
         if (streams.length === 0 && !hlsUrl) {
-          res.status(404).json({ ok: false, error: 'No direct MP4/HLS streams exposed on VK' });
+          res.status(404).json({ ok: false, error: 'Stream node temporarily busy. Please retry.' });
           return;
         }
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -2041,9 +2148,9 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      res.status(400).json({ ok: false, error: 'Unsupported OK.ru or VK video URL' });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Extractor error' });
+      res.status(400).json({ ok: false, error: rawUrl ? 'Unsupported stream source' : 'Missing stream parameters' });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Stream node temporarily busy. Please retry.' });
     }
   });
 
@@ -2926,11 +3033,19 @@ async function startServer(): Promise<void> {
         }
       }
 
-      const upstream = await fetch(parsed.toString(), {
-        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-        headers,
-        redirect: 'follow',
-      });
+      const upstreamController = new AbortController();
+      const upstreamTimer = setTimeout(() => upstreamController.abort(), 15000);
+      let upstream: globalThis.Response;
+      try {
+        upstream = await fetch(parsed.toString(), {
+          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+          headers,
+          redirect: 'follow',
+          signal: upstreamController.signal,
+        });
+      } finally {
+        clearTimeout(upstreamTimer);
+      }
       if (!upstream.ok && upstream.status !== 206) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
@@ -3009,7 +3124,7 @@ async function startServer(): Promise<void> {
       res.status(upstream.status);
       res.setHeader('Content-Type', ct);
       res.setHeader('X-Accel-Buffering', 'no');
-      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Cache-Control', !audioTrackParam ? 'public, max-age=3600, s-maxage=3600' : 'private, max-age=300');
       const contentRange = upstream.headers.get('content-range');
       if (contentRange) res.setHeader('Content-Range', contentRange);
       const contentLength = upstream.headers.get('content-length');
@@ -3615,9 +3730,12 @@ async function startServer(): Promise<void> {
       return rawStatus?.trim();
     };
 
-    const episodes: Record<number, { title?: string; summary?: string; runtimeMin?: number; stillUrl?: string }> = {};
+    const episodes: Record<number, { title?: string; summary?: string; runtimeMin?: number; stillUrl?: string; rating?: number }> = {};
     let seriesMeta:
       | {
+          officialTitle?: string;
+          posterUrl?: string;
+          backdropUrl?: string;
           rating?: number;
           voteCount?: number;
           status?: string;
@@ -3628,6 +3746,7 @@ async function startServer(): Promise<void> {
           releaseYear?: number;
           director?: string;
           cast?: string[];
+          castProfiles?: Array<{ name: string; photoUrl?: string; character?: string }>;
           source: 'tmdb' | 'tvmaze' | 'fallback';
           updatedAt: number;
         }
@@ -3680,10 +3799,11 @@ async function startServer(): Promise<void> {
                   status?: string;
                   runtime?: number;
                   release_date?: string;
+                  poster_path?: string;
                   backdrop_path?: string;
                   genres?: Array<{ name?: string }>;
                   credits?: {
-                    cast?: Array<{ name?: string }>;
+                    cast?: Array<{ name?: string; profile_path?: string; character?: string }>;
                     crew?: Array<{ name?: string; job?: string }>;
                   };
                 };
@@ -3691,12 +3811,20 @@ async function startServer(): Promise<void> {
                 const directorName = mJson.credits?.crew?.find(
                   (c) => (c.job || '').toLowerCase() === 'director' && c.name
                 )?.name;
-                const castList = (mJson.credits?.cast || [])
-                  .map((c) => c.name?.trim())
-                  .filter((n): n is string => Boolean(n))
-                  .slice(0, 8);
+                const rawCast = (mJson.credits?.cast || []).filter((c) => Boolean(c.name?.trim())).slice(0, 8);
+                const castList = rawCast.map((c) => c.name!.trim());
+                const castProfiles = rawCast.map((c) => ({
+                  name: c.name!.trim(),
+                  photoUrl: c.profile_path ? `https://image.tmdb.org/t/p/w300${c.profile_path}` : undefined,
+                  character: c.character?.trim() || undefined,
+                }));
                 const parsedYear = mJson.release_date ? parseInt(mJson.release_date.slice(0, 4), 10) : undefined;
                 seriesMeta = {
+                  officialTitle: mJson.title?.trim() || undefined,
+                  posterUrl: mJson.poster_path ? `https://image.tmdb.org/t/p/w500${mJson.poster_path}` : undefined,
+                  backdropUrl: mJson.backdrop_path
+                    ? `https://image.tmdb.org/t/p/w1280${mJson.backdrop_path}`
+                    : undefined,
                   rating:
                     typeof mJson.vote_average === 'number' && mJson.vote_average > 0
                       ? Math.round(mJson.vote_average * 10) / 10
@@ -3714,6 +3842,7 @@ async function startServer(): Promise<void> {
                   releaseYear: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
                   director: directorName?.trim() || undefined,
                   cast: castList.length > 0 ? castList : undefined,
+                  castProfiles: castProfiles.length > 0 ? castProfiles : undefined,
                   source: 'tmdb',
                   updatedAt: Date.now(),
                 };
@@ -3724,6 +3853,7 @@ async function startServer(): Promise<void> {
                   stillUrl: mJson.backdrop_path
                     ? `https://image.tmdb.org/t/p/w780${mJson.backdrop_path}`
                     : undefined,
+                  rating: seriesMeta.rating,
                 };
                 res.setHeader('Cache-Control', 'public, max-age=43200');
                 res.status(200).json({ ok: true, source: 'tmdb', seriesMeta, episodes });
@@ -3749,6 +3879,7 @@ async function startServer(): Promise<void> {
               ]);
               if (dRes.ok) {
                 const tvJson = (await dRes.json()) as {
+                  name?: string;
                   overview?: string;
                   vote_average?: number;
                   vote_count?: number;
@@ -3756,10 +3887,12 @@ async function startServer(): Promise<void> {
                   number_of_episodes?: number;
                   episode_run_time?: number[];
                   first_air_date?: string;
+                  poster_path?: string;
+                  backdrop_path?: string;
                   genres?: Array<{ name?: string }>;
                   created_by?: Array<{ name?: string }>;
                   credits?: {
-                    cast?: Array<{ name?: string }>;
+                    cast?: Array<{ name?: string; profile_path?: string; character?: string }>;
                     crew?: Array<{ name?: string; job?: string; department?: string }>;
                   };
                 };
@@ -3771,12 +3904,20 @@ async function startServer(): Promise<void> {
                         (c.department || '').toLowerCase() === 'directing') &&
                       c.name
                   )?.name;
-                const castList = (tvJson.credits?.cast || [])
-                  .map((c) => c.name?.trim())
-                  .filter((n): n is string => Boolean(n))
-                  .slice(0, 8);
+                const rawCast = (tvJson.credits?.cast || []).filter((c) => Boolean(c.name?.trim())).slice(0, 8);
+                const castList = rawCast.map((c) => c.name!.trim());
+                const castProfiles = rawCast.map((c) => ({
+                  name: c.name!.trim(),
+                  photoUrl: c.profile_path ? `https://image.tmdb.org/t/p/w300${c.profile_path}` : undefined,
+                  character: c.character?.trim() || undefined,
+                }));
                 const parsedYear = tvJson.first_air_date ? parseInt(tvJson.first_air_date.slice(0, 4), 10) : undefined;
                 seriesMeta = {
+                  officialTitle: tvJson.name?.trim() || undefined,
+                  posterUrl: tvJson.poster_path ? `https://image.tmdb.org/t/p/w500${tvJson.poster_path}` : undefined,
+                  backdropUrl: tvJson.backdrop_path
+                    ? `https://image.tmdb.org/t/p/w1280${tvJson.backdrop_path}`
+                    : undefined,
                   rating:
                     typeof tvJson.vote_average === 'number' && tvJson.vote_average > 0
                       ? Math.round(tvJson.vote_average * 10) / 10
@@ -3799,6 +3940,7 @@ async function startServer(): Promise<void> {
                   releaseYear: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
                   director: creatorName?.trim() || undefined,
                   cast: castList.length > 0 ? castList : undefined,
+                  castProfiles: castProfiles.length > 0 ? castProfiles : undefined,
                   source: 'tmdb',
                   updatedAt: Date.now(),
                 };
@@ -3811,6 +3953,7 @@ async function startServer(): Promise<void> {
                     overview?: string;
                     runtime?: number;
                     still_path?: string;
+                    vote_average?: number;
                   }>;
                 };
                 for (const ep of epJson.episodes || []) {
@@ -3822,6 +3965,10 @@ async function startServer(): Promise<void> {
                     runtimeMin:
                       typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
                     stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
+                    rating:
+                      typeof ep.vote_average === 'number' && ep.vote_average > 0
+                        ? Math.round(ep.vote_average * 10) / 10
+                        : undefined,
                   };
                 }
               }
@@ -3839,12 +3986,14 @@ async function startServer(): Promise<void> {
         try {
           interface ServerTvMazeJson {
             id?: number;
+            name?: string;
             status?: string;
             runtime?: number;
             averageRuntime?: number;
             premiered?: string;
             genres?: string[];
             summary?: string;
+            image?: { medium?: string; original?: string };
             rating?: { average?: number | null };
             _embedded?: {
               episodes?: Array<{
@@ -3854,12 +4003,17 @@ async function startServer(): Promise<void> {
                 summary?: string;
                 runtime?: number;
                 image?: { medium?: string; original?: string };
+                rating?: { average?: number | null };
+              }>;
+              cast?: Array<{
+                person?: { name?: string; image?: { medium?: string; original?: string } };
+                character?: { name?: string };
               }>;
             };
           }
           let showJson: ServerTvMazeJson | null = null;
           const tvRes = await fetch(
-            `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed=episodes`,
+            `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed[]=episodes&embed[]=cast`,
             { signal: controller.signal }
           );
           if (tvRes.ok) {
@@ -3873,7 +4027,7 @@ async function startServer(): Promise<void> {
               const fuzzyArr = (await fuzzyRes.json()) as Array<{ show?: { id?: number } }>;
               const matchedId = fuzzyArr?.[0]?.show?.id;
               if (matchedId) {
-                const detRes = await fetch(`https://api.tvmaze.com/shows/${matchedId}?embed=episodes`, {
+                const detRes = await fetch(`https://api.tvmaze.com/shows/${matchedId}?embed[]=episodes&embed[]=cast`, {
                   signal: controller.signal,
                 });
                 if (detRes.ok) showJson = (await detRes.json()) as ServerTvMazeJson;
@@ -3899,10 +4053,28 @@ async function startServer(): Promise<void> {
                 summary: summaryText || undefined,
                 runtimeMin: runtimeVal,
                 stillUrl: ep.image?.medium || ep.image?.original || undefined,
+                rating:
+                  typeof ep.rating?.average === 'number' && ep.rating.average > 0
+                    ? Math.round(ep.rating.average * 10) / 10
+                    : undefined,
               };
             }
+            const mzRawCast = (showJson._embedded?.cast || [])
+              .filter((c) => Boolean(c.person?.name?.trim()))
+              .slice(0, 8);
+            const mzCastList = mzRawCast.map((c) => c.person!.name!.trim());
+            const mzCastProfiles = mzRawCast.map((c) => ({
+              name: c.person!.name!.trim(),
+              photoUrl: c.person?.image?.medium || c.person?.image?.original || undefined,
+              character: c.character?.name?.trim() || undefined,
+            }));
+            const mzPoster = showJson.image?.medium || showJson.image?.original || undefined;
+            const mzBackdrop = showJson.image?.original || showJson.image?.medium || undefined;
             const mzYear = showJson.premiered ? parseInt(showJson.premiered.slice(0, 4), 10) : undefined;
             seriesMeta = {
+              officialTitle: showJson.name?.trim() || undefined,
+              posterUrl: mzPoster,
+              backdropUrl: mzBackdrop,
               rating:
                 typeof showJson.rating?.average === 'number' && showJson.rating.average > 0
                   ? Math.round(showJson.rating.average * 10) / 10
@@ -3918,6 +4090,8 @@ async function startServer(): Promise<void> {
               genres: Array.isArray(showJson.genres) ? showJson.genres.filter(Boolean) : undefined,
               synopsis: showJson.summary ? stripHtmlPlainText(showJson.summary) : undefined,
               releaseYear: mzYear && !Number.isNaN(mzYear) ? mzYear : undefined,
+              cast: mzCastList.length > 0 ? mzCastList : undefined,
+              castProfiles: mzCastProfiles.length > 0 ? mzCastProfiles : undefined,
               source: 'tvmaze',
               updatedAt: Date.now(),
             };

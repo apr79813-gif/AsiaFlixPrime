@@ -285,6 +285,12 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             'bg-gradient-to-r from-[#e50914] to-[#ff2a5f] text-white border border-red-400/50 shadow-[0_2px_10px_rgba(229,9,20,0.6)] font-extrabold',
         };
 
+  const displayTitle = drama.title?.trim() || liveMeta?.title || liveMeta?.officialTitle || 'Untitled';
+  const displayYear =
+    drama.releaseYear && drama.releaseYear > 0
+      ? drama.releaseYear
+      : liveMeta?.releaseYear || '';
+
   // Strict Card Status Pill: strictly 'Completed', 'Ongoing', or 'Coming Soon' (<= 12 chars)
   const smartPosterStatusText: 'Completed' | 'Ongoing' | 'Coming Soon' = (() => {
     if (isComingSoonActive) return 'Coming Soon';
@@ -292,6 +298,12 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
     const combinedStat = `${drama.status || ''} ${drama.statusText || ''}`.toLowerCase();
     if (combinedStat.includes('coming') || combinedStat.includes('upcoming')) return 'Coming Soon';
     if (combinedStat.includes('complete')) return 'Completed';
+    if (!combinedStat.trim() && liveMeta?.status) {
+      const liveStat = liveMeta.status.toLowerCase();
+      if (liveStat.includes('coming') || liveStat.includes('soon')) return 'Coming Soon';
+      if (liveStat.includes('complete') || liveStat.includes('ended')) return 'Completed';
+      return 'Ongoing';
+    }
     return 'Ongoing';
   })();
 
@@ -301,17 +313,22 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
     drama.heroBanner2,
     drama.heroBanner,
     drama.backdrop,
+    liveMeta?.posterUrl,
+    liveMeta?.backdropUrl,
   ];
 
   const categoryLabel = drama.category;
   const ageInfo = getAgeRatingMeta(drama.ageRating);
+  const resolvedTotalEp = drama.totalEpisodes || drama.episodes.length || liveMeta?.totalEpisodes || 16;
   const detailsDisplay = drama.details
     ? isMovie || drama.details.includes(':')
       ? `⏱️ ${drama.details}`
       : `🎬 ${drama.details}`
     : isMovie
-    ? '⏱️ Full Movie'
-    : `🎬 ${drama.totalEpisodes || drama.episodes.length || 16} Episodes`;
+    ? liveMeta?.runtimeMin
+      ? `⏱️ ${liveMeta.runtimeMin}m Full Movie`
+      : '⏱️ Full Movie'
+    : `🎬 ${resolvedTotalEp} Episodes`;
 
   const inlineScheduleHint =
     drama.activeTrackSchedules && drama.activeTrackSchedules.length > 0
@@ -353,7 +370,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
         {!posterExhausted ? (
           <SmartImage
             urls={posterCandidateUrls}
-            alt={drama.title}
+            alt={displayTitle}
             wsrvSuffix="&w=500&h=750&fit=cover&output=webp&n=-1"
             className="w-full h-full object-cover object-center block opacity-100 group-hover:scale-105 transition-transform duration-500"
             loading="lazy"
@@ -364,10 +381,10 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
                   AsiaFlix Prime
                 </span>
                 <span className="text-sm sm:text-base font-black text-white leading-snug line-clamp-3">
-                  {drama.title}
+                  {displayTitle}
                 </span>
-                {drama.releaseYear && (
-                  <span className="text-[11px] font-bold text-[#ff4d6d] mt-1">{drama.releaseYear}</span>
+                {displayYear && (
+                  <span className="text-[11px] font-bold text-[#ff4d6d] mt-1">{displayYear}</span>
                 )}
               </div>
             )}
@@ -378,10 +395,10 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               AsiaFlix Prime
             </span>
             <span className="text-sm sm:text-base font-black text-white leading-snug line-clamp-3">
-              {drama.title}
+              {displayTitle}
             </span>
-            {drama.releaseYear && (
-              <span className="text-[11px] font-bold text-[#ff4d6d] mt-1">{drama.releaseYear}</span>
+            {displayYear && (
+              <span className="text-[11px] font-bold text-[#ff4d6d] mt-1">{displayYear}</span>
             )}
           </div>
         )}
@@ -589,9 +606,9 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             className={`text-white truncate group-hover:text-[#ff2b54] transition-colors cursor-pointer ${
               effectiveIsPhone ? 'text-[22px] font-black leading-snug' : 'text-[13.5px] font-extrabold leading-tight'
             }`}
-            title={drama.title}
+            title={displayTitle}
           >
-            {drama.title}
+            {displayTitle}
           </h3>
 
           {/* Row 2: Clean Dot-Separated OTT Metadata Line with Color-Coded Age Rating */}
@@ -601,8 +618,12 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             }`}
           >
             <span className="text-zinc-200 truncate">{categoryLabel}</span>
-            <span className="shrink-0">•</span>
-            <span className="shrink-0">{drama.releaseYear}</span>
+            {displayYear ? (
+              <>
+                <span className="shrink-0">•</span>
+                <span className="shrink-0">{displayYear}</span>
+              </>
+            ) : null}
             <span className="shrink-0">•</span>
             {ageInfo.is18Plus ? (
               <AdultsOnlyBadge size={effectiveIsPhone ? 'md' : 'xs'} />

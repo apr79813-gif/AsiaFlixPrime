@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Dices,
   Globe,
+  X,
 } from 'lucide-react';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
@@ -22,6 +23,7 @@ import {
   getPosterTitleStyleClass,
   FollowedSeriesLocalEntry,
   useLiveSeriesMeta,
+  getCachedLiveSeriesMeta,
   formatLiveRatingNumber,
 } from '../services/vipPlayerHelper';
 import { isMovieContent } from '../services/urlHelper';
@@ -55,9 +57,31 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   const [posterExhausted, setPosterExhausted] = useState(false);
   const liveMeta = useLiveSeriesMeta(drama);
 
+  const displayTitle = drama.title?.trim() || liveMeta?.title || liveMeta?.officialTitle || 'Untitled';
+  const displayYear =
+    drama.releaseYear && drama.releaseYear > 0
+      ? drama.releaseYear
+      : liveMeta?.releaseYear || '';
+
   const posterCandidateUrls = useMemo(
-    () => [drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop],
-    [drama.poster, drama.thumbnailUrl, drama.heroBanner2, drama.heroBanner, drama.backdrop]
+    () => [
+      drama.poster,
+      drama.thumbnailUrl,
+      drama.heroBanner2,
+      drama.heroBanner,
+      drama.backdrop,
+      liveMeta?.posterUrl,
+      liveMeta?.backdropUrl,
+    ],
+    [
+      drama.poster,
+      drama.thumbnailUrl,
+      drama.heroBanner2,
+      drama.heroBanner,
+      drama.backdrop,
+      liveMeta?.posterUrl,
+      liveMeta?.backdropUrl,
+    ]
   );
 
   useEffect(() => {
@@ -123,17 +147,17 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
         {!posterExhausted ? (
           <SmartImage
             urls={posterCandidateUrls}
-            alt={drama.title}
+            alt={displayTitle}
             wsrvSuffix="&w=500&h=750&fit=cover&output=webp&n=-1"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             onAllFailed={() => setPosterExhausted(true)}
             renderFallback={() => (
               <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#13070e] to-[#2b1a06] flex flex-col items-center justify-center p-3 text-center">
                 <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300/90 mb-1.5">
-                  {drama.releaseYear || '2026'}
+                  {displayYear || '2026'}
                 </span>
                 <span className="text-xs font-extrabold text-white line-clamp-3 leading-snug drop-shadow">
-                  {drama.title}
+                  {displayTitle}
                 </span>
               </div>
             )}
@@ -141,10 +165,10 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#13070e] to-[#2b1a06] flex flex-col items-center justify-center p-3 text-center">
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300/90 mb-1.5">
-              {drama.releaseYear || '2026'}
+              {displayYear || '2026'}
             </span>
             <span className="text-xs font-extrabold text-white line-clamp-3 leading-snug drop-shadow">
-              {drama.title}
+              {displayTitle}
             </span>
           </div>
         )}
@@ -218,10 +242,11 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
 
       <div className="p-2 flex flex-col gap-0.5 min-w-0">
         <h3 className="text-xs sm:text-[13px] font-bold text-white line-clamp-2 leading-tight group-hover:text-[#ff1e56] transition-colors">
-          {drama.title}
+          {displayTitle}
         </h3>
         <p className="text-[10px] text-zinc-400 truncate">
-          {drama.category} · {drama.releaseYear}
+          {drama.category}
+          {displayYear ? ` · ${displayYear}` : ''}
         </p>
       </div>
     </article>
@@ -238,6 +263,7 @@ interface AppCatalogRowProps {
   isWatchlisted: (id: string) => boolean;
   showProgressBar?: boolean;
   seeAllAction?: () => void;
+  onViewAll?: (payload: { title: string; dramas: DramaItem[]; rowAudio?: 'hindi' | 'fandub' | 'orig' }) => void;
   rowAudio?: 'hindi' | 'fandub' | 'orig';
 }
 
@@ -251,6 +277,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
   isWatchlisted,
   showProgressBar = false,
   seeAllAction,
+  onViewAll,
   rowAudio,
 }) => {
   const uniqueList = useMemo(() => {
@@ -275,20 +302,20 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
             <p className="text-[11px] sm:text-xs text-zinc-400 truncate">{subtitle}</p>
           )}
         </div>
-        {seeAllAction ? (
-          <button
-            type="button"
-            onClick={seeAllAction}
-            className="inline-flex items-center gap-0.5 text-xs font-bold text-[#ff1e56] hover:text-[#ff7a00] shrink-0 cursor-pointer"
-          >
-            <span>See All</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        ) : (
-          <span className="text-[11px] font-semibold text-zinc-400 shrink-0 tabular-nums">
-            {uniqueList.length}
-          </span>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (seeAllAction) {
+              seeAllAction();
+            } else {
+              onViewAll?.({ title, dramas: uniqueList, rowAudio });
+            }
+          }}
+          className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-[#e50914]/20 border border-white/15 hover:border-[#ff1e56]/60 text-[11px] font-extrabold text-[#ff4d6d] hover:text-white shrink-0 cursor-pointer transition-all"
+        >
+          <span>View All ({uniqueList.length})</span>
+          <ChevronRight className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-2 snap-x">
@@ -434,10 +461,51 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 }) => {
   const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
+  const [expandedRow, setExpandedRow] = useState<{
+    title: string;
+    dramas: DramaItem[];
+    rowAudio?: 'hindi' | 'fandub' | 'orig';
+  } | null>(null);
+  const [expandedSearch, setExpandedSearch] = useState('');
+  const [expandedSort, setExpandedSort] = useState<'all' | 'top_rated' | 'latest'>('all');
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
   const touchStartXRef = useRef<number | null>(null);
+
+  const openCategoryExplorer = (payload: {
+    title: string;
+    dramas: DramaItem[];
+    rowAudio?: 'hindi' | 'fandub' | 'orig';
+  }) => {
+    setExpandedSearch('');
+    setExpandedSort('all');
+    setExpandedRow(payload);
+  };
+
+  const expandedExplorerDramas = useMemo(() => {
+    if (!expandedRow) return [];
+    const q = expandedSearch.trim().toLowerCase();
+    let list = expandedRow.dramas.filter((d) => {
+      if (!q) return true;
+      const hay = `${d.title} ${d.category} ${d.subCategory || ''} ${d.releaseYear || ''} ${(d.tags || []).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+    if (expandedSort === 'top_rated') {
+      list = [...list].sort((a, b) => {
+        const ra = Number(getCachedLiveSeriesMeta(a.title, a.releaseYear)?.rating || a.rating || 0);
+        const rb = Number(getCachedLiveSeriesMeta(b.title, b.releaseYear)?.rating || b.rating || 0);
+        return rb - ra;
+      });
+    } else if (expandedSort === 'latest') {
+      list = [...list].sort((a, b) => {
+        const ya = Number(getCachedLiveSeriesMeta(a.title, a.releaseYear)?.releaseYear || a.releaseYear || 0);
+        const yb = Number(getCachedLiveSeriesMeta(b.title, b.releaseYear)?.releaseYear || b.releaseYear || 0);
+        return yb - ya;
+      });
+    }
+    return list;
+  }, [expandedRow, expandedSearch, expandedSort]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -909,6 +977,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                             heroDrama.backdrop,
                             heroDrama.poster,
                             activeSlide.posterUrl,
+                            liveHeroMeta?.backdropUrl,
+                            liveHeroMeta?.posterUrl,
                           ]
                         : [
                             activeSlide.backdropUrl,
@@ -919,6 +989,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                             heroDrama.thumbnailUrl,
                             heroDrama.poster,
                             activeSlide.posterUrl,
+                            liveHeroMeta?.backdropUrl,
+                            liveHeroMeta?.posterUrl,
                           ]
                     }
                     alt={activeSlide.title}
@@ -960,7 +1032,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                         heroDrama
                       )}`}
                     >
-                      {heroDrama.title}
+                      {heroDrama.title || liveHeroMeta?.title || liveHeroMeta?.officialTitle}
                     </h1>
 
                     {heroMetaParts && (
@@ -1162,21 +1234,30 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               onToggleWatchlist={onToggleWatchlist}
               isWatchlisted={isWatchlisted}
               seeAllAction={onOpenWatchlist}
+              onViewAll={openCategoryExplorer}
             />
           )}
 
-          {/* 4. Top 10 Trending Spotlight Strip (Middle Browse Categories removed cleanly) */}
+          {/* 4. Top 10 Trending Spotlight Strip */}
           {top10Spotlight.length > 0 && (
             <section id="app-sec-trending" className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <div>
-                  <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
                     {t('top10Trending')}
                   </h2>
-                  <p className="text-[11px] sm:text-xs text-zinc-400">
+                  <p className="text-[11px] sm:text-xs text-zinc-400 truncate">
                     Most-watched series right now on AsiaFlix Prime
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => openCategoryExplorer({ title: t('top10Trending'), dramas: top10Spotlight })}
+                  className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-[#e50914]/20 border border-white/15 hover:border-[#ff1e56]/60 text-[11px] font-extrabold text-[#ff4d6d] hover:text-white shrink-0 cursor-pointer transition-all"
+                >
+                  <span>View All ({top10Spotlight.length})</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
 
               <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-2 snap-x">
@@ -1219,6 +1300,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1229,6 +1311,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
             rowAudio="hindi"
           />
 
@@ -1239,6 +1322,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1248,6 +1332,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1257,6 +1342,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1266,6 +1352,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
             rowAudio="fandub"
           />
 
@@ -1276,6 +1363,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
             rowAudio="orig"
           />
 
@@ -1286,6 +1374,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1295,6 +1384,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1304,6 +1394,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1313,6 +1404,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
 
           <AppCatalogRow
@@ -1322,8 +1414,101 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onSelectDrama={onSelectDrama}
             onToggleWatchlist={onToggleWatchlist}
             isWatchlisted={isWatchlisted}
+            onViewAll={openCategoryExplorer}
           />
         </>
+      )}
+
+      {/* Full-Screen Frosted Category Explorer Grid Modal */}
+      {expandedRow && (
+        <div
+          className="fixed inset-0 z-[100060] bg-black/88 backdrop-blur-2xl flex flex-col overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="shrink-0 bg-[#0b0c12]/90 border-b border-white/15 px-3 sm:px-6 py-3 space-y-2.5">
+            <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-xl font-black text-white truncate">
+                  {expandedRow.title}
+                </h2>
+                <p className="text-[11px] text-zinc-400 font-semibold">
+                  Showing {expandedExplorerDramas.length} of {expandedRow.dramas.length} titles
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpandedRow(null)}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-[#e50914] text-white border border-white/15 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                aria-label="Close Explorer Grid"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={expandedSearch}
+                  onChange={(e) => setExpandedSearch(e.target.value)}
+                  placeholder={`Search inside ${expandedRow.title}...`}
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs sm:text-sm text-white placeholder-zinc-400 focus:outline-none focus:border-[#ff1e56]"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                {(
+                  [
+                    { id: 'all', label: 'All Titles' },
+                    { id: 'top_rated', label: '⭐ Top Rated' },
+                    { id: 'latest', label: '🆕 Latest' },
+                  ] as const
+                ).map((sortOpt) => (
+                  <button
+                    key={sortOpt.id}
+                    type="button"
+                    onClick={() => setExpandedSort(sortOpt.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap border cursor-pointer transition-all ${
+                      expandedSort === sortOpt.id
+                        ? 'bg-[#e50914] text-white border-red-400/50 shadow-[0_0_12px_rgba(229,9,20,0.4)]'
+                        : 'bg-white/[0.06] text-zinc-300 border-white/15 hover:bg-white/12'
+                    }`}
+                  >
+                    {sortOpt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 pb-24 sm:pb-8">
+            <div className="max-w-[1440px] mx-auto">
+              {expandedExplorerDramas.length === 0 ? (
+                <div className="py-16 text-center rounded-2xl bg-white/[0.04] border border-white/10">
+                  <p className="text-sm font-bold text-zinc-300">No titles match "{expandedSearch}"</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                  {expandedExplorerDramas.map((d) => (
+                    <AppPosterCard
+                      key={`explorer-${expandedRow.title}-${d.id}`}
+                      drama={d}
+                      onSelectDrama={(picked) => {
+                        setExpandedRow(null);
+                        onSelectDrama(picked);
+                      }}
+                      onToggleWatchlist={onToggleWatchlist}
+                      isWatchlisted={isWatchlisted(d.id)}
+                      inGrid={true}
+                      rowAudio={expandedRow.rowAudio}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

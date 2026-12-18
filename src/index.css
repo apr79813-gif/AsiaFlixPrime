@@ -142,7 +142,7 @@
   }
 
   /* Permanent Installed App 6-Button Bottom Nav Spacing (Never overlaps or clips modal content) */
-  html.installed-app-mode:not([data-afp-nav-hidden="true"]) .afp-app-modal-frame {
+  html.installed-app-mode:not([data-afp-nav-hidden="true"]) .afp-app-modal-frame:not(.afp-focus-active) {
     bottom: calc(64px + env(safe-area-inset-bottom)) !important;
     height: auto !important;
     max-height: calc(100dvh - 64px - env(safe-area-inset-bottom)) !important;
@@ -347,7 +347,7 @@
 
 @keyframes afpLaserSweep {
   0% {
-    transform: translateY(-10%);
+    top: -18%;
     opacity: 0;
   }
   12% {
@@ -357,8 +357,17 @@
     opacity: 0.95;
   }
   100% {
-    transform: translateY(110%);
+    top: 105%;
     opacity: 0;
+  }
+}
+
+@keyframes afpShimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
   }
 }
 
@@ -385,7 +394,18 @@
   animation: afpLaserSweep 2.6s ease-in-out infinite;
 }
 
+.animate-afp-shimmer {
+  animation: afpShimmer 2.4s linear infinite;
+}
+
 .animate-afp-pulse-ripple {
   animation: afpPulseRipple 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
+.drm-protected-stage,
+.drm-protected-stage video {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+}

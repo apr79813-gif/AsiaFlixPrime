@@ -6057,8 +6057,15 @@ export const LIVE_SERIES_META_UPDATED_EVENT = 'asiaflix-live-meta-updated';
 const LIVE_META_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const LIVE_META_MISS_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for empty lookup
 
+export interface LiveCastProfile {
+  name: string;
+  photoUrl?: string;
+  character?: string;
+}
+
 export interface LiveSeriesMeta {
   title?: string;
+  officialTitle?: string;
   rating?: number | null;
   voteCount?: number | null;
   popularity?: number | null;
@@ -6066,7 +6073,10 @@ export interface LiveSeriesMeta {
   overview?: string;
   status?: string;
   genres?: string[];
+  director?: string;
+  runtimeMin?: number | null;
   cast?: string[];
+  castProfiles?: LiveCastProfile[];
   posterUrl?: string;
   backdropUrl?: string;
   source?: string;
@@ -6235,15 +6245,29 @@ export async function fetchLiveSeriesMeta(
       }
 
       const normalized: LiveSeriesMeta = {
-        title: typeof seriesMeta.title === 'string' ? seriesMeta.title : title,
+        title:
+          typeof seriesMeta.title === 'string'
+            ? seriesMeta.title
+            : typeof seriesMeta.officialTitle === 'string'
+            ? seriesMeta.officialTitle
+            : title,
+        officialTitle: typeof seriesMeta.officialTitle === 'string' ? seriesMeta.officialTitle : undefined,
         rating: typeof seriesMeta.rating === 'number' && Number.isFinite(seriesMeta.rating) ? seriesMeta.rating : null,
         voteCount: typeof seriesMeta.voteCount === 'number' ? seriesMeta.voteCount : null,
         popularity: typeof seriesMeta.popularity === 'number' ? seriesMeta.popularity : null,
         releaseYear: typeof seriesMeta.releaseYear === 'number' ? seriesMeta.releaseYear : releaseYear ?? null,
-        overview: typeof seriesMeta.overview === 'string' ? seriesMeta.overview : undefined,
+        overview:
+          typeof seriesMeta.overview === 'string'
+            ? seriesMeta.overview
+            : typeof seriesMeta.synopsis === 'string'
+            ? seriesMeta.synopsis
+            : undefined,
         status: typeof seriesMeta.status === 'string' ? seriesMeta.status : undefined,
         genres: Array.isArray(seriesMeta.genres) ? seriesMeta.genres : undefined,
+        director: typeof seriesMeta.director === 'string' ? seriesMeta.director : undefined,
+        runtimeMin: typeof seriesMeta.runtimeMin === 'number' ? seriesMeta.runtimeMin : null,
         cast: Array.isArray(seriesMeta.cast) ? seriesMeta.cast : undefined,
+        castProfiles: Array.isArray(seriesMeta.castProfiles) ? seriesMeta.castProfiles : undefined,
         posterUrl: typeof seriesMeta.posterUrl === 'string' ? seriesMeta.posterUrl : undefined,
         backdropUrl: typeof seriesMeta.backdropUrl === 'string' ? seriesMeta.backdropUrl : undefined,
         source: typeof seriesMeta.source === 'string' ? seriesMeta.source : undefined,

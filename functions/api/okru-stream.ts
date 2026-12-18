@@ -80,68 +80,58 @@ function buildProxyUrl(targetUrl: string, ckToken: string, referer?: string): st
   return `/api/okru-proxy?${qs.toString()}`;
 }
 
-async function extractOkRu(videoId: string): Promise<Response> {
-  const embedUrl = `https://ok.ru/videoembed/${videoId}`;
-  const resp = await fetch(embedUrl, {
-    headers: {
-      'User-Agent': DESKTOP_UA,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-      Referer: 'https://ok.ru/',
-    },
-  });
+const MOBILE_UA =
+  'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+const TIER_TIMEOUT_MS = 10000;
 
-  if (!resp.ok) {
-    return jsonResponse({ ok: false, error: `OK.ru returned status ${resp.status}` }, 502);
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = TIER_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  const cookieStr = collectCookiePairs(resp.headers);
-  const ckToken = toBase64Url(cookieStr);
-  const html = await resp.text();
-
+function parseOkMetadataFromHtml(html: string): Record<string, unknown> | null {
   const optMatch = html.match(/data-options="([^"]+)"/i) || html.match(/data-options='([^']+)'/i);
-  if (!optMatch) {
-    return jsonResponse({ ok: false, error: 'OK.ru player metadata not found (video may be private or removed)' }, 404);
-  }
-
+  if (!optMatch) return null;
   let optionsObj: Record<string, unknown>;
   try {
     optionsObj = JSON.parse(decodeHtmlEntities(optMatch[1]));
   } catch {
-    return jsonResponse({ ok: false, error: 'Failed to parse OK.ru data-options JSON' }, 502);
+    return null;
   }
-
   const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
-  let metadata: Record<string, unknown> | null = null;
-
   if (typeof flashvars.metadata === 'string' && flashvars.metadata.trim()) {
     try {
-      metadata = JSON.parse(flashvars.metadata) as Record<string, unknown>;
+      return JSON.parse(flashvars.metadata) as Record<string, unknown>;
     } catch {
-      metadata = null;
-    }
-  } else if (flashvars.metadata && typeof flashvars.metadata === 'object') {
-    metadata = flashvars.metadata as Record<string, unknown>;
-  }
-
-  if (!metadata && typeof flashvars.metadataUrl === 'string' && flashvars.metadataUrl.startsWith('http')) {
-    const metaResp = await fetch(flashvars.metadataUrl, {
-      method: 'POST',
-      headers: {
-        'User-Agent': DESKTOP_UA,
-        Referer: embedUrl,
-        ...(cookieStr ? { Cookie: cookieStr } : {}),
-      },
-    });
-    if (metaResp.ok) {
-      metadata = (await metaResp.json()) as Record<string, unknown>;
+      return null;
     }
   }
-
-  if (!metadata) {
-    return jsonResponse({ ok: false, error: 'OK.ru flashvars metadata unavailable' }, 404);
+  if (flashvars.metadata && typeof flashvars.metadata === 'object') {
+    return flashvars.metadata as Record<string, unknown>;
   }
+  return null;
+}
 
+function parseOkMetadataUrlFromHtml(html: string): string {
+  const optMatch = html.match(/data-options="([^"]+)"/i) || html.match(/data-options='([^']+)'/i);
+  if (!optMatch) return '';
+  try {
+    const optionsObj = JSON.parse(decodeHtmlEntities(optMatch[1])) as Record<string, unknown>;
+    const flashvars = (optionsObj.flashvars as Record<string, unknown> | undefined) || {};
+    return typeof flashvars.metadataUrl === 'string' && flashvars.metadataUrl.startsWith('http')
+      ? flashvars.metadataUrl
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+function buildOkRuPayload(videoId: string, metadata: Record<string, unknown>, ckToken: string): Response | null {
   const hlsManifestUrl =
     (typeof metadata.hlsManifestUrl === 'string' && metadata.hlsManifestUrl) ||
     (typeof metadata.ondemandHls === 'string' && metadata.ondemandHls) ||
@@ -174,7 +164,7 @@ async function extractOkRu(videoId: string): Promise<Response> {
   streams.sort((a, b) => b.height - a.height);
 
   if (streams.length === 0 && !hlsManifestUrl) {
-    return jsonResponse({ ok: false, error: 'No playable MP4 or HLS stream found on OK.ru' }, 404);
+    return null;
   }
 
   const movieObj = (metadata.movie as Record<string, unknown> | undefined) || {};
@@ -189,19 +179,124 @@ async function extractOkRu(videoId: string): Promise<Response> {
   });
 }
 
+async function extractOkRu(videoId: string): Promise<Response> {
+  const embedUrl = `https://ok.ru/videoembed/${videoId}`;
+  let cookieStr = '';
+  let ckToken = '';
+  let metadata: Record<string, unknown> | null = null;
+
+  // Tier 1: Desktop Embed Scrape
+  try {
+    const resp = await fetchWithTimeout(embedUrl, {
+      headers: {
+        'User-Agent': DESKTOP_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Referer: 'https://ok.ru/',
+      },
+    });
+    if (resp.ok) {
+      cookieStr = collectCookiePairs(resp.headers);
+      ckToken = toBase64Url(cookieStr);
+      const html = await resp.text();
+      metadata = parseOkMetadataFromHtml(html);
+      if (!metadata) {
+        const metaUrl = parseOkMetadataUrlFromHtml(html);
+        if (metaUrl) {
+          const metaResp = await fetchWithTimeout(metaUrl, {
+            method: 'POST',
+            headers: {
+              'User-Agent': DESKTOP_UA,
+              Referer: embedUrl,
+              ...(cookieStr ? { Cookie: cookieStr } : {}),
+            },
+          });
+          if (metaResp.ok) {
+            metadata = (await metaResp.json()) as Record<string, unknown>;
+          }
+        }
+      }
+      if (metadata) {
+        const res = buildOkRuPayload(videoId, metadata, ckToken);
+        if (res) return res;
+      }
+    }
+  } catch {
+    // Fall through to Tier 2
+  }
+
+  // Tier 2: Direct OK Metadata API Fallback
+  try {
+    const apiResp = await fetchWithTimeout(`https://ok.ru/dk?cmd=videoPlayerMetadata&mid=${videoId}`, {
+      method: 'POST',
+      headers: {
+        'User-Agent': DESKTOP_UA,
+        Referer: embedUrl,
+        Origin: 'https://ok.ru',
+        'X-Requested-With': 'XMLHttpRequest',
+        Accept: 'application/json, text/plain, */*',
+        ...(cookieStr ? { Cookie: cookieStr } : {}),
+      },
+    });
+    if (apiResp.ok) {
+      const apiCookies = collectCookiePairs(apiResp.headers);
+      const mergedCookies = [cookieStr, apiCookies].filter(Boolean).join('; ');
+      const mergedCk = toBase64Url(mergedCookies) || ckToken;
+      const apiMeta = (await apiResp.json()) as Record<string, unknown>;
+      const res = buildOkRuPayload(videoId, apiMeta, mergedCk);
+      if (res) return res;
+    }
+  } catch {
+    // Fall through to Tier 3
+  }
+
+  // Tier 3: Mobile Page Fallback
+  try {
+    const mobUrl = `https://m.ok.ru/video/${videoId}`;
+    const mobResp = await fetchWithTimeout(mobUrl, {
+      headers: {
+        'User-Agent': MOBILE_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Referer: 'https://m.ok.ru/',
+      },
+    });
+    if (mobResp.ok) {
+      const mobCookies = collectCookiePairs(mobResp.headers);
+      const mergedCookies = [mobCookies, cookieStr].filter(Boolean).join('; ');
+      const mergedCk = toBase64Url(mergedCookies);
+      const mobHtml = await mobResp.text();
+      const mobMeta = parseOkMetadataFromHtml(mobHtml);
+      if (mobMeta) {
+        const res = buildOkRuPayload(videoId, mobMeta, mergedCk);
+        if (res) return res;
+      }
+    }
+  } catch {
+    // All tiers failed
+  }
+
+  return jsonResponse({ ok: false, error: 'Stream node temporarily busy. Please retry.' }, 502);
+}
+
 async function extractVkVideo(oid: string, id: string): Promise<Response> {
   const embedUrl = `https://vk.com/video_ext.php?oid=${oid}&id=${id}&hd=2`;
-  const resp = await fetch(embedUrl, {
-    headers: {
-      'User-Agent': DESKTOP_UA,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-      Referer: 'https://vk.com/',
-    },
-  });
+  let resp: Response;
+  try {
+    resp = await fetchWithTimeout(embedUrl, {
+      headers: {
+        'User-Agent': DESKTOP_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Referer: 'https://vk.com/',
+      },
+    });
+  } catch {
+    return jsonResponse({ ok: false, error: 'Stream node temporarily busy. Please retry.' }, 502);
+  }
 
   if (!resp.ok) {
-    return jsonResponse({ ok: false, error: `VK returned status ${resp.status}` }, 502);
+    return jsonResponse({ ok: false, error: 'Stream node temporarily busy. Please retry.' }, 502);
   }
 
   const cookieStr = collectCookiePairs(resp.headers);
@@ -245,7 +340,7 @@ async function extractVkVideo(oid: string, id: string): Promise<Response> {
   const hlsUrl = hlsMatch?.[1] ? hlsMatch[1].replace(/\\\//g, '/').replace(/\\u0026/g, '&') : '';
 
   if (streams.length === 0 && !hlsUrl) {
-    return jsonResponse({ ok: false, error: 'No direct MP4/HLS streams exposed in VK response' }, 404);
+    return jsonResponse({ ok: false, error: 'Stream node temporarily busy. Please retry.' }, 404);
   }
 
   return jsonResponse({
@@ -291,7 +386,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     }
 
     if (!rawUrl) {
-      return jsonResponse({ ok: false, error: 'Missing url or id parameter' }, 400);
+      return jsonResponse({ ok: false, error: 'Missing stream parameters' }, 400);
     }
 
     const okMatch = rawUrl.match(/(?:ok\.ru|odnoklassniki\.ru)\/(?:video|videoembed|live)\/(\d+)/i);
@@ -304,10 +399,10 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       return await extractVkVideo(vkMatch[1], vkMatch[2]);
     }
 
-    return jsonResponse({ ok: false, error: 'Unsupported OK.ru or VK video URL' }, 400);
-  } catch (err) {
+    return jsonResponse({ ok: false, error: 'Unsupported stream source' }, 400);
+  } catch {
     return jsonResponse(
-      { ok: false, error: err instanceof Error ? err.message : 'Extractor failure' },
+      { ok: false, error: 'Stream node temporarily busy. Please retry.' },
       500
     );
   }

@@ -1431,11 +1431,24 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       headers.Range = rangeHeader;
     }
 
-    const upstream = await fetch(parsedTarget.toString(), {
-      method: context.request.method === 'HEAD' ? 'HEAD' : 'GET',
-      headers,
-      redirect: 'follow',
-    });
+    const isLikelyPlaylistPath = parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
+    const upstreamController = new AbortController();
+    const upstreamTimer = setTimeout(() => upstreamController.abort(), 15000);
+    let upstream: Response;
+    try {
+      const fetchInit: RequestInit & { cf?: { cacheTtl: number; cacheEverything: boolean } } = {
+        method: context.request.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers,
+        redirect: 'follow',
+        signal: upstreamController.signal,
+      };
+      if (!isLikelyPlaylistPath && !audioTrackParam) {
+        fetchInit.cf = { cacheTtl: 3600, cacheEverything: true };
+      }
+      upstream = await fetch(parsedTarget.toString(), fetchInit);
+    } finally {
+      clearTimeout(upstreamTimer);
+    }
 
     if (!upstream.ok && upstream.status !== 206) {
       const mappedStatus = upstream.status === 416 ? 416 : upstream.status;
@@ -1461,7 +1474,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     const rawCt = upstream.headers.get('content-type') || 'application/octet-stream';
     const rawCtLower = rawCt.toLowerCase();
     const isHlsPlaylist =
-      rawCtLower.includes('mpegurl') || parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
+      rawCtLower.includes('mpegurl') || isLikelyPlaylistPath;
 
     // Reject HTML or JSON error pages disguised as 200 responses on media URLs
     if (!isHlsPlaylist && (rawCtLower.includes('text/html') || rawCtLower.includes('application/json'))) {
@@ -1496,6 +1509,10 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     }
 
     respHeaders.set('Content-Type', ct);
+    respHeaders.set(
+      'Cache-Control',
+      !audioTrackParam ? 'public, max-age=3600, s-maxage=3600' : 'private, max-age=300'
+    );
     const contentRange = upstream.headers.get('content-range');
     if (contentRange) respHeaders.set('Content-Range', contentRange);
     const contentLength = upstream.headers.get('content-length');

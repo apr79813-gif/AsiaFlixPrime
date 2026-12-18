@@ -14,9 +14,19 @@ export interface EpisodeMetaEntry {
   summary?: string;
   runtimeMin?: number;
   stillUrl?: string;
+  rating?: number;
+}
+
+export interface CastProfileEntry {
+  name: string;
+  photoUrl?: string;
+  character?: string;
 }
 
 export interface SeriesMetaEntry {
+  officialTitle?: string;
+  posterUrl?: string;
+  backdropUrl?: string;
   rating?: number;
   voteCount?: number;
   status?: string;
@@ -27,6 +37,7 @@ export interface SeriesMetaEntry {
   releaseYear?: number;
   director?: string;
   cast?: string[];
+  castProfiles?: CastProfileEntry[];
   source: 'tmdb' | 'tvmaze' | 'fallback';
   updatedAt: number;
 }
@@ -150,10 +161,11 @@ export async function onRequestGet(context: {
                 status?: string;
                 runtime?: number;
                 release_date?: string;
+                poster_path?: string;
                 backdrop_path?: string;
                 genres?: Array<{ name?: string }>;
                 credits?: {
-                  cast?: Array<{ name?: string }>;
+                  cast?: Array<{ name?: string; profile_path?: string; character?: string }>;
                   crew?: Array<{ name?: string; job?: string }>;
                 };
               };
@@ -162,15 +174,25 @@ export async function onRequestGet(context: {
               const directorName = movieJson.credits?.crew?.find(
                 (c) => (c.job || '').toLowerCase() === 'director' && c.name
               )?.name;
-              const castList = (movieJson.credits?.cast || [])
-                .map((c) => c.name?.trim())
-                .filter((n): n is string => Boolean(n))
-                .slice(0, 8);
+              const rawCast = (movieJson.credits?.cast || []).filter((c) => Boolean(c.name?.trim())).slice(0, 8);
+              const castList = rawCast.map((c) => c.name!.trim());
+              const castProfiles: CastProfileEntry[] = rawCast.map((c) => ({
+                name: c.name!.trim(),
+                photoUrl: c.profile_path ? `https://image.tmdb.org/t/p/w300${c.profile_path}` : undefined,
+                character: c.character?.trim() || undefined,
+              }));
               const parsedYear = movieJson.release_date
                 ? parseInt(movieJson.release_date.slice(0, 4), 10)
                 : undefined;
 
               seriesMeta = {
+                officialTitle: movieJson.title?.trim() || undefined,
+                posterUrl: movieJson.poster_path
+                  ? `https://image.tmdb.org/t/p/w500${movieJson.poster_path}`
+                  : undefined,
+                backdropUrl: movieJson.backdrop_path
+                  ? `https://image.tmdb.org/t/p/w1280${movieJson.backdrop_path}`
+                  : undefined,
                 rating:
                   typeof movieJson.vote_average === 'number' && movieJson.vote_average > 0
                     ? Math.round(movieJson.vote_average * 10) / 10
@@ -192,6 +214,7 @@ export async function onRequestGet(context: {
                 releaseYear: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
                 director: directorName?.trim() || undefined,
                 cast: castList.length > 0 ? castList : undefined,
+                castProfiles: castProfiles.length > 0 ? castProfiles : undefined,
                 source: 'tmdb',
                 updatedAt: Date.now(),
               };
@@ -203,6 +226,7 @@ export async function onRequestGet(context: {
                 stillUrl: movieJson.backdrop_path
                   ? `https://image.tmdb.org/t/p/w780${movieJson.backdrop_path}`
                   : undefined,
+                rating: seriesMeta.rating,
               };
 
               return new Response(
@@ -244,6 +268,7 @@ export async function onRequestGet(context: {
 
             if (detailRes.ok) {
               const tvJson = (await detailRes.json()) as {
+                name?: string;
                 overview?: string;
                 vote_average?: number;
                 vote_count?: number;
@@ -251,10 +276,12 @@ export async function onRequestGet(context: {
                 number_of_episodes?: number;
                 episode_run_time?: number[];
                 first_air_date?: string;
+                poster_path?: string;
+                backdrop_path?: string;
                 genres?: Array<{ name?: string }>;
                 created_by?: Array<{ name?: string }>;
                 credits?: {
-                  cast?: Array<{ name?: string }>;
+                  cast?: Array<{ name?: string; profile_path?: string; character?: string }>;
                   crew?: Array<{ name?: string; job?: string; department?: string }>;
                 };
               };
@@ -267,15 +294,25 @@ export async function onRequestGet(context: {
                       (c.department || '').toLowerCase() === 'directing') &&
                     c.name
                 )?.name;
-              const castList = (tvJson.credits?.cast || [])
-                .map((c) => c.name?.trim())
-                .filter((n): n is string => Boolean(n))
-                .slice(0, 8);
+              const rawCast = (tvJson.credits?.cast || []).filter((c) => Boolean(c.name?.trim())).slice(0, 8);
+              const castList = rawCast.map((c) => c.name!.trim());
+              const castProfiles: CastProfileEntry[] = rawCast.map((c) => ({
+                name: c.name!.trim(),
+                photoUrl: c.profile_path ? `https://image.tmdb.org/t/p/w300${c.profile_path}` : undefined,
+                character: c.character?.trim() || undefined,
+              }));
               const parsedYear = tvJson.first_air_date
                 ? parseInt(tvJson.first_air_date.slice(0, 4), 10)
                 : undefined;
 
               seriesMeta = {
+                officialTitle: tvJson.name?.trim() || undefined,
+                posterUrl: tvJson.poster_path
+                  ? `https://image.tmdb.org/t/p/w500${tvJson.poster_path}`
+                  : undefined,
+                backdropUrl: tvJson.backdrop_path
+                  ? `https://image.tmdb.org/t/p/w1280${tvJson.backdrop_path}`
+                  : undefined,
                 rating:
                   typeof tvJson.vote_average === 'number' && tvJson.vote_average > 0
                     ? Math.round(tvJson.vote_average * 10) / 10
@@ -300,6 +337,7 @@ export async function onRequestGet(context: {
                 releaseYear: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
                 director: creatorName?.trim() || undefined,
                 cast: castList.length > 0 ? castList : undefined,
+                castProfiles: castProfiles.length > 0 ? castProfiles : undefined,
                 source: 'tmdb',
                 updatedAt: Date.now(),
               };
@@ -313,6 +351,7 @@ export async function onRequestGet(context: {
                   overview?: string;
                   runtime?: number;
                   still_path?: string;
+                  vote_average?: number;
                 }>;
               };
               for (const ep of seasonJson.episodes || []) {
@@ -324,6 +363,10 @@ export async function onRequestGet(context: {
                   runtimeMin:
                     typeof ep.runtime === 'number' && ep.runtime > 0 ? Math.round(ep.runtime) : undefined,
                   stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : undefined,
+                  rating:
+                    typeof ep.vote_average === 'number' && ep.vote_average > 0
+                      ? Math.round(ep.vote_average * 10) / 10
+                      : undefined,
                 };
               }
             }
@@ -353,12 +396,14 @@ export async function onRequestGet(context: {
       try {
         interface TvMazeShowJson {
           id?: number;
+          name?: string;
           status?: string;
           runtime?: number;
           averageRuntime?: number;
           premiered?: string;
           genres?: string[];
           summary?: string;
+          image?: { medium?: string; original?: string };
           rating?: { average?: number | null };
           _embedded?: {
             episodes?: Array<{
@@ -368,13 +413,18 @@ export async function onRequestGet(context: {
               summary?: string;
               runtime?: number;
               image?: { medium?: string; original?: string };
+              rating?: { average?: number | null };
+            }>;
+            cast?: Array<{
+              person?: { name?: string; image?: { medium?: string; original?: string } };
+              character?: { name?: string };
             }>;
           };
         }
 
         let showJson: TvMazeShowJson | null = null;
         const tvmazeRes = await fetch(
-          `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed=episodes`,
+          `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(queryTitle)}&embed[]=episodes&embed[]=cast`,
           { signal: controller.signal }
         );
         if (tvmazeRes.ok) {
@@ -389,7 +439,7 @@ export async function onRequestGet(context: {
             const matchedId = fuzzyList?.[0]?.show?.id;
             if (matchedId) {
               const detailRes = await fetch(
-                `https://api.tvmaze.com/shows/${matchedId}?embed=episodes`,
+                `https://api.tvmaze.com/shows/${matchedId}?embed[]=episodes&embed[]=cast`,
                 { signal: controller.signal }
               );
               if (detailRes.ok) {
@@ -418,11 +468,29 @@ export async function onRequestGet(context: {
               summary: summaryText || undefined,
               runtimeMin: runtimeVal,
               stillUrl: ep.image?.medium || ep.image?.original || undefined,
+              rating:
+                typeof ep.rating?.average === 'number' && ep.rating.average > 0
+                  ? Math.round(ep.rating.average * 10) / 10
+                  : undefined,
             };
           }
 
+          const mzRawCast = (showJson._embedded?.cast || [])
+            .filter((c) => Boolean(c.person?.name?.trim()))
+            .slice(0, 8);
+          const mzCastList = mzRawCast.map((c) => c.person!.name!.trim());
+          const mzCastProfiles: CastProfileEntry[] = mzRawCast.map((c) => ({
+            name: c.person!.name!.trim(),
+            photoUrl: c.person?.image?.medium || c.person?.image?.original || undefined,
+            character: c.character?.name?.trim() || undefined,
+          }));
+          const mzPoster = showJson.image?.medium || showJson.image?.original || undefined;
+          const mzBackdrop = showJson.image?.original || showJson.image?.medium || undefined;
           const mzYear = showJson.premiered ? parseInt(showJson.premiered.slice(0, 4), 10) : undefined;
           seriesMeta = {
+            officialTitle: showJson.name?.trim() || undefined,
+            posterUrl: mzPoster,
+            backdropUrl: mzBackdrop,
             rating:
               typeof showJson.rating?.average === 'number' && showJson.rating.average > 0
                 ? Math.round(showJson.rating.average * 10) / 10
@@ -438,6 +506,8 @@ export async function onRequestGet(context: {
             genres: Array.isArray(showJson.genres) ? showJson.genres.filter(Boolean) : undefined,
             synopsis: showJson.summary ? stripHtmlPlainText(showJson.summary) : undefined,
             releaseYear: mzYear && !Number.isNaN(mzYear) ? mzYear : undefined,
+            cast: mzCastList.length > 0 ? mzCastList : undefined,
+            castProfiles: mzCastProfiles.length > 0 ? mzCastProfiles : undefined,
             source: 'tvmaze',
             updatedAt: Date.now(),
           };

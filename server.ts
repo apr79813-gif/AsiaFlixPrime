@@ -3410,10 +3410,27 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      const isCacheableHlsChunk =
+        !rangeHeader &&
+        !isHlsPlaylist &&
+        !audioTrackParam &&
+        /\.(ts|m4s|aac|vtt|key)(\?|$)/i.test(parsed.pathname);
+      const isRangeOrMp4Response =
+        Boolean(rangeHeader) ||
+        upstream.status === 206 ||
+        ct.toLowerCase().includes('mp4') ||
+        parsed.pathname.toLowerCase().endsWith('.mp4');
       res.status(upstream.status);
       res.setHeader('Content-Type', ct);
       res.setHeader('X-Accel-Buffering', 'no');
-      res.setHeader('Cache-Control', !audioTrackParam ? 'public, max-age=3600, s-maxage=3600' : 'private, max-age=300');
+      res.setHeader(
+        'Cache-Control',
+        isCacheableHlsChunk
+          ? 'public, max-age=3600, s-maxage=3600'
+          : isRangeOrMp4Response
+            ? 'private, no-transform'
+            : 'private, max-age=300'
+      );
       const contentRange = upstream.headers.get('content-range');
       if (contentRange) res.setHeader('Content-Range', contentRange);
       const contentLength = upstream.headers.get('content-length');

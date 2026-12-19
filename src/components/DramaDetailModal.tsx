@@ -2530,6 +2530,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     getAutoSkipIntroPref(vipProfileDefaults?.autoSkipIntro)
   );
   const [sessionDataMb, setSessionDataMb] = useState<number>(0);
+  const sessionDataMbRef = useRef<number>(0);
+  const lastSessionDataMbCommitMsRef = useRef<number>(0);
   const liveDownlinkMbs = useMemo(() => {
     const conn =
       typeof navigator !== 'undefined'
@@ -3448,6 +3450,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   useEffect(() => {
     if (!drama) return;
+    if (activeStreamEp !== null && isVideoPlaying) return;
     const schedStr =
       drama.activeTrackSchedules?.[0]?.scheduleText || drama.schedule || '';
     if (!schedStr.trim()) return;
@@ -3455,7 +3458,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setCountdownTickMs(Date.now());
     }, 1000);
     return () => window.clearInterval(intervalId);
-  }, [drama?.id, drama?.schedule, drama?.activeTrackSchedules]);
+  }, [drama?.id, drama?.schedule, drama?.activeTrackSchedules, activeStreamEp, isVideoPlaying]);
 
   // Reset Mini-Player drag position when returning to full cinema mode
   useEffect(() => {
@@ -4306,8 +4309,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        maxBufferLength: 45,
-        maxMaxBufferLength: 90,
+        maxBufferLength: isMobileView ? 20 : 40,
+        maxMaxBufferLength: isMobileView ? 35 : 70,
+        backBufferLength: 8,
         maxBufferHole: 1.0,
         fragLoadingMaxRetry: 8,
         fragLoadingRetryDelay: 600,
@@ -4327,7 +4331,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     } else if (aud.canPlayType('application/vnd.apple.mpegurl')) {
       aud.src = resolvedExternalAudioSrc.src;
     }
-  }, [resolvedExternalAudioSrc.src, resolvedExternalAudioSrc.isHls, forceBuiltinAudio]);
+  }, [resolvedExternalAudioSrc.src, resolvedExternalAudioSrc.isHls, forceBuiltinAudio, isMobileView]);
 
   const rawExternalAudioUrl =
     offlinePlayableUrls &&
@@ -4917,15 +4921,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         startFragPrefetch: !isLowDataQuality,
         startLevel: 0,
         maxBufferHole: 1.0,
-        backBufferLength: 20,
-        maxBufferSize: 60 * 1000 * 1000,
+        backBufferLength: isMobileView ? 8 : 15,
+        maxBufferSize: isMobileView ? 24 * 1000 * 1000 : 50 * 1000 * 1000,
         highBufferWatchdogPeriod: 2,
         nudgeMaxRetry: 5,
-        abrEwmaDefaultEstimate: isMobileView ? 1200000 : 3500000,
+        abrEwmaDefaultEstimate: isMobileView ? 1000000 : 3500000,
         abrBandWidthFactor: 0.8,
         abrBandWidthUpFactor: 0.55,
-        maxBufferLength: isLowDataQuality ? 18 : 45,
-        maxMaxBufferLength: isLowDataQuality ? 36 : 90,
+        maxBufferLength: isMobileView ? (isLowDataQuality ? 12 : 20) : isLowDataQuality ? 18 : 35,
+        maxMaxBufferLength: isMobileView ? (isLowDataQuality ? 22 : 35) : isLowDataQuality ? 36 : 60,
         manifestLoadingTimeOut: 12000,
         fragLoadingTimeOut: 15000,
         fragLoadingMaxRetry: 8,
@@ -5244,11 +5248,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Detect burned-in subtitles in lower video subtitle zone (78%–92% height) via canvas pixel contrast
   const detectLowerRegionHardSubs = (vid: HTMLVideoElement) => {
+    if (isMobileView) return;
     if (subBackdropMode !== 'auto' || hardSubCorsBlockedRef.current || vid.videoWidth <= 0 || vid.videoHeight <= 0) {
       return;
     }
     const now = Date.now();
-    if (now - lastHardSubScanMsRef.current < 650) return;
+    if (now - lastHardSubScanMsRef.current < 2500) return;
     lastHardSubScanMsRef.current = now;
 
     try {
@@ -6202,6 +6207,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       setParsedSubCues([]);
       setActiveCue(null);
       activeCueRef.current = null;
+      sessionDataMbRef.current = 0;
+      lastSessionDataMbCommitMsRef.current = 0;
       setSessionDataMb(0);
       autoSkippedEpKeyRef.current = '';
       if (drama?.id) {
@@ -6419,8 +6426,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
 
     // 1. Live HLS adaptive level & buffer-depth switching
-    if (isHlsVideoSrc && hlsInstanceRef.current) {
+    if (isHlsVideoSrc && hlsInstanceRef.current && (hlsInstanceRef.current.levels?.length || 0) > 0) {
       applyHlsQualitySelection(hlsInstanceRef.current, qualityId);
+      const meta = QUALITY_OPTIONS.find((q) => q.id === qualityId);
+      showHudFeedback(meta ? meta.hudText : `💎 Quality: ${qualityId}`);
+      return;
     }
 
     // 2. Archive.org / OK.ru / VK multi-bitrate MP4 stream swap while preserving exact timestamp
@@ -8975,7 +8985,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     return;
                   }
                   const nowTimeTick = Date.now();
-                  if (nowTimeTick - lastTimeCommitMsRef.current >= 250 || vid.paused) {
+                  const timeCommitInterval = isPlayerControlsActive ? 500 : 1000;
+                  if (nowTimeTick - lastTimeCommitMsRef.current >= timeCommitInterval || vid.paused) {
                     lastTimeCommitMsRef.current = nowTimeTick;
                     setCurrentVideoTime(vid.currentTime || 0);
                     if (Number.isFinite(vid.duration) && vid.duration > 0) {
@@ -9175,15 +9186,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       window.clearTimeout(audioStallTimerRef.current);
                       audioStallTimerRef.current = null;
                     }
-                    setLoadPercent(100);
-                    setIsVideoFrameReady(true);
-                    setIsVideoLoading(false);
-                    setIsMidStreamBuffering(false);
+                    setLoadPercent((prev) => (prev === 100 ? prev : 100));
+                    setIsVideoFrameReady((prev) => (prev ? prev : true));
+                    setIsVideoLoading((prev) => (prev ? false : prev));
+                    setIsMidStreamBuffering((prev) => (prev ? false : prev));
                   }
                   if (vid.currentTime > 0.1 && !vid.paused) {
-                    hasPlaybackStartedRef.current = true;
-                    setHasPlaybackStarted(true);
-                    setIsVideoPlaying(true);
+                    if (!hasPlaybackStartedRef.current) {
+                      hasPlaybackStartedRef.current = true;
+                      setHasPlaybackStarted((prev) => (prev ? prev : true));
+                    }
+                    setIsVideoPlaying((prev) => (prev ? prev : true));
                   }
 
                   // 1. A-B Scene Looper
@@ -9261,7 +9274,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             ? 8.5 / 60
                             : 16.5 / 60;
                         const deltaMb = dt * mbPerSec;
-                        setSessionDataMb((prev) => prev + deltaMb);
+                        sessionDataMbRef.current += deltaMb;
+                        if (nowWall - lastSessionDataMbCommitMsRef.current >= 5000) {
+                          lastSessionDataMbCommitMsRef.current = nowWall;
+                          setSessionDataMb(sessionDataMbRef.current);
+                        }
                         networkUsageMbAccRef.current += deltaMb;
                         if (networkUsageMbAccRef.current >= 0.25) {
                           const flushMb = networkUsageMbAccRef.current;
@@ -13941,9 +13958,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       verifyFlowState.targetUrl.match(/\/api\/file\/([a-zA-Z0-9_-]+)/i) ||
       verifyFlowState.targetUrl.match(/\/d\/([a-zA-Z0-9_-]+)/i) ||
       verifyFlowState.targetUrl.match(/pixeldrain\.[^/]+\/([a-zA-Z0-9_-]{4,24})/i);
-    const pdHref = pdFileIdMatch?.[1]
-      ? `https://pixeldrain.net/u/${pdFileIdMatch[1]}`
-      : verifyFlowState.targetUrl;
     const pdDirectStreamCopyUrl = /\/api\/file\/|cdn\d*\.pixeldrain\./i.test(verifyFlowState.targetUrl)
       ? verifyFlowState.targetUrl
       : pdFileIdMatch?.[1]
@@ -14235,53 +14249,49 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               ) : (
                 <div className="flex flex-col gap-2.5 max-w-md mx-auto pt-1">
                   {isPixelDrainTarget ? (
-                    <>
-                      <a
-                        href={pdHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="relative overflow-hidden w-full py-3 px-5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:brightness-110 text-white border border-red-300/45 shadow-[0_12px_28px_rgba(229,9,20,0.45)] flex flex-col items-center justify-center gap-0.5 transition-all"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="animate-afp-shimmer pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/25 to-transparent -skew-x-12"
-                        />
-                        <span className="relative z-10 flex items-center gap-2 text-sm font-black">
-                          <Download className="w-4 h-4" />
-                          <span>Download</span>
-                        </span>
-                        <span className="relative z-10 text-[10px] font-semibold text-red-100/90">
-                          Official High-Speed Download Server →
-                        </span>
-                      </a>
+                    <div className="space-y-3">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           navigator.clipboard?.writeText(pdDirectStreamCopyUrl).catch(() => {});
                           setVerifyLinkCopied(true);
-                          showHudFeedback('Link Copied — Paste in Browser to Watch Online');
-                          window.setTimeout(() => setVerifyLinkCopied(false), 3000);
+                          showHudFeedback('Link Copied! Paste in Browser Bar');
+                          window.setTimeout(() => setVerifyLinkCopied(false), 3500);
                         }}
-                        className={`w-full py-3.5 px-5 rounded-xl font-black text-xs sm:text-sm border flex items-center justify-center gap-2 cursor-pointer transition-all ${
+                        className={`relative overflow-hidden w-full py-3.5 px-5 rounded-xl font-black text-xs sm:text-sm border flex items-center justify-center gap-2 cursor-pointer transition-all ${
                           verifyLinkCopied
-                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_22px_rgba(16,185,129,0.35)]'
-                            : 'bg-[#090b12]/88 hover:bg-cyan-500/15 border-cyan-400/50 text-cyan-200 shadow-[0_0_20px_rgba(6,182,212,0.22)]'
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_24px_rgba(16,185,129,0.4)]'
+                            : 'bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-cyan-500 hover:brightness-110 border-cyan-300/60 text-white shadow-[0_0_28px_rgba(6,182,212,0.4)]'
                         }`}
                       >
-                        {verifyLinkCopied ? (
-                          <Check className="w-4 h-4 text-emerald-300 shrink-0" />
-                        ) : (
-                          <Copy className="w-4 h-4 text-cyan-300 shrink-0" />
+                        {!verifyLinkCopied && (
+                          <span
+                            aria-hidden="true"
+                            className="animate-afp-shimmer pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/25 to-transparent -skew-x-12"
+                          />
                         )}
-                        <span>
+                        {verifyLinkCopied ? (
+                          <Check className="w-4 h-4 text-emerald-300 shrink-0 relative z-10" />
+                        ) : (
+                          <Copy className="w-4 h-4 text-white shrink-0 relative z-10" />
+                        )}
+                        <span className="relative z-10">
                           {verifyLinkCopied
-                            ? 'Link Copied — Paste in Browser'
-                            : 'Copy Link & Paste in Browser (Watch Online)'}
+                            ? 'Link Copied! Paste in Browser Bar'
+                            : 'Copy Link (Watch / Download in Browser)'}
                         </span>
                       </button>
-                    </>
+
+                      <div className="rounded-xl bg-[#070910]/95 border border-white/10 p-3.5 text-left space-y-1.5">
+                        <p className="text-[11px] font-bold text-zinc-200">
+                          <span className="text-cyan-300 font-black">Step 1:</span> Tap Copy Link above
+                        </p>
+                        <p className="text-[11px] text-zinc-400 leading-relaxed">
+                          <span className="text-cyan-300 font-black">Step 2:</span> Open Chrome / any browser, paste in the address bar &amp; press Go to watch in HD or download directly.
+                        </p>
+                      </div>
+                    </div>
                   ) : isTeraBoxTarget ? (
                     <>
                       <a
@@ -14523,7 +14533,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <header
             className={`${
               isPlayerActive ? 'relative' : 'sticky top-0'
-            } z-40 w-full h-11 px-3 bg-[#0b0d17]/70 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-2 shrink-0 shadow-lg`}
+            } z-40 w-full h-11 px-3 ${
+              isPlayerActive && isVideoPlaying ? 'bg-[#07070c]' : 'bg-[#0b0d17]/70 backdrop-blur-2xl'
+            } border-b border-white/10 flex items-center justify-between gap-2 shrink-0 shadow-lg`}
           >
             <button
               onClick={onClose}
@@ -14559,7 +14571,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {isLightsOff && isPlayerActive && (
           <div
             onClick={() => setIsLightsOff(false)}
-            className="fixed inset-0 z-20 bg-black/92 backdrop-blur-sm cursor-pointer"
+            className={`fixed inset-0 z-20 ${
+              isVideoPlaying ? 'bg-black/95' : 'bg-black/92 backdrop-blur-sm'
+            } cursor-pointer`}
           />
         )}
 
@@ -14834,7 +14848,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <>
             {/* Compact Top Status Bar (scrolls naturally above sticky video) */}
             {!isTouchLocked && (
-              <div className="px-2.5 py-1.5 bg-[#0b0d17]/75 backdrop-blur-xl border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+              <div className={`px-2.5 py-1.5 ${isVideoPlaying ? 'bg-[#07070c]' : 'bg-[#0b0d17]/75 backdrop-blur-xl'} border-b border-white/10 flex items-center justify-between gap-2 shrink-0`}>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="px-2 py-0.5 rounded bg-[#e50914] text-white text-[10px] font-black uppercase shrink-0">
                     {isMovie ? '🔴 Full Movie' : `EP ${String(activeStreamEp).padStart(2, '0')} / ${totalEpisodesNum}`}
@@ -14885,7 +14899,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </div>
             )}
             {!isTouchLocked && (
-              <div className="px-2 py-1.5 bg-[#0b0d17]/65 backdrop-blur-xl border-t border-b border-white/10 space-y-1.5">
+              <div className={`px-2 py-1.5 ${isVideoPlaying ? 'bg-[#07070c]' : 'bg-[#0b0d17]/65 backdrop-blur-xl'} border-t border-b border-white/10 space-y-1.5`}>
                 {/* Track & Cloud Server Pills (when available) */}
                 {(playerTrackSwitcherList.length > 1 || (currentSourceMeta && currentSourceMeta.mirrors.length > 0)) && (
                   <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-0.5">
@@ -14907,6 +14921,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap shrink-0 border cursor-pointer ${
                           activeMirrorIndex === idx
                             ? 'bg-emerald-600 text-white border-emerald-400/50'
+                            : isVideoPlaying
+                            ? 'bg-[#12141e] text-zinc-300 border-white/10'
                             : 'bg-white/[0.07] backdrop-blur-md text-zinc-300 border-white/10'
                         }`}
                       >
@@ -14933,6 +14949,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           className={`text-[10px] px-2 py-0.5 rounded font-bold whitespace-nowrap shrink-0 border cursor-pointer ${
                             isPlayingThis
                               ? 'bg-[#e50914] text-white border-red-400/50'
+                              : isVideoPlaying
+                              ? 'bg-[#12141e] text-zinc-300 border-white/10'
                               : 'bg-white/[0.07] backdrop-blur-md text-zinc-300 border-white/10'
                           }`}
                         >
@@ -14947,7 +14965,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
             {/* DMCA Notice Box */}
             {!isTouchLocked && (
-              <div className="px-3 py-1.5 bg-white/[0.04] backdrop-blur-xl border-b border-white/[0.07] flex items-center justify-between gap-2">
+              <div className={`px-3 py-1.5 ${isVideoPlaying ? 'bg-[#07070c]' : 'bg-white/[0.04] backdrop-blur-xl'} border-b border-white/[0.07] flex items-center justify-between gap-2`}>
                 <p className="text-[10px] text-zinc-400 leading-snug">
                   🛡️ DMCA Safe-Harbor: AsiaFlix Prime embeds third-party cloud hosts and stores no video files.
                 </p>
@@ -14963,7 +14981,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             )}
             {/* Mobile Player Engagement Action Bar & Live Comments */}
             {!isTouchLocked && currentPlayingStream && (
-              <div className="px-3 py-2 bg-[#0b0d17]/65 backdrop-blur-xl border-b border-white/[0.08]">
+              <div className={`px-3 py-2 ${isVideoPlaying ? 'bg-[#07070c]' : 'bg-[#0b0d17]/65 backdrop-blur-xl'} border-b border-white/[0.08]`}>
                 <VideoEngagementBar
                   itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
                   title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}

@@ -1432,6 +1432,11 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     }
 
     const isLikelyPlaylistPath = parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
+    const isCacheableHlsChunk =
+      !rangeHeader &&
+      !isLikelyPlaylistPath &&
+      !audioTrackParam &&
+      /\.(ts|m4s|aac|vtt|key)(\?|$)/i.test(parsedTarget.pathname);
     const upstreamController = new AbortController();
     const upstreamTimer = setTimeout(() => upstreamController.abort(), 15000);
     let upstream: Response;
@@ -1442,7 +1447,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         redirect: 'follow',
         signal: upstreamController.signal,
       };
-      if (!isLikelyPlaylistPath && !audioTrackParam) {
+      if (isCacheableHlsChunk) {
         fetchInit.cf = { cacheTtl: 3600, cacheEverything: true };
       }
       upstream = await fetch(parsedTarget.toString(), fetchInit);
@@ -1508,10 +1513,19 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       return new Response(rewritten, { status: 200, headers: respHeaders });
     }
 
+    const isRangeOrMp4Response =
+      Boolean(rangeHeader) ||
+      upstream.status === 206 ||
+      ct.toLowerCase().includes('mp4') ||
+      parsedTarget.pathname.toLowerCase().endsWith('.mp4');
     respHeaders.set('Content-Type', ct);
     respHeaders.set(
       'Cache-Control',
-      !audioTrackParam ? 'public, max-age=3600, s-maxage=3600' : 'private, max-age=300'
+      isCacheableHlsChunk
+        ? 'public, max-age=3600, s-maxage=3600'
+        : isRangeOrMp4Response
+          ? 'private, no-transform'
+          : 'private, max-age=300'
     );
     const contentRange = upstream.headers.get('content-range');
     if (contentRange) respHeaders.set('Content-Range', contentRange);

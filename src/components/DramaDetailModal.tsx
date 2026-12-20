@@ -2353,6 +2353,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
     clearMidStreamStallRecoveryTimer();
   };
+
+  const getBufferedAheadSeconds = (vid: HTMLVideoElement | null): number => {
+    if (!vid || !vid.buffered || vid.buffered.length === 0) return 0;
+    const t = vid.currentTime || 0;
+    for (let i = 0; i < vid.buffered.length; i += 1) {
+      const start = vid.buffered.start(i);
+      const end = vid.buffered.end(i);
+      if (t >= start - 0.25 && t <= end) {
+        return Math.max(0, end - t);
+      }
+    }
+    return 0;
+  };
   const [fanDubVaultProgress, setFanDubVaultProgress] = useState<{ storedCount: number; totalCues: number }>({
     storedCount: 0,
     totalCues: 0,
@@ -2560,6 +2573,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const autoNextCancelledForEpRef = useRef<boolean>(false);
   const audioStallTimerRef = useRef<number | null>(null);
   const userPausedRef = useRef<boolean>(false);
+  const cushionPausedRef = useRef<boolean>(false);
+  const cushionStartedAtRef = useRef<number>(0);
+  const abrHoldUntilRef = useRef<number>(0);
+  const abrReleaseTimerRef = useRef<number | null>(null);
   const isPreviewAttachedRef = useRef<boolean>(false);
   const hlsStallTimestampsRef = useRef<number[]>([]);
   const audioWatermarkActiveRef = useRef<boolean>(false);
@@ -2723,6 +2740,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     activeWatchSecondsStreakRef.current = 0;
     hasPlaybackStartedRef.current = false;
     bufferingPausedRef.current = false;
+    cushionPausedRef.current = false;
+    cushionStartedAtRef.current = 0;
+    abrHoldUntilRef.current = 0;
+    if (abrReleaseTimerRef.current !== null) {
+      window.clearTimeout(abrReleaseTimerRef.current);
+      abrReleaseTimerRef.current = null;
+    }
     setHasPlaybackStarted(false);
     clearMidBufferTimer();
     setIsMidStreamBuffering(false);
@@ -2808,6 +2832,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoFrameReady(false);
     hasPlaybackStartedRef.current = false;
     bufferingPausedRef.current = false;
+    cushionPausedRef.current = false;
+    cushionStartedAtRef.current = 0;
+    abrHoldUntilRef.current = 0;
+    if (abrReleaseTimerRef.current !== null) {
+      window.clearTimeout(abrReleaseTimerRef.current);
+      abrReleaseTimerRef.current = null;
+    }
     setHasPlaybackStarted(false);
     clearMidBufferTimer();
     setIsMidStreamBuffering(false);
@@ -3103,6 +3134,35 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const watchdog = window.setInterval(() => {
       const vid = videoRef.current;
       if (!vid || vid.ended || isCinematicIntroPlayingRef.current) return;
+
+      if (cushionPausedRef.current) {
+        const ahead = getBufferedAheadSeconds(vid);
+        const targetCushionSec = isMobileView ? 6 : 8;
+        const nearEnd =
+          Number.isFinite(vid.duration) &&
+          vid.duration > 0 &&
+          vid.duration - vid.currentTime <= targetCushionSec + 1;
+        const waitedMs = Date.now() - cushionStartedAtRef.current;
+        if (ahead >= targetCushionSec || nearEnd || (waitedMs >= 6500 && vid.readyState >= 3)) {
+          cushionPausedRef.current = false;
+          cushionStartedAtRef.current = 0;
+          if (midBufferTimerRef.current !== null) {
+            window.clearTimeout(midBufferTimerRef.current);
+            midBufferTimerRef.current = null;
+          }
+          clearMidStreamStallRecoveryTimer();
+          isMidStreamBufferingRef.current = false;
+          setLoadPercent(100);
+          setIsVideoLoading(false);
+          setIsMidStreamBuffering(false);
+          setIsVideoFrameReady(true);
+          if (!userPausedRef.current) {
+            vid.play().catch(() => {});
+            syncAudioToVideo(true, false);
+          }
+        }
+        return;
+      }
 
       if (
         vid.readyState >= 3 &&
@@ -3490,10 +3550,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
       ms.setActionHandler('play', () => {
         userPausedRef.current = false;
+        cushionPausedRef.current = false;
+        cushionStartedAtRef.current = 0;
         videoRef.current?.play().catch(() => {});
       });
       ms.setActionHandler('pause', () => {
         userPausedRef.current = true;
+        cushionPausedRef.current = false;
+        cushionStartedAtRef.current = 0;
         videoRef.current?.pause();
       });
       ms.setActionHandler('seekbackward', () => {
@@ -4803,24 +4867,31 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const applyHlsQualitySelection = (hls: Hls, qualityId: string) => {
     const levels = hls.levels || [];
     if (qualityId.startsWith('Auto')) {
-      hls.config.maxBufferLength = 45;
-      hls.config.maxMaxBufferLength = 90;
-      if (isMobileView && levels.length > 0) {
-        const capIdx = levels.reduce((acc, lvl, idx) => {
-          const h = lvl.height || 0;
-          if (h > 0 && h <= 720 && h >= (levels[acc]?.height || 0)) {
-            return idx;
-          }
-          return acc;
-        }, -1);
-        hls.autoLevelCapping = capIdx >= 0 ? capIdx : -1;
-      } else {
-        hls.autoLevelCapping = -1;
+      hls.config.maxBufferLength = isMobileView ? 20 : 35;
+      hls.config.maxMaxBufferLength = isMobileView ? 35 : 60;
+      if (Date.now() >= abrHoldUntilRef.current) {
+        if (isMobileView && levels.length > 0) {
+          const capIdx = levels.reduce((acc, lvl, idx) => {
+            const h = lvl.height || 0;
+            if (h > 0 && h <= 720 && h >= (levels[acc]?.height || 0)) {
+              return idx;
+            }
+            return acc;
+          }, -1);
+          hls.autoLevelCapping = capIdx >= 0 ? capIdx : -1;
+        } else {
+          hls.autoLevelCapping = -1;
+        }
       }
       hls.currentLevel = -1;
       hls.nextLevel = -1;
       hls.loadLevel = -1;
       return;
+    }
+    abrHoldUntilRef.current = 0;
+    if (abrReleaseTimerRef.current !== null) {
+      window.clearTimeout(abrReleaseTimerRef.current);
+      abrReleaseTimerRef.current = null;
     }
     hls.autoLevelCapping = -1;
     const targetH =
@@ -4832,14 +4903,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         ? 360
         : 480;
     if (targetH >= 1080) {
-      hls.config.maxBufferLength = 45;
-      hls.config.maxMaxBufferLength = 90;
+      hls.config.maxBufferLength = isMobileView ? 18 : 35;
+      hls.config.maxMaxBufferLength = isMobileView ? 32 : 60;
     } else if (targetH === 720) {
-      hls.config.maxBufferLength = 35;
-      hls.config.maxMaxBufferLength = 70;
+      hls.config.maxBufferLength = isMobileView ? 20 : 30;
+      hls.config.maxMaxBufferLength = isMobileView ? 35 : 55;
     } else {
-      hls.config.maxBufferLength = 18;
-      hls.config.maxMaxBufferLength = 36;
+      hls.config.maxBufferLength = isMobileView ? 12 : 18;
+      hls.config.maxMaxBufferLength = isMobileView ? 22 : 36;
     }
     if (levels.length > 0) {
       let bestIdx = levels.length - 1;
@@ -4964,10 +5035,43 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         ) {
           const nowTs = Date.now();
           hlsStallTimestampsRef.current = [
-            ...hlsStallTimestampsRef.current.filter((ts) => nowTs - ts <= 20000),
+            ...hlsStallTimestampsRef.current.filter((ts) => nowTs - ts <= 25000),
             nowTs,
           ];
-          if (hlsStallTimestampsRef.current.length >= 3 && tryProgressiveMp4Fallback()) {
+          const recent20sCount = hlsStallTimestampsRef.current.filter((ts) => nowTs - ts <= 20000).length;
+          if (
+            recent20sCount >= 2 &&
+            selectedQuality.startsWith('Auto') &&
+            hls.currentLevel > 0 &&
+            nowTs >= abrHoldUntilRef.current
+          ) {
+            const nextSafeIdx = Math.max(0, hls.currentLevel - 1);
+            hls.autoLevelCapping = nextSafeIdx;
+            hls.nextLevel = nextSafeIdx;
+            abrHoldUntilRef.current = nowTs + 45000;
+            showHudFeedback('Adapting quality for smooth playback');
+            if (abrReleaseTimerRef.current !== null) {
+              window.clearTimeout(abrReleaseTimerRef.current);
+            }
+            abrReleaseTimerRef.current = window.setTimeout(() => {
+              abrReleaseTimerRef.current = null;
+              const activeHls = hlsInstanceRef.current;
+              if (!activeHls || !selectedQuality.startsWith('Auto')) return;
+              if (isMobileView && (activeHls.levels || []).length > 0) {
+                const capIdx = activeHls.levels.reduce((acc, lvl, idx) => {
+                  const h = lvl.height || 0;
+                  if (h > 0 && h <= 720 && h >= (activeHls.levels[acc]?.height || 0)) {
+                    return idx;
+                  }
+                  return acc;
+                }, -1);
+                activeHls.autoLevelCapping = capIdx >= 0 ? capIdx : -1;
+              } else {
+                activeHls.autoLevelCapping = -1;
+              }
+            }, 45000);
+          }
+          if (hlsStallTimestampsRef.current.length >= 4 && tryProgressiveMp4Fallback()) {
             return;
           }
         }
@@ -5017,6 +5121,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         }
       });
       return () => {
+        if (abrReleaseTimerRef.current !== null) {
+          window.clearTimeout(abrReleaseTimerRef.current);
+          abrReleaseTimerRef.current = null;
+        }
         hls.destroy();
         if (hlsInstanceRef.current === hls) hlsInstanceRef.current = null;
       };
@@ -6238,6 +6346,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     hasPlaybackStartedRef.current = false;
     bufferingPausedRef.current = false;
     userPausedRef.current = false;
+    cushionPausedRef.current = false;
+    cushionStartedAtRef.current = 0;
     if (audioStallTimerRef.current) {
       window.clearTimeout(audioStallTimerRef.current);
       audioStallTimerRef.current = null;
@@ -6297,6 +6407,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     isCinematicIntroPlayingRef.current = false;
     setIsCinematicIntroPlaying(false);
     hasPlaybackStartedRef.current = false;
+    cushionPausedRef.current = false;
+    cushionStartedAtRef.current = 0;
+    if (abrReleaseTimerRef.current !== null) {
+      window.clearTimeout(abrReleaseTimerRef.current);
+      abrReleaseTimerRef.current = null;
+    }
     setHasPlaybackStarted(false);
     clearMidBufferTimer();
     setIsMidStreamBuffering(false);
@@ -7405,6 +7521,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!vid || resolvedPlayerSource?.type !== 'video' || isIframeFallbackActive) return;
     if (vid.paused) {
       userPausedRef.current = false;
+      cushionPausedRef.current = false;
+      cushionStartedAtRef.current = 0;
       if (!shouldMuteVideoForExternalAudio) {
         vid.muted = userMasterMuted;
         if (isVoiceOnlyAdMode) {
@@ -7417,6 +7535,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       triggerCenterTapFlash('play');
     } else {
       userPausedRef.current = true;
+      cushionPausedRef.current = false;
+      cushionStartedAtRef.current = 0;
       vid.pause();
       triggerCenterTapFlash('pause');
     }
@@ -7662,6 +7782,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return (
       <div
         ref={playerContainerRef}
+        data-afp-no-click-ad="true"
         onMouseEnter={bumpPlayerControlsActivity}
         onMouseMove={bumpPlayerControlsActivity}
         onMouseLeave={() => setIsPlayerControlsActive(false)}
@@ -8773,6 +8894,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   setIsXrayDismissed(false);
                   hasPlaybackStartedRef.current = true;
                   bufferingPausedRef.current = false;
+                  cushionPausedRef.current = false;
+                  cushionStartedAtRef.current = 0;
                   isMidStreamBufferingRef.current = false;
                   if (vid) {
                     lastVideoTimeRef.current = { time: vid.currentTime, ts: Date.now() };
@@ -8805,8 +8928,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 }}
                 onPause={() => {
                   setIsVideoPlaying(false);
-                  clearMidBufferTimer();
-                  if (!bufferingPausedRef.current) {
+                  if (!cushionPausedRef.current) {
+                    clearMidBufferTimer();
+                  }
+                  if (!bufferingPausedRef.current && !cushionPausedRef.current) {
                     isMidStreamBufferingRef.current = false;
                     setIsMidStreamBuffering(false);
                   }
@@ -8830,21 +8955,40 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       voiceEngineRef.current?.onPausedOrEnded();
                       midBufferTimerRef.current = window.setTimeout(() => {
                         const vidNow = videoRef.current;
-                        if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                        if (
+                          vidNow &&
+                          hasPlaybackStartedRef.current &&
+                          !userPausedRef.current &&
+                          !vidNow.ended &&
+                          !vidNow.seeking &&
+                          vidNow.readyState < 3 &&
+                          !vidNow.paused
+                        ) {
                           setLoadPercent((p) => (p >= 98 || p <= 1 ? 18 : p));
                           setIsMidStreamBuffering(true);
+                          if (getBufferedAheadSeconds(vidNow) < 2) {
+                            cushionPausedRef.current = true;
+                            cushionStartedAtRef.current = Date.now();
+                            vidNow.pause();
+                            audioRef.current?.pause();
+                          }
                         }
-                      }, 450);
+                      }, 500);
                       if (
                         resolvedPlayerSource?.asyncProvider?.provider === 'okru' ||
                         resolvedPlayerSource?.asyncProvider?.provider === 'vk'
                       ) {
                         midStreamStallRecoveryTimerRef.current = window.setTimeout(() => {
                           const vidNow = videoRef.current;
-                          if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                          if (
+                            vidNow &&
+                            vidNow.readyState < 3 &&
+                            (!vidNow.paused || cushionPausedRef.current) &&
+                            !vidNow.ended
+                          ) {
                             attemptFreshOkVkRecovery();
                           }
-                        }, 8000);
+                        }, 16000);
                       }
                     }
                   }
@@ -8860,27 +9004,48 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       voiceEngineRef.current?.onPausedOrEnded();
                       midBufferTimerRef.current = window.setTimeout(() => {
                         const vidNow = videoRef.current;
-                        if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                        if (
+                          vidNow &&
+                          hasPlaybackStartedRef.current &&
+                          !userPausedRef.current &&
+                          !vidNow.ended &&
+                          !vidNow.seeking &&
+                          vidNow.readyState < 3 &&
+                          !vidNow.paused
+                        ) {
                           setLoadPercent((p) => (p >= 98 || p <= 1 ? 18 : p));
                           setIsMidStreamBuffering(true);
+                          if (getBufferedAheadSeconds(vidNow) < 2) {
+                            cushionPausedRef.current = true;
+                            cushionStartedAtRef.current = Date.now();
+                            vidNow.pause();
+                            audioRef.current?.pause();
+                          }
                         }
-                      }, 550);
+                      }, 500);
                       if (
                         resolvedPlayerSource?.asyncProvider?.provider === 'okru' ||
                         resolvedPlayerSource?.asyncProvider?.provider === 'vk'
                       ) {
                         midStreamStallRecoveryTimerRef.current = window.setTimeout(() => {
                           const vidNow = videoRef.current;
-                          if (vidNow && vidNow.readyState < 3 && !vidNow.paused && !vidNow.ended) {
+                          if (
+                            vidNow &&
+                            vidNow.readyState < 3 &&
+                            (!vidNow.paused || cushionPausedRef.current) &&
+                            !vidNow.ended
+                          ) {
                             attemptFreshOkVkRecovery();
                           }
-                        }, 8000);
+                        }, 16000);
                       }
                     }
                   }
                   lastPlaybackTickMsRef.current = null;
                 }}
                 onSeeking={() => {
+                  cushionPausedRef.current = false;
+                  cushionStartedAtRef.current = 0;
                   if (!hasPlaybackStartedRef.current) {
                     setIsVideoFrameReady(false);
                   }
@@ -10396,6 +10561,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return (
         <div
           ref={hudControlDeckRef}
+          data-afp-no-click-ad="true"
           onClick={(e) => e.stopPropagation()}
           className="w-full bg-[#0b0b12] border-b border-white/10 px-3 sm:px-4 py-2 relative z-40"
         >
@@ -10510,6 +10676,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return (
       <div
         ref={hudControlDeckRef}
+        data-afp-no-click-ad="true"
         onClick={(e) => e.stopPropagation()}
         className="w-full bg-[#0b0b12] border-b border-white/10 px-3 sm:px-4 py-2 space-y-1.5 relative z-40"
       >
@@ -14405,7 +14572,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     );
 
     return (
-      <div className="fixed inset-0 z-[100050] bg-[#05060c] text-white overflow-y-auto flex flex-col">
+      <div
+        data-afp-no-click-ad="true"
+        className="fixed inset-0 z-[100050] bg-[#05060c] text-white overflow-y-auto flex flex-col"
+      >
         {/* Blurred Poster Obsidian-Aurora + Floating Nebula Orbs + Cyber Dot-Grid Backdrop */}
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden -z-10">
           {posterThumbUrl && (

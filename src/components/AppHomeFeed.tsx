@@ -31,6 +31,8 @@ import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
 import { SmartImage } from './SmartImage';
+import { AdBannerSlot } from './AdBannerSlot';
+import { AdConfig } from '../services/supabaseService';
 
 interface AppPosterCardProps {
   drama: DramaItem;
@@ -137,7 +139,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
   return (
     <article
       onClick={() => onSelectDrama(drama)}
-      className={`gpu-card group cursor-pointer flex flex-col bg-white/[0.05] backdrop-blur-xl rounded-xl border border-white/15 hover:border-[#ff1e56]/60 overflow-hidden transition-transform duration-200 active:scale-[0.98] ${
+      className={`gpu-card afp-cinema-card group cursor-pointer flex flex-col bg-[#0a0c14] rounded-2xl border border-white/[0.09] hover:border-[#ff1e56]/55 overflow-hidden active:scale-[0.98] ${
         inGrid
           ? 'w-full'
           : 'w-[31%] min-w-[116px] max-w-[175px] sm:w-[168px] md:w-[182px] lg:w-[192px] shrink-0 snap-start'
@@ -172,7 +174,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
             </span>
           </div>
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#050509] via-transparent to-black/25" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0a0c14] via-[#0a0c14]/15 to-black/20" />
 
         {/* Top-left rank / audio micro badge */}
         <div className="absolute top-1.5 left-1.5 flex items-center gap-1 pointer-events-none">
@@ -221,7 +223,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
               <span>{isMovieContent(drama) ? 'Full Movie' : `Ep ${watchTs.ep}`}</span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/75 text-amber-300 text-[10px] font-bold">
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-amber-300 text-[10px] font-bold">
               <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
               <span>{formatLiveRatingNumber(liveMeta?.rating, drama.rating)}</span>
             </span>
@@ -240,11 +242,11 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
         )}
       </div>
 
-      <div className="p-2 flex flex-col gap-0.5 min-w-0">
-        <h3 className="text-xs sm:text-[13px] font-bold text-white line-clamp-2 leading-tight group-hover:text-[#ff1e56] transition-colors">
+      <div className="p-2.5 flex flex-col gap-0.5 min-w-0 bg-gradient-to-b from-[#0d101b] to-[#080910]">
+        <h3 className="text-xs sm:text-[13px] font-bold text-white line-clamp-2 leading-tight group-hover:text-[#ff3b6b] transition-colors">
           {displayTitle}
         </h3>
-        <p className="text-[10px] text-zinc-400 truncate">
+        <p className="text-[10px] text-zinc-400 truncate font-medium">
           {drama.category}
           {displayYear ? ` · ${displayYear}` : ''}
         </p>
@@ -292,15 +294,20 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
   if (uniqueList.length === 0) return null;
 
   return (
-    <section id={id} className="space-y-2.5 px-3 sm:px-6 max-w-[1440px] mx-auto w-full">
+    <section id={id} className="space-y-3 px-3 sm:px-6 max-w-[1440px] mx-auto w-full">
       <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
-            {title}
-          </h2>
-          {subtitle && (
-            <p className="text-[11px] sm:text-xs text-zinc-400 truncate">{subtitle}</p>
-          )}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-1 h-5 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0 shadow-[0_0_10px_rgba(255,30,86,0.5)]" />
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
+              {title}
+            </h2>
+            {subtitle && (
+              <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.12em] text-zinc-400 font-semibold truncate">
+                {subtitle}
+              </p>
+            )}
+          </div>
         </div>
         <button
           type="button"
@@ -311,10 +318,10 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
               onViewAll?.({ title, dramas: uniqueList, rowAudio });
             }
           }}
-          className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-[#e50914]/20 border border-white/15 hover:border-[#ff1e56]/60 text-[11px] font-extrabold text-[#ff4d6d] hover:text-white shrink-0 cursor-pointer transition-all"
+          className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
         >
           <span>View All ({uniqueList.length})</span>
-          <ChevronRight className="w-3.5 h-3.5" />
+          <ChevronRight className="w-3.5 h-3.5 text-[#ff3b6b]" />
         </button>
       </div>
 
@@ -397,6 +404,7 @@ interface AppHomeFeedProps {
   isRouletteOpen?: boolean;
   onOpenLanguage?: () => void;
   onOpenStreamTab?: () => void;
+  adConfig?: AdConfig;
 }
 
 export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
@@ -458,6 +466,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   isRouletteOpen = false,
   onOpenLanguage,
   onOpenStreamTab,
+  adConfig,
 }) => {
   const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
@@ -468,6 +477,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   } | null>(null);
   const [expandedSearch, setExpandedSearch] = useState('');
   const [expandedSort, setExpandedSort] = useState<'all' | 'top_rated' | 'latest'>('all');
+  const [expandedYear, setExpandedYear] = useState<string>('all');
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
@@ -480,16 +490,40 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   }) => {
     setExpandedSearch('');
     setExpandedSort('all');
+    setExpandedYear('all');
     setExpandedRow(payload);
   };
 
+  const expandedAvailableYears = useMemo(() => {
+    if (!expandedRow) return [];
+    const yrSet = new Set<number>();
+    expandedRow.dramas.forEach((d) => {
+      const y = Number(getCachedLiveSeriesMeta(d.title, d.releaseYear)?.releaseYear || d.releaseYear || 0);
+      if (y >= 1950 && y <= 2030) yrSet.add(y);
+      const matches = `${d.title} ${d.details || ''}`.match(/\b(19[5-9]\d|20[0-3]\d)\b/g);
+      if (matches) matches.forEach((m) => yrSet.add(parseInt(m, 10)));
+    });
+    return Array.from(yrSet).sort((a, b) => b - a);
+  }, [expandedRow]);
+
   const expandedExplorerDramas = useMemo(() => {
     if (!expandedRow) return [];
-    const q = expandedSearch.trim().toLowerCase();
+    const q = expandedSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
     let list = expandedRow.dramas.filter((d) => {
+      if (expandedYear !== 'all') {
+        const metaY = String(getCachedLiveSeriesMeta(d.title, d.releaseYear)?.releaseYear || '');
+        const textYears: string[] = `${d.releaseYear || ''} ${d.title} ${d.details || ''}`.match(/\b(19[5-9]\d|20[0-3]\d)\b/g) || [];
+        if (metaY !== expandedYear && !textYears.includes(expandedYear)) return false;
+      }
       if (!q) return true;
-      const hay = `${d.title} ${d.category} ${d.subCategory || ''} ${d.releaseYear || ''} ${(d.tags || []).join(' ')}`.toLowerCase();
-      return hay.includes(q);
+      const hay = `${d.title} ${d.originalTitle || ''} ${d.category} ${d.subCategory || ''} ${d.releaseYear || ''} ${d.details || ''} ${(d.cast || []).join(' ')} ${(d.leadCast || []).join(' ')} ${(d.tags || []).join(' ')} ${(d.hashtags || []).join(' ')}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ');
+      const tokens = q.split(' ').filter(Boolean);
+      return tokens.every((tok) => hay.includes(tok));
     });
     if (expandedSort === 'top_rated') {
       list = [...list].sort((a, b) => {
@@ -505,7 +539,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
       });
     }
     return list;
-  }, [expandedRow, expandedSearch, expandedSort]);
+  }, [expandedRow, expandedSearch, expandedSort, expandedYear]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1242,21 +1276,24 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           {top10Spotlight.length > 0 && (
             <section id="app-sec-trending" className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
-                    {t('top10Trending')}
-                  </h2>
-                  <p className="text-[11px] sm:text-xs text-zinc-400 truncate">
-                    Most-watched series right now on AsiaFlix Prime
-                  </p>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-1 h-5 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0 shadow-[0_0_10px_rgba(255,30,86,0.5)]" />
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
+                      {t('top10Trending')}
+                    </h2>
+                    <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.12em] text-zinc-400 font-semibold truncate">
+                      Most-watched series right now on AsiaFlix Prime
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => openCategoryExplorer({ title: t('top10Trending'), dramas: top10Spotlight })}
-                  className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-[#e50914]/20 border border-white/15 hover:border-[#ff1e56]/60 text-[11px] font-extrabold text-[#ff4d6d] hover:text-white shrink-0 cursor-pointer transition-all"
+                  className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
                 >
                   <span>View All ({top10Spotlight.length})</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-3.5 h-3.5 text-[#ff3b6b]" />
                 </button>
               </div>
 
@@ -1314,6 +1351,16 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             onViewAll={openCategoryExplorer}
             rowAudio="hindi"
           />
+
+          {adConfig?.enabled && adConfig.showMidCatalogBanners !== false && (
+            <div className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full">
+              <AdBannerSlot
+                slot="home"
+                adConfig={adConfig}
+                isPhoneDevice={isPhoneViewport}
+              />
+            </div>
+          )}
 
           <AppCatalogRow
             id="app-sec-kdrama"
@@ -1416,6 +1463,16 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             isWatchlisted={isWatchlisted}
             onViewAll={openCategoryExplorer}
           />
+
+          {adConfig?.enabled && adConfig.showMidCatalogBanners !== false && (
+            <div className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full pt-2">
+              <AdBannerSlot
+                slot="footer"
+                adConfig={adConfig}
+                isPhoneDevice={isPhoneViewport}
+              />
+            </div>
+          )}
         </>
       )}
 
@@ -1426,20 +1483,24 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="shrink-0 bg-[#0b0c12]/90 border-b border-white/15 px-3 sm:px-6 py-3 space-y-2.5">
+          <div className="shrink-0 bg-[#080a12]/92 backdrop-blur-2xl border-b border-white/[0.1] px-3 sm:px-6 py-3 space-y-2.5">
             <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="text-base sm:text-xl font-black text-white truncate">
-                  {expandedRow.title}
-                </h2>
-                <p className="text-[11px] text-zinc-400 font-semibold">
-                  Showing {expandedExplorerDramas.length} of {expandedRow.dramas.length} titles
-                </p>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-1 h-6 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-xl font-black text-white truncate">
+                    {expandedRow.title}
+                  </h2>
+                  <p className="text-[11px] text-zinc-400 font-semibold">
+                    Showing {expandedExplorerDramas.length} of {expandedRow.dramas.length} titles
+                    {expandedYear !== 'all' ? ` · ${expandedYear}` : ''}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setExpandedRow(null)}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-[#e50914] text-white border border-white/15 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                className="w-9 h-9 rounded-full bg-white/[0.07] hover:bg-[#e50914] text-white border border-white/[0.12] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
                 aria-label="Close Explorer Grid"
               >
                 <X className="w-4 h-4" />
@@ -1454,7 +1515,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   value={expandedSearch}
                   onChange={(e) => setExpandedSearch(e.target.value)}
                   placeholder={`Search inside ${expandedRow.title}...`}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-xs sm:text-sm text-white placeholder-zinc-400 focus:outline-none focus:border-[#ff1e56]"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#0e111c] border border-white/[0.11] text-xs sm:text-sm text-white placeholder-zinc-400 focus:outline-none focus:border-[#ff1e56]/75"
                 />
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
@@ -1469,15 +1530,34 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     key={sortOpt.id}
                     type="button"
                     onClick={() => setExpandedSort(sortOpt.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap border cursor-pointer transition-all ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border cursor-pointer transition-all ${
                       expandedSort === sortOpt.id
                         ? 'bg-[#e50914] text-white border-red-400/50 shadow-[0_0_12px_rgba(229,9,20,0.4)]'
-                        : 'bg-white/[0.06] text-zinc-300 border-white/15 hover:bg-white/12'
+                        : 'bg-[#0e111c] text-zinc-300 border-white/[0.11] hover:border-white/25'
                     }`}
                   >
                     {sortOpt.label}
                   </button>
                 ))}
+                {expandedAvailableYears.length > 0 && (
+                  <select
+                    value={expandedYear}
+                    onChange={(e) => setExpandedYear(e.target.value)}
+                    aria-label="Filter by release year"
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border cursor-pointer outline-none transition-all ${
+                      expandedYear !== 'all'
+                        ? 'bg-[#e50914] text-white border-red-400/50 shadow-[0_0_12px_rgba(229,9,20,0.35)]'
+                        : 'bg-[#0e111c] text-zinc-200 border-white/[0.11] hover:border-white/25'
+                    }`}
+                  >
+                    <option value="all" className="bg-[#0b0d16] text-white">All Years ▾</option>
+                    {expandedAvailableYears.map((yr) => (
+                      <option key={`exp-yr-${yr}`} value={String(yr)} className="bg-[#0b0d16] text-white">
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
           </div>
@@ -1485,8 +1565,22 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 pb-24 sm:pb-8">
             <div className="max-w-[1440px] mx-auto">
               {expandedExplorerDramas.length === 0 ? (
-                <div className="py-16 text-center rounded-2xl bg-white/[0.04] border border-white/10">
-                  <p className="text-sm font-bold text-zinc-300">No titles match "{expandedSearch}"</p>
+                <div className="py-16 text-center rounded-2xl bg-[#0a0c14] border border-white/[0.09] space-y-2">
+                  <p className="text-sm font-bold text-zinc-300">
+                    No titles match{expandedSearch ? ` "${expandedSearch}"` : ''}{expandedYear !== 'all' ? ` in ${expandedYear}` : ''}
+                  </p>
+                  {(expandedSearch || expandedYear !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandedSearch('');
+                        setExpandedYear('all');
+                      }}
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-[#e50914] text-xs font-bold text-white cursor-pointer transition-colors"
+                    >
+                      Reset Filters
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">

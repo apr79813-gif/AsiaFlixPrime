@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { createPortal } from 'react-dom';
 import { canStartAudioContext } from './services/audioGestureGate';
 import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem, DownloadQualityLinks } from './types/drama';
@@ -191,6 +191,93 @@ const isAsianMovieTitle = (d: DramaItem): boolean => {
     sub.includes('movie') ||
     Boolean(d.isMovie)
   );
+};
+
+const normalizeSearchText = (input?: string | null): string =>
+  String(input || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`"]/g, '')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const extractValidYears = (text?: string | number | null): string[] => {
+  if (text === undefined || text === null) return [];
+  const matches = String(text).match(/\b(19[5-9]\d|20[0-3]\d)\b/g);
+  return matches ? matches : [];
+};
+
+const getDramaAllYears = (d: DramaItem): Set<string> => {
+  const years = new Set<string>();
+  const primary = Number(d.releaseYear);
+  if (Number.isFinite(primary) && primary >= 1950 && primary <= 2030) {
+    years.add(String(primary));
+  }
+  extractValidYears(d.title).forEach((y) => years.add(y));
+  extractValidYears(d.originalTitle).forEach((y) => years.add(y));
+  extractValidYears(d.details).forEach((y) => years.add(y));
+  extractValidYears(d.statusText).forEach((y) => years.add(y));
+  (d.seasons || []).forEach((s) => {
+    const sy = Number(s?.releaseYear);
+    if (Number.isFinite(sy) && sy >= 1950 && sy <= 2030) {
+      years.add(String(sy));
+    }
+  });
+  return years;
+};
+
+const scoreDramaSearch = (d: DramaItem, rawQuery: string): number => {
+  const qNorm = normalizeSearchText(rawQuery);
+  if (!qNorm) return 1;
+  const qCompact = qNorm.replace(/\s+/g, '');
+  const tokens = qNorm.split(' ').filter(Boolean);
+  if (tokens.length === 0) return 1;
+
+  const titleNorm = normalizeSearchText(d.title);
+  const titleCompact = titleNorm.replace(/\s+/g, '');
+  const origNorm = normalizeSearchText(d.originalTitle);
+  const origCompact = origNorm.replace(/\s+/g, '');
+
+  if (titleNorm === qNorm || (origNorm && origNorm === qNorm)) return 1000;
+  if (titleCompact === qCompact || (origCompact && origCompact === qCompact)) return 960;
+  if (titleNorm.startsWith(qNorm) || (origNorm && origNorm.startsWith(qNorm))) return 880;
+  if (titleNorm.includes(qNorm) || (origNorm && origNorm.includes(qNorm))) return 800;
+
+  const yearsStr = Array.from(getDramaAllYears(d)).join(' ');
+  const castNorm = normalizeSearchText([...(d.leadCast || []), ...(d.cast || [])].join(' '));
+  const tagsNorm = normalizeSearchText([...(d.hashtags || []), ...(d.tags || [])].join(' '));
+  const metaNorm = normalizeSearchText(
+    [d.category, d.country, d.subCategory, d.director, d.details, d.statusText, yearsStr].filter(Boolean).join(' ')
+  );
+  const synopsisNorm = normalizeSearchText(d.synopsis);
+  const fullHay = `${titleNorm} ${origNorm} ${castNorm} ${tagsNorm} ${metaNorm} ${synopsisNorm}`;
+  const fullCompact = fullHay.replace(/\s+/g, '');
+
+  if (qCompact.length >= 3 && fullCompact.includes(qCompact)) {
+    return titleCompact.includes(qCompact) ? 740 : 560;
+  }
+
+  let score = 0;
+  for (const tok of tokens) {
+    if (titleNorm.includes(tok) || origNorm.includes(tok)) {
+      score += 120;
+    } else if (castNorm.includes(tok)) {
+      score += 90;
+    } else if (tagsNorm.includes(tok)) {
+      score += 75;
+    } else if (metaNorm.includes(tok)) {
+      score += 65;
+    } else if (synopsisNorm.includes(tok)) {
+      score += 40;
+    } else if (tok.length >= 4 && fullHay.includes(tok.slice(0, tok.length - 1))) {
+      score += 20;
+    } else {
+      return 0;
+    }
+  }
+  return score;
 };
 
 const detectPhoneOrPortrait = (): boolean => {
@@ -1912,7 +1999,23 @@ function AppContent() {
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isInstantSearchOpen, setIsInstantSearchOpen] = useState(false);
   const [instantSearchQuery, setInstantSearchQuery] = useState('');
+  const deferredInstantSearchQuery = useDeferredValue(instantSearchQuery);
   const [instantFilter, setInstantFilter] = useState<'All' | 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Other Series'>('All');
+  const [instantYear, setInstantYear] = useState<string>('all');
+  const [instantVisibleLimit, setInstantVisibleLimit] = useState<number>(48);
+  const globalPopunderInjectedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setInstantVisibleLimit(48);
+    if (isInstantSearchOpen && !instantSearchQuery.trim()) {
+      setInstantYear('all');
+      setInstantFilter('All');
+    }
+  }, [isInstantSearchOpen]);
+
+  useEffect(() => {
+    setInstantVisibleLimit(48);
+  }, [instantSearchQuery, instantFilter, instantYear]);
   const [adminInitialTab, setAdminInitialTab] = useState<'menu' | 'install_controller' | 'app_lock' | 'users' | 'trending' | 'weekend' | 'banners' | 'new_drama' | 'subtitles' | 'edits' | 'migrator' | 'broadcast' | 'sheets' | 'supabase' | 'ads' | 'security'>('menu');
 
   // --- CLOUD-SYNCED AD CONFIGURATION STATE ---
@@ -1950,6 +2053,134 @@ function AppContent() {
   });
   const [isAdminModeSwitcherOpen, setIsAdminModeSwitcherOpen] = useState<boolean>(false);
   const effectiveAdminUi = isAdminAuthenticated && adminViewMode === 'admin';
+
+  // --- SMART COOLDOWN CLICK-AD & GLOBAL POPUNDER ENGINE ---
+  const rotatingDirectAdUrls = useMemo(() => {
+    const candidates = [
+      adConfig?.directAdLinkUrl,
+      adConfig?.verifyDirectAdUrl1,
+      adConfig?.verifyDirectAdUrl2,
+      adConfig?.verifyDirectAdUrl3,
+    ];
+    const seen = new Set<string>();
+    const valid: string[] = [];
+    for (const raw of candidates) {
+      if (typeof raw !== 'string') continue;
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = new URL(trimmed);
+        if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !seen.has(parsed.href)) {
+          seen.add(parsed.href);
+          valid.push(parsed.href);
+        }
+      } catch {
+        // Skip invalid URL
+      }
+    }
+    return valid;
+  }, [
+    adConfig?.directAdLinkUrl,
+    adConfig?.verifyDirectAdUrl1,
+    adConfig?.verifyDirectAdUrl2,
+    adConfig?.verifyDirectAdUrl3,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (!adConfig?.enabled || !adConfig?.popunderGlobalMode || isAdminAuthenticated) return;
+    const rawCode = adConfig.popunderScriptCode?.trim() || '';
+    if (!rawCode || globalPopunderInjectedRef.current) return;
+    if (document.querySelector('[data-afp-popunder="1"]')) {
+      globalPopunderInjectedRef.current = true;
+      return;
+    }
+    globalPopunderInjectedRef.current = true;
+    try {
+      const container = document.createElement('div');
+      container.setAttribute('data-afp-popunder', '1');
+      container.style.display = 'none';
+      const srcMatch = rawCode.match(/<script[^>]+src=["']([^"']+)["']/i);
+      const scriptEl = document.createElement('script');
+      scriptEl.async = true;
+      if (srcMatch?.[1]) {
+        const parsed = new URL(srcMatch[1].trim(), window.location.origin);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
+        scriptEl.src = parsed.href;
+      } else {
+        const stripped = rawCode.replace(/^<script[^>]*>/i, '').replace(/<\/script>$/i, '').trim();
+        if (!stripped) return;
+        scriptEl.text = stripped;
+      }
+      container.appendChild(scriptEl);
+      document.body.appendChild(container);
+    } catch {
+      // Ignore script injection errors cleanly
+    }
+  }, [adConfig?.enabled, adConfig?.popunderGlobalMode, adConfig?.popunderScriptCode, isAdminAuthenticated]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (
+      !adConfig?.enabled ||
+      !adConfig?.smartClickAdEnabled ||
+      isAdminAuthenticated ||
+      isAdminOpen ||
+      rotatingDirectAdUrls.length === 0
+    ) {
+      return;
+    }
+    const cooldownMs = Math.max(30, Math.min(600, Number(adConfig.smartClickAdCooldownSec) || 120)) * 1000;
+    const maxPerSession = Math.max(1, Math.min(30, Number(adConfig.smartClickAdMaxPerSession) || 8));
+
+    const handleSmartClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || typeof target.closest !== 'function') return;
+      if (
+        target.closest('[data-afp-no-click-ad="true"]') ||
+        target.closest('video, input, textarea, select, option')
+      ) {
+        return;
+      }
+      const meaningful = target.closest(
+        'button, a, [role="button"], .afp-cinema-card, [data-drama-card="true"]'
+      );
+      if (!meaningful) return;
+
+      const lastTs = Number(safeSessionGet('afp_smart_click_last_ts') || '0');
+      const count = Number(safeSessionGet('afp_smart_click_count') || '0');
+      const now = Date.now();
+      if (count >= maxPerSession) return;
+      if (lastTs > 0 && now - lastTs < cooldownMs) return;
+
+      const idx = Number(safeSessionGet('afp_smart_click_idx') || '0') % rotatingDirectAdUrls.length;
+      const nextUrl = rotatingDirectAdUrls[idx];
+      if (!nextUrl) return;
+
+      safeSessionSet('afp_smart_click_last_ts', String(now));
+      safeSessionSet('afp_smart_click_count', String(count + 1));
+      safeSessionSet('afp_smart_click_idx', String((idx + 1) % rotatingDirectAdUrls.length));
+
+      try {
+        window.open(nextUrl, '_blank', 'noopener,noreferrer');
+      } catch {
+        // Ignore popup blocker errors cleanly
+      }
+    };
+
+    document.addEventListener('click', handleSmartClick, false);
+    return () => {
+      document.removeEventListener('click', handleSmartClick, false);
+    };
+  }, [
+    adConfig?.enabled,
+    adConfig?.smartClickAdEnabled,
+    adConfig?.smartClickAdCooldownSec,
+    adConfig?.smartClickAdMaxPerSession,
+    isAdminAuthenticated,
+    isAdminOpen,
+    rotatingDirectAdUrls,
+  ]);
 
   const handleAdminAuthSuccess = () => {
     setIsAdminAuthenticated(true);
@@ -3514,6 +3745,10 @@ function AppContent() {
       ]);
       const tagsIdx = findHeaderCol([(h) => h.includes('hashtag') || h.includes('hastag') || h.includes('tags')]);
       const detailsIdx = findHeaderCol([(h) => h === 'details' || h.includes('detail')]);
+      const yearIdx = findHeaderCol([
+        (h) => h === 'year' || h === 'release year' || h === 'released' || h === 'air year' || h === 'release date',
+        (h) => h.includes('release year') || h.includes('air year') || /\byear\b/.test(h),
+      ]);
 
       // Telegram / Stream 1, 2, 3 indices (header-aware so shifted columns never collide with T1 Ep / T2 Ep / T3 Ep)
       const telegramHindiIdx = findHeaderCol([
@@ -3936,13 +4171,30 @@ function AppContent() {
           ? extractFirstUrl(tOrig)
           : 'https://t.me/+grgdiwbNL6owZWE1';
 
-        const titleYearMatch = cleanTitle.match(/\b(19\d\d|20\d\d)\b/);
-        const detailsYearMatch = detailsRaw.match(/\byear\s*[:=\-]?\s*(19\d\d|20\d\d)\b/i);
-        const releaseYear = titleYearMatch
-          ? parseInt(titleYearMatch[1], 10)
-          : detailsYearMatch
-          ? parseInt(detailsYearMatch[1], 10)
+        const rawYearCell = yearIdx >= 0 ? row[yearIdx]?.trim() || '' : '';
+        const colYearMatches = extractValidYears(rawYearCell);
+        const explicitDetailsYearMatch = detailsRaw.match(/\b(?:year|released|aired)\s*[:=\-]?\s*(19[5-9]\d|20[0-3]\d)\b/i);
+        const detailsYearMatches = extractValidYears(detailsRaw);
+        const titleYearMatches = extractValidYears(cleanTitle);
+        const synopsisYearMatch = synopsisVal.match(/(?:\(|(?:released|aired)\s+(?:in\s+)?)(19[5-9]\d|20[0-3]\d)\b/i);
+        const releaseYear = colYearMatches.length > 0
+          ? parseInt(colYearMatches[colYearMatches.length - 1], 10)
+          : explicitDetailsYearMatch
+          ? parseInt(explicitDetailsYearMatch[1], 10)
+          : detailsYearMatches.length > 0
+          ? parseInt(detailsYearMatches[detailsYearMatches.length - 1], 10)
+          : titleYearMatches.length > 0
+          ? parseInt(titleYearMatches[titleYearMatches.length - 1], 10)
+          : synopsisYearMatch
+          ? parseInt(synopsisYearMatch[1], 10)
           : 2026;
+        const hasExplicitReleaseYear = Boolean(
+          colYearMatches.length > 0 ||
+            explicitDetailsYearMatch ||
+            detailsYearMatches.length > 0 ||
+            titleYearMatches.length > 0 ||
+            synopsisYearMatch
+        );
 
         // Parse multi-line or single episode links + Es1/Es2/Es3 stream links from all 3 columns
         const hindiParsed = hasHindiHttp
@@ -4630,6 +4882,9 @@ function AppContent() {
             prev.episodeThumbnails = { ...(prev.episodeThumbnails || {}), ...parsedEpisodeThumbnails };
           }
           if (detailsRaw && !prev.details) prev.details = detailsRaw;
+          if (hasExplicitReleaseYear && releaseYear >= 1950 && releaseYear <= 2030 && prev.releaseYear === 2026 && releaseYear !== 2026) {
+            prev.releaseYear = releaseYear;
+          }
           if (scheduleRaw && !prev.schedule) prev.schedule = scheduleRaw;
           else if (scheduleRaw && prev.schedule && !prev.schedule.includes(scheduleRaw)) {
             prev.schedule = `${prev.schedule}, ${scheduleRaw}`;
@@ -6016,20 +6271,15 @@ function AppContent() {
 
   // --- FILTERED DRAMAS ENGINE ---
   const filteredDramas = useMemo(() => {
-    const list = dramas.filter((d: DramaItem) => {
-      // 1. Search Query (matches Title, Original, Lead Cast, Hashtags, Category, Details)
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchesTitle = d.title.toLowerCase().includes(q);
-        const matchesOriginal = d.originalTitle?.toLowerCase().includes(q) || false;
-        const matchesCast = (d.leadCast || d.cast)?.some((c) => c.toLowerCase().includes(q)) || false;
-        const matchesTags = (d.hashtags || d.tags)?.some((t) => t.toLowerCase().includes(q)) || false;
-        const matchesCategory = d.category.toLowerCase().includes(q);
-        const matchesDetails = d.details?.toLowerCase().includes(q) || false;
+    const trimmedQ = searchQuery.trim();
+    const scoreMap = new Map<string, number>();
 
-        if (!matchesTitle && !matchesOriginal && !matchesCast && !matchesTags && !matchesCategory && !matchesDetails) {
-          return false;
-        }
+    const list = dramas.filter((d: DramaItem) => {
+      // 1. Unified Smart Search Query (Title, Original, Lead Cast, Tags, Category, Details, Synopsis, Year)
+      if (trimmedQ) {
+        const sc = scoreDramaSearch(d, trimmedQ);
+        if (sc <= 0) return false;
+        scoreMap.set(d.id, sc);
       }
 
       // 2. Audio Filter (Telegram 1: Hindi, Telegram 2: Fan Dub, Telegram 3: Orig)
@@ -6083,9 +6333,9 @@ function AppContent() {
         }
       }
 
-      // 4. Release Year Filter
+      // 4. Exact Multi-Source Release Year Filter
       if (selectedYear !== 'all') {
-        if (d.releaseYear.toString() !== selectedYear) {
+        if (!getDramaAllYears(d).has(selectedYear)) {
           return false;
         }
       }
@@ -6141,11 +6391,15 @@ function AppContent() {
 
     // Guarantee unique IDs across all search and filter views
     const seen = new Set<string>();
-    return list.filter((d: DramaItem) => {
+    const unique = list.filter((d: DramaItem) => {
       if (!d || !d.id || seen.has(d.id)) return false;
       seen.add(d.id);
       return true;
     });
+    if (trimmedQ) {
+      return unique.sort((a, b) => (scoreMap.get(b.id) || 0) - (scoreMap.get(a.id) || 0));
+    }
+    return unique;
   }, [dramas, searchQuery, selectedAudio, selectedCategory, selectedYear, selectedStatus, selectedMood]);
 
   // Featured dramas for Hero Carousel (unique by ID)
@@ -7303,6 +7557,7 @@ function AppContent() {
                 activeAppQuickChip={activeAppQuickChip}
                 onSelectAppQuickChip={handleSelectAppQuickChip}
                 isUserBirthdayToday={isUserBirthdayToday}
+                adConfig={adConfig}
                 isMusicOpen={isMusicOpen}
                 isRouletteOpen={rouletteState.isOpen}
                 onOpenLanguage={() => setIsLanguageModalOpen(true)}
@@ -8017,21 +8272,21 @@ function AppContent() {
         <div 
           onClick={() => setIsInstantSearchOpen(false)}
           onWheel={(e) => e.stopPropagation()}
-          className="afp-app-modal-frame fixed inset-0 z-[99999] flex items-start justify-center p-4 sm:p-6 pt-16 sm:pt-20 bg-black/85 backdrop-blur-md overscroll-contain animate-fade-in"
+          className="afp-app-modal-frame fixed inset-0 z-[99999] flex items-start justify-center p-4 sm:p-6 pt-14 sm:pt-20 bg-black/88 backdrop-blur-xl overscroll-contain animate-fade-in"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-white/[0.07] backdrop-blur-2xl rounded-2xl border border-white/15 shadow-[0_25px_60px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col max-h-full sm:max-h-[85vh] animate-slide-down"
+            className="w-full max-w-2xl bg-[#090b13]/95 backdrop-blur-2xl rounded-2xl border border-white/[0.12] shadow-[0_30px_80px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-full sm:max-h-[85vh] animate-slide-down"
           >
             {/* Search Input Bar */}
-            <div className="p-4 border-b border-white/10 flex items-center gap-3 bg-white/[0.03]">
-              <Search className="w-5 h-5 text-red-500 shrink-0" />
+            <div className="p-4 border-b border-white/[0.09] flex items-center gap-3 bg-[#0c0f1a]/90">
+              <Search className="w-5 h-5 text-[#ff1e56] shrink-0" />
               <input
                 type="text"
                 autoFocus
                 value={instantSearchQuery}
                 onChange={(e) => setInstantSearchQuery(e.target.value)}
-                placeholder="Search Asian dramas, movies, actors, or genres..."
+                placeholder="Search Asian dramas, movies, actors, year, or genres..."
                 className="w-full bg-transparent text-white text-sm sm:text-base font-semibold outline-none placeholder-zinc-500"
               />
               {typeof window !== 'undefined' &&
@@ -8107,22 +8362,43 @@ function AppContent() {
               {instantSearchQuery && (
                 <button
                   onClick={() => setInstantSearchQuery('')}
-                  className="p-1 rounded-full text-zinc-400 hover:text-white hover:bg-white/10"
+                  className="p-1 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                  aria-label="Clear search"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
               <button
                 onClick={() => setIsInstantSearchOpen(false)}
-                className="px-2.5 py-1 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 text-xs font-bold shrink-0 ml-1 border border-white/10"
+                className="px-2.5 py-1 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 text-xs font-bold shrink-0 ml-1 border border-white/[0.11] cursor-pointer"
               >
                 Esc
               </button>
             </div>
 
-            {/* Quick Audio & Category Filter Pills */}
-            <div className="px-4 py-2.5 border-b border-white/10 bg-black/40 flex items-center gap-2 overflow-x-auto no-scrollbar text-xs">
-              <span className="text-zinc-500 font-bold shrink-0 text-[11px] uppercase tracking-wider mr-1">Filter:</span>
+            {/* Quick Audio, Category & Year Filter Bar */}
+            <div className="px-4 py-2.5 border-b border-white/[0.08] bg-[#06080f]/80 flex items-center gap-2 overflow-x-auto no-scrollbar text-xs">
+              <span className="text-zinc-500 font-bold shrink-0 text-[10px] uppercase tracking-[0.14em] mr-0.5">Filter:</span>
+              <select
+                value={instantYear}
+                onChange={(e) => setInstantYear(e.target.value)}
+                aria-label="Filter instant search by release year"
+                className={`px-2.5 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer outline-none border transition-all ${
+                  instantYear !== 'all'
+                    ? 'bg-[#e50914] text-white border-red-400/50 shadow-[0_0_12px_rgba(229,9,20,0.4)]'
+                    : 'bg-[#0f121e] text-zinc-200 border-white/[0.11] hover:border-white/25'
+                }`}
+              >
+                <option value="all" className="bg-[#0b0d16] text-white">All Years ▾</option>
+                {Array.from({ length: new Date().getFullYear() - 1995 + 1 }).map((_, idx) => {
+                  const yr = String(new Date().getFullYear() - idx);
+                  return (
+                    <option key={`is-yr-${yr}`} value={yr} className="bg-[#0b0d16] text-white">
+                      {yr}
+                    </option>
+                  );
+                })}
+              </select>
               {([
                 { id: 'All', label: 'All', icon: '✨' },
                 { id: 'Hindi Dubbed', label: 'Hindi Dubbed', icon: '🇮🇳' },
@@ -8136,10 +8412,10 @@ function AppContent() {
                 <button
                   key={pill.id}
                   onClick={() => setInstantFilter(pill.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 border ${
                     instantFilter === pill.id
-                      ? 'bg-[#e50914] text-white shadow-[0_0_12px_rgba(229,9,20,0.5)] border border-red-500/50 scale-105'
-                      : 'bg-white/[0.05] hover:bg-white/10 text-zinc-300 border border-white/10'
+                      ? 'bg-[#e50914] text-white shadow-[0_0_12px_rgba(229,9,20,0.45)] border-red-400/50'
+                      : 'bg-[#0f121e] hover:bg-white/10 text-zinc-300 border-white/[0.1]'
                   }`}
                 >
                   {pill.icon && <span>{pill.icon}</span>}
@@ -8148,25 +8424,10 @@ function AppContent() {
               ))}
             </div>
 
-            {/* Instant Filter Results Header */}
+            {/* Instant Filter Results Header & Full Ranked Results */}
             {(() => {
-              const q = instantSearchQuery.trim().toLowerCase();
-              const matchingResults = dramas.filter((d) => {
-                // Text search matching
-                if (q) {
-                  const matches = (
-                    d.title.toLowerCase().includes(q) ||
-                    d.category.toLowerCase().includes(q) ||
-                    (d.subCategory && d.subCategory.toLowerCase().includes(q)) ||
-                    (d.leadCast && d.leadCast.some((c) => c.toLowerCase().includes(q))) ||
-                    (d.hashtags && d.hashtags.some((t) => t.toLowerCase().includes(q))) ||
-                    (d.synopsis && d.synopsis.toLowerCase().includes(q)) ||
-                    (d.details && d.details.toLowerCase().includes(q))
-                  );
-                  if (!matches) return false;
-                }
-
-                // Quick filter pill matching
+              const trimmedInstantQ = deferredInstantSearchQuery.trim();
+              const matchesInstantPill = (d: DramaItem) => {
                 if (instantFilter === 'All') return true;
                 if (instantFilter === 'Hindi Dubbed') {
                   return Boolean(d.telegramHindi) || d.availableAudios.some((a) => a.toLowerCase().includes('hindi') && !a.toLowerCase().includes('fan')) || d.defaultAudio === 'Hindi Dubbed';
@@ -8177,128 +8438,190 @@ function AppContent() {
                 if (instantFilter === 'Original / Eng Sub') {
                   return Boolean(d.telegramOrig) || d.availableAudios.some((a) => a.toLowerCase().includes('original') || a.toLowerCase().includes('eng')) || d.defaultAudio.toLowerCase().includes('original');
                 }
-                if (instantFilter === 'K-Drama') {
-                  return d.category === 'K-Drama';
-                }
-                if (instantFilter === 'C-Drama') {
-                  return d.category === 'C-Drama';
-                }
+                if (instantFilter === 'K-Drama') return d.category === 'K-Drama';
+                if (instantFilter === 'C-Drama') return d.category === 'C-Drama';
                 if (instantFilter === 'Other Series') {
                   const isMovie = d.isMovie || d.category === 'Asian Movies' || d.category.toLowerCase().includes('movie');
                   return !isMovie && !isHollyBollyTitle(d) && d.category !== 'K-Drama' && d.category !== 'C-Drama' && d.category !== 'Asian Movies' && d.category !== 'Hollywood / Bollywood';
                 }
-                if (instantFilter === 'Asian Movies') {
-                  return isAsianMovieTitle(d);
-                }
+                if (instantFilter === 'Asian Movies') return isAsianMovieTitle(d);
+                return true;
+              };
+
+              const scoreMap = new Map<string, number>();
+              const textMatches = dramas.filter((d) => {
+                if (!trimmedInstantQ) return true;
+                const sc = scoreDramaSearch(d, trimmedInstantQ);
+                if (sc <= 0) return false;
+                scoreMap.set(d.id, sc);
                 return true;
               });
 
+              const strictMatches = textMatches.filter((d) => {
+                if (instantYear !== 'all' && !getDramaAllYears(d).has(instantYear)) return false;
+                return matchesInstantPill(d);
+              });
+
+              const usedAllCategoryFallback =
+                strictMatches.length === 0 &&
+                Boolean(trimmedInstantQ) &&
+                (instantFilter !== 'All' || instantYear !== 'all') &&
+                textMatches.length > 0;
+
+              const finalResults = (usedAllCategoryFallback ? textMatches : strictMatches).slice();
+              if (trimmedInstantQ) {
+                finalResults.sort((a, b) => (scoreMap.get(b.id) || 0) - (scoreMap.get(a.id) || 0));
+              }
+
               return (
                 <>
-                  <div className="px-4 py-2 bg-white/[0.02] border-b border-white/5 flex items-center justify-between text-xs text-zinc-400">
-                    <span>Found <strong className="text-white font-bold">{matchingResults.length}</strong> matching titles</span>
-                    <button
-                      onClick={() => {
-                        if (instantSearchQuery.trim()) {
-                          void logUserInAppActivity({
-                            userId: vipProfile?.id,
-                            activityType: 'search',
-                            title: instantSearchQuery.trim(),
-                            details: `Filtered results: ${matchingResults.length}`,
-                          });
-                        }
-                        setSearchQuery(instantSearchQuery);
-                        if (instantFilter === 'Hindi Dubbed' || instantFilter === 'Hindi Fan Dubbed' || instantFilter === 'Original / Eng Sub') {
-                          setSelectedAudio(instantFilter);
-                        } else if (instantFilter === 'K-Drama' || instantFilter === 'C-Drama' || instantFilter === 'Other Series') {
-                          setSelectedCategory(instantFilter);
-                        } else if (instantFilter === 'Asian Movies') {
-                          setSelectedCategory('Asian Movies');
-                        }
-                        setIsInstantSearchOpen(false);
-                        window.scrollTo({ top: 480, behavior: 'smooth' });
-                      }}
-                      className="text-red-400 hover:text-red-300 font-bold hover:underline cursor-pointer"
-                    >
-                      View on Home Grid →
-                    </button>
+                  <div className="px-4 py-2 bg-[#0a0d17] border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs text-zinc-400">
+                    <span>
+                      {usedAllCategoryFallback ? (
+                        <>
+                          Showing <strong className="text-white font-bold">{finalResults.length}</strong> matches across <strong className="text-amber-300">All Categories</strong>
+                        </>
+                      ) : (
+                        <>
+                          Found <strong className="text-white font-bold">{finalResults.length}</strong> matching titles
+                          {instantYear !== 'all' ? ` · ${instantYear}` : ''}
+                        </>
+                      )}
+                    </span>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {(instantFilter !== 'All' || instantYear !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInstantFilter('All');
+                            setInstantYear('all');
+                          }}
+                          className="text-zinc-300 hover:text-white font-semibold cursor-pointer"
+                        >
+                          Reset Filter
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (trimmedInstantQ) {
+                            void logUserInAppActivity({
+                              userId: vipProfile?.id,
+                              activityType: 'search',
+                              title: trimmedInstantQ,
+                              details: `Filtered results: ${finalResults.length}`,
+                            });
+                          }
+                          setSearchQuery(instantSearchQuery);
+                          if (!usedAllCategoryFallback) {
+                            if (instantFilter === 'Hindi Dubbed' || instantFilter === 'Hindi Fan Dubbed' || instantFilter === 'Original / Eng Sub') {
+                              setSelectedAudio(instantFilter);
+                            } else if (instantFilter === 'K-Drama' || instantFilter === 'C-Drama' || instantFilter === 'Other Series' || instantFilter === 'Asian Movies') {
+                              setSelectedCategory(instantFilter);
+                            } else {
+                              setSelectedAudio('all');
+                              setSelectedCategory('all');
+                            }
+                            setSelectedYear(instantYear);
+                          } else {
+                            setSelectedAudio('all');
+                            setSelectedCategory('all');
+                            setSelectedYear('all');
+                          }
+                          setIsInstantSearchOpen(false);
+                          window.scrollTo({ top: 480, behavior: 'smooth' });
+                        }}
+                        className="text-[#ff3b6b] hover:text-white font-bold hover:underline cursor-pointer"
+                      >
+                        View on Home Grid →
+                      </button>
+                    </div>
                   </div>
 
                   {/* Instant Results List */}
                   <div
                     onWheel={(e) => e.stopPropagation()}
-                    className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-2"
+                    className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-3 sm:p-4 space-y-2"
                   >
-                    {matchingResults.length === 0 ? (
+                    {finalResults.length === 0 ? (
                       <div className="py-12 text-center text-zinc-400">
-                        <p className="text-sm font-bold text-zinc-300">
-                          {instantSearchQuery ? `No drama found for "${instantSearchQuery}"` : `No titles found for "${instantFilter}" filter`}
+                        <p className="text-sm font-bold text-zinc-200">
+                          {trimmedInstantQ
+                            ? `No drama found for "${trimmedInstantQ}"`
+                            : `No titles found for "${instantFilter}"${instantYear !== 'all' ? ` in ${instantYear}` : ''}`}
                         </p>
-                        <p className="text-xs text-zinc-500 mt-1">Try another title, actor name, or request it to be uploaded.</p>
+                        <p className="text-xs text-zinc-500 mt-1">Try another title, actor name, year, or request it to be uploaded.</p>
                         <button
                           onClick={() => {
                             setIsInstantSearchOpen(false);
                             setIsRequestOpen(true);
                           }}
-                          className="mt-3 px-3 py-1.5 rounded-xl bg-[#e50914] hover:bg-red-600 text-white text-xs font-bold transition-all shadow-md cursor-pointer"
+                          className="mt-3 px-4 py-1.5 rounded-full bg-[#e50914] hover:bg-[#ff1e56] text-white text-xs font-bold transition-all shadow-md cursor-pointer"
                         >
                           Request This Title
                         </button>
                       </div>
                     ) : (
-                      matchingResults.slice(0, 30).map((d) => (
+                      finalResults.slice(0, instantVisibleLimit).map((d) => (
                         <div
                           key={`search-res-${d.id}`}
                           onClick={() => {
-                            if (instantSearchQuery.trim()) {
+                            if (trimmedInstantQ) {
                               void logUserInAppActivity({
                                 userId: vipProfile?.id,
                                 activityType: 'search',
-                                title: instantSearchQuery.trim(),
+                                title: trimmedInstantQ,
                                 details: `Selected: ${d.title}`,
                               });
                             }
                             handleOpenDrama(d);
                             setIsInstantSearchOpen(false);
                           }}
-                          className="p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-red-500/40 transition-all cursor-pointer flex items-center justify-between gap-3 group"
+                          className="p-2.5 rounded-xl bg-[#0e111b]/90 hover:bg-[#141826] border border-white/[0.07] hover:border-[#ff1e56]/45 transition-all cursor-pointer flex items-center justify-between gap-3 group"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <img
                               src={d.poster}
                               alt={d.title}
                               referrerPolicy="no-referrer"
+                              loading="lazy"
                               className="w-10 h-14 rounded-lg object-cover shrink-0 bg-zinc-900 border border-white/10"
                               onError={(e) => {
                                 (e.target as HTMLImageElement).src = "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=700";
                               }}
                             />
                             <div className="min-w-0">
-                              <h4 className="text-xs sm:text-sm font-black text-white group-hover:text-red-400 transition-colors truncate">
+                              <h4 className="text-xs sm:text-sm font-black text-white group-hover:text-[#ff3b6b] transition-colors truncate">
                                 {d.title}
                               </h4>
                               <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-zinc-400 flex-wrap">
-                                <span className="text-white font-bold">{d.category}</span>
+                                <span className="text-zinc-200 font-bold">{d.category}</span>
                                 <span>•</span>
                                 <span className="text-amber-300 font-bold flex items-center gap-0.5">
                                   <Star className="w-2.5 h-2.5 fill-amber-400" />
                                   {d.rating}
                                 </span>
                                 <span>•</span>
-                                <span className="text-sky-400 font-bold">{d.details || `${d.releaseYear}`}</span>
+                                <span className="text-zinc-300 font-semibold">{d.releaseYear}</span>
+                                {d.details && (
+                                  <>
+                                    <span>•</span>
+                                    <span className="text-sky-400 font-bold">{d.details}</span>
+                                  </>
+                                )}
                               </div>
                               {d.subCategory && (
-                                <p className="text-[10px] text-zinc-400 truncate mt-0.5">{d.subCategory}</p>
+                                <p className="text-[10px] text-zinc-500 truncate mt-0.5">{d.subCategory}</p>
                               )}
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] bg-red-600/20 text-red-300 px-2 py-0.5 rounded font-bold">
+                            <span className="text-[10px] bg-white/[0.06] border border-white/[0.1] text-zinc-200 px-2 py-0.5 rounded-full font-semibold">
                               {d.defaultAudio === 'Fan Dubbed' ? 'Hindi Fan Dubbed' : d.defaultAudio}
                             </span>
                             <button
-                              className="p-2 rounded-lg bg-white/10 group-hover:bg-[#e50914] text-white transition-colors"
+                              className="p-2 rounded-full bg-white/[0.08] group-hover:bg-[#e50914] text-white transition-colors"
                               title="View Episodes & Telegram Links"
                             >
                               <Play className="w-3.5 h-3.5 fill-white" />
@@ -8306,6 +8629,17 @@ function AppContent() {
                           </div>
                         </div>
                       ))
+                    )}
+                    {finalResults.length > instantVisibleLimit && (
+                      <div className="pt-2 pb-1 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setInstantVisibleLimit(finalResults.length)}
+                          className="px-4 py-2 rounded-full bg-[#0e111d] hover:bg-[#e50914] border border-white/[0.14] hover:border-[#ff1e56] text-xs font-bold text-zinc-100 shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
+                        >
+                          Show All {finalResults.length} Results (+{finalResults.length - instantVisibleLimit} more)
+                        </button>
+                      </div>
                     )}
                   </div>
                 </>

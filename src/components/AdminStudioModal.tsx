@@ -2830,6 +2830,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
   return (
     <div
+      data-afp-no-click-ad="true"
       className="fixed inset-0 z-[10020] flex items-center justify-center p-2 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in"
     >
       <div
@@ -8036,6 +8037,84 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                           placeholder="<script type='text/javascript' src='//...'></script>"
                           className="w-full p-2.5 rounded-xl bg-black/60 border border-white/15 text-emerald-200 font-mono text-[11px] outline-none focus:border-emerald-400"
                         />
+                      </div>
+
+                      <div className="rounded-xl bg-[#0a0d17]/90 border border-amber-500/25 p-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs font-black text-amber-200">
+                              Smart Click-Ad &amp; Global Popunder
+                            </h4>
+                            <p className="text-[10px] text-zinc-400">
+                              Rotates your saved direct ad links on meaningful clicks with strict cooldown &amp; session cap. Never fires inside the video player or Admin Studio.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-black/50 border border-white/10 cursor-pointer">
+                            <span className="text-[11px] font-bold text-zinc-200">Smart Click-Ad Engine</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(adDraft.smartClickAdEnabled)}
+                              onChange={(e) =>
+                                setAdDraft((prev) => ({ ...prev, smartClickAdEnabled: e.target.checked }))
+                              }
+                              className="w-4 h-4 accent-[#ff1e56] cursor-pointer"
+                            />
+                          </label>
+
+                          <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-black/50 border border-white/10 cursor-pointer">
+                            <span className="text-[11px] font-bold text-zinc-200">Global Popunder Mode</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(adDraft.popunderGlobalMode)}
+                              onChange={(e) =>
+                                setAdDraft((prev) => ({ ...prev, popunderGlobalMode: e.target.checked }))
+                              }
+                              className="w-4 h-4 accent-[#ff1e56] cursor-pointer"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-zinc-300 mb-1">
+                              Click-Ad Cooldown (Seconds, 30–600)
+                            </label>
+                            <input
+                              type="number"
+                              min={30}
+                              max={600}
+                              value={adDraft.smartClickAdCooldownSec ?? 120}
+                              onChange={(e) =>
+                                setAdDraft((prev) => ({
+                                  ...prev,
+                                  smartClickAdCooldownSec: Math.max(30, Math.min(600, Number(e.target.value) || 120)),
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 rounded-lg bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-zinc-300 mb-1">
+                              Max Click-Ads Per Session (1–30)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={30}
+                              value={adDraft.smartClickAdMaxPerSession ?? 8}
+                              onChange={(e) =>
+                                setAdDraft((prev) => ({
+                                  ...prev,
+                                  smartClickAdMaxPerSession: Math.max(1, Math.min(30, Number(e.target.value) || 8)),
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 rounded-lg bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400"
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
 

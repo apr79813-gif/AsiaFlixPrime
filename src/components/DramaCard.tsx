@@ -357,7 +357,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
       }
       className={`group relative ${
         isWebPortal ? 'h-full w-full' : effectiveIsPhone ? '' : 'h-[420px]'
-      } bg-gradient-to-b from-[#11121a] to-[#0a0b10] rounded-2xl border border-white/[0.08] hover:border-[#e50914]/70 ott-card-elevate flex flex-col overflow-hidden`}
+      } rounded-2xl bg-[#0a0c14] border border-white/[0.09] hover:border-[#ff1e56]/55 hover:shadow-[0_18px_42px_rgba(0,0,0,0.75),0_0_24px_rgba(229,9,20,0.18)] afp-cinema-card flex flex-col overflow-hidden`}
     >
       {/* Locked-Height Poster Area */}
       <div
@@ -403,8 +403,8 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           </div>
         )}
 
-        {/* Deep Bottom Vignette Gradient */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#090a10] via-[#090a10]/30 to-transparent" />
+        {/* Silky Deep Bottom Vignette Gradient */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0a0c14] via-[#0a0c14]/28 to-black/10" />
 
         {/* Top-Left: Rank Badge (#1 Gold or #2-#10 Glass) + Single Audio Badge */}
         <div
@@ -544,7 +544,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           }`}
         >
           <div
-            className={`flex items-center gap-2 bg-black/85 backdrop-blur-md rounded-full border border-white/15 text-white min-w-0 ${
+            className={`flex items-center gap-2 bg-black/65 backdrop-blur-md rounded-full border border-white/15 text-white min-w-0 shadow-[0_6px_16px_rgba(0,0,0,0.5)] ${
               effectiveIsPhone ? 'px-3.5 py-1.5 max-w-[300px] font-black' : 'px-2 py-0.5 max-w-[calc(100%-46px)] font-bold'
             }`}
             title={smartPosterStatusText}
@@ -560,7 +560,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           </div>
 
           <span
-            className={`bg-black/85 backdrop-blur-md text-amber-300 rounded-full border border-amber-500/25 flex items-center gap-1 shrink-0 ${
+            className={`bg-black/65 backdrop-blur-md text-amber-300 rounded-full border border-white/15 shadow-[0_6px_16px_rgba(0,0,0,0.5)] flex items-center gap-1 shrink-0 ${
               effectiveIsPhone ? 'text-[15px] px-3.5 py-1.5 font-black' : 'font-black text-[9.5px] px-1.5 py-0.5 gap-0.5'
             }`}
           >
@@ -595,7 +595,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
 
       {/* Symmetric Card Body (No Nested Gray Border Boxes) */}
       <div
-        className={`flex-1 min-h-0 flex flex-col justify-between bg-gradient-to-b from-[#11121a] to-[#0a0b10] ${
+        className={`flex-1 min-h-0 flex flex-col justify-between bg-gradient-to-b from-[#0d101b] to-[#080910] ${
           effectiveIsPhone ? 'p-4' : 'p-3'
         }`}
       >

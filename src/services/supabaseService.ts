@@ -584,6 +584,10 @@ export interface AdConfig {
   verifyDirectAdUrl2?: string;
   verifyDirectAdUrl3?: string;
   popunderScriptCode?: string;
+  smartClickAdEnabled?: boolean;
+  smartClickAdCooldownSec?: number;
+  smartClickAdMaxPerSession?: number;
+  popunderGlobalMode?: boolean;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -623,6 +627,10 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   verifyDirectAdUrl2: '',
   verifyDirectAdUrl3: '',
   popunderScriptCode: '',
+  smartClickAdEnabled: false,
+  smartClickAdCooldownSec: 120,
+  smartClickAdMaxPerSession: 8,
+  popunderGlobalMode: false,
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -751,6 +759,16 @@ function normalizeAdConfig(raw: any): AdConfig {
   const cleanVerifyDirectAdUrl3 = sanitizeHttpUrl(raw.verifyDirectAdUrl3);
   const cleanPopunderScriptCode =
     typeof raw.popunderScriptCode === 'string' ? raw.popunderScriptCode.trim().slice(0, 6000) : '';
+  const rawSmartCooldown = Number(raw.smartClickAdCooldownSec);
+  const safeSmartClickAdCooldownSec =
+    Number.isFinite(rawSmartCooldown) && rawSmartCooldown > 0
+      ? Math.max(30, Math.min(600, Math.round(rawSmartCooldown)))
+      : 120;
+  const rawSmartMaxPerSession = Number(raw.smartClickAdMaxPerSession);
+  const safeSmartClickAdMaxPerSession =
+    Number.isFinite(rawSmartMaxPerSession) && rawSmartMaxPerSession > 0
+      ? Math.max(1, Math.min(30, Math.round(rawSmartMaxPerSession)))
+      : 8;
 
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : false,
@@ -793,6 +811,12 @@ function normalizeAdConfig(raw: any): AdConfig {
     verifyDirectAdUrl2: cleanVerifyDirectAdUrl2,
     verifyDirectAdUrl3: cleanVerifyDirectAdUrl3,
     popunderScriptCode: cleanPopunderScriptCode,
+    smartClickAdEnabled:
+      raw.smartClickAdEnabled !== undefined ? Boolean(raw.smartClickAdEnabled) : false,
+    smartClickAdCooldownSec: safeSmartClickAdCooldownSec,
+    smartClickAdMaxPerSession: safeSmartClickAdMaxPerSession,
+    popunderGlobalMode:
+      raw.popunderGlobalMode !== undefined ? Boolean(raw.popunderGlobalMode) : false,
   };
 }
 

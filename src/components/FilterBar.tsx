@@ -48,7 +48,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   isWebPortal = false,
 }) => {
   const currentYear = new Date().getFullYear();
-  const years = Array.from({ length: currentYear - 2000 + 1 }).map((_, i) => currentYear - i);
+  const years = Array.from({ length: currentYear - 1995 + 1 }).map((_, i) => currentYear - i);
   const [isListening, setIsListening] = useState(false);
 
   const handleVoiceSearch = () => {
@@ -137,7 +137,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 ? 'Listening... Speak drama or actor name (English / Hindi)...'
                 : 'Search by drama title, actor, or tag (e.g. Rain or Shine, Lee Jun-ho)...'
             }
-            className={`w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/10 focus:border-[#e50914] rounded-2xl text-white placeholder-zinc-500 outline-none transition-all shadow-inner focus:ring-2 focus:ring-[#e50914]/30 ${
+            className={`w-full bg-[#0b0d16]/85 backdrop-blur-2xl hover:bg-[#0e111d]/90 focus:bg-[#0f121f]/95 border border-white/[0.11] focus:border-[#ff1e56]/75 rounded-2xl text-white placeholder-zinc-500 outline-none transition-all shadow-[0_14px_40px_rgba(0,0,0,0.55)] focus:ring-2 focus:ring-[#ff1e56]/25 ${
               isWebPortal
                 ? 'pl-10 pr-20 py-2.5 md:pl-12 md:py-3.5 text-xs sm:text-sm'
                 : isPhoneDevice
@@ -346,7 +346,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <select
             value={selectedYear}
             onChange={(e) => onSelectYear(e.target.value)}
-            className={`bg-[#14151b] border border-white/10 hover:border-white/20 text-white outline-none cursor-pointer focus:border-[#e50914] ${
+            className={`bg-[#0b0d16]/90 backdrop-blur-xl border border-white/[0.11] hover:border-white/25 text-white outline-none cursor-pointer focus:border-[#ff1e56]/75 shadow-[0_6px_18px_rgba(0,0,0,0.45)] transition-colors ${
               isWebPortal
                 ? 'text-[11px] md:text-xs font-bold rounded-full px-2.5 py-1 md:px-3 md:py-1'
                 : isPhoneDevice
@@ -369,7 +369,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <select
             value={selectedStatus}
             onChange={(e) => onSelectStatus(e.target.value)}
-            className={`bg-[#14151b] border border-white/10 hover:border-white/20 text-white outline-none cursor-pointer focus:border-[#e50914] ${
+            className={`bg-[#0b0d16]/90 backdrop-blur-xl border border-white/[0.11] hover:border-white/25 text-white outline-none cursor-pointer focus:border-[#ff1e56]/75 shadow-[0_6px_18px_rgba(0,0,0,0.45)] transition-colors ${
               isWebPortal
                 ? 'text-[11px] md:text-xs font-bold rounded-full px-2.5 py-1 md:px-3 md:py-1'
                 : isPhoneDevice

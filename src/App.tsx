@@ -157,7 +157,7 @@ import {
 
 export const OFFICIAL_SITE_URL = 'https://asiaflixprime.pages.dev';
 const DEFAULT_DOC_TITLE = 'AsiaFlix Prime — K-Drama & Movies VIP Portal';
-const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U/export?format=csv&gid=0";
+const SHEET_CSV_URL = "/api/catalog-sheet";
 
 const isHollyBollyTitle = (d: DramaItem): boolean => {
   const cat = (d.category || '').toLowerCase();
@@ -2119,6 +2119,43 @@ function AppContent() {
     }
   }, [adConfig?.enabled, adConfig?.popunderGlobalMode, adConfig?.popunderScriptCode, isAdminAuthenticated]);
 
+  // Non-admin anti-theft shield: block Inspect/DevTools/Save/View-Source shortcuts & right-click on video/modal stages
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (isAdminAuthenticated) return;
+
+    const handleBlockedShortcut = (e: KeyboardEvent) => {
+      const key = (e.key || '').toLowerCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+      const isF12 = e.key === 'F12' || e.keyCode === 123;
+      const isDevToolsCombo =
+        (ctrlOrMeta && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+        (e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c'));
+      const isSourceOrSave = ctrlOrMeta && (key === 'u' || key === 's');
+      if (isF12 || isDevToolsCombo || isSourceOrSave) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    const handleStageContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || typeof target.closest !== 'function') return;
+      if (
+        target.closest('video, .drm-protected-stage, .afp-app-modal-frame, [data-afp-protect-stage="true"]')
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener('keydown', handleBlockedShortcut, true);
+    document.addEventListener('contextmenu', handleStageContextMenu, true);
+    return () => {
+      window.removeEventListener('keydown', handleBlockedShortcut, true);
+      document.removeEventListener('contextmenu', handleStageContextMenu, true);
+    };
+  }, [isAdminAuthenticated]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (
@@ -3616,22 +3653,26 @@ function AppContent() {
   };
 
   const buildSheetCsvCandidates = (rawUrl: string, includeLocalFallback: boolean): string[] => {
-    const cleanRaw = sanitizeHttpUrl(rawUrl) || DEFAULT_PRIMARY_SHEET_URL;
-    const sheetIdMatch = cleanRaw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-    const gidMatch = cleanRaw.match(/[?&#]gid=(\d+)/);
-    const gid = gidMatch ? gidMatch[1] : '0';
+    const cleanRaw = (rawUrl || '').trim();
     const ts = Date.now();
     const candidates: string[] = [];
-    if (sheetIdMatch) {
-      const sheetId = sheetIdMatch[1];
-      candidates.push(
-        `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}&t=${ts}`,
-        `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}&t=${ts}`
-      );
+
+    // Always route catalog sync through server-side proxy so raw Google Sheet ID never enters client bundle
+    if (!cleanRaw || cleanRaw.startsWith('/api/catalog-sheet')) {
+      candidates.push(`/api/catalog-sheet?t=${ts}`);
     } else {
-      const sep = cleanRaw.includes('?') ? '&' : '?';
-      candidates.push(`${cleanRaw}${sep}t=${ts}`);
+      const sheetIdMatch = cleanRaw.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,80})/);
+      const gidMatch = cleanRaw.match(/[?&#]gid=(\d{1,12})/);
+      if (sheetIdMatch?.[1]) {
+        const gid = gidMatch?.[1] || '0';
+        candidates.push(`/api/catalog-sheet?sid=${encodeURIComponent(sheetIdMatch[1])}&gid=${encodeURIComponent(gid)}&t=${ts}`);
+      } else if (gidMatch?.[1] && gidMatch[1] !== '0') {
+        candidates.push(`/api/catalog-sheet?gid=${encodeURIComponent(gidMatch[1])}&t=${ts}`);
+      } else {
+        candidates.push(`/api/catalog-sheet?t=${ts}`);
+      }
     }
+
     if (includeLocalFallback) {
       candidates.push('/assets/aistudio/AsiaFlix_Catalog_5a28a2f8');
     }

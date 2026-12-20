@@ -316,8 +316,7 @@ export const OFFICIAL_TELEGRAM_CHANNEL_URL = 'https://t.me/asiaflixprimeofficial
 export const OFFICIAL_TELEGRAM_VIP_GROUP_URL = 'https://t.me/+grgdiwbNL6owZWE1';
 export const OFFICIAL_MAIN_CHANNEL_ID = '-1003730319875';
 export const OFFICIAL_STREAM_GROUP_ID = '-1005611533450';
-export const GOOGLE_SHEET_CSV_EXPORT_URL =
-  'https://docs.google.com/spreadsheets/d/1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U/export?format=csv';
+export const GOOGLE_SHEET_CSV_EXPORT_URL = '/api/catalog-sheet';
 export const OFFICIAL_RELEASE_CHAT_IDS = [
   OFFICIAL_MAIN_CHANNEL_ID,
   OFFICIAL_STREAM_GROUP_ID,

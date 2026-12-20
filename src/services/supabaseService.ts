@@ -533,8 +533,7 @@ export async function saveSheetSnapshotToSupabase(snapshotObj: Record<string, an
   }
 }
 
-export const DEFAULT_PRIMARY_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U/export?format=csv&gid=0';
+export const DEFAULT_PRIMARY_SHEET_URL = '/api/catalog-sheet';
 
 export function sanitizeHttpUrl(rawUrl: unknown): string {
   if (typeof rawUrl !== 'string') return '';

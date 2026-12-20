@@ -1826,12 +1826,227 @@ async function startServer(): Promise<void> {
     return pairs.join('; ');
   };
 
+  const STREAM_SIGNING_SECRET = (process.env.STREAM_SIGNING_SECRET || 'afp-edge-vault-2026-v1').trim() || 'afp-edge-vault-2026-v1';
+  const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
+  const SCRAPER_UA_RE =
+    /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
+
+  const getAllowedRequestHosts = (req: Request): Set<string> => {
+    const hosts = new Set<string>();
+    const rawHost = String(req.headers.host || '').split(',')[0]?.trim().toLowerCase();
+    const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0]?.trim().toLowerCase();
+    if (rawHost) hosts.add(rawHost);
+    if (fwdHost) hosts.add(fwdHost);
+    return hosts;
+  };
+
+  const isSameOriginHostServer = (candidateHost: string, allowedHosts: Set<string>): boolean => {
+    const h = candidateHost.toLowerCase();
+    if (!h) return false;
+    if (allowedHosts.has(h)) return true;
+    const hostNoPort = h.split(':')[0];
+    if (hostNoPort === 'localhost' || hostNoPort === '127.0.0.1') return true;
+    for (const allowed of allowedHosts) {
+      if (allowed.split(':')[0] === hostNoPort) return true;
+    }
+    return false;
+  };
+
+  const applySameOriginCorsServer = (req: Request, res: Response, isMedia = false): void => {
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (isMedia) {
+      res.setHeader('Content-Disposition', 'inline');
+    }
+    const origin = String(req.headers.origin || '').trim();
+    if (origin && origin !== 'null') {
+      try {
+        if (isSameOriginHostServer(new URL(origin).host, getAllowedRequestHosts(req))) {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+        }
+      } catch {
+        // ignore malformed origin
+      }
+    }
+  };
+
+  const checkAntiTheftServer = (req: Request, kind: 'media' | 'api' = 'media'): string | null => {
+    const secDest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
+    const secMode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
+    if (secDest === 'document' || secMode === 'navigate') {
+      return 'Direct navigation blocked';
+    }
+    const ua = String(req.headers['user-agent'] || '').trim();
+    if (!ua || SCRAPER_UA_RE.test(ua)) {
+      return 'Client blocked';
+    }
+    const accept = String(req.headers.accept || '').toLowerCase();
+    if (
+      accept.includes('text/html') &&
+      !accept.includes('*/*') &&
+      !accept.includes('application/json') &&
+      !(kind === 'media' && (accept.includes('video/') || accept.includes('audio/'))) &&
+      !(kind === 'api' && accept.includes('text/csv'))
+    ) {
+      return 'Direct browser request blocked';
+    }
+    const allowedHosts = getAllowedRequestHosts(req);
+    const origin = String(req.headers.origin || '').trim();
+    if (origin && origin !== 'null') {
+      try {
+        if (!isSameOriginHostServer(new URL(origin).host, allowedHosts)) {
+          return 'Cross-origin request blocked';
+        }
+      } catch {
+        return 'Invalid origin';
+      }
+    }
+    const referer = String(req.headers.referer || '').trim();
+    if (referer) {
+      try {
+        if (!isSameOriginHostServer(new URL(referer).host, allowedHosts)) {
+          return 'External referer blocked';
+        }
+      } catch {
+        return 'Invalid referer';
+      }
+    }
+    return null;
+  };
+
+  const signStreamTokenServer = (payload: { u: string; ck?: string; r?: string; exp?: number }): string => {
+    const keyBytes = crypto.createHash('sha256').update(STREAM_SIGNING_SECRET, 'utf8').digest();
+    const rawPayload = Buffer.from(
+      JSON.stringify({
+        u: payload.u,
+        ck: payload.ck || '',
+        r: payload.r || '',
+        exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
+      }),
+      'utf8'
+    );
+    const xored = Buffer.alloc(rawPayload.length);
+    for (let i = 0; i < rawPayload.length; i++) {
+      xored[i] = rawPayload[i] ^ keyBytes[i % keyBytes.length];
+    }
+    const encPayload = xored.toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', STREAM_SIGNING_SECRET)
+      .update(encPayload, 'utf8')
+      .digest('base64url');
+    return `${encPayload}.${sig}`;
+  };
+
+  const verifyStreamTokenServer = (token: string): { u: string; ck: string; r: string; exp: number } | null => {
+    if (!token || token.length > 4096) return null;
+    const dotIdx = token.indexOf('.');
+    if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) return null;
+    const encPayload = token.slice(0, dotIdx);
+    const providedSig = token.slice(dotIdx + 1);
+    if (!encPayload || !providedSig) return null;
+    try {
+      const expectedSig = crypto
+        .createHmac('sha256', STREAM_SIGNING_SECRET)
+        .update(encPayload, 'utf8')
+        .digest('base64url');
+      const a = Buffer.from(providedSig, 'utf8');
+      const b = Buffer.from(expectedSig, 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+      const xored = Buffer.from(encPayload, 'base64url');
+      const keyBytes = crypto.createHash('sha256').update(STREAM_SIGNING_SECRET, 'utf8').digest();
+      const plain = Buffer.alloc(xored.length);
+      for (let i = 0; i < xored.length; i++) {
+        plain[i] = xored[i] ^ keyBytes[i % keyBytes.length];
+      }
+      const parsed = JSON.parse(plain.toString('utf8')) as {
+        u?: unknown;
+        ck?: unknown;
+        r?: unknown;
+        exp?: unknown;
+      };
+      const u = typeof parsed.u === 'string' ? parsed.u.trim() : '';
+      const ck = typeof parsed.ck === 'string' ? parsed.ck.trim() : '';
+      const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
+      const exp = typeof parsed.exp === 'number' ? parsed.exp : 0;
+      if (!u || !Number.isFinite(exp) || Date.now() > exp) return null;
+      return { u, ck, r, exp };
+    } catch {
+      return null;
+    }
+  };
+
+  // Server-side Google Sheet CSV proxy (keeps raw sheet URL out of browser network requests)
+  app.options('/api/catalog-sheet', (req: Request, res: Response) => {
+    applySameOriginCorsServer(req, res, false);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
+  app.get('/api/catalog-sheet', async (req: Request, res: Response) => {
+    applySameOriginCorsServer(req, res, false);
+    const blocked = checkAntiTheftServer(req, 'api');
+    if (blocked) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).send(blocked);
+      return;
+    }
+    const envRaw = (process.env.ASIAFLIX_SHEET_URL || DEFAULT_SHEET_CSV_URL).trim();
+    const envIdMatch = envRaw.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,80})/);
+    const envGidMatch = envRaw.match(/[?&#]gid=(\d{1,12})/);
+
+    const reqSid = typeof req.query.sid === 'string' ? req.query.sid.trim() : '';
+    const reqGid = typeof req.query.gid === 'string' ? req.query.gid.trim() : '';
+    const sheetId = /^[A-Za-z0-9_-]{20,80}$/.test(reqSid)
+      ? reqSid
+      : envIdMatch?.[1] || '1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U';
+    const gid = /^\d{1,12}$/.test(reqGid) ? reqGid : envGidMatch?.[1] || '0';
+    const ts = Date.now();
+    const candidates = [
+      `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}&t=${ts}`,
+      `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}&t=${ts}`,
+    ];
+    for (const candidate of candidates) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 9000);
+      try {
+        const upstream = await fetch(candidate, {
+          headers: {
+            'User-Agent': OKRU_DESKTOP_UA,
+            Accept: 'text/csv,text/plain,*/*',
+          },
+          redirect: 'follow',
+          signal: ctrl.signal,
+        });
+        if (!upstream.ok) continue;
+        const body = await upstream.text();
+        if (!body || body.length < 50) continue;
+        const trimmed = body.trim();
+        if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) continue;
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Cache-Control', 'private, max-age=120');
+        res.setHeader('Content-Disposition', 'inline');
+        res.status(200).send(body.replace(/^\uFEFF/, ''));
+        return;
+      } catch {
+        // try next endpoint
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(502).send('Catalog temporarily unavailable');
+  });
+
   const buildVideoProxyUrl = (targetUrl: string, ckToken: string, ref?: string): string => {
-    const qs = new URLSearchParams();
-    qs.set('url', targetUrl);
-    if (ckToken) qs.set('ck', ckToken);
-    if (ref) qs.set('ref', ref);
-    return `/api/okru-proxy?${qs.toString()}`;
+    const token = signStreamTokenServer({
+      u: targetUrl,
+      ck: ckToken || '',
+      r: ref || '',
+      exp: Date.now() + STREAM_TOKEN_TTL_MS,
+    });
+    return `/api/okru-proxy?st=${encodeURIComponent(token)}`;
   };
 
   const okruExtractionCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
@@ -2076,13 +2291,14 @@ async function startServer(): Promise<void> {
       const mapped = mapOkStreamQuality(nm);
       if (seenQ.has(mapped.quality)) continue;
       seenQ.add(mapped.quality);
+      const signedProxy = buildVideoProxyUrl(u, ckToken, 'https://ok.ru/');
       streams.push({
         quality: mapped.quality,
         label: mapped.label,
         height: mapped.height,
         mbPerMin: mapped.mbPerMin,
-        url: u,
-        proxiedUrl: buildVideoProxyUrl(u, ckToken, 'https://ok.ru/'),
+        url: signedProxy,
+        proxiedUrl: signedProxy,
       });
     }
     streams.sort((a, b) => b.height - a.height);
@@ -2091,29 +2307,60 @@ async function startServer(): Promise<void> {
       return null;
     }
 
+    const signedHls = hlsManifestUrl ? buildVideoProxyUrl(hlsManifestUrl, ckToken, 'https://ok.ru/') : undefined;
     const movieObj = (metadata.movie as Record<string, unknown> | undefined) || {};
     return {
       ok: true,
       provider: 'okru',
       id: okId,
       title: typeof movieObj.title === 'string' ? movieObj.title : '',
-      hlsUrl: hlsManifestUrl || undefined,
-      proxiedHlsUrl: hlsManifestUrl ? buildVideoProxyUrl(hlsManifestUrl, ckToken, 'https://ok.ru/') : undefined,
+      hlsUrl: signedHls,
+      proxiedHlsUrl: signedHls,
       streams,
     };
   };
 
+  app.options('/api/okru-stream', (req: Request, res: Response) => {
+    applySameOriginCorsServer(req, res, false);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
   app.get('/api/okru-stream', async (req: Request, res: Response) => {
+    applySameOriginCorsServer(req, res, false);
+    const blocked = checkAntiTheftServer(req, 'api');
+    if (blocked) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({ ok: false, error: blocked });
+      return;
+    }
     try {
       const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
       const rawId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+      const signOnly = req.query.sign === '1';
+
+      if (signOnly && rawUrl) {
+        const parsed = await assertSafePublicUrl(rawUrl);
+        if (!isAllowedMediaProxyHost(parsed.hostname)) {
+          res.status(403).json({ ok: false, error: 'Forbidden media host' });
+          return;
+        }
+        const refHint = parsed.hostname.includes('ok.') || parsed.hostname.includes('okcdn')
+          ? 'https://ok.ru/'
+          : parsed.hostname.includes('vk')
+            ? 'https://vk.com/'
+            : '';
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.json({ ok: true, proxiedUrl: buildVideoProxyUrl(parsed.toString(), '', refHint) });
+        return;
+      }
 
       const cacheKey = rawId || rawUrl;
       if (cacheKey) {
         const hit = okruExtractionCache.get(cacheKey);
         if (hit && hit.expiresAt > Date.now()) {
-          res.setHeader('Access-Control-Allow-Origin', '*');
-          res.setHeader('Cache-Control', 'public, max-age=300');
+          res.setHeader('Cache-Control', 'private, max-age=300');
           res.json(hit.payload);
           return;
         }
@@ -2298,6 +2545,7 @@ async function startServer(): Promise<void> {
                     mergeCookies(extraCookies);
                     const qHint = /type=5|1080/i.test(finalUrl) ? 'full' : /type=3|720/i.test(finalUrl) ? 'hd' : 'sd';
                     const mapped = mapOkStreamQuality(qHint);
+                    const signedProxy = buildVideoProxyUrl(finalUrl, ckToken, 'https://m.ok.ru/');
                     payload = {
                       ok: true,
                       provider: 'okru',
@@ -2309,8 +2557,8 @@ async function startServer(): Promise<void> {
                           label: mapped.label,
                           height: mapped.height,
                           mbPerMin: mapped.mbPerMin,
-                          url: finalUrl,
-                          proxiedUrl: buildVideoProxyUrl(finalUrl, ckToken, 'https://m.ok.ru/'),
+                          url: signedProxy,
+                          proxiedUrl: signedProxy,
                         },
                       ],
                     };
@@ -2357,8 +2605,7 @@ async function startServer(): Promise<void> {
         if (cacheKey) {
           okruExtractionCache.set(cacheKey, { expiresAt: Date.now() + 300_000, payload });
         }
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.setHeader('Cache-Control', 'private, max-age=300');
         res.json(payload);
         return;
       }
@@ -2405,12 +2652,13 @@ async function startServer(): Promise<void> {
             const cleanUrl = m[1].replace(/\\\//g, '/').replace(/\\u0026/g, '&');
             if (/^https?:\/\//i.test(cleanUrl) && !seenQ.has(qp.quality)) {
               seenQ.add(qp.quality);
+              const signedProxy = buildVideoProxyUrl(cleanUrl, ckToken, 'https://vk.com/');
               streams.push({
                 quality: qp.quality,
                 label: qp.label,
                 height: qp.height,
-                url: cleanUrl,
-                proxiedUrl: buildVideoProxyUrl(cleanUrl, ckToken, 'https://vk.com/'),
+                url: signedProxy,
+                proxiedUrl: signedProxy,
               });
             }
           }
@@ -2424,14 +2672,14 @@ async function startServer(): Promise<void> {
           res.status(404).json({ ok: false, error: 'Stream node temporarily busy. Please retry.' });
           return;
         }
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Cache-Control', 'public, max-age=300');
+        const signedHls = hlsUrl ? buildVideoProxyUrl(hlsUrl, ckToken, 'https://vk.com/') : undefined;
+        res.setHeader('Cache-Control', 'private, max-age=300');
         res.json({
           ok: true,
           provider: 'vk',
           id: `${vkMatch[1]}_${vkMatch[2]}`,
-          hlsUrl: hlsUrl || undefined,
-          proxiedHlsUrl: hlsUrl ? buildVideoProxyUrl(hlsUrl, ckToken, 'https://vk.com/') : undefined,
+          hlsUrl: signedHls,
+          proxiedHlsUrl: signedHls,
           streams,
         });
         return;
@@ -3136,8 +3384,8 @@ async function startServer(): Promise<void> {
   );
 
   // 2D-Proxy: OK.ru / VK CORS + Byte-Range + HLS + Multi-Track Audio Video Proxy (/api/okru-proxy)
-  app.options('/api/okru-proxy', (_req: Request, res: Response) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  app.options('/api/okru-proxy', (req: Request, res: Response) => {
+    applySameOriginCorsServer(req, res, true);
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
@@ -3145,6 +3393,14 @@ async function startServer(): Promise<void> {
   });
 
   const handleOkruProxy = async (req: Request, res: Response) => {
+    applySameOriginCorsServer(req, res, true);
+    const blocked = checkAntiTheftServer(req, 'media');
+    if (blocked) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).send(blocked);
+      return;
+    }
+
     const tgFileId = typeof req.query.tg_file_id === 'string' ? req.query.tg_file_id.trim() : '';
     const probeTracks = req.query.probe_tracks === '1';
     const audioTrackParam = typeof req.query.audio_track === 'string' ? req.query.audio_track.trim() : '';
@@ -3152,14 +3408,12 @@ async function startServer(): Promise<void> {
     if (tgFileId) {
       const tg = await resolveTelegramDirectFileUrl(tgFileId);
       if (!tg.ok) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.status(tg.status).send(tg.error);
         return;
       }
 
       if (probeTracks) {
         const tracks = await runFfprobeAudioStreams(tg.fileUrl);
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Cache-Control', 'private, max-age=180');
         res.json({ ok: true, detectedAudioTracks: tracks });
         return;
@@ -3197,7 +3451,6 @@ async function startServer(): Promise<void> {
           redirect: 'follow',
         });
         if (!upstream.ok && upstream.status !== 206) {
-          res.setHeader('Access-Control-Allow-Origin', '*');
           res.status(upstream.status).send(`Telegram stream error (${upstream.status})`);
           return;
         }
@@ -3222,7 +3475,6 @@ async function startServer(): Promise<void> {
           ? 'audio/flac'
           : upstream.headers.get('content-type') || 'application/octet-stream';
         res.status(upstream.status);
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
         res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
         res.setHeader('Content-Type', inferredCt);
@@ -3244,16 +3496,64 @@ async function startServer(): Promise<void> {
           res.end();
         }
       } catch {
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.status(502).send('Telegram stream proxy error');
       }
       return;
     }
 
-    const rawTarget = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-    const ckToken = typeof req.query.ck === 'string' ? req.query.ck.trim() : '';
+    const signedToken = typeof req.query.st === 'string' ? req.query.st.trim() : '';
     const isDownloadMode = req.query.mode === 'download';
-    const refParam = typeof req.query.ref === 'string' && req.query.ref.trim() ? req.query.ref.trim() : 'https://ok.ru/';
+    let rawTarget = '';
+    let ckToken = '';
+    let refParam = 'https://ok.ru/';
+
+    if (signedToken) {
+      const verified = verifyStreamTokenServer(signedToken);
+      if (!verified) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).send('Invalid or expired stream token');
+        return;
+      }
+      rawTarget = verified.u;
+      ckToken = verified.ck;
+      refParam = verified.r || 'https://ok.ru/';
+    } else {
+      const legacyUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      const allowedHosts = getAllowedRequestHosts(req);
+      const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      let hasSameOriginProof = secFetchSite === 'same-origin';
+
+      if (!hasSameOriginProof) {
+        const originHeader = String(req.headers.origin || '').trim();
+        if (originHeader && originHeader !== 'null') {
+          try {
+            hasSameOriginProof = isSameOriginHostServer(new URL(originHeader).host, allowedHosts);
+          } catch {
+            hasSameOriginProof = false;
+          }
+        }
+      }
+      if (!hasSameOriginProof) {
+        const refererHeader = String(req.headers.referer || '').trim();
+        if (refererHeader) {
+          try {
+            hasSameOriginProof = isSameOriginHostServer(new URL(refererHeader).host, allowedHosts);
+          } catch {
+            hasSameOriginProof = false;
+          }
+        }
+      }
+
+      if (!legacyUrl || !hasSameOriginProof) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).send('Signed stream token required');
+        return;
+      }
+
+      rawTarget = legacyUrl;
+      ckToken = typeof req.query.ck === 'string' ? req.query.ck.trim() : '';
+      refParam = typeof req.query.ref === 'string' && req.query.ref.trim() ? req.query.ref.trim() : 'https://ok.ru/';
+    }
 
     if (!rawTarget || rawTarget.length > 2500) {
       res.status(400).send('Invalid url');
@@ -3262,7 +3562,7 @@ async function startServer(): Promise<void> {
 
     try {
       const parsed = await assertSafePublicUrl(rawTarget);
-      if (!isDownloadMode && !isAllowedMediaProxyHost(parsed.hostname)) {
+      if ((!signedToken || !isDownloadMode) && !isAllowedMediaProxyHost(parsed.hostname)) {
         res.status(403).send('Forbidden media host');
         return;
       }
@@ -3290,7 +3590,6 @@ async function startServer(): Promise<void> {
         if (headers.Referer) probeHdrs.Referer = headers.Referer;
         if (headers.Cookie) probeHdrs.Cookie = headers.Cookie;
         const tracks = await runFfprobeAudioStreams(parsed.toString(), probeHdrs);
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Cache-Control', 'private, max-age=180');
         res.json({ ok: true, detectedAudioTracks: tracks });
         return;
@@ -3336,7 +3635,6 @@ async function startServer(): Promise<void> {
         clearTimeout(upstreamTimer);
       }
       if (!upstream.ok && upstream.status !== 206) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
         const errCr = upstream.headers.get('content-range');
         if (errCr) res.setHeader('Content-Range', errCr);
@@ -3356,7 +3654,6 @@ async function startServer(): Promise<void> {
         rawCtLower.includes('mpegurl') || parsed.pathname.toLowerCase().endsWith('.m3u8');
 
       if (!isHlsPlaylist && (rawCtLower.includes('text/html') || rawCtLower.includes('application/json'))) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.status(502).send('Upstream returned non-media response');
         return;
       }
@@ -3372,7 +3669,6 @@ async function startServer(): Promise<void> {
         else if (hint.endsWith('.mov')) ct = 'video/quicktime';
       }
 
-      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
       res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
 
@@ -3426,7 +3722,7 @@ async function startServer(): Promise<void> {
       res.setHeader(
         'Cache-Control',
         isCacheableHlsChunk
-          ? 'public, max-age=3600, s-maxage=3600'
+          ? 'private, max-age=3600'
           : isRangeOrMp4Response
             ? 'private, no-transform'
             : 'private, max-age=300'
@@ -3452,7 +3748,6 @@ async function startServer(): Promise<void> {
         res.end();
       }
     } catch {
-      res.setHeader('Access-Control-Allow-Origin', '*');
       res.status(502).send('Blocked or unreachable media stream');
     }
   };

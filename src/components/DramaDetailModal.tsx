@@ -2229,6 +2229,47 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     ? `Dubbed by ${currentDubbedByCredit}`
     : 'AsiaFlix Prime';
 
+  const isFanDubActiveTrack = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
+  const [fanDubWatermarkZone, setFanDubWatermarkZone] = useState<number>(0);
+
+  const viewerWatermarkSessionId = useMemo(() => {
+    const seedSource = (vipProfileId || '').trim();
+    if (seedSource) {
+      let hash = 2166136261;
+      for (let i = 0; i < seedSource.length; i++) {
+        hash ^= seedSource.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return (hash >>> 0).toString(16).toUpperCase().padStart(4, '0').slice(-4);
+    }
+    try {
+      const existing = window.sessionStorage.getItem('afp_wm_sid');
+      if (existing && /^[A-Z0-9]{4}$/.test(existing)) return existing;
+      const bytes = new Uint8Array(2);
+      if (window.crypto?.getRandomValues) {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        bytes[0] = Math.floor(Math.random() * 256);
+        bytes[1] = Math.floor(Math.random() * 256);
+      }
+      const generated = Array.from(bytes)
+        .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
+        .join('');
+      window.sessionStorage.setItem('afp_wm_sid', generated);
+      return generated;
+    } catch {
+      return 'A7F2';
+    }
+  }, [vipProfileId]);
+
+  useEffect(() => {
+    if (!isFanDubActiveTrack || !isStreamUnlocked || effectiveCaptureBypass) return;
+    const timer = window.setInterval(() => {
+      setFanDubWatermarkZone((prev) => (prev + 1) % 4);
+    }, 35000);
+    return () => window.clearInterval(timer);
+  }, [isFanDubActiveTrack, isStreamUnlocked, effectiveCaptureBypass]);
+
   useEffect(() => {
     if (adConfig?.audioWatermarkEnabled === false) return;
     void prefetchSessionAudioWatermark(activeWatermarkPhrase);
@@ -4282,9 +4323,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         const cleaned = baseSrc.replace(/[&?]audio_track=[^&]*/gi, '');
         return `${cleaned}${cleaned.includes('?') ? '&' : '?'}audio_track=${proxyAudioTrackParam}`;
       }
-      if (/^https?:\/\//i.test(baseSrc)) {
-        return `/api/okru-proxy?url=${encodeURIComponent(baseSrc)}&audio_track=${proxyAudioTrackParam}`;
-      }
     }
     return baseSrc;
   }, [baseVideoSrcWithoutTrack, proxyAudioTrackParam, trackCustomAudio, forceBuiltinAudio, activeAudio]);
@@ -4321,13 +4359,55 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!isExtractorAudioUrl(trackCustomAudio)) {
       const normalized = normalizeUniversalAssetUrl(trackCustomAudio);
       const isHls = /\.m3u8(\?|$)/i.test(normalized);
-      setResolvedExternalAudioSrc({
-        rawKey: trackCustomAudio,
-        src: normalized,
-        isHls,
-        resolving: false,
-      });
-      return;
+      const shouldSignFanDubProxy =
+        isFanDubActiveTrack &&
+        /^https?:\/\//i.test(normalized) &&
+        !normalized.includes('/api/okru-proxy') &&
+        /(?:^|\.|\/)(ok\.ru|okcdn\.ru|mycdn\.me|vk\.com|vkvideo\.ru|vkuser\.net|vkuservideo\.net|archive\.org|catbox\.moe|huggingface\.co|hf\.co|raw\.githubusercontent\.com|github\.com|drive\.google\.com|googleusercontent\.com|telesco\.pe|t\.me|telegram\.org)/i.test(
+          normalized
+        );
+
+      if (!shouldSignFanDubProxy) {
+        setResolvedExternalAudioSrc({
+          rawKey: trackCustomAudio,
+          src: normalized,
+          isHls,
+          resolving: false,
+        });
+        return;
+      }
+
+      let cancelledDirect = false;
+      setResolvedExternalAudioSrc({ rawKey: trackCustomAudio, src: '', isHls, resolving: true });
+      fetch(`/api/okru-stream?sign=1&url=${encodeURIComponent(normalized)}`, { cache: 'no-store' })
+        .then(async (r) => {
+          if (!r.ok) throw new Error('sign_failed');
+          const data = (await r.json()) as { ok?: boolean; proxiedUrl?: string };
+          if (cancelledDirect) return;
+          if (data?.ok && data.proxiedUrl) {
+            setResolvedExternalAudioSrc({
+              rawKey: trackCustomAudio,
+              src: data.proxiedUrl,
+              isHls,
+              resolving: false,
+            });
+          } else {
+            throw new Error('sign_missing');
+          }
+        })
+        .catch(() => {
+          if (!cancelledDirect) {
+            setResolvedExternalAudioSrc({
+              rawKey: trackCustomAudio,
+              src: normalized,
+              isHls,
+              resolving: false,
+            });
+          }
+        });
+      return () => {
+        cancelledDirect = true;
+      };
     }
 
     let cancelled = false;
@@ -4357,7 +4437,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [trackCustomAudio, forceBuiltinAudio]);
+  }, [trackCustomAudio, forceBuiltinAudio, isFanDubActiveTrack]);
 
   // Attach HLS.js onto hidden <audio> element whenever an OK.ru/VK external audio track returns an HLS stream
   useEffect(() => {
@@ -4414,9 +4494,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       if (rawExternalAudioUrl.includes('/api/okru-proxy')) {
         const cleaned = rawExternalAudioUrl.replace(/[&?]audio_track=[^&]*/gi, '');
         return `${cleaned}${cleaned.includes('?') ? '&' : '?'}audio_track=${proxyAudioTrackParam}`;
-      }
-      if (/^https?:\/\//i.test(rawExternalAudioUrl)) {
-        return `/api/okru-proxy?url=${encodeURIComponent(rawExternalAudioUrl)}&audio_track=${proxyAudioTrackParam}`;
       }
     }
     return rawExternalAudioUrl;
@@ -8353,6 +8430,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
+          {/* Subtle Drifting Anti-Screen-Record Watermark (Fan Dubbed non-admin playback only) */}
+          {isFanDubActiveTrack && !effectiveCaptureBypass && isStreamUnlocked && (
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none select-none absolute z-[38] transition-all duration-1000 ease-in-out opacity-35 text-[9.5px] sm:text-[10.5px] font-bold tracking-[0.06em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] whitespace-nowrap ${
+                fanDubWatermarkZone === 0
+                  ? 'top-10 left-4'
+                  : fanDubWatermarkZone === 1
+                  ? 'top-10 right-4'
+                  : fanDubWatermarkZone === 2
+                  ? 'bottom-12 left-4'
+                  : 'top-1/2 -translate-y-1/2 right-4'
+              }`}
+            >
+              AsiaFlix Prime · Official Fan Dub · ID: {viewerWatermarkSessionId}
+            </div>
+          )}
+
           {/* Screen-Recording Detected Prompt Modal (6-Min Daily Support Quota) */}
           {drmShield.isRecordingPromptOpen && !drmShield.isQuotaExhausted && (
             <div
@@ -10963,7 +11058,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <span>{activeAiDubMeta ? activeAiDubMeta.shortLabel : 'Audio'}</span>
           </button>
 
-          {!isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) && (
+          {!isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) && !isFanDubActiveTrack && (
             <button
               type="button"
               onClick={() =>
@@ -13869,7 +13964,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           </button>
                         )
                       )}
-                      {hasStreamLink && streamUrl && !hideSaveForHost && !hasPixelDrain && (
+                      {hasStreamLink && streamUrl && !hideSaveForHost && !hasPixelDrain && !isFanDubActiveTrack && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -14691,6 +14786,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const mobileJsx = (
       <div
         ref={modalScrollRef}
+        data-afp-protect-stage="true"
+        onContextMenu={(e) => {
+          if (!effectiveCaptureBypass) e.preventDefault();
+        }}
         onWheel={(e) => e.stopPropagation()}
         className={`afp-app-modal-frame ${
           isCinemaFocusMode ? 'afp-focus-active z-[100080] bg-black' : 'z-[99999] animate-fade-in'

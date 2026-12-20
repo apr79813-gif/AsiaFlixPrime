@@ -10,6 +10,222 @@ interface ProxyEnv {
   TELEGRAM_REQUEST_BOT_TOKEN?: string;
   TELEGRAM_BOT_TOKENS?: string;
   TELEGRAM_BOT_API_SERVER?: string;
+  STREAM_SIGNING_SECRET?: string;
+}
+
+const DEFAULT_SIGNING_SECRET = 'afp-edge-vault-2026-v1';
+const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
+const SCRAPER_UA_RE =
+  /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
+
+function getAllowedHosts(request: Request, reqUrl: URL): Set<string> {
+  const hosts = new Set<string>([reqUrl.host.toLowerCase()]);
+  const fwdHost = (request.headers.get('x-forwarded-host') || '').split(',')[0]?.trim().toLowerCase();
+  if (fwdHost) hosts.add(fwdHost);
+  return hosts;
+}
+
+function isSameOriginHost(candidateHost: string, allowedHosts: Set<string>): boolean {
+  const h = candidateHost.toLowerCase();
+  if (!h) return false;
+  if (allowedHosts.has(h)) return true;
+  const hostNoPort = h.split(':')[0];
+  if (hostNoPort === 'localhost' || hostNoPort === '127.0.0.1') return true;
+  for (const allowed of allowedHosts) {
+    if (allowed.split(':')[0] === hostNoPort) return true;
+  }
+  return false;
+}
+
+function buildSameOriginCorsHeaders(request: Request, reqUrl: URL, extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    Vary: 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow',
+    ...extra,
+  };
+  const origin = (request.headers.get('origin') || '').trim();
+  if (origin && origin !== 'null') {
+    try {
+      if (isSameOriginHost(new URL(origin).host, getAllowedHosts(request, reqUrl))) {
+        headers['Access-Control-Allow-Origin'] = origin;
+      }
+    } catch {
+      // ignore malformed origin
+    }
+  }
+  return headers;
+}
+
+function applySameOriginCorsToHeaders(target: Headers, request: Request, reqUrl: URL): void {
+  target.set('Vary', 'Origin');
+  target.set('X-Content-Type-Options', 'nosniff');
+  target.set('X-Robots-Tag', 'noindex, nofollow');
+  target.set('Content-Disposition', 'inline');
+  const origin = (request.headers.get('origin') || '').trim();
+  if (origin && origin !== 'null') {
+    try {
+      if (isSameOriginHost(new URL(origin).host, getAllowedHosts(request, reqUrl))) {
+        target.set('Access-Control-Allow-Origin', origin);
+      }
+    } catch {
+      // ignore malformed origin
+    }
+  }
+}
+
+function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
+  const secDest = (request.headers.get('sec-fetch-dest') || '').toLowerCase();
+  const secMode = (request.headers.get('sec-fetch-mode') || '').toLowerCase();
+  if (secDest === 'document' || secMode === 'navigate') {
+    return 'Direct stream navigation blocked';
+  }
+  const ua = (request.headers.get('user-agent') || '').trim();
+  if (!ua || SCRAPER_UA_RE.test(ua)) {
+    return 'Download manager or scraper blocked';
+  }
+  const accept = (request.headers.get('accept') || '').toLowerCase();
+  if (
+    accept.includes('text/html') &&
+    !accept.includes('*/*') &&
+    !accept.includes('video/') &&
+    !accept.includes('audio/') &&
+    !accept.includes('application/json')
+  ) {
+    return 'Direct browser tab blocked';
+  }
+  const allowedHosts = getAllowedHosts(request, reqUrl);
+  const origin = (request.headers.get('origin') || '').trim();
+  if (origin && origin !== 'null') {
+    try {
+      if (!isSameOriginHost(new URL(origin).host, allowedHosts)) {
+        return 'Cross-origin stream blocked';
+      }
+    } catch {
+      return 'Invalid origin';
+    }
+  }
+  const referer = (request.headers.get('referer') || '').trim();
+  if (referer) {
+    try {
+      if (!isSameOriginHost(new URL(referer).host, allowedHosts)) {
+        return 'External referer blocked';
+      }
+    } catch {
+      return 'Invalid referer';
+    }
+  }
+  return null;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(token: string): Uint8Array | null {
+  if (!token) return null;
+  try {
+    const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((token.length + 3) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function signStreamToken(
+  payload: { u: string; ck?: string; r?: string; exp?: number },
+  secret: string
+): Promise<string> {
+  const enc = new TextEncoder();
+  const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(secret)));
+  const rawPayload = enc.encode(
+    JSON.stringify({
+      u: payload.u,
+      ck: payload.ck || '',
+      r: payload.r || '',
+      exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
+    })
+  );
+  const xored = new Uint8Array(rawPayload.length);
+  for (let i = 0; i < rawPayload.length; i++) {
+    xored[i] = rawPayload[i] ^ keyBytes[i % keyBytes.length];
+  }
+  const encPayload = bytesToBase64Url(xored);
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(encPayload));
+  const sig = bytesToBase64Url(new Uint8Array(sigBuf));
+  return `${encPayload}.${sig}`;
+}
+
+async function verifyStreamToken(
+  token: string,
+  secret: string
+): Promise<{ u: string; ck: string; r: string; exp: number } | null> {
+  if (!token || token.length > 4096) return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) return null;
+  const encPayload = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  if (!encPayload || !providedSig) return null;
+  try {
+    const enc = new TextEncoder();
+    const hmacKey = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const expectedSigBuf = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(encPayload));
+    const expectedSig = bytesToBase64Url(new Uint8Array(expectedSigBuf));
+    if (!timingSafeEqualStr(providedSig, expectedSig)) return null;
+
+    const xored = base64UrlToBytes(encPayload);
+    if (!xored) return null;
+    const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(secret)));
+    const plain = new Uint8Array(xored.length);
+    for (let i = 0; i < xored.length; i++) {
+      plain[i] = xored[i] ^ keyBytes[i % keyBytes.length];
+    }
+    const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
+      u?: unknown;
+      ck?: unknown;
+      r?: unknown;
+      exp?: unknown;
+    };
+    const u = typeof parsed.u === 'string' ? parsed.u.trim() : '';
+    const ck = typeof parsed.ck === 'string' ? parsed.ck.trim() : '';
+    const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
+    const exp = typeof parsed.exp === 'number' ? parsed.exp : 0;
+    if (!u || !Number.isFinite(exp) || Date.now() > exp) return null;
+    return { u, ck, r, exp };
+  } catch {
+    return null;
+  }
 }
 
 interface PagesContext {
@@ -140,48 +356,61 @@ function fromBase64Url(token: string): string {
   }
 }
 
-function rewriteHlsPlaylist(playlist: string, baseUrl: URL, ckToken: string, ref: string): string {
-  const wrapUrl = (target: string): string => {
+async function rewriteHlsPlaylist(
+  playlist: string,
+  baseUrl: URL,
+  ckToken: string,
+  ref: string,
+  secret: string
+): Promise<string> {
+  const wrapUrl = async (target: string): Promise<string> => {
     const resolved = new URL(target, baseUrl).toString();
-    const qs = new URLSearchParams();
-    qs.set('url', resolved);
-    if (ckToken) qs.set('ck', ckToken);
-    if (ref) qs.set('ref', ref);
-    return `/api/okru-proxy?${qs.toString()}`;
+    const token = await signStreamToken(
+      { u: resolved, ck: ckToken || '', r: ref || '', exp: Date.now() + STREAM_TOKEN_TTL_MS },
+      secret
+    );
+    return `/api/okru-proxy?st=${encodeURIComponent(token)}`;
   };
 
-  return playlist
-    .split(/\r?\n/)
-    .map((line) => {
+  const lines = playlist.split(/\r?\n/);
+  const out = await Promise.all(
+    lines.map(async (line) => {
       const trimmed = line.trim();
       if (!trimmed) return line;
       if (trimmed.startsWith('#')) {
-        return line.replace(/URI="([^"]+)"/gi, (_m, uri) => {
+        const matches = [...line.matchAll(/URI="([^"]+)"/gi)];
+        if (matches.length === 0) return line;
+        let updated = line;
+        for (const m of matches) {
+          const uri = m[1];
           try {
-            return `URI="${wrapUrl(uri)}"`;
+            const signed = await wrapUrl(uri);
+            updated = updated.replace(`URI="${uri}"`, `URI="${signed}"`);
           } catch {
-            return `URI="${uri}"`;
+            // keep original URI if URL parsing fails
           }
-        });
+        }
+        return updated;
       }
       try {
-        return wrapUrl(trimmed);
+        return await wrapUrl(trimmed);
       } catch {
         return line;
       }
     })
-    .join('\n');
+  );
+  return out.join('\n');
 }
 
-export async function onRequestOptions(): Promise<Response> {
+export async function onRequestOptions(context: PagesContext): Promise<Response> {
+  const reqUrl = new URL(context.request.url);
   return new Response(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
+    headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
       'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
       'Access-Control-Allow-Headers': 'Range, Content-Type',
       'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Type',
-    },
+    }),
   });
 }
 
@@ -1052,11 +1281,13 @@ async function handleTelegramFileProxy(
   audioTrackParam = '',
   probeTracks = false
 ): Promise<Response> {
+  const reqUrl = new URL(context.request.url);
+  const corsBase = buildSameOriginCorsHeaders(context.request, reqUrl);
   const resolved = await resolveTelegramFileDownloadUrl(tgFileId, context.env);
   if (!resolved.ok) {
     return new Response(resolved.error, {
       status: resolved.status,
-      headers: { 'Access-Control-Allow-Origin': '*' },
+      headers: corsBase,
     });
   }
 
@@ -1072,8 +1303,8 @@ async function handleTelegramFileProxy(
     return new Response(JSON.stringify({ ok: true, detectedAudioTracks }), {
       status: 200,
       headers: {
+        ...corsBase,
         'Content-Type': 'application/json; charset=utf-8',
-        'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'private, max-age=180',
       },
     });
@@ -1095,7 +1326,7 @@ async function handleTelegramFileProxy(
   if (!upstream.ok && upstream.status !== 206) {
     return new Response(`Telegram media stream error (${upstream.status})`, {
       status: upstream.status,
-      headers: { 'Access-Control-Allow-Origin': '*' },
+      headers: corsBase,
     });
   }
 
@@ -1103,7 +1334,7 @@ async function handleTelegramFileProxy(
   const contentType = inferTelegramMediaContentType(resolved.filePath, rawCt);
 
   const respHeaders = new Headers();
-  respHeaders.set('Access-Control-Allow-Origin', '*');
+  applySameOriginCorsToHeaders(respHeaders, context.request, reqUrl);
   respHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
   respHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
   respHeaders.set('Content-Type', contentType);
@@ -1224,17 +1455,18 @@ async function handleTelegramChannelTelescopeProxy(
         }),
       resolvedCdnUrl
     );
+    const reqUrl = new URL(context.request.url);
     return new Response(JSON.stringify({ ok: true, detectedAudioTracks }), {
       status: 200,
-      headers: {
+      headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
         'Content-Type': 'application/json; charset=utf-8',
-        'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'private, max-age=180',
-      },
+      }),
     });
   }
 
   try {
+    const reqUrl = new URL(context.request.url);
     const cdnHeaders: Record<string, string> = {
       'User-Agent': DESKTOP_UA,
       Accept: '*/*',
@@ -1262,7 +1494,7 @@ async function handleTelegramChannelTelescopeProxy(
         : inferTelegramMediaContentType(resolvedCdnUrl, rawCt || 'video/mp4');
 
     const respHeaders = new Headers();
-    respHeaders.set('Access-Control-Allow-Origin', '*');
+    applySameOriginCorsToHeaders(respHeaders, context.request, reqUrl);
     respHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
     respHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
     const resolvedCt = ct === 'application/octet-stream' ? 'video/mp4' : ct;
@@ -1288,8 +1520,18 @@ async function handleTelegramChannelTelescopeProxy(
 }
 
 export async function onRequestGet(context: PagesContext): Promise<Response> {
+  const reqUrl = new URL(context.request.url);
+  const corsBase = buildSameOriginCorsHeaders(context.request, reqUrl);
+  const blockedReason = checkAntiTheftRequest(context.request, reqUrl);
+  if (blockedReason) {
+    return new Response(blockedReason, {
+      status: 403,
+      headers: { ...corsBase, 'Cache-Control': 'no-store' },
+    });
+  }
+  const secret = (context.env?.STREAM_SIGNING_SECRET || DEFAULT_SIGNING_SECRET).trim() || DEFAULT_SIGNING_SECRET;
+
   try {
-    const reqUrl = new URL(context.request.url);
     const audioTrackParam = (reqUrl.searchParams.get('audio_track') || '').trim().toLowerCase();
     const probeTracks = reqUrl.searchParams.get('probe_tracks') === '1';
     const vcodeParam = (reqUrl.searchParams.get('vcode') || '').trim();
@@ -1297,7 +1539,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       if (!vcodeParam.startsWith('AFP_') || vcodeParam.length > 1024) {
         return new Response('Invalid vcode', {
           status: 400,
-          headers: { 'Access-Control-Allow-Origin': '*' },
+          headers: corsBase,
         });
       }
       const decodedJson = fromBase64Url(vcodeParam.slice(4));
@@ -1310,7 +1552,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       if (!payload || typeof payload !== 'object') {
         return new Response('Malformed vcode payload', {
           status: 400,
-          headers: { 'Access-Control-Allow-Origin': '*' },
+          headers: corsBase,
         });
       }
       const fileId = typeof payload.f === 'string' ? payload.f.trim() : '';
@@ -1346,8 +1588,8 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         return new Response(JSON.stringify({ ok: true, detectedAudioTracks: [] }), {
           status: 200,
           headers: {
+            ...corsBase,
             'Content-Type': 'application/json; charset=utf-8',
-            'Access-Control-Allow-Origin': '*',
           },
         });
       }
@@ -1355,7 +1597,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       if (isOver20Mb && !hasCustomApiServer) {
         return new Response('Telegram file exceeds 20MB Bot API limit and has no public channel stream fallback', {
           status: 413,
-          headers: { 'Access-Control-Allow-Origin': '*' },
+          headers: corsBase,
         });
       }
 
@@ -1363,7 +1605,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         botApiResp ||
         new Response('Vault media stream unavailable', {
           status: 404,
-          headers: { 'Access-Control-Allow-Origin': '*' },
+          headers: corsBase,
         })
       );
     }
@@ -1373,17 +1615,68 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       return await handleTelegramFileProxy(tgFileId, context, audioTrackParam, probeTracks);
     }
 
-    const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
-    const ckToken = (reqUrl.searchParams.get('ck') || '').trim();
-    const explicitRefParam = (reqUrl.searchParams.get('ref') || '').trim();
+    const signedToken = (reqUrl.searchParams.get('st') || '').trim();
+    let rawTarget = '';
+    let ckToken = '';
+    let explicitRefParam = '';
+
+    if (signedToken) {
+      const verified = await verifyStreamToken(signedToken, secret);
+      if (!verified) {
+        return new Response('Invalid or expired stream token', {
+          status: 403,
+          headers: { ...corsBase, 'Cache-Control': 'no-store' },
+        });
+      }
+      rawTarget = verified.u;
+      ckToken = verified.ck;
+      explicitRefParam = verified.r;
+    } else {
+      const legacyUrl = (reqUrl.searchParams.get('url') || '').trim();
+      const allowedHosts = getAllowedHosts(context.request, reqUrl);
+      const secFetchSite = (context.request.headers.get('sec-fetch-site') || '').toLowerCase();
+      let hasSameOriginProof = secFetchSite === 'same-origin';
+
+      if (!hasSameOriginProof) {
+        const originHeader = (context.request.headers.get('origin') || '').trim();
+        if (originHeader && originHeader !== 'null') {
+          try {
+            hasSameOriginProof = isSameOriginHost(new URL(originHeader).host, allowedHosts);
+          } catch {
+            hasSameOriginProof = false;
+          }
+        }
+      }
+      if (!hasSameOriginProof) {
+        const refererHeader = (context.request.headers.get('referer') || '').trim();
+        if (refererHeader) {
+          try {
+            hasSameOriginProof = isSameOriginHost(new URL(refererHeader).host, allowedHosts);
+          } catch {
+            hasSameOriginProof = false;
+          }
+        }
+      }
+
+      if (!legacyUrl || !hasSameOriginProof) {
+        return new Response('Signed stream token required', {
+          status: 403,
+          headers: { ...corsBase, 'Cache-Control': 'no-store' },
+        });
+      }
+
+      rawTarget = legacyUrl;
+      ckToken = (reqUrl.searchParams.get('ck') || '').trim();
+      explicitRefParam = (reqUrl.searchParams.get('ref') || '').trim();
+    }
 
     if (!rawTarget || rawTarget.length > 2500) {
-      return new Response('Invalid url', { status: 400 });
+      return new Response('Invalid url', { status: 400, headers: corsBase });
     }
 
     const parsedTarget = new URL(rawTarget);
     if ((parsedTarget.protocol !== 'https:' && parsedTarget.protocol !== 'http:') || !isAllowedMediaHost(parsedTarget.hostname)) {
-      return new Response('Forbidden media host', { status: 403 });
+      return new Response('Forbidden media host', { status: 403, headers: corsBase });
     }
 
     const targetHostLower = parsedTarget.hostname.toLowerCase();
@@ -1419,8 +1712,8 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       return new Response(JSON.stringify({ ok: true, detectedAudioTracks }), {
         status: 200,
         headers: {
+          ...corsBase,
           'Content-Type': 'application/json; charset=utf-8',
-          'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'private, max-age=180',
         },
       });
@@ -1458,7 +1751,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     if (!upstream.ok && upstream.status !== 206) {
       const mappedStatus = upstream.status === 416 ? 416 : upstream.status;
       const errRespHeaders = new Headers({
-        'Access-Control-Allow-Origin': '*',
+        ...corsBase,
         'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Type',
       });
       const errCr = upstream.headers.get('content-range');
@@ -1485,7 +1778,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     if (!isHlsPlaylist && (rawCtLower.includes('text/html') || rawCtLower.includes('application/json'))) {
       return new Response('Upstream returned non-media response', {
         status: 502,
-        headers: { 'Access-Control-Allow-Origin': '*' },
+        headers: corsBase,
       });
     }
 
@@ -1501,13 +1794,13 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     }
 
     const respHeaders = new Headers();
-    respHeaders.set('Access-Control-Allow-Origin', '*');
+    applySameOriginCorsToHeaders(respHeaders, context.request, reqUrl);
     respHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
     respHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
 
     if (isHlsPlaylist && context.request.method !== 'HEAD') {
       const text = await upstream.text();
-      const rewritten = rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef);
+      const rewritten = await rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef, secret);
       respHeaders.set('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
       respHeaders.set('Cache-Control', 'no-store');
       return new Response(rewritten, { status: 200, headers: respHeaders });
@@ -1522,7 +1815,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     respHeaders.set(
       'Cache-Control',
       isCacheableHlsChunk
-        ? 'public, max-age=3600, s-maxage=3600'
+        ? 'private, max-age=3600'
         : isRangeOrMp4Response
           ? 'private, no-transform'
           : 'private, max-age=300'
@@ -1549,7 +1842,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   } catch {
     return new Response('Proxy request failed', {
       status: 502,
-      headers: { 'Access-Control-Allow-Origin': '*' },
+      headers: corsBase,
     });
   }
 }

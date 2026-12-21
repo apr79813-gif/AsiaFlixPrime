@@ -133,18 +133,57 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     const id = safeNativeContainerId;
     return `
       #${id} {
-        width: 100%;
+        display: block !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+        margin: 0 auto !important;
+        box-sizing: border-box !important;
       }
       @media (max-width: 639px) {
-        #${id} {
+        #${id} :is(div, ul):has(> a),
+        #${id} :is(div, ul):has(> div > a) {
           display: grid !important;
           grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-          gap: 10px !important;
+          gap: 8px !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          box-sizing: border-box !important;
         }
+        #${id} :is(div, ul):has(> a) > *,
+        #${id} :is(div, ul):has(> div > a) > *,
         #${id} a {
-          padding: 7px !important;
-          gap: 6px !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          min-width: 0 !important;
+          margin: 0 !important;
+          float: none !important;
+          padding: 6px !important;
+          gap: 5px !important;
           border-radius: 12px !important;
+          box-sizing: border-box !important;
+        }
+        #${id} img {
+          width: 100% !important;
+          aspect-ratio: 16 / 10 !important;
+          height: 88px !important;
+          object-fit: cover !important;
+          border-radius: 10px !important;
+        }
+        #${id} [class*="title"],
+        #${id} p,
+        #${id} span,
+        #${id} h3,
+        #${id} h4 {
+          font-size: 11px !important;
+          line-height: 1.25 !important;
+          display: -webkit-box !important;
+          -webkit-line-clamp: 2 !important;
+          -webkit-box-orient: vertical !important;
+          overflow: hidden !important;
+          text-align: center !important;
         }
       }
       #${id} a {
@@ -159,6 +198,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
         box-shadow: 0 8px 24px rgba(0,0,0,0.55), 0 0 18px rgba(229,9,20,0.14);
         transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
         overflow: hidden;
+        box-sizing: border-box;
       }
       #${id} a:hover {
         transform: translateY(-4px);
@@ -356,7 +396,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     ? 'h-0 overflow-hidden m-0 p-0 border-0 opacity-0 pointer-events-none'
     : slot === 'modal'
     ? 'w-full my-3'
-    : 'max-w-[1600px] mx-auto my-5 px-4 sm:px-6 lg:px-8 w-full';
+    : 'max-w-[1600px] mx-auto my-3 sm:my-5 px-2.5 sm:px-6 lg:px-8 w-full';
 
   return (
     <section className={wrapperClass} aria-label={`Sponsored ${slot} slot`}>
@@ -365,17 +405,17 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
       {/* Multi-layered Glowing Gradient Border */}
       <div className="p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_35px_rgba(229,9,20,0.22)]">
         {/* Inner Dark Velvet Glass Container */}
-        <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-2.5 sm:p-4 relative overflow-hidden">
+        <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-2 sm:p-4 relative overflow-hidden">
           {/* Subtle Animated Radial Neon Glow Orbs in Corners */}
           <div className="pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full bg-radial from-[#e50914]/25 via-[#a855f7]/10 to-transparent blur-2xl animate-pulse" />
           <div className="pointer-events-none absolute -bottom-16 -right-16 w-52 h-52 rounded-full bg-radial from-[#f59e0b]/25 via-[#a855f7]/15 to-transparent blur-2xl animate-pulse" />
           <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60%] h-24 rounded-full bg-[#a855f7]/[0.06] blur-3xl" />
 
           {/* VIP Neon Spotlight Header Bar */}
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-2.5 sm:pb-3 mb-2.5 sm:mb-3 border-b border-white/[0.08]">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-2 sm:pb-3 mb-2 sm:mb-3 border-b border-white/[0.08]">
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_16px_rgba(229,9,20,0.45)] ${
-                isPhoneDevice ? 'text-[10px]' : 'text-[10px]'
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_16px_rgba(229,9,20,0.45)] ${
+                isPhoneDevice ? 'text-[9.5px] sm:text-[10px]' : 'text-[9.5px] sm:text-[10px]'
               }`}
             >
               <span>🔥 VIP PARTNER SPOTLIGHT • SPECIAL OFFER</span>
@@ -402,7 +442,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
 
           {/* Ad Content Body */}
           {isLeaderboardBannerSlot ? (
-            <div className="relative z-10 w-full flex items-center justify-center gap-4 py-1 overflow-visible">
+            <div className="relative z-10 w-full flex items-center justify-center gap-4 py-0.5 sm:py-1 overflow-hidden">
               {/* Left VIP Flanking Card (Wide Screens on Home & Mid-Catalog Slots) */}
               {(slot === 'home' || slot === 'mid_1' || slot === 'mid_2') && (
                 <div className="hidden xl:flex flex-col justify-center gap-1 flex-1 min-w-[200px] max-w-[280px] h-[96px] px-4 rounded-xl bg-gradient-to-br from-[#e50914]/15 via-[#14111d]/90 to-[#0e0f17] border border-red-500/30 shadow-[0_0_20px_rgba(229,9,20,0.14)]">
@@ -416,22 +456,20 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                 </div>
               )}
 
-              {/* Centered Scaled 728x90 Leaderboard Banner (Zero Mobile Clipping) */}
-              <div className="w-full xl:w-auto min-w-0 flex items-center justify-center min-h-[44px] h-auto overflow-visible py-1 px-1 sm:px-2 rounded-xl bg-black/40 border border-white/[0.07] shadow-inner">
-                <div className="w-full flex items-center justify-center overflow-visible">
-                  <iframe
-                    key={`${slot}-${safeBannerKey}-${safeAdDomain}-${adConfig.customBannerHtml ? 'custom' : 'default'}`}
-                    ref={iframeRef}
-                    title={`ad-${slot}`}
-                    scrolling="no"
-                    frameBorder={0}
-                    width={728}
-                    height={90}
-                    className={`mx-auto w-[728px] h-[90px] shrink-0 relative z-10 border-0 bg-transparent block transform origin-center scale-[0.40] min-[375px]:scale-[0.46] min-[415px]:scale-[0.51] sm:scale-[0.82] md:scale-100 ${
-                      slot === 'modal' ? 'lg:scale-100' : 'lg:scale-105'
-                    }`}
-                  />
-                </div>
+              {/* Centered Scaled 728x90 Leaderboard Banner (Zero Mobile Clipping or Row Overlap) */}
+              <div className="w-full xl:w-auto min-w-0 overflow-hidden rounded-xl bg-black/40 border border-white/[0.07] shadow-inner flex items-center justify-center h-[44px] min-[375px]:h-[50px] min-[415px]:h-[54px] sm:h-[82px] md:h-[96px] px-0.5 sm:px-2">
+                <iframe
+                  key={`${slot}-${safeBannerKey}-${safeAdDomain}-${adConfig.customBannerHtml ? 'custom' : 'default'}`}
+                  ref={iframeRef}
+                  title={`ad-${slot}`}
+                  scrolling="no"
+                  frameBorder={0}
+                  width={728}
+                  height={90}
+                  className={`mx-auto w-[728px] h-[90px] shrink-0 relative z-10 border-0 bg-transparent block transform origin-center scale-[0.40] min-[375px]:scale-[0.46] min-[415px]:scale-[0.51] sm:scale-[0.82] md:scale-100 ${
+                    slot === 'modal' ? 'lg:scale-100' : 'lg:scale-105'
+                  }`}
+                />
               </div>
 
               {/* Right Pulsing Explore Offer Flanking Card (Wide Screens on Home & Mid-Catalog Slots) */}

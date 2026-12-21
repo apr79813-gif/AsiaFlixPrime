@@ -2746,14 +2746,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   const handleSaveAndSyncSheet = async () => {
-    if (!sheetUrlDraft.trim()) {
-      setSheetSyncFeedback({ type: 'error', message: 'Please enter Google Sheet CSV URL.' });
-      return;
-    }
     setIsSyncingSheet(true);
     setSheetSyncFeedback(null);
     if (onUpdateGoogleSheetUrl) {
-      const res = await onUpdateGoogleSheetUrl(sheetUrlDraft.trim());
+      const res = await onUpdateGoogleSheetUrl('/api/catalog-sheet');
       setIsSyncingSheet(false);
       if (res.success) {
         setSheetSyncFeedback({ type: 'success', message: `✅ Primary Google Sheet Synced! Loaded ${res.count || 0} titles.` });
@@ -7186,14 +7182,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
                     <div className="space-y-1.5">
                       <label className="block text-[11px] font-bold text-zinc-300">
-                        Primary Google Sheet Published CSV / Share URL
+                        Primary Catalog Endpoint (Server-Vault Locked)
                       </label>
                       <input
-                        type="url"
-                        value={sheetUrlDraft}
-                        onChange={(e) => setSheetUrlDraft(e.target.value)}
-                        placeholder="https://docs.google.com/spreadsheets/d/.../export?format=csv&gid=0"
-                        className="w-full px-3 py-2.5 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-emerald-500 font-mono"
+                        type="text"
+                        readOnly
+                        value="/api/catalog-sheet (Locked via Cloudflare ASIAFLIX_SHEET_URL)"
+                        className="w-full px-3 py-2.5 rounded-lg bg-black/50 border border-emerald-500/30 text-emerald-300 text-xs outline-none font-mono cursor-default select-all"
                       />
                     </div>
 
@@ -7213,7 +7208,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-lg transition-all flex items-center gap-2 cursor-pointer"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-                        <span>{isSyncingSheet ? 'Syncing Catalog...' : '⚡ Save & Sync Primary Sheet'}</span>
+                        <span>{isSyncingSheet ? 'Syncing Catalog...' : '⚡ Sync Live Catalog Now'}</span>
                       </button>
 
                       <button
@@ -7229,16 +7224,6 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             : '🛡️ Backup All Sheet Posters to Vault'}
                         </span>
                       </button>
-
-                      <a
-                        href={sanitizeHttpUrl(sheetUrlDraft) || '#'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 text-xs font-bold border border-white/10 transition-all flex items-center gap-1.5"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>View Live Sheet CSV</span>
-                      </a>
                     </div>
 
                     {vaultBackupProgress && (

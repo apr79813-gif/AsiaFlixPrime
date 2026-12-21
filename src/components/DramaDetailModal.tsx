@@ -13011,12 +13011,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           </div>
         )}
 
-        {/* 5-Section Sticky Navigation Bar */}
+        {/* 5-Section Navigation Bar (scrolls naturally with page) */}
         <nav
           aria-label="Series Details Sections"
-          className={`${
-            isPlayerActive ? 'max-md:relative md:sticky md:top-[68px]' : 'sticky top-11 lg:top-[68px]'
-          } z-30 -mx-1 px-2 py-2 bg-[#07070c]/92 backdrop-blur-xl border-y border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar`}
+          className="relative z-20 -mx-1 px-2 py-2 bg-[#07070c]/92 backdrop-blur-xl border-y border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
         >
           {(
             [

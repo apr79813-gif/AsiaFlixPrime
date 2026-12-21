@@ -747,7 +747,7 @@ function normalizeAdConfig(raw: any): AdConfig {
     }
   }
 
-  const cleanPrimarySheetUrl = sanitizeHttpUrl(raw.primarySheetUrl) || DEFAULT_PRIMARY_SHEET_URL;
+  const cleanPrimarySheetUrl = DEFAULT_PRIMARY_SHEET_URL;
   const cleanInstallSocialProofBadge =
     typeof raw.installSocialProofBadge === 'string' && raw.installSocialProofBadge.trim()
       ? raw.installSocialProofBadge.trim().slice(0, 80)

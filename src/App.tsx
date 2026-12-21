@@ -489,9 +489,13 @@ function AppContent() {
     }
   }, []);
 
-  // --- GOOGLE SHEETS DYNAMIC URL STATE ---
+  // --- GOOGLE SHEETS DYNAMIC URL STATE (permanently locked to server-vault proxy) ---
   const [googleSheetUrl, setGoogleSheetUrl] = useState<string>(() => {
-    return safeStorageGet('asiaflix_google_sheet_url_v4') || getLocalAdConfig().primarySheetUrl || SHEET_CSV_URL;
+    const stored = safeStorageGet('asiaflix_google_sheet_url_v4') || '';
+    if (stored && /docs\.google\.com/i.test(stored)) {
+      safeStorageSet('asiaflix_google_sheet_url_v4', SHEET_CSV_URL);
+    }
+    return SHEET_CSV_URL;
   });
 
   // --- CUSTOM BRAND LOGO URL (FROM SHEET OR SETTINGS) ---
@@ -3143,9 +3147,6 @@ function AppContent() {
           if (sig !== lastAdConfigJsonRef.current) {
             lastAdConfigJsonRef.current = sig;
             setAdConfig(cfg);
-            if (cfg.primarySheetUrl && sanitizeHttpUrl(cfg.primarySheetUrl)) {
-              setGoogleSheetUrl(cfg.primarySheetUrl);
-            }
           }
         })
         .catch(() => {});
@@ -3254,9 +3255,6 @@ function AppContent() {
       if (sig !== lastAdConfigJsonRef.current) {
         lastAdConfigJsonRef.current = sig;
         setAdConfig(adRes.value);
-        if (adRes.value.primarySheetUrl && sanitizeHttpUrl(adRes.value.primarySheetUrl)) {
-          setGoogleSheetUrl(adRes.value.primarySheetUrl);
-        }
       }
     }
 
@@ -3652,27 +3650,10 @@ function AppContent() {
     return 0;
   };
 
-  const buildSheetCsvCandidates = (rawUrl: string, includeLocalFallback: boolean): string[] => {
-    const cleanRaw = (rawUrl || '').trim();
+  const buildSheetCsvCandidates = (_rawUrl: string, includeLocalFallback: boolean): string[] => {
     const ts = Date.now();
-    const candidates: string[] = [];
-
-    // Always route catalog sync through server-side proxy so raw Google Sheet ID never enters client bundle
-    if (!cleanRaw || cleanRaw.startsWith('/api/catalog-sheet')) {
-      candidates.push(`/api/catalog-sheet?t=${ts}`);
-    } else {
-      const sheetIdMatch = cleanRaw.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,80})/);
-      const gidMatch = cleanRaw.match(/[?&#]gid=(\d{1,12})/);
-      if (sheetIdMatch?.[1]) {
-        const gid = gidMatch?.[1] || '0';
-        candidates.push(`/api/catalog-sheet?sid=${encodeURIComponent(sheetIdMatch[1])}&gid=${encodeURIComponent(gid)}&t=${ts}`);
-      } else if (gidMatch?.[1] && gidMatch[1] !== '0') {
-        candidates.push(`/api/catalog-sheet?gid=${encodeURIComponent(gidMatch[1])}&t=${ts}`);
-      } else {
-        candidates.push(`/api/catalog-sheet?t=${ts}`);
-      }
-    }
-
+    // Always fetch strictly from the server-vault proxy (never send ?sid= or ?gid= from client)
+    const candidates: string[] = [`/api/catalog-sheet?t=${ts}`];
     if (includeLocalFallback) {
       candidates.push('/assets/aistudio/AsiaFlix_Catalog_5a28a2f8');
     }
@@ -6069,12 +6050,10 @@ function AppContent() {
     }
   };
 
-  const handleUpdateGoogleSheetUrl = async (newUrl: string) => {
-    const clean = sanitizeHttpUrl(newUrl) || newUrl.trim();
-    setGoogleSheetUrl(clean);
-    const nextCfg: AdConfig = { ...adConfig, primarySheetUrl: clean };
-    void handleUpdateAdConfig(nextCfg);
-    return await fetchGoogleSheetData(clean, false);
+  const handleUpdateGoogleSheetUrl = async (_newUrl: string) => {
+    setGoogleSheetUrl(SHEET_CSV_URL);
+    safeStorageSet('asiaflix_google_sheet_url_v4', SHEET_CSV_URL);
+    return await fetchGoogleSheetData(SHEET_CSV_URL, false);
   };
 
   const handleSubscribeDubAlert = (dramaTitle: string, audio: string) => {

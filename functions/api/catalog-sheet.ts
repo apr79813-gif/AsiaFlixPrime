@@ -138,14 +138,9 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const envSheetRaw = (context.env?.ASIAFLIX_SHEET_URL || '').trim();
   const envCoords = envSheetRaw ? parseSheetCoords(envSheetRaw) : null;
 
-  // Optional strictly validated sheetId/gid override (never accepts arbitrary URLs to prevent SSRF)
-  const reqSid = (reqUrl.searchParams.get('sid') || '').trim();
-  const reqGid = (reqUrl.searchParams.get('gid') || '').trim();
-  const validSid = /^[A-Za-z0-9_-]{20,80}$/.test(reqSid) ? reqSid : '';
-  const validGid = /^\d{1,12}$/.test(reqGid) ? reqGid : '';
-
-  const sheetId = validSid || envCoords?.sheetId || DEFAULT_SHEET_ID;
-  const gid = validGid || envCoords?.gid || DEFAULT_SHEET_GID;
+  // Permanently locked strictly to server environment ASIAFLIX_SHEET_URL (zero client query overrides)
+  const sheetId = envCoords?.sheetId || DEFAULT_SHEET_ID;
+  const gid = envCoords?.gid || DEFAULT_SHEET_GID;
   const ts = Date.now();
 
   const candidateUrls = [
@@ -177,7 +172,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         status: 200,
         headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
           'Content-Type': 'text/csv; charset=utf-8',
-          'Cache-Control': 'private, max-age=120',
+          'Cache-Control': 'no-store, private',
           'Content-Disposition': 'inline',
         }),
       });

@@ -75,17 +75,69 @@ const extractFileIdFromTgResult = (resObj: Record<string, unknown> | undefined):
   return null;
 };
 
-export const onRequestOptions = async () =>
-  new Response(null, {
+function getAllowedHosts(request: Request, reqUrl: URL): Set<string> {
+  const hosts = new Set<string>([reqUrl.host.toLowerCase()]);
+  const fwdHost = (request.headers.get('x-forwarded-host') || '').split(',')[0]?.trim().toLowerCase();
+  if (fwdHost) hosts.add(fwdHost);
+  return hosts;
+}
+
+function isSameOriginHost(candidateHost: string, allowedHosts: Set<string>): boolean {
+  const h = candidateHost.toLowerCase();
+  if (!h) return false;
+  if (allowedHosts.has(h)) return true;
+  const hostNoPort = h.split(':')[0];
+  if (hostNoPort === 'localhost' || hostNoPort === '127.0.0.1') return true;
+  for (const allowed of allowedHosts) {
+    if (allowed.split(':')[0] === hostNoPort) return true;
+  }
+  return false;
+}
+
+function buildSameOriginCorsHeaders(request: Request, reqUrl: URL, extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    Vary: 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow',
+    ...extra,
+  };
+  const origin = (request.headers.get('origin') || '').trim();
+  if (origin && origin !== 'null') {
+    try {
+      if (isSameOriginHost(new URL(origin).host, getAllowedHosts(request, reqUrl))) {
+        headers['Access-Control-Allow-Origin'] = origin;
+      }
+    } catch {
+      // Omit CORS header on malformed origin
+    }
+  }
+  return headers;
+}
+
+export const onRequestOptions = async (context: { request: Request }) => {
+  const reqUrl = new URL(context.request.url);
+  return new Response(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
+    headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
-    },
+    }),
   });
+};
 
 export const onRequestPost = async (context: { request: Request; env: Env }) => {
+  const reqUrl = new URL(context.request.url);
+  const corsHeaders = buildSameOriginCorsHeaders(context.request, reqUrl);
+  const originHeader = (context.request.headers.get('origin') || '').trim();
+  if (originHeader && originHeader !== 'null') {
+    try {
+      if (!isSameOriginHost(new URL(originHeader).host, getAllowedHosts(context.request, reqUrl))) {
+        return Response.json({ ok: false, error: 'Cross-origin request blocked' }, { status: 403, headers: corsHeaders });
+      }
+    } catch {
+      return Response.json({ ok: false, error: 'Invalid origin' }, { status: 403, headers: corsHeaders });
+    }
+  }
   try {
     const contentType = (context.request.headers.get('content-type') || '').toLowerCase();
     let audioBytes: Uint8Array | null = null;
@@ -198,15 +250,18 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
             if (meta?.fileId) {
               const finalSize = meta.fileSize || audioBytes.byteLength;
               const streamUrl = `${SITE_BASE_URL}/api/okru-proxy?tg_file_id=${encodeURIComponent(meta.fileId)}`;
-              return Response.json({
-                ok: true,
-                fileId: meta.fileId,
-                fileSize: finalSize,
-                sizeMb: Number((finalSize / (1024 * 1024)).toFixed(2)),
-                exceedsGetFile20Mb: finalSize > 20 * 1024 * 1024,
-                streamUrl,
-                chatId,
-              });
+              return Response.json(
+                {
+                  ok: true,
+                  fileId: meta.fileId,
+                  fileSize: finalSize,
+                  sizeMb: Number((finalSize / (1024 * 1024)).toFixed(2)),
+                  exceedsGetFile20Mb: finalSize > 20 * 1024 * 1024,
+                  streamUrl,
+                  chatId,
+                },
+                { headers: corsHeaders }
+              );
             }
           }
           if (json.description) lastError = json.description;
@@ -216,11 +271,11 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       }
     }
 
-    return Response.json({ ok: false, error: lastError }, { status: 502 });
+    return Response.json({ ok: false, error: lastError }, { status: 502, headers: corsHeaders });
   } catch (err) {
     return Response.json(
       { ok: false, error: err instanceof Error ? err.message : 'Telegram audio upload failed.' },
-      { status: 500 }
+      { status: 500, headers: corsHeaders }
     );
   }
 };

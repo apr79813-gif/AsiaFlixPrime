@@ -9,13 +9,84 @@ const ALLOWED_PD_DOMAINS = [
   'pixeldrain.eu.cc',
 ];
 
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Range, Content-Type',
-  'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
-  'Cross-Origin-Resource-Policy': 'cross-origin',
-};
+const SCRAPER_UA_RE =
+  /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
+
+function getAllowedHosts(request: Request, reqUrl: URL): Set<string> {
+  const hosts = new Set<string>([reqUrl.host.toLowerCase()]);
+  const fwdHost = (request.headers.get('x-forwarded-host') || '').split(',')[0]?.trim().toLowerCase();
+  if (fwdHost) hosts.add(fwdHost);
+  return hosts;
+}
+
+function isSameOriginHost(candidateHost: string, allowedHosts: Set<string>): boolean {
+  const h = candidateHost.toLowerCase();
+  if (!h) return false;
+  if (allowedHosts.has(h)) return true;
+  const hostNoPort = h.split(':')[0];
+  if (hostNoPort === 'localhost' || hostNoPort === '127.0.0.1') return true;
+  for (const allowed of allowedHosts) {
+    if (allowed.split(':')[0] === hostNoPort) return true;
+  }
+  return false;
+}
+
+function buildSameOriginCorsHeaders(request: Request, reqUrl: URL, extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    Vary: 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Range, Content-Type',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
+    ...extra,
+  };
+  const origin = (request.headers.get('origin') || '').trim();
+  if (origin && origin !== 'null') {
+    try {
+      if (isSameOriginHost(new URL(origin).host, getAllowedHosts(request, reqUrl))) {
+        headers['Access-Control-Allow-Origin'] = origin;
+      }
+    } catch {
+      // Omit CORS header for malformed origins
+    }
+  }
+  return headers;
+}
+
+function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
+  const secDest = (request.headers.get('sec-fetch-dest') || '').toLowerCase();
+  const secMode = (request.headers.get('sec-fetch-mode') || '').toLowerCase();
+  if (secDest === 'document' || secMode === 'navigate') {
+    return 'Direct navigation blocked';
+  }
+  const ua = (request.headers.get('user-agent') || '').trim();
+  if (!ua || SCRAPER_UA_RE.test(ua)) {
+    return 'Client blocked';
+  }
+  const allowedHosts = getAllowedHosts(request, reqUrl);
+  const origin = (request.headers.get('origin') || '').trim();
+  if (origin && origin !== 'null') {
+    try {
+      if (!isSameOriginHost(new URL(origin).host, allowedHosts)) {
+        return 'Cross-origin request blocked';
+      }
+    } catch {
+      return 'Invalid origin';
+    }
+  }
+  const referer = (request.headers.get('referer') || '').trim();
+  if (referer) {
+    try {
+      if (!isSameOriginHost(new URL(referer).host, allowedHosts)) {
+        return 'External referer blocked';
+      }
+    } catch {
+      return 'Invalid referer';
+    }
+  }
+  return null;
+}
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -78,7 +149,11 @@ function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function buildMirrorFallbackHtml(fileId: string, forceDownload: boolean): Response {
+function buildMirrorFallbackHtml(
+  fileId: string,
+  forceDownload: boolean,
+  corsHeaders: Record<string, string>
+): Response {
   const safeId = encodeURIComponent(fileId);
   const netMirrorUrl = `https://pixeldrain.net/u/${safeId}`;
   const cdnMirrorUrl = `https://cdn.pixeldrain.eu.cc/api/file/${safeId}${forceDownload ? '?download' : ''}`;
@@ -134,24 +209,34 @@ function buildMirrorFallbackHtml(fileId: string, forceDownload: boolean): Respon
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
-      ...CORS_HEADERS,
+      ...corsHeaders,
     },
   });
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context: { request: Request }): Promise<Response> {
+  const reqUrl = new URL(context.request.url);
+  return new Response(null, { status: 204, headers: buildSameOriginCorsHeaders(context.request, reqUrl) });
 }
 
 export async function onRequestGet(context: { request: Request }): Promise<Response> {
   const reqUrl = new URL(context.request.url);
+  const corsHeaders = buildSameOriginCorsHeaders(context.request, reqUrl);
+  const blocked = checkAntiTheftRequest(context.request, reqUrl);
+  if (blocked) {
+    return new Response(JSON.stringify({ ok: false, error: blocked }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders },
+    });
+  }
+
   const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
   const forceDownload = reqUrl.searchParams.get('dl') === '1';
 
   if (!rawTarget || rawTarget.length > 3000) {
     return new Response(JSON.stringify({ ok: false, error: 'Missing or invalid url parameter' }), {
       status: 400,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
     });
   }
 
@@ -161,19 +246,19 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return new Response(JSON.stringify({ ok: false, error: 'Only HTTP/HTTPS URLs are allowed' }), {
         status: 400,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
       });
     }
     if (isBlockedHostOrIp(parsed.hostname) || !isAllowedPixelDrainHost(parsed.hostname)) {
       return new Response(JSON.stringify({ ok: false, error: 'Only PixelDrain hosts are allowed' }), {
         status: 403,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
       });
     }
   } catch {
     return new Response(JSON.stringify({ ok: false, error: 'Malformed url parameter' }), {
       status: 400,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
     });
   }
 
@@ -181,7 +266,7 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
   if (!fileId) {
     return new Response(JSON.stringify({ ok: false, error: 'Unable to extract PixelDrain file ID' }), {
       status: 400,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
     });
   }
 
@@ -262,7 +347,7 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
               : 'inline',
             'Cache-Control': 'private, max-age=1800',
             'X-Content-Type-Options': 'nosniff',
-            ...CORS_HEADERS,
+            ...corsHeaders,
           };
           const len = upstream.headers.get('content-length');
           if (len) outHeaders['Content-Length'] = len;
@@ -283,9 +368,9 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
       }
     }
 
-    return buildMirrorFallbackHtml(fileId, forceDownload);
+    return buildMirrorFallbackHtml(fileId, forceDownload, corsHeaders);
   } catch {
-    return buildMirrorFallbackHtml(fileId, forceDownload);
+    return buildMirrorFallbackHtml(fileId, forceDownload, corsHeaders);
   } finally {
     clearTimeout(timer);
   }

@@ -1996,12 +1996,9 @@ async function startServer(): Promise<void> {
     const envIdMatch = envRaw.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,80})/);
     const envGidMatch = envRaw.match(/[?&#]gid=(\d{1,12})/);
 
-    const reqSid = typeof req.query.sid === 'string' ? req.query.sid.trim() : '';
-    const reqGid = typeof req.query.gid === 'string' ? req.query.gid.trim() : '';
-    const sheetId = /^[A-Za-z0-9_-]{20,80}$/.test(reqSid)
-      ? reqSid
-      : envIdMatch?.[1] || '1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U';
-    const gid = /^\d{1,12}$/.test(reqGid) ? reqGid : envGidMatch?.[1] || '0';
+    // Permanently locked strictly to server environment ASIAFLIX_SHEET_URL (zero client query overrides)
+    const sheetId = envIdMatch?.[1] || '1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U';
+    const gid = envGidMatch?.[1] || '0';
     const ts = Date.now();
     const candidates = [
       `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}&t=${ts}`,
@@ -2025,7 +2022,7 @@ async function startServer(): Promise<void> {
         const trimmed = body.trim();
         if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) continue;
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Cache-Control', 'private, max-age=120');
+        res.setHeader('Cache-Control', 'no-store, private');
         res.setHeader('Content-Disposition', 'inline');
         res.status(200).send(body.replace(/^\uFEFF/, ''));
         return;

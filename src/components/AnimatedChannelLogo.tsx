@@ -789,7 +789,7 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
     <div
       onClick={finishSplash}
       role="presentation"
-      className={`fixed inset-0 z-[100001] bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[500ms] ease-out ${
+      className={`fixed inset-0 z-[999999] bg-[#040409] flex flex-col items-center justify-center overflow-hidden select-none transition-all duration-[500ms] ease-out ${
         phase === 'exit'
           ? 'opacity-0 scale-[1.12] pointer-events-none'
           : 'opacity-100 scale-100'

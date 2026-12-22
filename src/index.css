@@ -363,7 +363,7 @@
 
 @keyframes afpLaserSweep {
   0% {
-    top: -18%;
+    transform: translateY(-100%);
     opacity: 0;
   }
   12% {
@@ -373,7 +373,7 @@
     opacity: 0.95;
   }
   100% {
-    top: 105%;
+    transform: translateY(360%);
     opacity: 0;
   }
 }

@@ -8,6 +8,7 @@ import {
   BookOpen,
   Bookmark,
   Camera,
+  Captions,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -19,8 +20,10 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Facebook,
   FileText,
   Film,
+  Gauge,
   Globe,
   HardDrive,
   Headphones,
@@ -28,13 +31,19 @@ import {
   HelpCircle,
   History,
   Info,
+  Instagram,
   Loader2,
   Lock,
   LogOut,
   Mail,
+  Maximize,
+  Minimize,
+  Pause,
   Pencil,
   Play,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Search,
   Send,
   Settings,
@@ -44,7 +53,10 @@ import {
   Trash2,
   Tv,
   User,
+  Volume2,
+  VolumeX,
   X,
+  Youtube,
   Zap,
   ZoomIn,
 } from 'lucide-react';
@@ -56,6 +68,7 @@ import {
   OFFLINE_ACTIVE_PROGRESS_EVENT,
   OfflineVaultItem,
   OfflineDownloadProgressState,
+  SubtitleCue,
   TIMESTAMPS_UPDATED_EVENT,
   VIP_STATS_UPDATED_EVENT,
   WATCH_TIMESTAMPS_STORAGE_KEY,
@@ -73,6 +86,7 @@ import {
   getOfflineDownloadsSync,
   getVipStats,
   getWatchTimestamps,
+  parseSrtOrVttContent,
   removeWatchTimestampItem,
   resolveOfflineCachedStream,
   setAutoSkipIntroPref,
@@ -544,6 +558,8 @@ interface UserProfileModalProps {
   onOpenAppUpdate?: () => void;
   hasAppUpdate?: boolean;
   appVersion?: string;
+  initialSubView?: HubSubView;
+  socialLinks?: { instagram?: string; facebook?: string; youtube?: string };
 }
 
 type HubSubView = 'main' | 'history' | 'downloads' | 'liked' | 'reminders' | 'edit' | 'security' | 'about';
@@ -576,6 +592,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenAppUpdate,
   hasAppUpdate = false,
   appVersion = 'v2.4.0',
+  initialSubView,
+  socialLinks,
 }) => {
   const transparentLogoSrc = useTransparentLogo(customLogoUrl || OFFICIAL_WATERMARK_LOGO_URL);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -664,9 +682,22 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     item: OfflineVaultItem;
     videoUrl: string;
     audioUrl?: string;
+    subUrl?: string;
+    cues?: SubtitleCue[];
   } | null>(null);
+  const offlineStageRef = useRef<HTMLDivElement | null>(null);
   const offlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const offlineAudioRef = useRef<HTMLAudioElement | null>(null);
+  const offlineHideControlsTimerRef = useRef<number | null>(null);
+  const [offlineIsPlaying, setOfflineIsPlaying] = useState(false);
+  const [offlineCurrentTime, setOfflineCurrentTime] = useState(0);
+  const [offlineDuration, setOfflineDuration] = useState(0);
+  const [offlineMuted, setOfflineMuted] = useState(false);
+  const [offlineSpeed, setOfflineSpeed] = useState(1);
+  const [offlineShowControls, setOfflineShowControls] = useState(true);
+  const [offlineCcEnabled, setOfflineCcEnabled] = useState(true);
+  const [offlineIsFullscreen, setOfflineIsFullscreen] = useState(false);
+  const [offlineSpeedMenuOpen, setOfflineSpeedMenuOpen] = useState(false);
   const [cropEditor, setCropEditor] = useState<{
     mode: 'avatar' | 'cover';
     rawUrl: string;
@@ -699,7 +730,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setSubView('main');
+    setSubView(initialSubView || 'main');
     setAuthError(null);
     setShowForgotHint(false);
     setDesktopShowSignInForm(false);
@@ -1715,13 +1746,90 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setOfflineItems(updated);
   };
 
+  const closeOfflinePlayer = () => {
+    if (offlineHideControlsTimerRef.current) {
+      window.clearTimeout(offlineHideControlsTimerRef.current);
+      offlineHideControlsTimerRef.current = null;
+    }
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    setOfflinePlayerState((prev) => {
+      if (prev?.videoUrl?.startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev.videoUrl); } catch {}
+      }
+      if (prev?.audioUrl?.startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev.audioUrl); } catch {}
+      }
+      if (prev?.subUrl?.startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev.subUrl); } catch {}
+      }
+      return null;
+    });
+    setOfflineIsPlaying(false);
+    setOfflineCurrentTime(0);
+    setOfflineDuration(0);
+    setOfflineSpeed(1);
+    setOfflineSpeedMenuOpen(false);
+    setOfflineShowControls(true);
+    setOfflineIsFullscreen(false);
+  };
+
+  const scheduleOfflineControlsHide = (playingNow: boolean) => {
+    if (offlineHideControlsTimerRef.current) {
+      window.clearTimeout(offlineHideControlsTimerRef.current);
+      offlineHideControlsTimerRef.current = null;
+    }
+    if (playingNow) {
+      offlineHideControlsTimerRef.current = window.setTimeout(() => {
+        setOfflineShowControls(false);
+        setOfflineSpeedMenuOpen(false);
+      }, 3000);
+    }
+  };
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setOfflineIsFullscreen(Boolean(document.fullscreenElement && offlineStageRef.current && document.fullscreenElement === offlineStageRef.current));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      if (offlineHideControlsTimerRef.current) {
+        window.clearTimeout(offlineHideControlsTimerRef.current);
+      }
+    };
+  }, []);
+
   const handlePlayOfflineVaultItem = async (item: OfflineVaultItem) => {
     const videoUrl = await resolveOfflineCachedStream(item.cachedVideoUrl);
     const audioUrl = item.cachedAudioUrl
       ? (await resolveOfflineCachedStream(item.cachedAudioUrl)) || undefined
       : undefined;
+    const subUrl = item.cachedSubUrl
+      ? (await resolveOfflineCachedStream(item.cachedSubUrl)) || undefined
+      : undefined;
+    let cues: SubtitleCue[] = [];
+    if (subUrl) {
+      try {
+        const subResp = await fetch(subUrl);
+        if (subResp.ok) {
+          const rawText = await subResp.text();
+          cues = parseSrtOrVttContent(rawText);
+        }
+      } catch {
+        cues = [];
+      }
+    }
     if (videoUrl) {
-      setOfflinePlayerState({ item, videoUrl, audioUrl });
+      setOfflineCurrentTime(0);
+      setOfflineDuration(0);
+      setOfflineSpeed(1);
+      setOfflineMuted(false);
+      setOfflineCcEnabled(cues.length > 0);
+      setOfflineShowControls(true);
+      setOfflineSpeedMenuOpen(false);
+      setOfflinePlayerState({ item, videoUrl, audioUrl, subUrl, cues });
       return;
     }
     const drama = dramaById.get(item.dramaId);
@@ -4930,6 +5038,42 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <Send className="w-4 h-4 text-[#ff7a00]" />
                     <span>Join Telegram VIP Group</span>
                   </a>
+
+                  {socialLinks?.instagram && (
+                    <a
+                      href={socialLinks.instagram}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full p-3 rounded-xl bg-gradient-to-r from-fuchsia-500/15 via-pink-500/15 to-amber-500/15 border border-pink-400/35 text-pink-200 text-xs font-bold flex items-center justify-center gap-2"
+                    >
+                      <Instagram className="w-4 h-4 text-fuchsia-400" />
+                      <span>Follow on Instagram</span>
+                    </a>
+                  )}
+
+                  {socialLinks?.facebook && (
+                    <a
+                      href={socialLinks.facebook}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full p-3 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-200 text-xs font-bold flex items-center justify-center gap-2"
+                    >
+                      <Facebook className="w-4 h-4 text-sky-400" />
+                      <span>Follow on Facebook</span>
+                    </a>
+                  )}
+
+                  {socialLinks?.youtube && (
+                    <a
+                      href={socialLinks.youtube}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full p-3 rounded-xl bg-red-500/15 border border-red-400/35 text-red-200 text-xs font-bold flex items-center justify-center gap-2"
+                    >
+                      <Youtube className="w-4 h-4 text-[#e50914]" />
+                      <span>Subscribe on YouTube</span>
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
@@ -5130,59 +5274,381 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         </div>
       )}
 
-      {/* Offline Vault In-Profile Player Modal */}
-      {offlinePlayerState && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[135] bg-black/95 backdrop-blur-xl flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-3xl rounded-3xl bg-[#0b0c14] border border-white/15 overflow-hidden shadow-2xl">
-            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-black text-white truncate">
-                  {offlinePlayerState.item.dramaTitle} · Ep {offlinePlayerState.item.epNum}
-                </p>
-                <p className="text-[11px] text-emerald-400 font-bold">
-                  Offline Vault Playback · {offlinePlayerState.item.track}
-                </p>
+      {/* Offline Vault In-Profile Custom DRM Cinema Player Modal */}
+      {offlinePlayerState && (() => {
+        const hasAudioTrack = Boolean(offlinePlayerState.audioUrl);
+        const hasCues = Boolean(offlinePlayerState.cues && offlinePlayerState.cues.length > 0);
+        const activeOfflineCue =
+          hasCues && offlineCcEnabled
+            ? offlinePlayerState.cues?.find(
+                (c) => offlineCurrentTime >= c.start && offlineCurrentTime <= c.end
+              )?.text || ''
+            : '';
+
+        const syncOfflineAudio = (forceSeek = false) => {
+          const vid = offlineVideoRef.current;
+          const aud = offlineAudioRef.current;
+          if (!vid || !aud || !hasAudioTrack) return;
+          if (aud.playbackRate !== vid.playbackRate) aud.playbackRate = vid.playbackRate;
+          if (forceSeek || Math.abs(aud.currentTime - vid.currentTime) > 0.3) {
+            try { aud.currentTime = vid.currentTime; } catch {}
+          }
+          aud.muted = offlineMuted;
+        };
+
+        const toggleOfflinePlayPause = () => {
+          const vid = offlineVideoRef.current;
+          if (!vid) return;
+          setOfflineShowControls(true);
+          if (vid.paused) {
+            vid.play().catch(() => {});
+            scheduleOfflineControlsHide(true);
+          } else {
+            vid.pause();
+            scheduleOfflineControlsHide(false);
+          }
+        };
+
+        const seekOfflineBy = (deltaSec: number) => {
+          const vid = offlineVideoRef.current;
+          if (!vid) return;
+          const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : offlineDuration || 0;
+          const next = Math.max(0, Math.min(maxDur || vid.currentTime + deltaSec, vid.currentTime + deltaSec));
+          vid.currentTime = next;
+          setOfflineCurrentTime(next);
+          syncOfflineAudio(true);
+          setOfflineShowControls(true);
+          scheduleOfflineControlsHide(!vid.paused);
+        };
+
+        const handleOfflineSeekInput = (val: number) => {
+          const vid = offlineVideoRef.current;
+          if (!vid) return;
+          vid.currentTime = val;
+          setOfflineCurrentTime(val);
+          syncOfflineAudio(true);
+          setOfflineShowControls(true);
+          scheduleOfflineControlsHide(!vid.paused);
+        };
+
+        const handleOfflineSpeedSelect = (rate: number) => {
+          setOfflineSpeed(rate);
+          if (offlineVideoRef.current) offlineVideoRef.current.playbackRate = rate;
+          if (offlineAudioRef.current) offlineAudioRef.current.playbackRate = rate;
+          setOfflineSpeedMenuOpen(false);
+          setOfflineShowControls(true);
+          scheduleOfflineControlsHide(offlineIsPlaying);
+        };
+
+        const handleOfflineToggleMute = () => {
+          const nextMuted = !offlineMuted;
+          setOfflineMuted(nextMuted);
+          if (offlineAudioRef.current && hasAudioTrack) {
+            offlineAudioRef.current.muted = nextMuted;
+          } else if (offlineVideoRef.current) {
+            offlineVideoRef.current.muted = nextMuted;
+          }
+          setOfflineShowControls(true);
+          scheduleOfflineControlsHide(offlineIsPlaying);
+        };
+
+        const handleOfflineToggleFullscreen = () => {
+          const stage = offlineStageRef.current;
+          if (!stage) return;
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          } else {
+            stage.requestFullscreen?.().catch(() => {});
+          }
+          setOfflineShowControls(true);
+          scheduleOfflineControlsHide(offlineIsPlaying);
+        };
+
+        const progressPct = offlineDuration > 0 ? Math.min(100, Math.max(0, (offlineCurrentTime / offlineDuration) * 100)) : 0;
+
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[135] bg-black/95 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
+          >
+            <div className="w-full max-w-4xl rounded-3xl bg-[#0b0c14] border border-white/15 overflow-hidden shadow-2xl">
+              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-black text-white truncate">
+                    {offlinePlayerState.item.dramaTitle} · Ep {offlinePlayerState.item.epNum}
+                  </p>
+                  <p className="text-[11px] text-emerald-400 font-bold truncate">
+                    🔒 Offline Vault Protected · {offlinePlayerState.item.track} · {offlinePlayerState.item.quality}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeOfflinePlayer}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer shrink-0"
+                  aria-label="Close offline player"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setOfflinePlayerState(null)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer"
+
+              <div
+                ref={offlineStageRef}
+                onContextMenu={(e) => e.preventDefault()}
+                onDragStart={(e) => e.preventDefault()}
+                className={`drm-protected-stage relative w-full bg-black select-none overflow-hidden ${
+                  offlineIsFullscreen ? 'h-screen w-screen' : 'aspect-video'
+                }`}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="aspect-video w-full bg-black relative">
-              <video
-                ref={offlineVideoRef}
-                src={offlinePlayerState.videoUrl}
-                controls
-                autoPlay
-                playsInline
-                muted={Boolean(offlinePlayerState.audioUrl)}
-                onPlay={() => {
-                  if (offlinePlayerState.audioUrl && offlineAudioRef.current && offlineVideoRef.current) {
-                    offlineAudioRef.current.currentTime = offlineVideoRef.current.currentTime;
-                    offlineAudioRef.current.play().catch(() => {});
-                  }
-                }}
-                onPause={() => offlineAudioRef.current?.pause()}
-                onSeeked={() => {
-                  if (offlineAudioRef.current && offlineVideoRef.current) {
-                    offlineAudioRef.current.currentTime = offlineVideoRef.current.currentTime;
-                  }
-                }}
-                className="w-full h-full object-contain bg-black"
-              />
-              {offlinePlayerState.audioUrl && (
-                <audio ref={offlineAudioRef} src={offlinePlayerState.audioUrl} className="hidden" />
-              )}
+                <video
+                  ref={offlineVideoRef}
+                  src={offlinePlayerState.videoUrl}
+                  controls={false}
+                  controlsList="nodownload noplaybackrate noremoteplayback"
+                  disablePictureInPicture
+                  disableRemotePlayback
+                  autoPlay
+                  playsInline
+                  muted={hasAudioTrack ? true : offlineMuted}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onDragStart={(e) => e.preventDefault()}
+                  onLoadedMetadata={(e) => {
+                    const dur = e.currentTarget.duration;
+                    if (Number.isFinite(dur) && dur > 0) setOfflineDuration(dur);
+                    e.currentTarget.playbackRate = offlineSpeed;
+                  }}
+                  onPlay={() => {
+                    setOfflineIsPlaying(true);
+                    scheduleOfflineControlsHide(true);
+                    if (hasAudioTrack && offlineAudioRef.current) {
+                      syncOfflineAudio(true);
+                      offlineAudioRef.current.play().catch(() => {});
+                    }
+                  }}
+                  onPause={() => {
+                    setOfflineIsPlaying(false);
+                    setOfflineShowControls(true);
+                    scheduleOfflineControlsHide(false);
+                    offlineAudioRef.current?.pause();
+                  }}
+                  onWaiting={() => offlineAudioRef.current?.pause()}
+                  onPlaying={() => {
+                    if (hasAudioTrack && offlineAudioRef.current) {
+                      syncOfflineAudio(true);
+                      offlineAudioRef.current.play().catch(() => {});
+                    }
+                  }}
+                  onSeeking={() => syncOfflineAudio(true)}
+                  onSeeked={() => syncOfflineAudio(true)}
+                  onRateChange={(e) => {
+                    if (offlineAudioRef.current) offlineAudioRef.current.playbackRate = e.currentTarget.playbackRate;
+                  }}
+                  onTimeUpdate={(e) => {
+                    const ct = e.currentTarget.currentTime;
+                    setOfflineCurrentTime(ct);
+                    if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                      setOfflineDuration(e.currentTarget.duration);
+                    }
+                    syncOfflineAudio(false);
+                  }}
+                  className="w-full h-full object-contain bg-black pointer-events-none"
+                />
+
+                {offlinePlayerState.audioUrl && (
+                  <audio ref={offlineAudioRef} src={offlinePlayerState.audioUrl} className="hidden" />
+                )}
+
+                {/* Transparent DRM overlay to block native long-press Save Video menus on Android/iOS */}
+                <div
+                  onClick={() => {
+                    const next = !offlineShowControls;
+                    setOfflineShowControls(next);
+                    if (next) scheduleOfflineControlsHide(offlineIsPlaying);
+                    else setOfflineSpeedMenuOpen(false);
+                  }}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onDragStart={(e) => e.preventDefault()}
+                  className="absolute inset-0 z-10 cursor-pointer touch-manipulation"
+                />
+
+                {/* Cached Offline Subtitles Overlay */}
+                {activeOfflineCue && (
+                  <div
+                    className={`pointer-events-none absolute left-3 right-3 z-20 flex justify-center transition-all duration-200 ${
+                      offlineShowControls ? 'bottom-20 sm:bottom-24' : 'bottom-5 sm:bottom-8'
+                    }`}
+                  >
+                    <div className="max-w-[92%] rounded-xl bg-black/75 px-3 py-1.5 text-center text-xs sm:text-base font-bold text-white shadow-lg leading-snug whitespace-pre-line">
+                      {activeOfflineCue}
+                    </div>
+                  </div>
+                )}
+
+                {/* Center Playback Controls */}
+                <div
+                  className={`absolute inset-0 z-20 flex items-center justify-center gap-6 sm:gap-10 pointer-events-none transition-opacity duration-200 ${
+                    offlineShowControls ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      seekOfflineBy(-10);
+                    }}
+                    className="pointer-events-auto w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/65 border border-white/25 text-white flex flex-col items-center justify-center hover:bg-black/85 active:scale-95 transition cursor-pointer"
+                    aria-label="Rewind 10 seconds"
+                  >
+                    <RotateCcw className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <span className="text-[8px] font-black -mt-0.5">10</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleOfflinePlayPause();
+                    }}
+                    className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#e50914]/90 border border-white/30 text-white flex items-center justify-center shadow-[0_0_24px_rgba(229,9,20,0.55)] hover:bg-[#ff1e56] active:scale-95 transition cursor-pointer"
+                    aria-label={offlineIsPlaying ? 'Pause' : 'Play'}
+                  >
+                    {offlineIsPlaying ? (
+                      <Pause className="w-7 h-7 fill-white" />
+                    ) : (
+                      <Play className="w-7 h-7 fill-white ml-0.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      seekOfflineBy(10);
+                    }}
+                    className="pointer-events-auto w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/65 border border-white/25 text-white flex flex-col items-center justify-center hover:bg-black/85 active:scale-95 transition cursor-pointer"
+                    aria-label="Forward 10 seconds"
+                  >
+                    <RotateCw className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <span className="text-[8px] font-black -mt-0.5">10</span>
+                  </button>
+                </div>
+
+                {/* Bottom Custom Seek & Control Bar */}
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3 sm:px-4 pt-8 pb-3 transition-opacity duration-200 ${
+                    offlineShowControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  {/* Draggable Progress Bar */}
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className="text-[11px] font-mono font-bold text-white/90 min-w-[40px]">
+                      {formatTimeSeconds(offlineCurrentTime)}
+                    </span>
+                    <div className="relative flex-1 flex items-center">
+                      <div className="w-full h-1.5 rounded-full bg-white/25 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#e50914] to-[#ff4d6d]"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={offlineDuration > 0 ? offlineDuration : 100}
+                        step={0.1}
+                        value={Math.min(offlineCurrentTime, offlineDuration > 0 ? offlineDuration : 100)}
+                        onChange={(e) => handleOfflineSeekInput(Number(e.target.value))}
+                        aria-label="Seek offline video"
+                        className="absolute inset-0 w-full h-5 opacity-0 cursor-pointer"
+                      />
+                    </div>
+                    <span className="text-[11px] font-mono font-bold text-white/75 min-w-[40px] text-right">
+                      {formatTimeSeconds(offlineDuration)}
+                    </span>
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleOfflinePlayPause}
+                        className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                        aria-label={offlineIsPlaying ? 'Pause' : 'Play'}
+                      >
+                        {offlineIsPlaying ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOfflineToggleMute}
+                        className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                        aria-label={offlineMuted ? 'Unmute' : 'Mute'}
+                      >
+                        {offlineMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 sm:gap-2 relative">
+                      {hasCues && (
+                        <button
+                          type="button"
+                          onClick={() => setOfflineCcEnabled((prev) => !prev)}
+                          className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1 cursor-pointer ${
+                            offlineCcEnabled
+                              ? 'bg-[#e50914]/90 border-red-300/60 text-white'
+                              : 'bg-white/10 border-white/15 text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          <Captions className="w-3.5 h-3.5" />
+                          <span>CC</span>
+                        </button>
+                      )}
+
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setOfflineSpeedMenuOpen((prev) => !prev)}
+                          className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                        >
+                          <Gauge className="w-3.5 h-3.5" />
+                          <span>{offlineSpeed}x</span>
+                        </button>
+                        {offlineSpeedMenuOpen && (
+                          <div className="absolute right-0 bottom-10 rounded-xl bg-[#0b0d16] border border-white/20 shadow-2xl p-1 flex flex-col min-w-[74px] z-40">
+                            {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                              <button
+                                key={rate}
+                                type="button"
+                                onClick={() => handleOfflineSpeedSelect(rate)}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-left cursor-pointer ${
+                                  offlineSpeed === rate
+                                    ? 'bg-[#e50914] text-white'
+                                    : 'text-zinc-200 hover:bg-white/10'
+                                }`}
+                              >
+                                {rate}x
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleOfflineToggleFullscreen}
+                        className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                        aria-label={offlineIsFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                      >
+                        {offlineIsFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 

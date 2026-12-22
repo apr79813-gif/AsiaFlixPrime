@@ -2622,21 +2622,31 @@ function cleanCueForTranslation(raw: string): string {
     .trim();
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 8000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchSubtitleTextWithFallback(rawUrl: string): Promise<string> {
   const cleanUrl = normalizeSubtitleUrl(rawUrl);
   if (!cleanUrl) throw new Error('Empty subtitle URL');
   try {
-    const directResp = await fetch(cleanUrl);
+    const directResp = await fetchWithTimeout(cleanUrl, {}, 8000);
     if (directResp.ok) {
       const txt = await directResp.text();
       if (txt && txt.trim().length > 0) return txt;
     }
   } catch {
-    // Direct CORS fetch failed, fall back to proxy
+    // Direct CORS fetch failed or timed out, fall back to proxy
   }
   if (/^https?:\/\//i.test(cleanUrl)) {
     const proxyUrl = `/api/okru-proxy?url=${encodeURIComponent(cleanUrl)}`;
-    const proxyResp = await fetch(proxyUrl);
+    const proxyResp = await fetchWithTimeout(proxyUrl, {}, 8000);
     if (proxyResp.ok) {
       return await proxyResp.text();
     }
@@ -2660,11 +2670,15 @@ async function translateTextChunkGtx(
         targetLang,
       };
       if (dialectName) payload.dialectName = dialectName;
-      const proxyResp = await fetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const proxyResp = await fetchWithTimeout(
+        '/api/translate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        8000
+      );
       if (proxyResp.ok) {
         const json = (await proxyResp.json()) as {
           ok?: boolean;
@@ -2684,7 +2698,7 @@ async function translateTextChunkGtx(
   const endpoint = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
     targetLang
   )}&dt=t&q=${encodeURIComponent(text)}`;
-  const resp = await fetch(endpoint);
+  const resp = await fetchWithTimeout(endpoint, {}, 8000);
   if (!resp.ok) throw new Error(`GTX translate error ${resp.status}`);
   const data = (await resp.json()) as unknown[];
   const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
@@ -2725,7 +2739,12 @@ export async function translateSubtitleCues(
   sourceCues: SubtitleCue[],
   targetGtxCode: string,
   cacheKey?: string,
-  options?: { dialectName?: string; useGeminiDialect?: boolean }
+  options?: {
+    dialectName?: string;
+    useGeminiDialect?: boolean;
+    priorityIndex?: number;
+    onPartialCues?: (cues: SubtitleCue[]) => void;
+  }
 ): Promise<SubtitleCue[]> {
   if (!sourceCues || sourceCues.length === 0) return [];
   const rawTarget = (targetGtxCode || '').trim();
@@ -2758,19 +2777,19 @@ export async function translateSubtitleCues(
   }
 
   const SEP_TOKEN = '\n@@AFP@@\n';
-  const resultCues: SubtitleCue[] = new Array(sourceCues.length);
+  const resultCues: SubtitleCue[] = sourceCues.map((c) => ({ ...c }));
   const batches: Array<{ startIdx: number; items: SubtitleCue[]; cleaned: string[] }> = [];
 
-  // Context-aware batches of 25-30 lines for accurate conversational phrasing & strict alignment
+  // Context-aware batches of 25-28 lines for accurate conversational phrasing & strict alignment
   let i = 0;
   while (i < sourceCues.length) {
     const batch: SubtitleCue[] = [];
     const cleaned: string[] = [];
     let charLen = 0;
     const startIdx = i;
-    while (i < sourceCues.length && batch.length < 28) {
+    while (i < sourceCues.length && batch.length < 25) {
       const piece = cleanCueForTranslation(sourceCues[i].text);
-      if (batch.length > 0 && charLen + piece.length > 2200) break;
+      if (batch.length > 0 && charLen + piece.length > 2100) break;
       batch.push(sourceCues[i]);
       cleaned.push(piece || sourceCues[i].text.replace(/\n+/g, ' ').trim());
       charLen += (piece.length || 12) + 12;
@@ -2778,6 +2797,19 @@ export async function translateSubtitleCues(
     }
     batches.push({ startIdx, items: batch, cleaned });
   }
+
+  // Reorder batches so the batch near current playback time translates first (~1-2s instant captions)
+  const rawPriorityIdx =
+    typeof options?.priorityIndex === 'number' && Number.isFinite(options.priorityIndex)
+      ? Math.max(0, Math.min(sourceCues.length - 1, Math.floor(options.priorityIndex)))
+      : 0;
+  const priorityBatchPos = batches.findIndex(
+    (b) => rawPriorityIdx >= b.startIdx && rawPriorityIdx < b.startIdx + b.items.length
+  );
+  const orderedBatches =
+    priorityBatchPos > 0
+      ? [batches[priorityBatchPos], ...batches.slice(0, priorityBatchPos), ...batches.slice(priorityBatchPos + 1)]
+      : batches;
 
   const looksUntranslated = (orig: string, out: string): boolean => {
     const a = orig.trim().toLowerCase();
@@ -2787,66 +2819,81 @@ export async function translateSubtitleCues(
     return false;
   };
 
-  // Run up to 3 translation batches concurrently for snappy response
   const CONCURRENCY = 3;
   let anyBatchSucceeded = false;
-
   let dialectAvailable = Boolean(dialectName);
-  for (let b = 0; b < batches.length; b += CONCURRENCY) {
-    const group = batches.slice(b, b + CONCURRENCY);
-    await Promise.all(
-      group.map(async ({ startIdx, items, cleaned }) => {
-        const joined = cleaned.join(SEP_TOKEN);
-        try {
-          const activeDialect = dialectAvailable ? dialectName : undefined;
-          const batchRes = await translateTextChunkGtx(joined, cleanTarget, activeDialect);
-          if (activeDialect && !batchRes.usedGemini) {
-            dialectAvailable = false;
-          }
-          const translatedJoined = batchRes.text;
-          const splitParts = translatedJoined.split(/\s*@@\s*AFP\s*@@\s*/i);
-          if (splitParts.length === items.length) {
-            anyBatchSucceeded = true;
-            // Assign aligned outputs, then auto-retry any empty or leaked untranslated cues
-            await Promise.all(
-              items.map(async (c, idx) => {
-                let candidate = (splitParts[idx] || '').trim();
-                if (looksUntranslated(cleaned[idx], candidate)) {
-                  try {
-                    const retryOut = await translateTextChunkGtx(cleaned[idx], cleanTarget);
-                    if (retryOut.text && retryOut.text.trim()) candidate = retryOut.text.trim();
-                  } catch {}
-                }
-                resultCues[startIdx + idx] = {
-                  ...c,
-                  text: candidate || c.text,
-                };
-              })
-            );
-            return;
-          }
-          // Fallback: line-by-line within mismatched batch
-          const lineTranslated = await Promise.all(
-            items.map(async (c, idx) => {
+
+  const translateOneBatch = async (batchObj: { startIdx: number; items: SubtitleCue[]; cleaned: string[] }) => {
+    const { startIdx, items, cleaned } = batchObj;
+    const joined = cleaned.join(SEP_TOKEN);
+    try {
+      const activeDialect = dialectAvailable ? dialectName : undefined;
+      const batchRes = await translateTextChunkGtx(joined, cleanTarget, activeDialect);
+      if (activeDialect && !batchRes.usedGemini) {
+        dialectAvailable = false;
+      }
+      const translatedJoined = batchRes.text;
+      const splitParts = translatedJoined.split(/\s*@@\s*AFP\s*@@\s*/i);
+      if (splitParts.length === items.length) {
+        anyBatchSucceeded = true;
+        await Promise.all(
+          items.map(async (c, idx) => {
+            let candidate = (splitParts[idx] || '').trim();
+            if (looksUntranslated(cleaned[idx], candidate)) {
               try {
-                const t = await translateTextChunkGtx(cleaned[idx], cleanTarget);
-                if (t.text && t.text.trim()) anyBatchSucceeded = true;
-                return t.text.trim() || c.text;
-              } catch {
-                return c.text;
-              }
-            })
-          );
-          items.forEach((c, idx) => {
-            resultCues[startIdx + idx] = { ...c, text: lineTranslated[idx] };
-          });
-        } catch {
-          items.forEach((c, idx) => {
-            resultCues[startIdx + idx] = c;
-          });
-        }
-      })
-    );
+                const retryOut = await translateTextChunkGtx(cleaned[idx], cleanTarget);
+                if (retryOut.text && retryOut.text.trim()) candidate = retryOut.text.trim();
+              } catch {}
+            }
+            const finalText = isHinglishMode
+              ? convertToNaturalHinglish(candidate || c.text)
+              : candidate || c.text;
+            resultCues[startIdx + idx] = {
+              ...c,
+              text: finalText,
+            };
+          })
+        );
+        return;
+      }
+      // Fallback: line-by-line within mismatched batch
+      const lineTranslated = await Promise.all(
+        items.map(async (c, idx) => {
+          try {
+            const t = await translateTextChunkGtx(cleaned[idx], cleanTarget);
+            if (t.text && t.text.trim()) anyBatchSucceeded = true;
+            const out = t.text.trim() || c.text;
+            return isHinglishMode ? convertToNaturalHinglish(out) : out;
+          } catch {
+            return c.text;
+          }
+        })
+      );
+      items.forEach((c, idx) => {
+        resultCues[startIdx + idx] = { ...c, text: lineTranslated[idx] };
+      });
+    } catch {
+      items.forEach((c, idx) => {
+        resultCues[startIdx + idx] = c;
+      });
+    }
+  };
+
+  // Fast first pass: translate priority batch immediately and push partial cues to player
+  if (orderedBatches.length > 0) {
+    await translateOneBatch(orderedBatches[0]);
+    if (options?.onPartialCues && anyBatchSucceeded) {
+      options.onPartialCues([...resultCues]);
+    }
+  }
+
+  // Remaining batches in background waves of 3
+  for (let b = 1; b < orderedBatches.length; b += CONCURRENCY) {
+    const group = orderedBatches.slice(b, b + CONCURRENCY);
+    await Promise.all(group.map(translateOneBatch));
+    if (options?.onPartialCues && anyBatchSucceeded) {
+      options.onPartialCues([...resultCues]);
+    }
   }
 
   const finalCues = isHinglishMode
@@ -3561,6 +3608,26 @@ export async function downloadEpisodeToOfflineVault(params: {
   };
 
   try {
+    pushState({ pct: 1, status: 'downloading' });
+    // Upfront quota check to avoid hanging at 90%+ when phone storage is full
+    if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
+      try {
+        const est = await navigator.storage.estimate();
+        const quota = typeof est.quota === 'number' ? est.quota : 0;
+        const usage = typeof est.usage === 'number' ? est.usage : 0;
+        if (quota > 0 && quota - usage < 50 * 1024 * 1024) {
+          activeOfflineTransfers.delete(key);
+          broadcastActiveOfflineTransfers();
+          return {
+            ok: false,
+            error: 'Low device storage space (less than 50 MB available). Clear old downloads or cache and try again.',
+          };
+        }
+      } catch {
+        // Ignore browsers that block storage estimate
+      }
+    }
+
     pushState({ pct: 3, status: 'downloading' });
     let targetVideoUrl = rawVideoUrl;
     const meta = resolveUniversalVideoSource(rawVideoUrl, 0);
@@ -3574,19 +3641,38 @@ export async function downloadEpisodeToOfflineVault(params: {
       ? 720
       : 1080;
 
+    const pickStrictQuality = <T extends { height: number; bandwidth?: number }>(list: T[]): T => {
+      const withHeight = list.filter((s) => s.height > 0);
+      const underOrEqual = withHeight
+        .filter((s) => s.height <= wantHeight)
+        .sort((a, b) => b.height - a.height || (a.bandwidth || 0) - (b.bandwidth || 0));
+      if (underOrEqual.length > 0) return underOrEqual[0];
+      if (withHeight.length > 0) {
+        return [...withHeight].sort((a, b) => a.height - b.height || (a.bandwidth || 0) - (b.bandwidth || 0))[0];
+      }
+      return [...list].sort((a, b) => (a.bandwidth || 0) - (b.bandwidth || 0))[0];
+    };
+
+    const unwrapProxyUrl = (candidate: string): string => {
+      if (!candidate.includes('/api/okru-proxy')) return candidate;
+      try {
+        const parsed = new URL(
+          candidate,
+          typeof window !== 'undefined' ? window.location.origin : 'https://localhost'
+        );
+        const inner = parsed.searchParams.get('url');
+        if (inner && /^https?:\/\//i.test(inner)) return inner;
+      } catch {}
+      return candidate;
+    };
+
     if (meta.asyncProvider?.provider === 'archive') {
       const direct = await resolveArchiveOrgDirectStream(meta.asyncProvider.id);
       if (direct) targetVideoUrl = direct;
     } else if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
       const extracted = await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
       if (extracted.ok && extracted.streams.length > 0) {
-        const sortedByCloset = [...extracted.streams].sort(
-          (a, b) => Math.abs((a.height || 0) - wantHeight) - Math.abs((b.height || 0) - wantHeight)
-        );
-        const picked =
-          extracted.streams.find((s) => s.height === wantHeight) ||
-          sortedByCloset.find((s) => s.height <= wantHeight) ||
-          sortedByCloset[0];
+        const picked = pickStrictQuality(extracted.streams.map((s) => ({ ...s, height: s.height || 0 })));
         if (picked?.proxiedUrl) targetVideoUrl = picked.proxiedUrl;
         else if (extracted.proxiedHlsUrl) targetVideoUrl = extracted.proxiedHlsUrl;
       }
@@ -3594,34 +3680,34 @@ export async function downloadEpisodeToOfflineVault(params: {
       targetVideoUrl = meta.src;
     }
 
-    if (/\.m3u8(\?|$)/i.test(targetVideoUrl)) {
+    if (/\.m3u8(\?|$)/i.test(unwrapProxyUrl(targetVideoUrl))) {
       try {
         const m3u8FetchUrl = buildProxiedMediaUrl(targetVideoUrl);
+        const realBaseUrl = unwrapProxyUrl(targetVideoUrl);
         const manifestRes = await fetch(m3u8FetchUrl, { signal: controller.signal });
         if (manifestRes.ok) {
           const manifestText = await manifestRes.text();
           if (manifestText.includes('#EXT-X-STREAM-INF')) {
             const lines = manifestText.split(/\r?\n/);
-            const variants: Array<{ height: number; url: string }> = [];
+            const variants: Array<{ height: number; bandwidth: number; url: string }> = [];
             for (let i = 0; i < lines.length; i++) {
               const line = lines[i].trim();
               if (line.startsWith('#EXT-X-STREAM-INF')) {
                 const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+                const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
                 const height = resMatch ? Number(resMatch[1]) : 0;
+                const bandwidth = bwMatch ? Number(bwMatch[1]) : 0;
                 const nextLine = (lines[i + 1] || '').trim();
                 if (nextLine && !nextLine.startsWith('#')) {
                   try {
-                    const resolvedVariant = new URL(nextLine, targetVideoUrl).toString();
-                    variants.push({ height, url: resolvedVariant });
+                    const resolvedVariant = new URL(nextLine, realBaseUrl).toString();
+                    variants.push({ height, bandwidth, url: resolvedVariant });
                   } catch {}
                 }
               }
             }
             if (variants.length > 0) {
-              variants.sort(
-                (a, b) => Math.abs((a.height || 0) - wantHeight) - Math.abs((b.height || 0) - wantHeight)
-              );
-              targetVideoUrl = variants[0].url;
+              targetVideoUrl = pickStrictQuality(variants).url;
             }
           }
         }
@@ -3637,7 +3723,6 @@ export async function downloadEpisodeToOfflineVault(params: {
     }
 
     pushState({ pct: 8 });
-    const cache = typeof caches !== 'undefined' ? await caches.open(ASIAFLIX_OFFLINE_CACHE) : null;
     const cacheSafeVideoUrl = buildProxiedMediaUrl(targetVideoUrl);
     const downloadProxyUrl = targetVideoUrl.includes('/api/okru-proxy')
       ? targetVideoUrl
@@ -3741,7 +3826,10 @@ export async function downloadEpisodeToOfflineVault(params: {
 
     if (supportsParallelRanges && totalBytesKnown > 4 * 1024 * 1024) {
       try {
-        const partCount = 4;
+        const isMobileClient =
+          typeof window !== 'undefined' &&
+          (window.innerWidth < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+        const partCount = isMobileClient ? 2 : 4;
         const partSize = Math.ceil(totalBytesKnown / partCount);
         const ranges = Array.from({ length: partCount }, (_, idx) => {
           const start = idx * partSize;
@@ -3819,21 +3907,13 @@ export async function downloadEpisodeToOfflineVault(params: {
       }
     }
 
-    const finalContentType = mergedBlob.type || detectedContentType || 'video/mp4';
     const contentLength = Math.max(totalBytesKnown, finalSizeBytes);
 
+    pushState({ pct: 95, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
+    // Store single copy in IndexedDB ONLY (no duplicate CacheStorage write that doubles memory & stalls mobile at 90%+)
     await saveBlobToOfflineIdb(cacheSafeVideoUrl, mergedBlob);
-    if (cache) {
-      await cache.put(
-        cacheSafeVideoUrl,
-        new Response(mergedBlob, {
-          status: 200,
-          headers: { 'Content-Type': finalContentType, 'Content-Length': String(finalSizeBytes) },
-        })
-      );
-    }
 
-    pushState({ pct: 94, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
+    pushState({ pct: 97, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
 
     let cachedAudioUrl: string | undefined;
     if (rawAudioUrl && /^https?:\/\//i.test(rawAudioUrl)) {
@@ -3846,18 +3926,14 @@ export async function downloadEpisodeToOfflineVault(params: {
             finalSizeBytes += audBlob.size;
             cachedAudioUrl = audioRes.src;
             await saveBlobToOfflineIdb(cachedAudioUrl, audBlob);
-            if (cache) {
-              await cache.put(
-                cachedAudioUrl,
-                new Response(audBlob, { status: 200, headers: { 'Content-Type': audBlob.type || 'audio/mp4' } })
-              );
-            }
           }
         }
       } catch {
         // optional audio cache failure is non-fatal
       }
     }
+
+    pushState({ pct: 98, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
 
     let cachedSubUrl: string | undefined;
     if (rawSubUrl && /^https?:\/\//i.test(rawSubUrl)) {
@@ -3869,12 +3945,6 @@ export async function downloadEpisodeToOfflineVault(params: {
           finalSizeBytes += subBlob.size;
           cachedSubUrl = rawSubUrl;
           await saveBlobToOfflineIdb(cachedSubUrl, subBlob);
-          if (cache) {
-            await cache.put(
-              cachedSubUrl,
-              new Response(subBlob, { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-            );
-          }
         }
       } catch {
         // optional sub cache failure is non-fatal

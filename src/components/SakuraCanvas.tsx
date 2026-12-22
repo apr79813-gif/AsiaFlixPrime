@@ -283,13 +283,37 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       let lastFrameTime = 0;
       const minIntervalMs = isMobileViewport ? 33 : 0; // ~30fps cap on mobile
       const loop = (now: number) => {
+        if (document.hidden) {
+          animationId = 0;
+          return;
+        }
         if (!minIntervalMs || now - lastFrameTime >= minIntervalMs) {
           lastFrameTime = now;
           renderFrame(true);
         }
         animationId = requestAnimationFrame(loop);
       };
-      animationId = requestAnimationFrame(loop);
+      const handleVisibilityChange = () => {
+        if (document.hidden) {
+          if (animationId) {
+            cancelAnimationFrame(animationId);
+            animationId = 0;
+          }
+        } else if (!animationId) {
+          lastFrameTime = 0;
+          animationId = requestAnimationFrame(loop);
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      if (!document.hidden) {
+        animationId = requestAnimationFrame(loop);
+      }
+
+      return () => {
+        window.removeEventListener('resize', resize);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        if (animationId) cancelAnimationFrame(animationId);
+      };
     }
 
     return () => {

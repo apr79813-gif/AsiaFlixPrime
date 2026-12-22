@@ -1,12 +1,19 @@
 import React, { useState } from 'react';
-import { Send, Headphones, Film, Copy, Check, Globe } from 'lucide-react';
+import { Send, Headphones, Film, Copy, Check, Globe, Instagram, Facebook, Youtube } from 'lucide-react';
+interface SocialLinksConfig {
+  instagram?: string;
+  facebook?: string;
+  youtube?: string;
+}
+
 interface FooterProps {
   onOpenSupport: () => void;
   onOpenRequest: () => void;
   onOpenAdmin?: () => void;
+  socialLinks?: SocialLinksConfig;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest }) => {
+export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest, socialLinks }) => {
   const currentYear = new Date().getFullYear();
   const [copied, setCopied] = useState(false);
 
@@ -61,6 +68,39 @@ export const Footer: React.FC<FooterProps> = ({ onOpenSupport, onOpenRequest }) 
             <Send className="w-4 h-4 text-amber-400" />
             <span>Backup / VIP Group</span>
           </a>
+          {socialLinks?.instagram && (
+            <a
+              href={socialLinks.instagram}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-pink-300 hover:text-amber-300 transition-colors flex items-center gap-1.5"
+            >
+              <Instagram className="w-4 h-4 text-fuchsia-400" />
+              <span>Instagram</span>
+            </a>
+          )}
+          {socialLinks?.facebook && (
+            <a
+              href={socialLinks.facebook}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sky-300 hover:text-sky-200 transition-colors flex items-center gap-1.5"
+            >
+              <Facebook className="w-4 h-4 text-sky-400" />
+              <span>Facebook</span>
+            </a>
+          )}
+          {socialLinks?.youtube && (
+            <a
+              href={socialLinks.youtube}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-red-300 hover:text-red-200 transition-colors flex items-center gap-1.5"
+            >
+              <Youtube className="w-4 h-4 text-[#e50914]" />
+              <span>YouTube</span>
+            </a>
+          )}
           <button
             onClick={handleCopyInvite}
             className="hover:text-emerald-400 transition-colors flex items-center gap-1.5 cursor-pointer"

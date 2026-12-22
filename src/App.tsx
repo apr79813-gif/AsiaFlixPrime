@@ -8,7 +8,7 @@ import { MarqueeNotice } from './components/MarqueeNotice';
 import { AudienceNotificationBanner } from './components/AudienceNotificationBanner';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles, Lock, Globe, Check, Download } from 'lucide-react';
+import { Search, X, Play, Star, Clock, Film, Mic, ShieldCheck, Eye, Users, RefreshCw, CheckCircle2, Sparkles, Lock, Globe, Check, Download, Monitor, Smartphone } from 'lucide-react';
 import { HeroBanner } from './components/HeroBanner';
 import { SpotlightBar } from './components/SpotlightBar';
 import { LiveIssueBoard } from './components/LiveIssueBoard';
@@ -280,8 +280,24 @@ const scoreDramaSearch = (d: DramaItem, rawQuery: string): number => {
   return score;
 };
 
+const isInsideAdminPhonePreviewFrame = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URLSearchParams(window.location.search).get('adminPhonePreview') === '1';
+  } catch {
+    return false;
+  }
+};
+
+export interface SocialLinksConfig {
+  instagram?: string;
+  facebook?: string;
+  youtube?: string;
+}
+
 const detectPhoneOrPortrait = (): boolean => {
   if (typeof window === 'undefined') return false;
+  if (isInsideAdminPhonePreviewFrame()) return true;
   const isPortrait =
     window.innerHeight > window.innerWidth ||
     (window.screen && window.screen.height > window.screen.width);
@@ -503,7 +519,23 @@ function AppContent() {
     return safeStorageGet('asiaflix_custom_logo_url') || '';
   });
   const transparentAppLogo = useTransparentLogo(customLogoUrl);
-  const [showAppSplash, setShowAppSplash] = useState<boolean>(true);
+  const isInsideAdminPhonePreview = useMemo(() => isInsideAdminPhonePreviewFrame(), []);
+  const [showAppSplash, setShowAppSplash] = useState<boolean>(() => !isInsideAdminPhonePreviewFrame());
+  const [adminPhonePreview, setAdminPhonePreview] = useState<boolean>(false);
+  const [adminPhoneSize, setAdminPhoneSize] = useState<'android' | 'iphone' | 'large'>('iphone');
+  const [profileInitialSubView, setProfileInitialSubView] = useState<'main' | 'downloads'>('main');
+  const [socialLinks, setSocialLinks] = useState<SocialLinksConfig>(() => {
+    try {
+      const saved = safeStorageGet('asiaflix_social_links_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as SocialLinksConfig;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore invalid stored JSON
+    }
+    return {};
+  });
   const { lang: appLang, setLang: setAppLang, t: tApp } = useAppTranslation();
   const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false);
   const lastCatalogSignatureRef = useRef<string>('');
@@ -2093,6 +2125,10 @@ function AppContent() {
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (!adConfig?.enabled || !adConfig?.popunderGlobalMode || isAdminAuthenticated) return;
+    const isStandalonePwa =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true;
+    if (isStandalonePwa) return;
     const rawCode = adConfig.popunderScriptCode?.trim() || '';
     if (!rawCode || globalPopunderInjectedRef.current) return;
     if (document.querySelector('[data-afp-popunder="1"]')) {
@@ -3693,6 +3729,8 @@ function AppContent() {
     hasAsiaFlixUseCol: boolean;
     foundOfficialApkUrl: string;
     foundNotice: string;
+    hasNoticeCol: boolean;
+    foundSocialLinks: SocialLinksConfig;
     foundLogoUrl: string;
     foundTrendingTitles: string[];
   } => {
@@ -3705,6 +3743,8 @@ function AppContent() {
         hasAsiaFlixUseCol: false,
         foundOfficialApkUrl: '',
         foundNotice: '',
+        hasNoticeCol: false,
+        foundSocialLinks: {},
         foundLogoUrl: '',
         foundTrendingTitles: [],
       };
@@ -3873,15 +3913,95 @@ function AppContent() {
         return trimmedUrl;
       };
 
-      // Global sheet settings (Notice, Trending list, Logo URL)
+      // Global sheet settings (Notice, Social Links, Trending list, Logo URL)
       let foundNotice = '';
+      const foundSocialLinks: SocialLinksConfig = {};
       let foundTrendingTitles: string[] = [];
       let foundLogoUrl = '';
 
+      const sanitizeSocialUrl = (raw: string): string | undefined => {
+        const cleaned = (raw || '').trim().replace(/[,;)\]]+$/, '');
+        if (!cleaned) return undefined;
+        try {
+          const parsed = new URL(cleaned);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.href;
+          }
+        } catch {
+          // ignore malformed URL
+        }
+        return undefined;
+      };
+
       for (let r = headerRowIdx + 1; r < rows.length; r++) {
         const row = rows[r];
-        if (!foundNotice && noticeIdx >= 0 && row[noticeIdx]?.trim()) {
-          foundNotice = row[noticeIdx].trim();
+        if (noticeIdx >= 0 && row[noticeIdx]?.trim()) {
+          const rawNoticeCell = row[noticeIdx].trim();
+          const segments = rawNoticeCell.split(/\r?\n|\|/);
+          const cleanedNoticeSegments: string[] = [];
+
+          for (const seg of segments) {
+            const line = seg.trim();
+            if (!line) continue;
+            let matchedSocial = false;
+
+            const instaLabeled = line.match(/(?:instagram|insta|ig)\s*[:=\-]\s*(https?:\/\/\S+)/i);
+            const fbLabeled = line.match(/(?:facebook|fb)\s*[:=\-]\s*(https?:\/\/\S+)/i);
+            const ytLabeled = line.match(/(?:youtube|yt)\s*[:=\-]\s*(https?:\/\/\S+)/i);
+
+            if (instaLabeled?.[1]) {
+              const safe = sanitizeSocialUrl(instaLabeled[1]);
+              if (safe && !foundSocialLinks.instagram) foundSocialLinks.instagram = safe;
+              matchedSocial = true;
+            }
+            if (fbLabeled?.[1]) {
+              const safe = sanitizeSocialUrl(fbLabeled[1]);
+              if (safe && !foundSocialLinks.facebook) foundSocialLinks.facebook = safe;
+              matchedSocial = true;
+            }
+            if (ytLabeled?.[1]) {
+              const safe = sanitizeSocialUrl(ytLabeled[1]);
+              if (safe && !foundSocialLinks.youtube) foundSocialLinks.youtube = safe;
+              matchedSocial = true;
+            }
+
+            if (!matchedSocial) {
+              const bareMatches = line.match(/https?:\/\/\S+/gi) || [];
+              let remainingLine = line;
+              for (const rawUrl of bareMatches) {
+                const safe = sanitizeSocialUrl(rawUrl);
+                if (!safe) continue;
+                if (/instagram\.com/i.test(safe)) {
+                  if (!foundSocialLinks.instagram) foundSocialLinks.instagram = safe;
+                  remainingLine = remainingLine.replace(rawUrl, '').trim();
+                  matchedSocial = true;
+                } else if (/facebook\.com|fb\.com|fb\.me/i.test(safe)) {
+                  if (!foundSocialLinks.facebook) foundSocialLinks.facebook = safe;
+                  remainingLine = remainingLine.replace(rawUrl, '').trim();
+                  matchedSocial = true;
+                } else if (/youtube\.com|youtu\.be/i.test(safe)) {
+                  if (!foundSocialLinks.youtube) foundSocialLinks.youtube = safe;
+                  remainingLine = remainingLine.replace(rawUrl, '').trim();
+                  matchedSocial = true;
+                }
+              }
+              if (matchedSocial) {
+                const scrubbed = remainingLine
+                  .replace(/(?:instagram|insta|ig|facebook|fb|youtube|yt)\s*[:=\-]?\s*/gi, '')
+                  .trim();
+                if (scrubbed) cleanedNoticeSegments.push(scrubbed);
+                continue;
+              }
+            }
+
+            if (!matchedSocial) {
+              cleanedNoticeSegments.push(line);
+            }
+          }
+
+          if (!foundNotice && cleanedNoticeSegments.length > 0) {
+            foundNotice = cleanedNoticeSegments.join(' | ');
+          }
         }
         if (foundTrendingTitles.length === 0 && trendingIdx >= 0 && row[trendingIdx]?.trim()) {
           foundTrendingTitles = row[trendingIdx]
@@ -5387,6 +5507,8 @@ function AppContent() {
       hasAsiaFlixUseCol: asiaFlixUseIdx >= 0,
       foundOfficialApkUrl,
       foundNotice,
+      hasNoticeCol: noticeIdx >= 0,
+      foundSocialLinks,
       foundLogoUrl,
       foundTrendingTitles,
     };
@@ -5421,6 +5543,14 @@ function AppContent() {
       }
 
       if (primaryParsed.foundNotice) setMarqueeText(primaryParsed.foundNotice);
+      if (primaryParsed.hasNoticeCol) {
+        setSocialLinks(primaryParsed.foundSocialLinks);
+        try {
+          localStorage.setItem('asiaflix_social_links_v1', JSON.stringify(primaryParsed.foundSocialLinks));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
       if (primaryParsed.foundLogoUrl) setCustomLogoUrl(primaryParsed.foundLogoUrl);
 
       if (primaryParsed.hasAsiaFlixUseCol) {
@@ -6707,11 +6837,16 @@ function AppContent() {
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const [isPhoneDevice, setIsPhoneDevice] = useState<boolean>(() => detectPhoneOrPortrait());
   const [isNarrowMobileWeb, setIsNarrowMobileWeb] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    typeof window !== 'undefined' ? isInsideAdminPhonePreviewFrame() || window.innerWidth < 768 : false
   );
 
   useEffect(() => {
     const updatePhoneState = () => {
+      if (isInsideAdminPhonePreview) {
+        setIsPhoneDevice(true);
+        setIsNarrowMobileWeb(true);
+        return;
+      }
       setIsPhoneDevice(detectPhoneOrPortrait());
       setIsNarrowMobileWeb(window.innerWidth < 768);
     };
@@ -6722,7 +6857,7 @@ function AppContent() {
       window.removeEventListener('resize', updatePhoneState);
       window.removeEventListener('orientationchange', updatePhoneState);
     };
-  }, []);
+  }, [isInsideAdminPhonePreview]);
 
   const hasBlockingModalOpen = Boolean(
     (selectedDrama && !isMiniPlayer) ||
@@ -6974,6 +7109,11 @@ function AppContent() {
               };
               saveVipProfile(nextProfile);
               setVipProfile(nextProfile);
+            }}
+            onOpenOfflineVault={() => {
+              handleCloseDrama();
+              setProfileInitialSubView('downloads');
+              setIsProfileModalOpen(true);
             }}
             vipProfileDefaults={
               vipProfile
@@ -7631,6 +7771,7 @@ function AppContent() {
                 onOpenSupport={() => setIsSupportOpen(true)}
                 onOpenRequest={() => setIsRequestOpen(true)}
                 onOpenAdmin={handleAdminEntryTrigger}
+                socialLinks={socialLinks}
               />
 
               {/* Bottom nav rendered globally for Installed App Mode below so 1-tap switching works from any open modal */}
@@ -7640,6 +7781,7 @@ function AppContent() {
                 isOpen={isAppDrawerOpen}
                 onClose={() => setIsAppDrawerOpen(false)}
                 logoUrl={customLogoUrl}
+                socialLinks={socialLinks}
                 watchlistCount={watchlist.length}
                 unreadNotifsCount={unreadCount}
                 selectedCategory={selectedCategory}
@@ -8186,16 +8328,19 @@ function AppContent() {
         onOpenSupport={() => setIsSupportOpen(true)}
         onOpenRequest={() => setIsRequestOpen(true)}
         onOpenAdmin={handleAdminEntryTrigger}
+        socialLinks={socialLinks}
       />
 
       {/* ALWAYS-VISIBLE FLOATING QUICK ACTION DOCK (WEBSITE MODE: Home, Guide, Search ONLY) */}
-      <MobileBottomNav
-        isInstalledApp={false}
-        isUserBirthdayToday={isUserBirthdayToday}
-        onGoHome={handleGoHome}
-        onFocusSearch={() => setIsInstantSearchOpen(true)}
-        onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
-      />
+      {!(showAppSplash && !isInstallPage) && (
+        <MobileBottomNav
+          isInstalledApp={false}
+          isUserBirthdayToday={isUserBirthdayToday}
+          onGoHome={handleGoHome}
+          onFocusSearch={() => setIsInstantSearchOpen(true)}
+          onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
+        />
+      )}
             </div>
           )}
         </>
@@ -8282,6 +8427,10 @@ function AppContent() {
           customApkUrl={customApkUrl}
           onUpdateCustomApkUrl={handleUpdateCustomApkUrl}
           customLogoUrl={customLogoUrl}
+          onOpenPhonePreview={() => {
+            setIsAdminOpen(false);
+            setAdminPhonePreview(true);
+          }}
         />
       )}
 
@@ -8689,7 +8838,7 @@ function AppContent() {
       )}
 
       {/* 11. FLOATING & CENTER VIP POP-UP AD SYSTEM */}
-      {!isInstallPage && (
+      {!isInstallPage && !(showAppSplash && !isInstallPage) && (
         <FloatingPopupAd
           adConfig={adConfig}
           isDramaModalOpen={Boolean(selectedDrama)}
@@ -8912,9 +9061,11 @@ function AppContent() {
           if (isInstalledApp && !vipProfile) return;
           setIsProfileModalOpen(false);
           setIsFirstTimeProfileGateOpen(false);
+          setProfileInitialSubView('main');
           if (activeAppTab === 'profile') setActiveAppTab('home');
         }}
         forceGate={isInstalledApp && !vipProfile}
+        initialSubView={profileInitialSubView}
         profile={vipProfile}
         onSaveProfile={(next) => {
           setVipProfile(next);
@@ -8959,6 +9110,7 @@ function AppContent() {
         onOpenAppUpdate={isInstalledApp ? handleOpenAppUpdateModal : undefined}
         hasAppUpdate={isInstalledApp ? hasAppUpdate : false}
         appVersion={installedAppVersion}
+        socialLinks={socialLinks}
       />
 
       {/* 17. ASIAFLIX USE — WEBSITE & APP GUIDE MODAL */}
@@ -9000,7 +9152,7 @@ function AppContent() {
       />
 
       {/* 17C. GLOBAL NATIVE BOTTOM NAV FOR INSTALLED APP (1-Tap Switching Across Every Screen & Modal) */}
-      {shouldShowInstalledBottomNav && (
+      {shouldShowInstalledBottomNav && !(showAppSplash && !isInstallPage) && (
         <MobileBottomNav
           isInstalledApp={true}
           activeAppTab={activeAppTab}
@@ -9038,6 +9190,7 @@ function AppContent() {
 
       {/* 17D. ASIAFLIX NOVA — FLOATING AI ASSISTANT LAUNCHER (INSTALLED APP ONLY) */}
       {isInstalledApp &&
+        !(showAppSplash && !isInstallPage) &&
         !isInstallRoute &&
         !appLockState.isLocked &&
         !selectedDrama &&
@@ -9565,6 +9718,110 @@ function AppContent() {
         </div>,
         document.body
       )}
+
+      {/* 19. ADMIN DESKTOP LIVE PHONE PREVIEW (BEZEL IFRAME + FLOATING SWITCHER PILL) */}
+      {isAdminAuthenticated && !isInsideAdminPhonePreview && typeof document !== 'undefined' && createPortal(
+        <>
+          {/* Centered Obsidian Phone Bezel Overlay */}
+          {adminPhonePreview && (() => {
+            const dims =
+              adminPhoneSize === 'android'
+                ? { w: 360, h: 800, label: 'Android 360×800' }
+                : adminPhoneSize === 'large'
+                ? { w: 430, h: 932, label: 'Large 430×932' }
+                : { w: 390, h: 844, label: 'iPhone 390×844' };
+            let previewSrc = '/?adminPhonePreview=1';
+            try {
+              const u = new URL(window.location.href);
+              u.searchParams.set('adminPhonePreview', '1');
+              previewSrc = u.pathname + u.search + u.hash;
+            } catch {}
+
+            return (
+              <div className="hidden lg:flex fixed inset-0 z-[99990] bg-black/90 backdrop-blur-md flex-col items-center justify-center p-4 gap-3">
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0b0d16]/95 border border-white/15 shadow-2xl">
+                  <span className="text-[11px] font-black text-emerald-400 px-2 flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    {dims.label}
+                  </span>
+                  {([
+                    { id: 'android', label: 'Android 360×800' },
+                    { id: 'iphone', label: 'iPhone 390×844' },
+                    { id: 'large', label: 'Large 430×932' },
+                  ] as const).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setAdminPhoneSize(preset.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                        adminPhoneSize === preset.id
+                          ? 'bg-[#e50914] text-white'
+                          : 'bg-white/5 text-zinc-300 hover:bg-white/15'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setAdminPhonePreview(false)}
+                    className="ml-1 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Close Preview</span>
+                  </button>
+                </div>
+
+                {/* Obsidian Phone Frame */}
+                <div
+                  className="relative rounded-[42px] bg-[#07080d] border-[10px] border-[#1f2330] shadow-[0_28px_90px_rgba(0,0,0,0.88),0_0_0_1px_rgba(255,255,255,0.12)] overflow-hidden flex items-center justify-center"
+                  style={{
+                    maxHeight: 'calc(100vh - 96px)',
+                  }}
+                >
+                  <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 w-24 h-4 rounded-full bg-[#131620] z-20" />
+                  <iframe
+                    key={adminPhoneSize}
+                    src={previewSrc}
+                    title="Admin Live Phone Preview"
+                    style={{
+                      width: `${dims.w}px`,
+                      height: `min(${dims.h}px, calc(100vh - 116px))`,
+                      border: 'none',
+                      backgroundColor: '#07070c',
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Bottom-Left Floating Desktop / Phone Switcher Pill */}
+          <div className="hidden lg:flex fixed bottom-5 left-5 z-[99992] items-center gap-1 p-1 rounded-full bg-[#090b14]/95 border border-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.75)]">
+            <button
+              type="button"
+              onClick={() => setAdminPhonePreview(false)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-black flex items-center gap-1.5 transition cursor-pointer ${
+                !adminPhonePreview ? 'bg-[#e50914] text-white' : 'text-zinc-300 hover:bg-white/10'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>Desktop</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminPhonePreview(true)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-black flex items-center gap-1.5 transition cursor-pointer ${
+                adminPhonePreview ? 'bg-[#e50914] text-white' : 'text-zinc-300 hover:bg-white/10'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Phone ({adminPhoneSize === 'android' ? '360×800' : adminPhoneSize === 'large' ? '430×932' : '390×844'})</span>
+            </button>
+          </div>
+        </>,
+        document.body
+      )}
     </div>
   );
 }
@@ -9586,8 +9843,82 @@ class AppErrorBoundary extends React.Component<
     console.error('AsiaFlix Prime ErrorBoundary caught error:', error, info);
   }
 
+  private async clearStaleCachesAndTempKeys(clearAllNonProfile = false) {
+    try {
+      if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k !== 'asiaflix_offline_vault')
+            .map((k) => caches.delete(k).catch(() => false))
+        );
+      }
+    } catch {
+      // ignore cache API errors
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistrations) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+      }
+    } catch {
+      // ignore SW update errors
+    }
+
+    try {
+      localStorage.removeItem('asiaflix_cached_catalog_v2');
+      localStorage.removeItem('asiaflix_social_links_v1');
+      if (clearAllNonProfile) {
+        const preservePrefixes = [
+          'asiaflix_vip_profile',
+          'asiaflix_watchlist',
+          'asiaflix_watched',
+          'asiaflix_watch_timestamps',
+          'asiaflix_offline',
+          'asiaflix_lang',
+          'asiaflix_app_lock',
+          'asiaflix_admin',
+          'sb-',
+        ];
+        const toRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key) continue;
+          const keep = preservePrefixes.some((p) => key.startsWith(p));
+          if (!keep) toRemove.push(key);
+        }
+        toRemove.forEach((k) => localStorage.removeItem(k));
+        sessionStorage.clear();
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private handleSelfHealReload = async () => {
+    await this.clearStaleCachesAndTempKeys(false);
+    try {
+      window.location.replace(`${window.location.pathname}?_r=${Date.now()}`);
+    } catch {
+      window.location.href = '/';
+    }
+  };
+
+  private handleResetCacheAndReopen = async () => {
+    await this.clearStaleCachesAndTempKeys(true);
+    try {
+      window.location.replace('/');
+    } catch {
+      window.location.href = '/';
+    }
+  };
+
   render() {
     if (this.state.hasError) {
+      const sanitizedMsg = String(this.state.message || 'Unexpected error')
+        .replace(/https?:\/\/\S+/gi, '[url]')
+        .slice(0, 180);
       return (
         <div className="min-h-screen w-full bg-[#07070c] text-white flex flex-col items-center justify-center p-6 text-center gap-4">
           <div className="w-3.5 h-3.5 rounded-full bg-[#e50914] shadow-[0_0_16px_rgba(229,9,20,0.8)]" />
@@ -9595,19 +9926,25 @@ class AppErrorBoundary extends React.Component<
           <p className="text-xs sm:text-sm text-zinc-400 max-w-sm">
             AsiaFlix Prime encountered a temporary browser error. Tap below to reload cleanly.
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              try {
-                window.location.reload();
-              } catch {
-                window.location.href = window.location.href;
-              }
-            }}
-            className="px-5 py-2.5 rounded-xl bg-[#e50914] hover:bg-red-600 text-white text-sm font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] cursor-pointer transition-all"
-          >
-            Reload Page
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void this.handleSelfHealReload()}
+              className="px-5 py-2.5 rounded-xl bg-[#e50914] hover:bg-red-600 text-white text-sm font-black shadow-[0_0_20px_rgba(229,9,20,0.45)] cursor-pointer transition-all"
+            >
+              Reload Page
+            </button>
+            <button
+              type="button"
+              onClick={() => void this.handleResetCacheAndReopen()}
+              className="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-zinc-200 text-xs font-bold cursor-pointer transition-all"
+            >
+              Reset Cache &amp; Reopen
+            </button>
+          </div>
+          <p className="max-w-md text-[10px] text-zinc-500 font-mono break-words px-3">
+            {sanitizedMsg}
+          </p>
         </div>
       );
     }

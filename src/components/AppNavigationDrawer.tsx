@@ -18,6 +18,9 @@ import {
   BookOpen,
   RefreshCw,
   Globe,
+  Instagram,
+  Facebook,
+  Youtube,
 } from 'lucide-react';
 import { useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppInstallEnabled } from '../services/videoEditsService';
@@ -54,6 +57,7 @@ interface AppNavigationDrawerProps {
   isAppInstalled?: boolean;
   appVersion?: string;
   onOpenLanguage?: () => void;
+  socialLinks?: { instagram?: string; facebook?: string; youtube?: string };
 }
 
 export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
@@ -87,6 +91,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
   isAppInstalled = false,
   appVersion = 'v2.6.0',
   onOpenLanguage,
+  socialLinks,
 }) => {
   const transparentLogoSrc = useTransparentLogo(logoUrl);
   const appInstallEnabled = useAppInstallEnabled();
@@ -369,6 +374,45 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
             <Send className="w-4 h-4 text-amber-400 shrink-0" />
             <span>👑 Join Telegram VIP Group</span>
           </a>
+
+          {socialLinks?.instagram && (
+            <a
+              href={socialLinks.instagram}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-fuchsia-500/15 via-pink-500/15 to-amber-500/15 hover:from-fuchsia-500/25 hover:to-amber-500/25 border border-pink-400/35 text-pink-100 text-sm font-semibold flex items-center gap-3 transition-colors text-left"
+            >
+              <Instagram className="w-4 h-4 text-fuchsia-400 shrink-0" />
+              <span>Follow on Instagram</span>
+            </a>
+          )}
+
+          {socialLinks?.facebook && (
+            <a
+              href={socialLinks.facebook}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className="w-full px-3 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-100 text-sm font-semibold flex items-center gap-3 transition-colors text-left"
+            >
+              <Facebook className="w-4 h-4 text-sky-400 shrink-0" />
+              <span>Follow on Facebook</span>
+            </a>
+          )}
+
+          {socialLinks?.youtube && (
+            <a
+              href={socialLinks.youtube}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className="w-full px-3 py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-400/35 text-red-100 text-sm font-semibold flex items-center gap-3 transition-colors text-left"
+            >
+              <Youtube className="w-4 h-4 text-[#e50914] shrink-0" />
+              <span>Subscribe on YouTube</span>
+            </a>
+          )}
 
           <button
             type="button"

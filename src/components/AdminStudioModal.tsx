@@ -186,6 +186,7 @@ interface AdminStudioModalProps {
   customApkUrl?: string;
   onUpdateCustomApkUrl?: (url: string) => void;
   customLogoUrl?: string;
+  onOpenPhonePreview?: () => void;
 }
 
 export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
@@ -215,6 +216,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   customApkUrl = '',
   onUpdateCustomApkUrl,
   customLogoUrl,
+  onOpenPhonePreview,
 }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(
     Boolean(isAuthenticatedParent)
@@ -2986,17 +2988,29 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 </div>
               </div>
 
-              <button
-                onClick={() => {
-                  setIsAuthenticated(false);
-                  localStorage.removeItem('asiaflix_admin_unlocked');
-                  sessionStorage.removeItem('asiaflix_admin_unlocked');
-                  onAuthLogout?.();
-                }}
-                className="text-zinc-400 hover:text-white underline text-[11px] shrink-0"
-              >
-                Lock Panel
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {onOpenPhonePreview && (
+                  <button
+                    type="button"
+                    onClick={onOpenPhonePreview}
+                    className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#e50914]/20 hover:bg-[#e50914] border border-red-400/40 text-red-100 hover:text-white text-[11px] font-black transition cursor-pointer shadow-sm"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Live Phone Preview</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setIsAuthenticated(false);
+                    localStorage.removeItem('asiaflix_admin_unlocked');
+                    sessionStorage.removeItem('asiaflix_admin_unlocked');
+                    onAuthLogout?.();
+                  }}
+                  className="text-zinc-400 hover:text-white underline text-[11px] shrink-0"
+                >
+                  Lock Panel
+                </button>
+              </div>
             </div>
 
             {successMessage && (

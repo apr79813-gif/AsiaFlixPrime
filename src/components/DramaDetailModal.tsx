@@ -68,6 +68,7 @@ import {
   Copy,
   Palette,
   Cast,
+  WifiOff,
 } from 'lucide-react';
 import {
   isAiringToday,
@@ -699,6 +700,7 @@ interface DramaDetailModalProps {
   vipDob?: string | null;
   adConfig?: AdConfig;
   userEmail?: string | null;
+  onOpenOfflineVault?: () => void;
 }
 
 export interface VideoMirrorOption {
@@ -1462,6 +1464,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   vipDob = null,
   adConfig = DEFAULT_AD_CONFIG,
   userEmail = null,
+  onOpenOfflineVault,
 }) => {
   const { t } = useAppTranslation();
   const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
@@ -1932,23 +1935,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const onReturnCheck = () => {
       if (typeof document === 'undefined') return;
       const isVisible = !document.hidden && document.visibilityState === 'visible';
-      const isFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
-      if (isVisible && isFocused) {
+      if (isVisible) {
         releaseTabReturnGate();
       }
     };
 
     window.addEventListener('focus', onReturnCheck);
+    window.addEventListener('pageshow', onReturnCheck);
     document.addEventListener('visibilitychange', onReturnCheck);
+
+    // Hard 3.5-second safety auto-release whenever tab is visible (fixes Android PWA hasFocus() false lock)
+    const hardSafetyReleaseId = window.setTimeout(() => {
+      if (typeof document !== 'undefined' && !document.hidden && document.visibilityState === 'visible') {
+        releaseTabReturnGate();
+      }
+    }, 3500);
 
     const tick = (now: number) => {
       const dt = Math.min(200, Math.max(0, now - lastTickTs));
       lastTickTs = now;
 
       const isVisible = typeof document !== 'undefined' && !document.hidden && document.visibilityState === 'visible';
-      const isFocused = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : true;
 
-      if (!verifyStep2WaitingRef.current && isVisible && isFocused) {
+      if (!verifyStep2WaitingRef.current && isVisible) {
         verifyStep2AccumulatedMsRef.current = Math.min(
           STEP2_DURATION_MS,
           verifyStep2AccumulatedMsRef.current + dt
@@ -1971,14 +1980,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(hardSafetyReleaseId);
       window.removeEventListener('focus', onReturnCheck);
+      window.removeEventListener('pageshow', onReturnCheck);
       document.removeEventListener('visibilitychange', onReturnCheck);
     };
   }, [verifyFlowState?.step, verifyFlowState?.targetUrl]);
 
-  // Auto-mount optional popunder script once per session when gateway opens
+  // Auto-mount optional popunder script once per session when gateway opens (never inside standalone PWA)
   useEffect(() => {
     if (!verifyFlowState || popunderInjectedSessionRef.current) return;
+    if (typeof window !== 'undefined') {
+      const isStandalonePwa =
+        window.matchMedia?.('(display-mode: standalone)').matches ||
+        (navigator as unknown as { standalone?: boolean }).standalone === true;
+      if (isStandalonePwa) return;
+    }
     if (!adConfig?.enabled || !adConfig?.popunderScriptCode?.trim()) return;
     const rawCode = adConfig.popunderScriptCode.trim();
     popunderInjectedSessionRef.current = true;
@@ -2080,15 +2097,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         verifyStep2SafetyTimerRef.current = null;
       }
       if (shouldWaitForReturn) {
-        // Safety release ONLY if popup was blocked by browser & user stayed focused on this tab
+        // Hard 3.5s safety release whenever tab is visible (do NOT block on document.hasFocus())
         verifyStep2SafetyTimerRef.current = window.setTimeout(() => {
           const isVis = typeof document !== 'undefined' && !document.hidden && document.visibilityState === 'visible';
-          const isFoc = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : false;
-          if (isVis && isFoc && verifyStep2WaitingRef.current) {
+          if (isVis && verifyStep2WaitingRef.current) {
             verifyStep2WaitingRef.current = false;
             setVerifyWaitingForTabReturn(false);
           }
-        }, 1800);
+        }, 3500);
       }
       setVerifyFlowState({ ...verifyFlowState, step: nextStep });
     } else if (verifyFlowState.step === 2) {
@@ -2341,19 +2357,42 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     }, 3000);
 
+    // 4s Stall Watchdog: sample currentTime every 1.5s; auto-skip if frozen at start OR mid-ad
+    let lastSampleTime = adVid.currentTime || 0;
+    let stalledMs = 0;
+    const stallWatchdogId = window.setInterval(() => {
+      if (cancelled) return;
+      const cur = adVid.currentTime || 0;
+      if (Math.abs(cur - lastSampleTime) < 0.05) {
+        stalledMs += 1500;
+        if (stalledMs >= 4000) {
+          finishOrSkipMidRollAd();
+        }
+      } else {
+        lastSampleTime = cur;
+        stalledMs = 0;
+      }
+    }, 1500);
+
     const timerId = window.setInterval(() => {
       setActiveMidRollAd((prev) => {
         if (!prev) return null;
-        if (prev.remainingSec <= 1) {
+        const nextElapsed = prev.elapsedSec + 1;
+        const nextRemaining = Math.max(0, prev.remainingSec - 1);
+        if (prev.remainingSec <= 1 || nextElapsed >= prev.skipAfterSec + 25) {
           window.setTimeout(() => {
             finishOrSkipMidRollAd();
           }, 0);
-          return prev;
+          return {
+            ...prev,
+            remainingSec: 0,
+            elapsedSec: nextElapsed,
+          };
         }
         return {
           ...prev,
-          remainingSec: prev.remainingSec - 1,
-          elapsedSec: prev.elapsedSec + 1,
+          remainingSec: nextRemaining,
+          elapsedSec: nextElapsed,
         };
       });
     }, 1000);
@@ -2361,6 +2400,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => {
       cancelled = true;
       window.clearTimeout(loadWatchdog);
+      window.clearInterval(stallWatchdogId);
       window.clearInterval(timerId);
       if (midRollHlsRef.current) {
         try {
@@ -2580,6 +2620,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const previewLastSeekMsRef = useRef<number>(0);
   const lastCloudResumeSyncMsRef = useRef<number>(0);
   const [isXrayDismissed, setIsXrayDismissed] = useState<boolean>(false);
+  const [isXrayExpandedMobile, setIsXrayExpandedMobile] = useState<boolean>(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
   const [episodeMetaMap, setEpisodeMetaMap] = useState<
     Record<number, { title?: string; runtimeMin?: number; summary?: string; stillUrl?: string; rating?: number }>
   >({});
@@ -3281,14 +3335,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           setIsMidStreamBuffering(false);
           syncAudioToVideo(true, false);
         }
-      } else if (now - lastVideoTimeRef.current.ts >= 1200) {
+      } else if (now - lastVideoTimeRef.current.ts >= 3500) {
         if (aud && !aud.paused) aud.pause();
         if (!isMidStreamBufferingRef.current) {
           isMidStreamBufferingRef.current = true;
           setIsMidStreamBuffering(true);
         }
       }
-    }, 200);
+    }, 1000);
     return () => window.clearInterval(freezeWatchdog);
   }, [isStreamUnlocked, activeStreamEp, drama?.id]);
 
@@ -4967,8 +5021,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const applyHlsQualitySelection = (hls: Hls, qualityId: string) => {
     const levels = hls.levels || [];
     if (qualityId.startsWith('Auto')) {
-      hls.config.maxBufferLength = isMobileView ? 20 : 35;
-      hls.config.maxMaxBufferLength = isMobileView ? 35 : 60;
+      hls.config.maxBufferLength = isMobileView ? 15 : 35;
+      hls.config.maxMaxBufferLength = isMobileView ? 30 : 60;
       if (Date.now() >= abrHoldUntilRef.current) {
         if (isMobileView && levels.length > 0) {
           const capIdx = levels.reduce((acc, lvl, idx) => {
@@ -5092,15 +5146,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         startFragPrefetch: !isLowDataQuality,
         startLevel: 0,
         maxBufferHole: 1.0,
-        backBufferLength: isMobileView ? 8 : 15,
+        backBufferLength: isMobileView ? 15 : 15,
         maxBufferSize: isMobileView ? 24 * 1000 * 1000 : 50 * 1000 * 1000,
         highBufferWatchdogPeriod: 2,
         nudgeMaxRetry: 5,
         abrEwmaDefaultEstimate: isMobileView ? 1000000 : 3500000,
         abrBandWidthFactor: 0.8,
         abrBandWidthUpFactor: 0.55,
-        maxBufferLength: isMobileView ? (isLowDataQuality ? 12 : 20) : isLowDataQuality ? 18 : 35,
-        maxMaxBufferLength: isMobileView ? (isLowDataQuality ? 22 : 35) : isLowDataQuality ? 36 : 60,
+        maxBufferLength: isMobileView ? 15 : isLowDataQuality ? 18 : 35,
+        maxMaxBufferLength: isMobileView ? 30 : isLowDataQuality ? 36 : 60,
         manifestLoadingTimeOut: 12000,
         fragLoadingTimeOut: 15000,
         fragLoadingMaxRetry: 8,
@@ -5869,6 +5923,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (resolvedUrl && (/^https?:\/\//i.test(resolvedUrl) || /^data:/i.test(resolvedUrl))) {
       let cancelled = false;
       setIsSubLoading(true);
+      const loadingGuardTimer = window.setTimeout(() => {
+        if (!cancelled) setIsSubLoading(false);
+      }, 9000);
       fetchSubtitleTextWithFallback(resolvedUrl)
         .then(async (txt) => {
           const baseCues = parseSrtOrVttContent(txt);
@@ -5882,13 +5939,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             clearAutoSubtitlesOnOfficialUpload(drama.id, activeEpNumForLookup || 1, selectedSeason);
           }
           if (needsAutoTranslate && track) {
+            const curVidTime = videoRef.current?.currentTime || 0;
+            const priorityIndex = Math.max(0, baseCues.findIndex((c) => c.end >= curVidTime));
             const translatedCues = await translateSubtitleCues(
               baseCues,
               track.gtxCode,
               `${drama?.id || 'ep'}::S${selectedSeason}::E${activeEpNumForLookup || 1}::${track.code}::${resolvedUrl}`,
-              track.useGeminiDialect
-                ? { dialectName: track.englishName, useGeminiDialect: true }
-                : undefined
+              {
+                ...(track.useGeminiDialect
+                  ? { dialectName: track.englishName, useGeminiDialect: true }
+                  : {}),
+                priorityIndex,
+                onPartialCues: (partial) => {
+                  if (!cancelled) {
+                    setParsedSubCues(partial);
+                    setIsSubLoading(false);
+                  }
+                },
+              }
             );
             if (!cancelled) {
               setParsedSubCues(translatedCues);
@@ -5913,9 +5981,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             setParsedSubCues([]);
             setIsSubLoading(false);
           }
+        })
+        .finally(() => {
+          window.clearTimeout(loadingGuardTimer);
+          if (!cancelled) setIsSubLoading(false);
         });
       return () => {
         cancelled = true;
+        window.clearTimeout(loadingGuardTimer);
       };
     } else if (drama?.id) {
       let cancelled = false;
@@ -5971,6 +6044,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (resolvedUrl && (/^https?:\/\//i.test(resolvedUrl) || /^data:/i.test(resolvedUrl))) {
       let cancelled = false;
       setIsSecondarySubLoading(true);
+      const secGuardTimer = window.setTimeout(() => {
+        if (!cancelled) setIsSecondarySubLoading(false);
+      }, 9000);
       fetchSubtitleTextWithFallback(resolvedUrl)
         .then(async (txt) => {
           const baseCues = parseSrtOrVttContent(txt);
@@ -5979,13 +6055,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             return;
           }
           if (needsAutoTranslate && track) {
+            const curVidTime = videoRef.current?.currentTime || 0;
+            const priorityIndex = Math.max(0, baseCues.findIndex((c) => c.end >= curVidTime));
             const translatedCues = await translateSubtitleCues(
               baseCues,
               track.gtxCode,
               `${drama?.id || 'ep'}::S${selectedSeason}::E${activeEpNumForLookup || 1}::sec::${track.code}::${resolvedUrl}`,
-              track.useGeminiDialect
-                ? { dialectName: track.englishName, useGeminiDialect: true }
-                : undefined
+              {
+                ...(track.useGeminiDialect
+                  ? { dialectName: track.englishName, useGeminiDialect: true }
+                  : {}),
+                priorityIndex,
+                onPartialCues: (partial) => {
+                  if (!cancelled) {
+                    setParsedSecondarySubCues(partial);
+                    setIsSecondarySubLoading(false);
+                  }
+                },
+              }
             );
             if (!cancelled) {
               setParsedSecondarySubCues(translatedCues);
@@ -6009,9 +6096,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             setParsedSecondarySubCues([]);
             setIsSecondarySubLoading(false);
           }
+        })
+        .finally(() => {
+          window.clearTimeout(secGuardTimer);
+          if (!cancelled) setIsSecondarySubLoading(false);
         });
       return () => {
         cancelled = true;
+        window.clearTimeout(secGuardTimer);
       };
     } else if (drama?.id) {
       let cancelled = false;
@@ -6856,13 +6948,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const renderDownloadQualityPickerModal = () => {
     if (!pendingDownloadPrompt) return null;
-    const tiers = [
-      { quality: '144p', label: '144p (Data Saver)', approxMb: '~60 MB', desc: 'Ultra-low data usage' },
-      { quality: '360p', label: '360p (Standard)', approxMb: '~140 MB', desc: 'Fast mobile download' },
-      { quality: '480p', label: '480p (SD)', approxMb: '~260 MB', desc: 'Balanced clear playback' },
-      { quality: '720p', label: '720p (HD)', approxMb: '~520 MB', desc: 'Crisp HD clarity (Recommended)' },
-      { quality: '1080p', label: '1080p (Full HD)', approxMb: '~950 MB', desc: 'Maximum theatre quality' },
-    ];
+    const rawDlUrl = pendingDownloadPrompt.rawVideoUrl || '';
+    const isAdaptiveHost =
+      /\.m3u8(\?|$)/i.test(rawDlUrl) ||
+      /(?:ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru)/i.test(rawDlUrl);
+    const tiers = isAdaptiveHost
+      ? [
+          { quality: '144p', label: '144p (Data Saver)', approxMb: '~60 MB', desc: 'Ultra-low data usage' },
+          { quality: '360p', label: '360p (Standard)', approxMb: '~140 MB', desc: 'Fast mobile download' },
+          { quality: '480p', label: '480p (SD)', approxMb: '~260 MB', desc: 'Balanced clear playback' },
+          { quality: '720p', label: '720p (HD)', approxMb: '~520 MB', desc: 'Crisp HD clarity (Recommended)' },
+          { quality: '1080p', label: '1080p (Full HD)', approxMb: '~950 MB', desc: 'Maximum theatre quality' },
+        ]
+      : [
+          {
+            quality: 'Source',
+            label: 'Source Quality (Direct MP4)',
+            approxMb: 'Original',
+            desc: 'This host provides a single fixed-resolution stream file.',
+          },
+        ];
     return (
       <div
         onClick={(e) => {
@@ -7759,9 +7864,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [effectiveVideoSrc, isHlsVideoSrc, isExternalEmbedActive]);
 
-  // Desktop Live Video Ambilight 6fps Sampler (falls back smoothly to hero accent RGB when paused/CORS-tainted)
+  // Desktop Live Video Ambilight Low-Overhead Sampler (never runs on mobile/tablet)
   useEffect(() => {
-    if (!isAmbilightOn || isMobileView) return;
+    if (!isAmbilightOn || isMobileView || (typeof window !== 'undefined' && window.innerWidth < 1024)) return;
     if (!isVideoPlaying || isExternalEmbedActive) {
       setAmbilightRgb(heroVisuals.accentRgb || '229, 9, 20');
       return;
@@ -7807,7 +7912,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         corsTainted = true;
         setAmbilightRgb(heroVisuals.accentRgb || '229, 9, 20');
       }
-    }, 160);
+    }, 1800);
     return () => window.clearInterval(interval);
   }, [isAmbilightOn, isMobileView, isVideoPlaying, isExternalEmbedActive, heroVisuals.accentRgb]);
   const externalSourceLabel = useMemo(() => {
@@ -8056,7 +8161,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             />
           )}
 
-          {/* Amazon Prime Style Left-Side X-Ray Pause Overlay (only on explicit user pause) */}
+          {/* Amazon Prime Style Left-Side X-Ray Pause Overlay (compact pill on mobile until tapped) */}
           {hasPlaybackStarted &&
             userPausedRef.current &&
             !isVideoPlaying &&
@@ -8071,9 +8176,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             !isXrayDismissed &&
             !isExternalEmbedActive &&
             resolvedCastAndDirector.cast.length > 0 && (
+              isMobileView && !isXrayExpandedMobile ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsXrayExpandedMobile(true);
+                  }}
+                  className="absolute left-3 top-12 z-[29] px-2.5 py-1 rounded-full bg-[#090b14]/92 border border-amber-400/60 text-amber-300 text-[10px] font-black tracking-wider flex items-center gap-1.5 shadow-lg cursor-pointer"
+                >
+                  <span className="px-1 py-0.5 rounded bg-amber-400 text-black text-[8px] font-black leading-none">
+                    X-RAY
+                  </span>
+                  <span>Cast & Info</span>
+                </button>
+              ) : (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="flex flex-col gap-2.5 absolute left-3 sm:left-4 top-14 sm:top-16 z-[29] w-56 sm:w-72 max-h-[62%] overflow-y-auto no-scrollbar rounded-2xl bg-black/35 backdrop-blur-2xl border border-white/25 ring-1 ring-inset ring-white/10 p-3 shadow-[0_8px_32px_rgba(0,0,0,0.45)] animate-fade-in"
+                className="flex flex-col gap-2.5 absolute left-3 sm:left-4 top-14 sm:top-16 z-[29] w-56 sm:w-72 max-h-[62%] overflow-y-auto no-scrollbar rounded-2xl bg-black/35 max-md:bg-[#090b14]/95 md:backdrop-blur-2xl border border-white/25 ring-1 ring-inset ring-white/10 p-3 shadow-[0_8px_32px_rgba(0,0,0,0.45)] animate-fade-in"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-white/15 pb-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -8086,7 +8206,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setIsXrayDismissed(true)}
+                    onClick={() => {
+                      if (isMobileView) setIsXrayExpandedMobile(false);
+                      else setIsXrayDismissed(true);
+                    }}
                     className="w-5 h-5 rounded-md bg-white/10 hover:bg-[#e50914] text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
                     aria-label="Close X-Ray"
                   >
@@ -8143,6 +8266,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   })}
                 </div>
               </div>
+              )
             )}
 
           {/* Thin, Sleek Modern Sans-Serif Video Subtitles (Dual / Bilingual Supported) */}
@@ -8259,7 +8383,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           {isCinemaFocusMode && !isMiniPlayer && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-2xl border border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-opacity duration-300 ${
+              className={`absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 max-md:bg-[#090b14]/95 md:backdrop-blur-2xl border border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.8)] transition-opacity duration-300 ${
                 isPlayerControlsActive || !isVideoPlaying
                   ? 'opacity-100 pointer-events-auto'
                   : 'opacity-0 pointer-events-none'
@@ -8382,7 +8506,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             const ringProgress = Math.min(1, Math.max(0, (8 - autoNextCountdown) / 8));
             const ringDashOffset = ringCirc * (1 - ringProgress);
             return (
-              <div className="absolute bottom-14 sm:bottom-16 right-3 sm:right-5 z-[42] w-[270px] sm:w-[320px] rounded-2xl bg-[#0b0d17]/88 backdrop-blur-2xl border border-[#e50914]/55 shadow-[0_14px_45px_rgba(0,0,0,0.92)] p-3 space-y-2.5 animate-fade-in">
+              <div className="absolute bottom-14 sm:bottom-16 right-3 sm:right-5 z-[42] w-[270px] sm:w-[320px] rounded-2xl bg-[#0b0d17]/88 max-md:bg-[#090b14]/95 md:backdrop-blur-2xl border border-[#e50914]/55 shadow-[0_14px_45px_rgba(0,0,0,0.92)] p-3 space-y-2.5 animate-fade-in">
                 <div className="flex items-center justify-between gap-2">
                   <span className="px-2 py-0.5 rounded-full bg-[#e50914]/25 border border-[#e50914]/50 text-[9.5px] font-black text-red-200 uppercase tracking-wider">
                     Up Next
@@ -8488,7 +8612,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               onClick={(e) => e.stopPropagation()}
               className="absolute inset-0 z-[82] bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center select-none animate-fade-in"
             >
-              <div className="max-w-md w-full rounded-2xl bg-[#0b0d17]/85 backdrop-blur-2xl border border-[#ff1e56]/55 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] space-y-3">
+              <div className="max-w-md w-full rounded-2xl bg-[#0b0d17]/85 max-md:bg-[#090b14]/95 md:backdrop-blur-2xl border border-[#ff1e56]/55 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.95)] space-y-3">
                 <div className="w-11 h-11 mx-auto rounded-2xl bg-gradient-to-br from-[#e50914] to-[#ff1e56] flex items-center justify-center shadow-[0_0_20px_rgba(229,9,20,0.5)]">
                   <Camera className="w-5 h-5 text-white" />
                 </div>
@@ -8552,6 +8676,41 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <p className="text-[11px] sm:text-xs text-zinc-300 max-w-sm mt-1 leading-relaxed">
                 This 18+ rated title is automatically locked because your profile is registered as under 18.
               </p>
+            </div>
+          ) : isOffline && !(effectiveVideoSrc || '').startsWith('blob:') ? (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute inset-0 z-[60] flex flex-col items-center justify-center p-5 text-center bg-[#07080f]/95 gap-3"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-[#e50914]/15 border border-red-400/35 flex items-center justify-center text-[#ff4d6d]">
+                <WifiOff className="w-6 h-6" />
+              </div>
+              <div className="space-y-1 max-w-sm">
+                <h4 className="text-base font-black text-white">You are Offline</h4>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Connect to the internet to stream this episode, or open your saved episodes in the Offline Vault.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleReloadStream()}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-lg"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+                {onOpenOfflineVault && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenOfflineVault()}
+                    className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Open Offline Vault</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : !isStreamUnlocked || !resolvedPlayerSource ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center overflow-hidden">
@@ -8778,7 +8937,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <video
                 ref={videoRef}
                 key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}`}
-                src={isHlsVideoSrc ? undefined : effectiveVideoSrc || undefined}
+                src={isHlsVideoSrc || (isOffline && !(effectiveVideoSrc || '').startsWith('blob:')) ? undefined : effectiveVideoSrc || undefined}
                 crossOrigin={
                   (!isExternalAudioActive || isVoiceOnlyAdMode) &&
                   (!(
@@ -8792,7 +8951,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 }
                 poster={activeCustomThumbnail || drama.backdrop || drama.poster || ''}
                 controls={false}
-                controlsList="nodownload noplaybackrate"
+                controlsList="nodownload noplaybackrate noremoteplayback"
+                disablePictureInPicture
+                disableRemotePlayback
                 onContextMenu={(e) => e.preventDefault()}
                 onDragStart={(e) => e.preventDefault()}
                 preload={selectedQuality.includes('360') || selectedQuality.includes('480') ? 'metadata' : 'auto'}
@@ -9095,14 +9256,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         ) {
                           setLoadPercent((p) => (p >= 98 || p <= 1 ? 18 : p));
                           setIsMidStreamBuffering(true);
-                          if (getBufferedAheadSeconds(vidNow) < 2) {
-                            cushionPausedRef.current = true;
-                            cushionStartedAtRef.current = Date.now();
-                            vidNow.pause();
-                            audioRef.current?.pause();
-                          }
                         }
-                      }, 500);
+                      }, 800);
                       if (
                         resolvedPlayerSource?.asyncProvider?.provider === 'okru' ||
                         resolvedPlayerSource?.asyncProvider?.provider === 'vk'
@@ -9112,7 +9267,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           if (
                             vidNow &&
                             vidNow.readyState < 3 &&
-                            (!vidNow.paused || cushionPausedRef.current) &&
+                            !vidNow.paused &&
                             !vidNow.ended
                           ) {
                             attemptFreshOkVkRecovery();
@@ -9144,14 +9299,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         ) {
                           setLoadPercent((p) => (p >= 98 || p <= 1 ? 18 : p));
                           setIsMidStreamBuffering(true);
-                          if (getBufferedAheadSeconds(vidNow) < 2) {
-                            cushionPausedRef.current = true;
-                            cushionStartedAtRef.current = Date.now();
-                            vidNow.pause();
-                            audioRef.current?.pause();
-                          }
                         }
-                      }, 500);
+                      }, 800);
                       if (
                         resolvedPlayerSource?.asyncProvider?.provider === 'okru' ||
                         resolvedPlayerSource?.asyncProvider?.provider === 'vk'
@@ -9161,7 +9310,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           if (
                             vidNow &&
                             vidNow.readyState < 3 &&
-                            (!vidNow.paused || cushionPausedRef.current) &&
+                            !vidNow.paused &&
                             !vidNow.ended
                           ) {
                             attemptFreshOkVkRecovery();
@@ -9734,16 +9883,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
               {/* External Audio moved just below video/iframe branch so both native <video> and OK.ru/VK iframe fallback share it cleanly */}
 
-              {/* Dual-Ring AsiaFlix Logo Loading Indicator */}
-              {(isVideoLoading || isMidStreamBuffering) && !isCinematicIntroPlaying && (
-                <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center gap-2.5 bg-black/30">
+              {/* Clean Lightweight AsiaFlix Logo Loading Indicator */}
+              {(isVideoLoading || isMidStreamBuffering) && !isCinematicIntroPlaying && !isOffline && (
+                <div className="pointer-events-none absolute inset-0 z-[25] flex flex-col items-center justify-center gap-2 bg-black/30">
                   <div className="relative w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center">
-                    <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#FF5500] border-r-[#F59E0B] animate-spin drop-shadow-[0_0_10px_rgba(255,85,0,0.6)]" />
-                    <div className="absolute inset-1.5 rounded-full border-2 border-transparent border-b-[#EC4899] border-l-[#A855F7] animate-[spin_1.4s_linear_infinite_reverse]" />
+                    <div className="absolute inset-0 rounded-full border-2 border-white/15 border-t-[#ff1e56] animate-spin" />
                     <img
                       src={transparentLogoUrl}
                       alt="AsiaFlix Prime"
-                      className="w-7 h-7 sm:w-8 sm:h-8 object-contain pointer-events-none select-none drop-shadow-[0_0_8px_rgba(255,30,86,0.55)]"
+                      className="w-7 h-7 sm:w-8 sm:h-8 object-contain pointer-events-none select-none opacity-95"
                     />
                   </div>
                   <span className="px-2.5 py-0.5 rounded-full bg-black/75 border border-white/15 text-[11px] font-black text-white tabular-nums tracking-wide shadow">
@@ -9753,8 +9901,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               )}
 
               {/* Obsidian Luxury Glass Stream Recovery Card (Zero Host-Leak) */}
-              {videoPlaybackError && !isVideoLoading && !isCinematicIntroPlaying && (
-                <div className="absolute inset-0 z-[28] flex flex-col items-center justify-center p-4 sm:p-6 text-center bg-black/80 backdrop-blur-xl overflow-hidden">
+              {videoPlaybackError && !isVideoLoading && !isCinematicIntroPlaying && !isOffline && (
+                <div className="absolute inset-0 z-[28] flex flex-col items-center justify-center p-4 sm:p-6 text-center bg-black/80 max-md:bg-[#090b14]/95 md:backdrop-blur-xl overflow-hidden">
                   {(activeCustomThumbnail || drama.backdrop || drama.poster) && (
                     <img
                       src={activeCustomThumbnail || drama.backdrop || drama.poster}
@@ -9764,7 +9912,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-15 blur-2xl scale-110"
                     />
                   )}
-                  <div className="relative z-10 max-w-md w-full space-y-4 rounded-2xl bg-[#090b12]/90 backdrop-blur-3xl border border-white/15 p-5 sm:p-6 shadow-[0_24px_70px_rgba(0,0,0,0.9)]">
+                  <div className="relative z-10 max-w-md w-full space-y-4 rounded-2xl bg-[#090b12]/90 max-md:bg-[#090b14]/95 md:backdrop-blur-3xl border border-white/15 p-5 sm:p-6 shadow-[0_24px_70px_rgba(0,0,0,0.9)]">
                     <div className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-400">
                       <span className="w-2 h-2 rounded-full bg-[#ff1e56] animate-pulse" />
                       <span>ASIAFLIX PRIME · STREAM RECOVERY</span>
@@ -9826,13 +9974,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Clean Single Center Pause Feedback (Shown Only When Paused or Briefly on Tap) */}
+              {/* Clean Single Center Play/Pause Feedback (No Heavy Spinning Rings) */}
               {!isCinematicIntroPlaying &&
                 !isTouchLocked &&
                 !isMiniPlayer &&
                 !isVideoLoading &&
                 !isMidStreamBuffering &&
                 !videoPlaybackError &&
+                !isOffline &&
                 (!isVideoPlaying || centerTapFlash !== null) && (
                   <div className="pointer-events-none absolute inset-0 z-[26] flex items-center justify-center bg-transparent">
                     <button
@@ -9842,33 +9991,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         handleTogglePlayPause();
                       }}
                       aria-label={isVideoPlaying ? 'Pause video' : 'Paused — Tap to Play'}
-                      className="pointer-events-auto w-16 h-16 rounded-full bg-transparent relative flex items-center justify-center cursor-pointer group active:scale-95 transition-transform"
+                      className="pointer-events-auto w-16 h-16 rounded-full bg-black/65 border border-white/25 relative flex items-center justify-center cursor-pointer group active:scale-95 transition-transform shadow-2xl overflow-hidden"
                     >
                       {!isVideoPlaying ? (
                         <>
-                          <div
-                            style={{
-                              borderRadius: '9999px',
-                              background:
-                                'conic-gradient(from 0deg, #22D3EE, #FACC15, #F43F5E, #A855F7, #22D3EE)',
-                              mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
-                              WebkitMask:
-                                'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
-                              filter: 'drop-shadow(0 0 10px rgba(34,211,238,0.55))',
-                              animation: 'spin 2.4s linear infinite',
-                            }}
-                            className="absolute inset-0 pointer-events-none"
+                          <img
+                            src={transparentLogoUrl}
+                            alt=""
+                            aria-hidden="true"
+                            className="pointer-events-none absolute w-10 h-10 object-contain opacity-20 select-none"
                           />
-                          <div
-                            style={{ animation: 'spin 5s linear infinite reverse' }}
-                            className="absolute inset-1.5 rounded-full border border-dashed border-white/40 group-hover:scale-105 transition-transform duration-300 pointer-events-none"
-                          />
-                          <Play className="w-7 h-7 text-white fill-white ml-0.5 relative z-10 drop-shadow-[0_0_12px_rgba(255,255,255,0.65)] group-hover:scale-110 transition-all duration-300" />
+                          <Play className="w-7 h-7 text-white fill-white ml-0.5 relative z-10 group-hover:scale-110 transition-transform duration-200" />
                         </>
                       ) : (
-                        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-transparent flex items-center justify-center text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
-                          <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
-                        </div>
+                        <Pause className="w-6 h-6 sm:w-7 sm:h-7 text-white fill-current relative z-10" />
                       )}
                     </button>
                   </div>
@@ -10454,11 +10590,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       }
                       const rem = Math.max(0, Math.ceil(el.duration - el.currentTime));
                       const elap = Math.floor(el.currentTime);
-                      setActiveMidRollAd((prev) =>
-                        prev && (prev.remainingSec !== rem || prev.elapsedSec !== elap)
-                          ? { ...prev, remainingSec: rem, elapsedSec: elap }
-                          : prev
-                      );
+                      setActiveMidRollAd((prev) => {
+                        if (!prev) return null;
+                        const nextElap = Math.max(prev.elapsedSec, elap);
+                        return prev.remainingSec !== rem || prev.elapsedSec !== nextElap
+                          ? { ...prev, remainingSec: rem, elapsedSec: nextElap }
+                          : prev;
+                      });
                     }
                   }}
                   onEnded={() => {
@@ -10519,15 +10657,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
 
                 {/* Bottom Countdown Badge (Left) + Skip Ad Button (Right) */}
-                <div className="absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between gap-3 pointer-events-none">
+                <div className="absolute bottom-3 left-3 right-3 z-30 flex items-center justify-between gap-3 pointer-events-none">
                   <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/80 backdrop-blur-md border border-white/15 text-xs sm:text-sm font-bold text-amber-300 tabular-nums shadow-lg">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
                     <span>Ad • 0:{String(Math.max(0, activeMidRollAd.remainingSec)).padStart(2, '0')}</span>
                   </div>
 
-                  <div className="pointer-events-auto">
+                  <div className="pointer-events-auto relative z-30">
                     {activeMidRollAd.elapsedSec < activeMidRollAd.skipAfterSec ? (
-                      <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-black/85 backdrop-blur-md border border-white/20 text-xs sm:text-sm font-bold text-zinc-200 tabular-nums shadow-lg">
+                      <div className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg bg-black/85 backdrop-blur-md border border-white/20 text-xs sm:text-sm font-bold text-zinc-200 tabular-nums shadow-lg">
                         <span>
                           Skip Ad in {Math.max(1, activeMidRollAd.skipAfterSec - activeMidRollAd.elapsedSec)}s...
                         </span>
@@ -10539,7 +10677,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           e.stopPropagation();
                           finishOrSkipMidRollAd();
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white hover:bg-zinc-200 text-[#090b10] text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(255,255,255,0.3)] cursor-pointer transition-all active:scale-95"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-white hover:bg-zinc-200 text-[#090b10] text-xs sm:text-sm font-black shadow-[0_0_20px_rgba(255,255,255,0.3)] cursor-pointer transition-all active:scale-95"
                       >
                         <span>Skip Ad ⏭</span>
                       </button>
@@ -13951,21 +14089,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   return hasStream || !pUrl;
                 });
                 if (streamableList.length === 0) {
-                  return (
-                    <div className="p-4 rounded-2xl bg-[#0b0e18]/90 border border-white/10 flex flex-wrap items-center justify-between gap-3">
-                      <p className="text-xs font-bold text-zinc-300">
-                        All episodes for this track are available in the dedicated <span className="text-white font-black">Download</span> HD Vault below.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => scrollToDetailSection('download')}
-                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer border border-white/20"
-                      >
-                        <DownloadCloud className="w-3.5 h-3.5" />
-                        <span>Jump to Download Row</span>
-                      </button>
-                    </div>
-                  );
+                  return null;
                 }
                 return streamableList.map((ep) => {
                 const isWatched = watchedEpisodes.includes(ep.episodeNumber) || watchedEpisodes.includes('all');
@@ -14304,61 +14428,43 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <div
                 className={
                   downloadViewMode === 'rail'
-                    ? 'flex gap-3.5 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory -mx-1 px-1'
-                    : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
+                    ? 'flex flex-nowrap gap-3 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory w-full'
+                    : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3'
                 }
               >
                 {externalDownloadVaults.map((vault) => (
                   <article
                     key={vault.id}
-                    className={`group relative rounded-2xl bg-[#0b0e18] border border-white/12 hover:border-[#ff1e56]/55 overflow-hidden shadow-[0_14px_38px_rgba(0,0,0,0.65)] transition-all duration-300 flex flex-col ${
-                      downloadViewMode === 'rail' ? 'w-[272px] sm:w-[292px] shrink-0 snap-start' : 'w-full'
+                    className={`group relative rounded-2xl bg-[#0b0e18] border border-white/12 hover:border-[#ff1e56]/55 overflow-hidden shadow-[0_12px_30px_rgba(0,0,0,0.65)] transition-all duration-300 flex flex-col ${
+                      downloadViewMode === 'rail' ? 'min-w-[235px] w-[235px] max-w-[235px] flex-none shrink-0 snap-start' : 'w-full'
                     }`}
                   >
-                    {/* Crimson-to-fuchsia top accent glow */}
-                    <div className="h-[3px] w-full bg-gradient-to-r from-[#ff1e56] via-fuchsia-500 to-[#ff6b35] shadow-[0_0_16px_rgba(255,30,86,0.75)]" />
+                    {/* Crimson-to-orange top accent glow */}
+                    <div className="h-[2.5px] w-full bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35]" />
 
                     <div
                       onClick={() => startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify)}
-                      className="relative aspect-video w-full overflow-hidden bg-black cursor-pointer"
+                      className="relative aspect-video max-h-[138px] w-full overflow-hidden bg-black cursor-pointer"
                     >
                       <SmartImage
                         urls={vault.thumbUrls}
                         alt={vault.title}
-                        wsrvSuffix="&w=560&output=webp&n=-1"
+                        wsrvSuffix="&w=480&output=webp&n=-1"
                         className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#0b0e18] via-black/25 to-transparent" />
-                      <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#ff1e56] to-[#e50914] text-white text-[10px] font-black tracking-wide border border-white/25 shadow-[0_0_14px_rgba(255,30,86,0.65)]">
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0b0e18] via-black/20 to-transparent" />
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#ff1e56] to-[#e50914] text-white text-[9.5px] font-black tracking-wide border border-white/25 shadow">
                         {vault.badge}
-                      </span>
-                      <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/75 backdrop-blur-md border border-emerald-400/40 text-emerald-300 text-[9.5px] font-black">
-                        Fast Vault
                       </span>
                     </div>
 
-                    <div className="p-3.5 flex flex-col flex-1 gap-2.5">
-                      <div className="space-y-1 flex-1">
-                        <h4 className="text-[13px] sm:text-sm font-black text-white leading-snug line-clamp-1">
-                          {vault.title}
-                        </h4>
-                        <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-2">
-                          {vault.summary}
-                        </p>
-                      </div>
+                    <div className="p-2.5 flex flex-col flex-1 gap-2">
+                      <h4 className="text-xs font-black text-white leading-snug truncate">
+                        {vault.title}
+                      </h4>
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[9.5px] font-bold text-zinc-200">
-                          {vault.quality}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-md bg-[#e50914]/15 border border-[#e50914]/35 text-[9.5px] font-bold text-rose-200">
-                          Hindi Dubbed
-                        </span>
-                        {vault.runtimeMin ? (
-                          <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[9.5px] font-bold text-zinc-300">
-                            {vault.runtimeMin}m
-                          </span>
-                        ) : null}
+                      <div className="text-[10px] font-bold text-zinc-400 truncate">
+                        {vault.quality} • Hindi Dubbed{vault.runtimeMin ? ` • ${vault.runtimeMin}m` : ''}
                       </div>
 
                       <button
@@ -14367,17 +14473,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           e.stopPropagation();
                           startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify);
                         }}
-                        className="relative overflow-hidden w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] border border-white/20 text-white shadow-[0_6px_22px_rgba(229,9,20,0.45)] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        className="relative overflow-hidden w-full h-10 px-3 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] border border-white/20 text-white shadow-[0_4px_16px_rgba(229,9,20,0.4)] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-white/25 to-transparent" />
-                        <span className="flex items-center gap-1 shrink-0 relative">
-                          <Play className="w-3.5 h-3.5 fill-white" />
-                          <DownloadCloud className="w-3.5 h-3.5" />
-                        </span>
-                        <span className="flex flex-col items-start leading-tight text-left relative">
-                          <span className="text-xs font-black tracking-wide">Watch / Download</span>
-                          <span className="text-[9.5px] font-bold text-white/85">HD Fast Server · Tap to Open</span>
-                        </span>
+                        <Play className="w-3.5 h-3.5 fill-white shrink-0" />
+                        <DownloadCloud className="w-3.5 h-3.5 shrink-0" />
+                        <span className="text-xs font-black tracking-wide whitespace-nowrap">Watch / Download</span>
                       </button>
                     </div>
                   </article>
@@ -14981,9 +15081,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       </div>
     );
 
+    const releaseVerifyWaitOnInteraction = () => {
+      if (verifyStep2WaitingRef.current) {
+        verifyStep2WaitingRef.current = false;
+        setVerifyWaitingForTabReturn(false);
+        if (verifyStep2SafetyTimerRef.current !== null) {
+          window.clearTimeout(verifyStep2SafetyTimerRef.current);
+          verifyStep2SafetyTimerRef.current = null;
+        }
+      }
+    };
+
     return (
       <div
         data-afp-no-click-ad="true"
+        onPointerDown={releaseVerifyWaitOnInteraction}
+        onTouchStart={releaseVerifyWaitOnInteraction}
         className="fixed inset-0 z-[100050] bg-[#05060c] text-white overflow-y-auto flex flex-col"
       >
         {/* Blurred Poster Obsidian-Aurora + Floating Nebula Orbs + Cyber Dot-Grid Backdrop */}
@@ -15008,7 +15121,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <div className="absolute inset-0 bg-gradient-to-b from-[#05060c]/80 via-[#070914]/88 to-[#05060c]" />
         </div>
 
-        <header className="sticky top-0 z-20 px-4 py-3 bg-[#090b16]/85 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+        <header className="sticky top-0 z-30 px-4 py-3 bg-[#090b16]/85 backdrop-blur-2xl border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Flame className="w-4 h-4 text-orange-400 fill-orange-500 shrink-0" />
             <span className="text-xs sm:text-sm font-black truncate">
@@ -15020,7 +15133,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <button
             type="button"
             onClick={closeVerifyFlow}
-            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-[#e50914] text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
+            className="relative z-30 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-[#e50914] text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back</span>
@@ -15041,7 +15154,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <div className="space-y-4">
               {stepperBar}
               <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#090b16]/80 border border-cyan-400/20 backdrop-blur-xl">
-                <div className="relative w-14 aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-cyan-400/35">
+                <div className="relative w-16 aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-cyan-400/50 shadow-[0_0_16px_rgba(34,211,238,0.28)]">
                   {posterThumbUrl && (
                     <img
                       src={posterThumbUrl}
@@ -15051,13 +15164,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       style={{ objectPosition: heroVisuals.objectPosition }}
                     />
                   )}
-                  <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 w-2 h-2 border-t border-l border-cyan-400" />
-                  <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 w-2 h-2 border-t border-r border-pink-500" />
-                  <span aria-hidden="true" className="pointer-events-none absolute bottom-1 left-1 w-2 h-2 border-b border-l border-pink-500" />
-                  <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 w-2 h-2 border-b border-r border-cyan-400" />
+                  <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 w-2.5 h-2.5 border-t-2 border-l-2 border-cyan-300" />
+                  <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 w-2.5 h-2.5 border-t-2 border-r-2 border-pink-400" />
+                  <span aria-hidden="true" className="pointer-events-none absolute bottom-1 left-1 w-2.5 h-2.5 border-b-2 border-l-2 border-pink-400" />
+                  <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 w-2.5 h-2.5 border-b-2 border-r-2 border-cyan-300" />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/75 border border-cyan-300/60 text-[7px] font-black tracking-wider text-cyan-200 flex items-center gap-1"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-300 animate-pulse" />
+                    SCAN
+                  </span>
                   <div
                     aria-hidden="true"
-                    className="animate-afp-laser-sweep pointer-events-none absolute inset-x-0 h-5 bg-gradient-to-b from-transparent via-cyan-400/60 to-transparent border-b border-cyan-300/85"
+                    className="animate-afp-laser-sweep pointer-events-none absolute inset-x-0 top-0 h-7 bg-gradient-to-b from-transparent via-cyan-300/75 to-transparent border-b-2 border-cyan-200 shadow-[0_2px_12px_rgba(34,211,238,0.85)]"
                   />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -15587,7 +15707,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                   onShare={handleShare}
                   onDownload={
-                    isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
+                    isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) || isFanDubActiveTrack
                       ? undefined
                       : () =>
                           currentPlayingStream &&
@@ -16430,7 +16550,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                       onShare={handleShare}
                       onDownload={
-                        isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
+                        isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) || isFanDubActiveTrack
                           ? undefined
                           : () =>
                               currentPlayingStream &&

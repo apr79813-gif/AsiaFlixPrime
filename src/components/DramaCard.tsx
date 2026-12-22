@@ -439,7 +439,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           </span>
           {hasOnlineStream && (
             <span
-              className={`bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 text-black font-black uppercase tracking-wider rounded border border-emerald-200/70 shadow-[0_0_12px_rgba(16,185,129,0.75)] flex items-center gap-1 ${
+              className={`bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#b91c1c] text-white font-black uppercase tracking-wider rounded border border-red-300/60 shadow-[0_0_12px_rgba(229,9,20,0.65)] flex items-center gap-1 ${
                 effectiveIsPhone ? 'text-[14px] px-3 py-1' : 'text-[8.5px] px-1.5 py-0.5'
               }`}
             >

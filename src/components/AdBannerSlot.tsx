@@ -143,8 +143,8 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
       @media (max-width: 639px) {
         #${id} :is(div, ul):has(> a),
         #${id} :is(div, ul):has(> div > a) {
-          display: grid !important;
-          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+          display: flex !important;
+          flex-direction: column !important;
           gap: 8px !important;
           width: 100% !important;
           max-width: 100% !important;
@@ -153,37 +153,51 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
           box-sizing: border-box !important;
         }
         #${id} :is(div, ul):has(> a) > *,
-        #${id} :is(div, ul):has(> div > a) > *,
-        #${id} a {
+        #${id} :is(div, ul):has(> div > a) > * {
           width: 100% !important;
           max-width: 100% !important;
           min-width: 0 !important;
           margin: 0 !important;
           float: none !important;
-          padding: 6px !important;
-          gap: 5px !important;
+          box-sizing: border-box !important;
+        }
+        #${id} a {
+          display: flex !important;
+          flex-direction: row !important;
+          align-items: center !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          min-width: 0 !important;
+          margin: 0 !important;
+          float: none !important;
+          padding: 8px !important;
+          gap: 10px !important;
           border-radius: 12px !important;
           box-sizing: border-box !important;
         }
         #${id} img {
-          width: 100% !important;
-          aspect-ratio: 16 / 10 !important;
-          height: 88px !important;
+          width: 72px !important;
+          min-width: 72px !important;
+          max-width: 72px !important;
+          height: 54px !important;
           object-fit: cover !important;
-          border-radius: 10px !important;
+          border-radius: 8px !important;
+          flex-shrink: 0 !important;
         }
         #${id} [class*="title"],
         #${id} p,
         #${id} span,
         #${id} h3,
         #${id} h4 {
-          font-size: 11px !important;
-          line-height: 1.25 !important;
+          font-size: 11.5px !important;
+          line-height: 1.3 !important;
           display: -webkit-box !important;
           -webkit-line-clamp: 2 !important;
           -webkit-box-orient: vertical !important;
           overflow: hidden !important;
-          text-align: center !important;
+          text-align: left !important;
+          min-width: 0 !important;
+          flex: 1 1 auto !important;
         }
       }
       #${id} a {
@@ -412,15 +426,15 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
           <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60%] h-24 rounded-full bg-[#a855f7]/[0.06] blur-3xl" />
 
           {/* VIP Neon Spotlight Header Bar */}
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-2 sm:pb-3 mb-2 sm:mb-3 border-b border-white/[0.08]">
+          <div className="relative z-10 flex flex-nowrap items-center justify-between gap-2 pb-2 sm:pb-3 mb-2 sm:mb-3 border-b border-white/[0.08]">
             <span
-              className={`inline-flex items-center gap-1.5 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_16px_rgba(229,9,20,0.45)] ${
-                isPhoneDevice ? 'text-[9.5px] sm:text-[10px]' : 'text-[9.5px] sm:text-[10px]'
+              className={`inline-flex items-center gap-1.5 min-w-0 max-w-full px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#d946ef] to-[#f59e0b] text-white font-black uppercase tracking-wider shadow-[0_0_16px_rgba(229,9,20,0.45)] ${
+                isPhoneDevice ? 'text-[9px] sm:text-[10px]' : 'text-[9.5px] sm:text-[10px]'
               }`}
             >
-              <span>🔥 VIP PARTNER SPOTLIGHT • SPECIAL OFFER</span>
+              <span className="min-w-0 truncate">🔥 VIP PARTNER SPOTLIGHT • SPECIAL OFFER</span>
             </span>
-            <div className="flex items-center gap-2 shrink-0 ml-auto">
+            <div className="flex items-center gap-2 shrink-0">
               <span
                 className={`hidden min-[400px]:inline-flex font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/[0.06] text-amber-300 border border-amber-400/25 ${
                   isPhoneDevice ? 'text-[9px]' : 'text-[9px]'

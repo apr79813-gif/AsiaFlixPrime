@@ -202,6 +202,11 @@ export const AsiaFlixUseModal: React.FC<AsiaFlixUseModalProps> = ({
                       key={playerState.src}
                       src={playerState.src}
                       controls
+                      controlsList="nodownload noplaybackrate noremoteplayback"
+                      disablePictureInPicture
+                      disableRemotePlayback
+                      onContextMenu={(e) => e.preventDefault()}
+                      onDragStart={(e) => e.preventDefault()}
                       playsInline
                       autoPlay
                       className="w-full h-full object-contain bg-black"

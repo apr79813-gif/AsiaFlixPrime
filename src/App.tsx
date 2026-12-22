@@ -5649,29 +5649,73 @@ function AppContent() {
             });
 
             const sanitizeCoAdminDrama = (d: DramaItem): DramaItem => {
-              // Strip ALL stream/audio/subtitle/telegram fields — import ONLY safe metadata + Download q1080 links
-              const safeEpisodes = (d.episodes || [])
-                .filter((ep) => Boolean(sanitizeHttpUrl(ep.downloadLinks?.q1080) || sanitizeHttpUrl(ep.pixelDrainUrl)))
+              // Allow safe metadata + player stream links + Download q1080 links.
+              // Keep stripping telegram*, customAudioLink, fanDubCustomAudioLink, subtitleTracks, scheduleInfo, clips, notice, heroBanner.
+              const safeEpisodes: EpisodeItem[] = (d.episodes || [])
                 .map((ep) => {
+                  const streamLink = sanitizeHttpUrl(ep.streamLink) || '';
+                  const engSubStreamLink = sanitizeHttpUrl(ep.engSubStreamLink) || '';
+                  const hindiFanDubStreamLink = sanitizeHttpUrl(ep.hindiFanDubStreamLink) || '';
                   const q1080 = sanitizeHttpUrl(ep.downloadLinks?.q1080) || sanitizeHttpUrl(ep.pixelDrainUrl) || '';
-                  return {
+                  if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080) {
+                    return null;
+                  }
+                  const normalizedAudio: AudioType =
+                    ep.audio === 'Original / Eng Sub'
+                      ? 'Original / Eng Sub'
+                      : ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed'
+                      ? ep.audio
+                      : !streamLink && !q1080 && !hindiFanDubStreamLink && engSubStreamLink
+                      ? 'Original / Eng Sub'
+                      : 'Hindi Dubbed';
+                  const cleanEp: EpisodeItem = {
                     id: ep.id,
                     episodeNumber: ep.episodeNumber,
                     title: ep.title,
-                    audio: 'Hindi Dubbed' as AudioType,
+                    audio: normalizedAudio,
                     telegramUrl: '',
-                    downloadLinks: q1080 ? { q1080 } : undefined,
-                    pixelDrainUrl: q1080 || undefined,
+                    ...(streamLink ? { streamLink } : {}),
+                    ...(engSubStreamLink ? { engSubStreamLink } : {}),
+                    ...(hindiFanDubStreamLink ? { hindiFanDubStreamLink } : {}),
+                    ...(q1080 ? { downloadLinks: { q1080 }, pixelDrainUrl: q1080 } : {}),
                     thumbnailUrl: ep.thumbnailUrl,
                     seasonNumber: ep.seasonNumber,
                     quality: '1080p FHD',
                   };
-                });
+                  return cleanEp;
+                })
+                .filter((ep): ep is EpisodeItem => ep !== null);
+
+              const safeMovieStreamLink = sanitizeHttpUrl(d.movieStreamLink) || '';
+              const safeMovieEngSubStreamLink = sanitizeHttpUrl(d.movieEngSubStreamLink) || '';
               const safeMovieQ1080 =
                 sanitizeHttpUrl(d.movieDownloadLinks?.q1080) ||
                 sanitizeHttpUrl(d.moviePixelDrainUrl) ||
                 sanitizeHttpUrl(d.completeZipDownloads?.q1080) ||
                 '';
+
+              const audioSet = new Set<AudioType>();
+              for (const ep of safeEpisodes) {
+                if (
+                  ep.audio === 'Hindi Dubbed' ||
+                  ((ep.streamLink || ep.downloadLinks?.q1080) &&
+                    ep.audio !== 'Original / Eng Sub' &&
+                    ep.audio !== 'Hindi Fan Dubbed' &&
+                    ep.audio !== 'Fan Dubbed')
+                ) {
+                  audioSet.add('Hindi Dubbed');
+                }
+                if (ep.hindiFanDubStreamLink || ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed') {
+                  audioSet.add(ep.audio === 'Fan Dubbed' ? 'Fan Dubbed' : 'Hindi Fan Dubbed');
+                }
+                if (ep.engSubStreamLink || ep.audio === 'Original / Eng Sub') {
+                  audioSet.add('Original / Eng Sub');
+                }
+              }
+              if (safeMovieStreamLink || safeMovieQ1080) audioSet.add('Hindi Dubbed');
+              if (safeMovieEngSubStreamLink) audioSet.add('Original / Eng Sub');
+              const computedAudios = Array.from(audioSet);
+
               return {
                 id: d.id,
                 title: d.title,
@@ -5692,10 +5736,12 @@ function AppContent() {
                 subCategory: d.subCategory,
                 details: d.details,
                 isMovie: d.isMovie,
-                availableAudios: safeEpisodes.length > 0 || safeMovieQ1080 ? ['Hindi Dubbed'] : [],
-                defaultAudio: 'Hindi Dubbed',
+                availableAudios: computedAudios,
+                defaultAudio: computedAudios[0] || 'Hindi Dubbed',
                 episodes: safeEpisodes,
                 telegramUrl: '',
+                ...(safeMovieStreamLink ? { movieStreamLink: safeMovieStreamLink } : {}),
+                ...(safeMovieEngSubStreamLink ? { movieEngSubStreamLink: safeMovieEngSubStreamLink } : {}),
                 movieDownloadLinks: safeMovieQ1080 ? { q1080: safeMovieQ1080 } : undefined,
                 moviePixelDrainUrl: safeMovieQ1080 || undefined,
                 qualityBadge: '1080p FHD',
@@ -5783,7 +5829,7 @@ function AppContent() {
                   }
                   continue;
                 }
-                // STRICT OWNER-WINS MERGE: fill missing metadata + safe q1080 download links only
+                // STRICT OWNER-WINS MERGE: fill missing metadata, missing stream links, and missing q1080 download links only
                 if (!existing.poster && coItem.poster) existing.poster = coItem.poster;
                 if (!existing.thumbnailUrl && coItem.thumbnailUrl) existing.thumbnailUrl = coItem.thumbnailUrl;
                 if (!existing.synopsis && coItem.synopsis) existing.synopsis = coItem.synopsis;
@@ -5796,6 +5842,12 @@ function AppContent() {
                 if ((!existing.hashtags || existing.hashtags.length === 0) && coItem.hashtags && coItem.hashtags.length > 0) {
                   existing.hashtags = coItem.hashtags;
                 }
+                if (!existing.movieStreamLink && coItem.movieStreamLink) {
+                  existing.movieStreamLink = coItem.movieStreamLink;
+                }
+                if (!existing.movieEngSubStreamLink && coItem.movieEngSubStreamLink) {
+                  existing.movieEngSubStreamLink = coItem.movieEngSubStreamLink;
+                }
                 if (!existing.movieDownloadLinks?.q1080 && coItem.movieDownloadLinks?.q1080) {
                   existing.movieDownloadLinks = {
                     ...(existing.movieDownloadLinks || {}),
@@ -5805,31 +5857,57 @@ function AppContent() {
                 if (!existing.moviePixelDrainUrl && coItem.moviePixelDrainUrl) {
                   existing.moviePixelDrainUrl = coItem.moviePixelDrainUrl;
                 }
+                const existingAudioSet = new Set<AudioType>(existing.availableAudios || []);
                 for (const coEp of coItem.episodes) {
-                  const q1080 = sanitizeHttpUrl(coEp.downloadLinks?.q1080);
-                  if (!q1080) continue;
+                  const streamLink = sanitizeHttpUrl(coEp.streamLink) || '';
+                  const engSubStreamLink = sanitizeHttpUrl(coEp.engSubStreamLink) || '';
+                  const hindiFanDubStreamLink = sanitizeHttpUrl(coEp.hindiFanDubStreamLink) || '';
+                  const q1080 = sanitizeHttpUrl(coEp.downloadLinks?.q1080) || '';
+                  if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080) continue;
                   const matchEp = existing.episodes.find(
                     (e) =>
-                      e.audio === 'Hindi Dubbed' &&
+                      e.audio === coEp.audio &&
                       String(e.episodeNumber) === String(coEp.episodeNumber) &&
                       (e.seasonNumber || 1) === (coEp.seasonNumber || 1)
                   );
                   if (matchEp) {
-                    if (!matchEp.downloadLinks?.q1080) {
+                    if (!matchEp.streamLink && streamLink) {
+                      matchEp.streamLink = streamLink;
+                    }
+                    if (!matchEp.engSubStreamLink && engSubStreamLink) {
+                      matchEp.engSubStreamLink = engSubStreamLink;
+                    }
+                    if (!matchEp.hindiFanDubStreamLink && hindiFanDubStreamLink) {
+                      matchEp.hindiFanDubStreamLink = hindiFanDubStreamLink;
+                    }
+                    if (!matchEp.downloadLinks?.q1080 && q1080) {
                       matchEp.downloadLinks = { ...(matchEp.downloadLinks || {}), q1080 };
                     }
                   } else {
                     existing.episodes.push({
-                      id: `ep-${existing.id}-co-${coEp.seasonNumber || 1}-${coEp.episodeNumber}`,
+                      id: `ep-${existing.id}-co-${coEp.audio}-${coEp.seasonNumber || 1}-${coEp.episodeNumber}`,
                       episodeNumber: coEp.episodeNumber,
                       title: coEp.title || `${existing.title} Ep ${coEp.episodeNumber}`,
-                      audio: 'Hindi Dubbed',
+                      audio: coEp.audio,
                       telegramUrl: '',
-                      downloadLinks: { q1080 },
+                      ...(streamLink ? { streamLink } : {}),
+                      ...(engSubStreamLink ? { engSubStreamLink } : {}),
+                      ...(hindiFanDubStreamLink ? { hindiFanDubStreamLink } : {}),
+                      ...(q1080 ? { downloadLinks: { q1080 } } : {}),
                       seasonNumber: coEp.seasonNumber,
                       quality: '1080p FHD',
                     });
+                    existingAudioSet.add(coEp.audio);
                   }
+                }
+                if (coItem.movieStreamLink || coItem.movieDownloadLinks?.q1080) {
+                  existingAudioSet.add('Hindi Dubbed');
+                }
+                if (coItem.movieEngSubStreamLink) {
+                  existingAudioSet.add('Original / Eng Sub');
+                }
+                if (existingAudioSet.size > 0) {
+                  existing.availableAudios = Array.from(existingAudioSet);
                 }
               }
             }

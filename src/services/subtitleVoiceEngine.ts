@@ -95,33 +95,33 @@ export const STUDIO_15_PERSONAS: ProfileId[] = [
 ];
 
 export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
-  LEAD_MALE: { id: 'LEAD_MALE', label: 'Hero / Male Lead', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.98, detuneCents: -10, gender: 'M' },
-  LEAD_FEMALE: { id: 'LEAD_FEMALE', label: 'Heroine / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.02, detuneCents: 10, gender: 'F' },
-  SUPPORT_MALE_AUTHORITY: { id: 'SUPPORT_MALE_AUTHORITY', label: 'Senior Authority / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.89, detuneCents: -75, gender: 'M' },
-  SUPPORT_FEMALE_YOUTH: { id: 'SUPPORT_FEMALE_YOUTH', label: 'Supporting Youth / Friend', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.06, detuneCents: 35, gender: 'F' },
-  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.02, detuneCents: 10, gender: 'F' },
-  Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.92, detuneCents: -75, gender: 'M' },
-  Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.98, detuneCents: -10, gender: 'M' },
-  Young_Concubine: { id: 'Young_Concubine', label: 'Young Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.04, detuneCents: 25, gender: 'F' },
-  Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.94, detuneCents: -60, gender: 'M' },
-  Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 0.96, detuneCents: -35, gender: 'M' },
-  Lady_In_Waiting: { id: 'Lady_In_Waiting', label: 'Lady-in-Waiting / Friend', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 1.03, detuneCents: 20, gender: 'F' },
-  Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 1.0, detuneCents: 0, gender: 'M' },
-  Queen_Dowager: { id: 'Queen_Dowager', label: 'Queen Dowager / Matriarch', voice: 'en-IN-NeerjaNeural', baseRate: 0.96, basePitch: 0.97, detuneCents: -35, gender: 'F' },
-  Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 0.97, detuneCents: -20, gender: 'M' },
-  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.01, detuneCents: 0, gender: 'F' },
-  Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 1.0, detuneCents: 10, gender: 'M' },
-  Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.93, detuneCents: -80, gender: 'M' },
-  Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant (Adult F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 1.03, detuneCents: 20, gender: 'F' },
-  Child_Char: { id: 'Child_Char', label: 'Young Character', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.08, detuneCents: 65, gender: 'F' },
-  Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.90, basePitch: 0.98, detuneCents: 0, gender: 'M' },
-  Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 0.90, basePitch: 1.01, detuneCents: 15, gender: 'M' },
-  Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.93, detuneCents: -75, gender: 'M' },
-  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.03, basePitch: 1.02, detuneCents: 0, gender: 'F' },
-  Female_Char_2: { id: 'Female_Char_2', label: 'Noble Woman (F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 0.99, detuneCents: -15, gender: 'F' },
-  Female_Char_3: { id: 'Female_Char_3', label: 'Young Woman (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.04, detuneCents: 25, gender: 'F' },
-  Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.84, basePitch: 0.92, detuneCents: -90, gender: 'M' },
-  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.12, basePitch: 1.04, detuneCents: 30, gender: 'F' },
+  LEAD_MALE: { id: 'LEAD_MALE', label: 'Hero / Male Lead', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 1.00, detuneCents: -10, gender: 'M' },
+  LEAD_FEMALE: { id: 'LEAD_FEMALE', label: 'Heroine / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  SUPPORT_MALE_AUTHORITY: { id: 'SUPPORT_MALE_AUTHORITY', label: 'Senior Authority / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -25, gender: 'M' },
+  SUPPORT_FEMALE_YOUTH: { id: 'SUPPORT_FEMALE_YOUTH', label: 'Supporting Youth / Friend', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
+  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -25, gender: 'M' },
+  Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 1.00, detuneCents: -10, gender: 'M' },
+  Young_Concubine: { id: 'Young_Concubine', label: 'Young Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 20, gender: 'F' },
+  Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -22, gender: 'M' },
+  Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 0.97, basePitch: 0.98, detuneCents: -14, gender: 'M' },
+  Lady_In_Waiting: { id: 'Lady_In_Waiting', label: 'Lady-in-Waiting / Friend', voice: 'en-IN-NeerjaNeural', baseRate: 1.02, basePitch: 1.03, detuneCents: 16, gender: 'F' },
+  Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'M' },
+  Queen_Dowager: { id: 'Queen_Dowager', label: 'Queen Dowager / Matriarch', voice: 'en-IN-NeerjaNeural', baseRate: 0.95, basePitch: 0.98, detuneCents: -12, gender: 'F' },
+  Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 0.97, basePitch: 0.98, detuneCents: -12, gender: 'M' },
+  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.01, detuneCents: 4, gender: 'F' },
+  Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 0.99, basePitch: 1.00, detuneCents: 0, gender: 'M' },
+  Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 0.96, basePitch: 0.96, detuneCents: -22, gender: 'M' },
+  Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant (Adult F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 1.03, detuneCents: 18, gender: 'F' },
+  Child_Char: { id: 'Child_Char', label: 'Young Character', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
+  Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 1.00, detuneCents: -10, gender: 'M' },
+  Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 1.01, basePitch: 1.01, detuneCents: 8, gender: 'M' },
+  Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -24, gender: 'M' },
+  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  Female_Char_2: { id: 'Female_Char_2', label: 'Noble Woman (F)', voice: 'en-IN-NeerjaNeural', baseRate: 0.99, basePitch: 1.00, detuneCents: -6, gender: 'F' },
+  Female_Char_3: { id: 'Female_Char_3', label: 'Young Woman (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
+  Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -25, gender: 'M' },
+  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
 };
 
 const PROFILE_ROTATION: ProfileId[] = [
@@ -145,85 +145,174 @@ const FEMALE_PROFILES: ProfileId[] = [
   'Queen_Dowager',
 ];
 
+const mkVoiceBank = (
+  male: string,
+  female: string,
+  langTag: string,
+  altMale?: string,
+  altFemale?: string
+): { male: [string, string, string]; female: [string, string, string]; langTag: string } => ({
+  male: [male, altMale || male, male],
+  female: [female, altFemale || female, female],
+  langTag,
+});
+
+const HI_BANK = mkVoiceBank('hi-IN-MadhurNeural', 'hi-IN-SwaraNeural', 'hi-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural');
+const EN_IN_BANK = mkVoiceBank('en-IN-PrabhatNeural', 'en-IN-NeerjaNeural', 'en-IN', 'en-US-AndrewNeural', 'en-US-AriaNeural');
+const BN_BANK = mkVoiceBank('bn-IN-BashkarNeural', 'bn-IN-TanishaaNeural', 'bn-IN', 'bn-BD-PradeepNeural', 'bn-BD-NabanitaNeural');
+const AS_BANK = mkVoiceBank('as-IN-PriyomNeural', 'as-IN-YashicaNeural', 'as-IN', 'bn-IN-BashkarNeural', 'bn-IN-TanishaaNeural');
+const UR_BANK = mkVoiceBank('ur-PK-AsadNeural', 'ur-PK-UzmaNeural', 'ur-PK', 'ur-IN-SalmanNeural', 'ur-IN-GulNeural');
+const MR_BANK = mkVoiceBank('mr-IN-ManoharNeural', 'mr-IN-AarohiNeural', 'mr-IN', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural');
+const KN_BANK = mkVoiceBank('kn-IN-GaganNeural', 'kn-IN-SapnaNeural', 'kn-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural');
+const NE_BANK = mkVoiceBank('ne-NP-SagarNeural', 'ne-NP-HemkalaNeural', 'ne-NP', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural');
+const RU_BANK = mkVoiceBank('ru-RU-DmitryNeural', 'ru-RU-SvetlanaNeural', 'ru-RU');
+const TR_BANK = mkVoiceBank('tr-TR-AhmetNeural', 'tr-TR-EmelNeural', 'tr-TR');
+const NG_BANK = mkVoiceBank('en-NG-AbeoNeural', 'en-NG-EzinneNeural', 'en-NG');
+const FIL_BANK = mkVoiceBank('fil-PH-AngeloNeural', 'fil-PH-BlessicaNeural', 'fil-PH');
+
 const LANGUAGE_VOICE_BANKS: Record<
   string,
   { male: [string, string, string]; female: [string, string, string]; langTag: string }
 > = {
-  hi: {
-    male: ['hi-IN-MadhurNeural', 'hi-IN-MadhurNeural', 'hi-IN-MadhurNeural'],
-    female: ['hi-IN-SwaraNeural', 'hi-IN-SwaraNeural', 'hi-IN-SwaraNeural'],
-    langTag: 'hi-IN',
-  },
-  en: {
-    male: ['en-US-AndrewNeural', 'en-IN-PrabhatNeural', 'en-US-GuyNeural'],
-    female: ['en-US-AriaNeural', 'en-IN-NeerjaNeural', 'en-US-JennyNeural'],
-    langTag: 'en-US',
-  },
-  ko: {
-    male: ['ko-KR-InJoonNeural', 'ko-KR-HyunsuNeural', 'ko-KR-InJoonNeural'],
-    female: ['ko-KR-SunHiNeural', 'ko-KR-SunHiNeural', 'ko-KR-SunHiNeural'],
-    langTag: 'ko-KR',
-  },
-  ur: {
-    male: ['ur-PK-AsadNeural', 'ur-IN-SalmanNeural', 'ur-PK-AsadNeural'],
-    female: ['ur-PK-UzmaNeural', 'ur-IN-GulNeural', 'ur-PK-UzmaNeural'],
-    langTag: 'ur-PK',
-  },
-  bn: {
-    male: ['bn-IN-BashkarNeural', 'bn-BD-PradeepNeural', 'bn-IN-BashkarNeural'],
-    female: ['bn-IN-TanishaaNeural', 'bn-BD-NabanitaNeural', 'bn-IN-TanishaaNeural'],
-    langTag: 'bn-IN',
-  },
-  mai: {
-    male: ['hi-IN-MadhurNeural', 'en-IN-PrabhatNeural', 'hi-IN-MadhurNeural'],
-    female: ['hi-IN-SwaraNeural', 'en-IN-NeerjaNeural', 'hi-IN-SwaraNeural'],
-    langTag: 'hi-IN',
-  },
-  bho: {
-    male: ['hi-IN-MadhurNeural', 'en-IN-PrabhatNeural', 'hi-IN-MadhurNeural'],
-    female: ['hi-IN-SwaraNeural', 'en-IN-NeerjaNeural', 'hi-IN-SwaraNeural'],
-    langTag: 'hi-IN',
-  },
-  mr: {
-    male: ['mr-IN-ManoharNeural', 'hi-IN-MadhurNeural', 'mr-IN-ManoharNeural'],
-    female: ['mr-IN-AarohiNeural', 'hi-IN-SwaraNeural', 'mr-IN-AarohiNeural'],
-    langTag: 'mr-IN',
-  },
-  ta: {
-    male: ['ta-IN-ValluvarNeural', 'ta-IN-ValluvarNeural', 'en-IN-PrabhatNeural'],
-    female: ['ta-IN-PallaviNeural', 'ta-IN-PallaviNeural', 'en-IN-NeerjaNeural'],
-    langTag: 'ta-IN',
-  },
-  te: {
-    male: ['te-IN-MohanNeural', 'te-IN-MohanNeural', 'en-IN-PrabhatNeural'],
-    female: ['te-IN-ShrutiNeural', 'te-IN-ShrutiNeural', 'en-IN-NeerjaNeural'],
-    langTag: 'te-IN',
-  },
-  gu: {
-    male: ['gu-IN-NiranjanNeural', 'hi-IN-MadhurNeural', 'gu-IN-NiranjanNeural'],
-    female: ['gu-IN-DhwaniNeural', 'hi-IN-SwaraNeural', 'gu-IN-DhwaniNeural'],
-    langTag: 'gu-IN',
-  },
-  pa: {
-    male: ['hi-IN-MadhurNeural', 'en-IN-PrabhatNeural', 'hi-IN-MadhurNeural'],
-    female: ['hi-IN-SwaraNeural', 'en-IN-NeerjaNeural', 'hi-IN-SwaraNeural'],
-    langTag: 'pa-IN',
-  },
-  ne: {
-    male: ['ne-NP-SagarNeural', 'hi-IN-MadhurNeural', 'ne-NP-SagarNeural'],
-    female: ['ne-NP-HemkalaNeural', 'hi-IN-SwaraNeural', 'ne-NP-HemkalaNeural'],
-    langTag: 'ne-NP',
-  },
-  zh: {
-    male: ['zh-CN-YunxiNeural', 'zh-CN-YunjianNeural', 'zh-CN-YunxiNeural'],
-    female: ['zh-CN-XiaoxiaoNeural', 'zh-CN-XiaoyiNeural', 'zh-CN-XiaoxiaoNeural'],
-    langTag: 'zh-CN',
-  },
-  ja: {
-    male: ['ja-JP-KeitaNeural', 'ja-JP-KeitaNeural', 'ja-JP-KeitaNeural'],
-    female: ['ja-JP-NanamiNeural', 'ja-JP-NanamiNeural', 'ja-JP-NanamiNeural'],
-    langTag: 'ja-JP',
-  },
+  // 52 Indian & South Asian Languages
+  hi: HI_BANK,
+  hinglish: HI_BANK,
+  anp: HI_BANK,
+  as: AS_BANK,
+  awa: HI_BANK,
+  bfy: HI_BANK,
+  bjk: HI_BANK,
+  bn: BN_BANK,
+  bho: HI_BANK,
+  brx: HI_BANK,
+  bns: HI_BANK,
+  hne: HI_BANK,
+  doi: HI_BANK,
+  'en-in': EN_IN_BANK,
+  gbm: HI_BANK,
+  gon: HI_BANK,
+  gu: mkVoiceBank('gu-IN-NiranjanNeural', 'gu-IN-DhwaniNeural', 'gu-IN', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural'),
+  bgc: HI_BANK,
+  hoc: HI_BANK,
+  xnr: HI_BANK,
+  kn: KN_BANK,
+  ks: mkVoiceBank('ur-IN-SalmanNeural', 'ur-IN-GulNeural', 'ur-IN', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural'),
+  kha: EN_IN_BANK,
+  trp: BN_BANK,
+  gom: MR_BANK,
+  kfy: HI_BANK,
+  kru: HI_BANK,
+  mag: HI_BANK,
+  mai: HI_BANK,
+  ml: mkVoiceBank('ml-IN-MidhunNeural', 'ml-IN-SobhanaNeural', 'ml-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural'),
+  mr: MR_BANK,
+  mwr: HI_BANK,
+  'mni-mtei': BN_BANK,
+  lus: EN_IN_BANK,
+  unr: HI_BANK,
+  sck: HI_BANK,
+  ne: NE_BANK,
+  new: NE_BANK,
+  or: HI_BANK,
+  pah: HI_BANK,
+  pa: HI_BANK,
+  'pa-arab': UR_BANK,
+  raj: HI_BANK,
+  sa: HI_BANK,
+  sat: HI_BANK,
+  sd: UR_BANK,
+  si: mkVoiceBank('si-LK-SameeraNeural', 'si-LK-ThiliniNeural', 'si-LK', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural'),
+  ta: mkVoiceBank('ta-IN-ValluvarNeural', 'ta-IN-PallaviNeural', 'ta-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural'),
+  te: mkVoiceBank('te-IN-MohanNeural', 'te-IN-ShrutiNeural', 'te-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural'),
+  tcy: KN_BANK,
+  ur: UR_BANK,
+  wbr: HI_BANK,
+
+  // 79 Global Languages
+  af: mkVoiceBank('af-ZA-WillemNeural', 'af-ZA-AdriNeural', 'af-ZA'),
+  sq: mkVoiceBank('sq-AL-IlirNeural', 'sq-AL-AnilaNeural', 'sq-AL'),
+  am: mkVoiceBank('am-ET-AmehaNeural', 'am-ET-MekdesNeural', 'am-ET'),
+  ar: mkVoiceBank('ar-SA-HamedNeural', 'ar-SA-ZariyahNeural', 'ar-SA'),
+  hy: RU_BANK,
+  az: mkVoiceBank('az-AZ-BabekNeural', 'az-AZ-BanuNeural', 'az-AZ'),
+  eu: mkVoiceBank('es-ES-AlvaroNeural', 'es-ES-ElviraNeural', 'es-ES'),
+  be: RU_BANK,
+  bs: mkVoiceBank('hr-HR-SreckoNeural', 'hr-HR-GabrijelaNeural', 'bs-BA'),
+  bg: mkVoiceBank('bg-BG-BorislavNeural', 'bg-BG-KalinaNeural', 'bg-BG'),
+  my: mkVoiceBank('my-MM-ThihaNeural', 'my-MM-NilarNeural', 'my-MM'),
+  yue: mkVoiceBank('zh-HK-WanLungNeural', 'zh-HK-HiuMaanNeural', 'zh-HK'),
+  ca: mkVoiceBank('ca-ES-EnricNeural', 'ca-ES-JoanaNeural', 'ca-ES'),
+  ceb: FIL_BANK,
+  zh: mkVoiceBank('zh-CN-YunxiNeural', 'zh-CN-XiaoxiaoNeural', 'zh-CN', 'zh-CN-YunjianNeural', 'zh-CN-XiaoyiNeural'),
+  'zh-cn': mkVoiceBank('zh-CN-YunxiNeural', 'zh-CN-XiaoxiaoNeural', 'zh-CN', 'zh-CN-YunjianNeural', 'zh-CN-XiaoyiNeural'),
+  'zh-tw': mkVoiceBank('zh-TW-YunJheNeural', 'zh-TW-HsiaoChenNeural', 'zh-TW'),
+  hr: mkVoiceBank('hr-HR-SreckoNeural', 'hr-HR-GabrijelaNeural', 'hr-HR'),
+  cs: mkVoiceBank('cs-CZ-AntoninNeural', 'cs-CZ-VlastaNeural', 'cs-CZ'),
+  da: mkVoiceBank('da-DK-JeppeNeural', 'da-DK-ChristelNeural', 'da-DK'),
+  nl: mkVoiceBank('nl-NL-MaartenNeural', 'nl-NL-ColetteNeural', 'nl-NL'),
+  en: mkVoiceBank('en-US-AndrewNeural', 'en-US-AriaNeural', 'en-US', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural'),
+  et: mkVoiceBank('et-EE-KertNeural', 'et-EE-AnuNeural', 'et-EE'),
+  tl: FIL_BANK,
+  fil: FIL_BANK,
+  fi: mkVoiceBank('fi-FI-HarriNeural', 'fi-FI-NooraNeural', 'fi-FI'),
+  fr: mkVoiceBank('fr-FR-HenriNeural', 'fr-FR-DeniseNeural', 'fr-FR'),
+  gl: mkVoiceBank('gl-ES-RoiNeural', 'gl-ES-SabelaNeural', 'gl-ES'),
+  ka: mkVoiceBank('ka-GE-GiorgiNeural', 'ka-GE-EkaNeural', 'ka-GE'),
+  de: mkVoiceBank('de-DE-ConradNeural', 'de-DE-KatjaNeural', 'de-DE'),
+  el: mkVoiceBank('el-GR-NestorasNeural', 'el-GR-AthinaNeural', 'el-GR'),
+  ha: NG_BANK,
+  he: mkVoiceBank('he-IL-AvriNeural', 'he-IL-HilaNeural', 'he-IL'),
+  iw: mkVoiceBank('he-IL-AvriNeural', 'he-IL-HilaNeural', 'he-IL'),
+  hmn: mkVoiceBank('en-US-AndrewNeural', 'en-US-AriaNeural', 'en-US'),
+  hu: mkVoiceBank('hu-HU-TamasNeural', 'hu-HU-NoemiNeural', 'hu-HU'),
+  is: mkVoiceBank('is-IS-GunnarNeural', 'is-IS-GudrunNeural', 'is-IS'),
+  ig: NG_BANK,
+  id: mkVoiceBank('id-ID-ArdiNeural', 'id-ID-GadisNeural', 'id-ID'),
+  ga: mkVoiceBank('ga-IE-ColmNeural', 'ga-IE-OrlaNeural', 'ga-IE'),
+  it: mkVoiceBank('it-IT-DiegoNeural', 'it-IT-ElsaNeural', 'it-IT'),
+  ja: mkVoiceBank('ja-JP-KeitaNeural', 'ja-JP-NanamiNeural', 'ja-JP'),
+  jw: mkVoiceBank('jv-ID-DimasNeural', 'jv-ID-SitiNeural', 'jv-ID'),
+  jv: mkVoiceBank('jv-ID-DimasNeural', 'jv-ID-SitiNeural', 'jv-ID'),
+  kk: mkVoiceBank('kk-KZ-DauletNeural', 'kk-KZ-AigulNeural', 'kk-KZ'),
+  km: mkVoiceBank('km-KH-PisethNeural', 'km-KH-SreymomNeural', 'km-KH'),
+  ko: mkVoiceBank('ko-KR-InJoonNeural', 'ko-KR-SunHiNeural', 'ko-KR', 'ko-KR-HyunsuNeural', 'ko-KR-SunHiNeural'),
+  ku: TR_BANK,
+  ky: RU_BANK,
+  lo: mkVoiceBank('lo-LA-ChanthavongNeural', 'lo-LA-KeomanyNeural', 'lo-LA'),
+  lv: mkVoiceBank('lv-LV-NilsNeural', 'lv-LV-EveritaNeural', 'lv-LV'),
+  lt: mkVoiceBank('lt-LT-LeonasNeural', 'lt-LT-OnaNeural', 'lt-LT'),
+  lb: mkVoiceBank('de-DE-ConradNeural', 'de-DE-KatjaNeural', 'de-DE'),
+  mk: mkVoiceBank('mk-MK-AleksandarNeural', 'mk-MK-MarijaNeural', 'mk-MK'),
+  ms: mkVoiceBank('ms-MY-OsmanNeural', 'ms-MY-YasminNeural', 'ms-MY'),
+  mt: mkVoiceBank('mt-MT-JosephNeural', 'mt-MT-GraceNeural', 'mt-MT'),
+  mi: mkVoiceBank('en-NZ-MitchellNeural', 'en-NZ-MollyNeural', 'en-NZ'),
+  mn: mkVoiceBank('mn-MN-BataaNeural', 'mn-MN-YesuiNeural', 'mn-MN'),
+  no: mkVoiceBank('nb-NO-FinnNeural', 'nb-NO-PernilleNeural', 'nb-NO'),
+  nb: mkVoiceBank('nb-NO-FinnNeural', 'nb-NO-PernilleNeural', 'nb-NO'),
+  ps: mkVoiceBank('ps-AF-GulNawazNeural', 'ps-AF-LatifaNeural', 'ps-AF'),
+  fa: mkVoiceBank('fa-IR-FaridNeural', 'fa-IR-DilaraNeural', 'fa-IR'),
+  pl: mkVoiceBank('pl-PL-MarekNeural', 'pl-PL-ZofiaNeural', 'pl-PL'),
+  pt: mkVoiceBank('pt-BR-AntonioNeural', 'pt-BR-FranciscaNeural', 'pt-BR'),
+  ro: mkVoiceBank('ro-RO-EmilNeural', 'ro-RO-AlinaNeural', 'ro-RO'),
+  ru: RU_BANK,
+  sr: mkVoiceBank('sr-RS-NicholasNeural', 'sr-RS-SophieNeural', 'sr-RS'),
+  sk: mkVoiceBank('sk-SK-LukasNeural', 'sk-SK-ViktoriaNeural', 'sk-SK'),
+  sl: mkVoiceBank('sl-SI-RokNeural', 'sl-SI-PetraNeural', 'sl-SI'),
+  so: mkVoiceBank('so-SO-MuuseNeural', 'so-SO-UbaxNeural', 'so-SO'),
+  es: mkVoiceBank('es-ES-AlvaroNeural', 'es-ES-ElviraNeural', 'es-ES'),
+  su: mkVoiceBank('su-ID-JajangNeural', 'su-ID-TutiNeural', 'su-ID'),
+  sw: mkVoiceBank('sw-KE-RafikiNeural', 'sw-KE-ZuriNeural', 'sw-KE'),
+  sv: mkVoiceBank('sv-SE-MattiasNeural', 'sv-SE-SofieNeural', 'sv-SE'),
+  tg: RU_BANK,
+  th: mkVoiceBank('th-TH-NiwatNeural', 'th-TH-PremwadeeNeural', 'th-TH'),
+  tr: TR_BANK,
+  tk: TR_BANK,
+  uk: mkVoiceBank('uk-UA-OstapNeural', 'uk-UA-PolinaNeural', 'uk-UA'),
+  uz: mkVoiceBank('uz-UZ-SardorNeural', 'uz-UZ-MadinaNeural', 'uz-UZ'),
+  vi: mkVoiceBank('vi-VN-NamMinhNeural', 'vi-VN-HoaiMyNeural', 'vi-VN'),
+  cy: mkVoiceBank('cy-GB-AledNeural', 'cy-GB-NiaNeural', 'cy-GB'),
+  yo: NG_BANK,
+  zu: mkVoiceBank('zu-ZA-ThembaNeural', 'zu-ZA-ThandoNeural', 'zu-ZA'),
 };
 
 export type VoicePersonaMode =
@@ -1001,7 +1090,7 @@ export async function generateAutoEpisodeSubtitles(params: {
   return cues;
 }
 
-// Lightweight time-domain autocorrelation F0 pitch detector (80Hz - 320Hz)
+// Lightweight time-domain autocorrelation F0 pitch detector (75Hz - 380Hz)
 function estimateF0FromSamples(buf: Float32Array, sampleRate: number): number | null {
   const size = buf.length;
   let rms = 0;
@@ -1011,8 +1100,8 @@ function estimateF0FromSamples(buf: Float32Array, sampleRate: number): number | 
   rms = Math.sqrt(rms / size);
   if (rms < 0.015) return null; // Too quiet / silence
 
-  const minLag = Math.max(20, Math.floor(sampleRate / 320));
-  const maxLag = Math.min(size >> 1, Math.floor(sampleRate / 80));
+  const minLag = Math.max(20, Math.floor(sampleRate / 380));
+  const maxLag = Math.min(size >> 1, Math.floor(sampleRate / 75));
   let bestLag = -1;
   let bestCorr = 0;
 
@@ -1035,9 +1124,9 @@ function estimateF0FromSamples(buf: Float32Array, sampleRate: number): number | 
     }
   }
 
-  if (bestCorr < 0.45 || bestLag <= 0) return null;
+  if (bestCorr < 0.42 || bestLag <= 0) return null;
   const f0 = sampleRate / bestLag;
-  return f0 >= 80 && f0 <= 340 ? f0 : null;
+  return f0 >= 75 && f0 <= 380 ? f0 : null;
 }
 
 const AD_VOCAL_GRAPH_MAP = new WeakMap<
@@ -1261,6 +1350,7 @@ export class SubtitleVoiceEngine {
   private vocalNotchLow: BiquadFilterNode | null = null;
   private vocalNotchMid: BiquadFilterNode | null = null;
   private vocalNotchHigh: BiquadFilterNode | null = null;
+  private notchedCenterBedGain: GainNode | null = null;
   private subBassPreserveFilter: BiquadFilterNode | null = null;
   private ambiencePreserveFilter: BiquadFilterNode | null = null;
   private videoGainNode: GainNode | null = null;
@@ -1268,8 +1358,12 @@ export class SubtitleVoiceEngine {
   private originalVideoVolume = 1;
   private corsAudioBlocked = false;
   private isExternalAudioMode = false;
+  private bgmMode: 'keep_bgm' | 'mute_original' = 'keep_bgm';
+  private edge403CooldownUntil = 0;
+  private lastDetectedGender: 'M' | 'F' | null = null;
   private videoPlaybackRate = 1;
   private duckHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  private pauseGapTimer: ReturnType<typeof setTimeout> | null = null;
   private activeLangCode = 'hi';
   private activeRawLangCode = 'hinglish';
   private activeLangTag = 'hi-IN';
@@ -1430,14 +1524,37 @@ export class SubtitleVoiceEngine {
     }
   }
 
+  public getBgmMode(): 'keep_bgm' | 'mute_original' {
+    return this.bgmMode;
+  }
+
+  public setBgmMode(mode: 'keep_bgm' | 'mute_original'): void {
+    const next = mode === 'mute_original' ? 'mute_original' : 'keep_bgm';
+    if (this.bgmMode !== next) {
+      this.bgmMode = next;
+      if (this.enabled) {
+        this.applyBgmDucking(this.isSpeaking);
+      }
+    }
+  }
+
   public setLanguage(langCode: string, langTag?: string): void {
-    const token = (langCode || 'hinglish').toLowerCase().split('-')[0];
+    const rawLower = (langCode || 'hinglish').trim().toLowerCase();
+    const baseToken = rawLower.split('-')[0];
     const normalizedRaw =
-      token === 'hi' || token === 'hin' || token === 'hindi' || token === 'hinglish'
+      rawLower === 'hinglish' || rawLower === 'hng'
         ? 'hinglish'
-        : token;
+        : rawLower === 'hin' || rawLower === 'hindi'
+        ? 'hi'
+        : LANGUAGE_VOICE_BANKS[rawLower]
+        ? rawLower
+        : baseToken;
     const cleanCode = normalizedRaw === 'hinglish' ? 'hi' : normalizedRaw;
-    const bank = LANGUAGE_VOICE_BANKS[cleanCode] || LANGUAGE_VOICE_BANKS.hi;
+    const bank =
+      LANGUAGE_VOICE_BANKS[normalizedRaw] ||
+      LANGUAGE_VOICE_BANKS[cleanCode] ||
+      LANGUAGE_VOICE_BANKS[baseToken] ||
+      LANGUAGE_VOICE_BANKS.hi;
     const nextTag = langTag || bank.langTag || 'hi-IN';
     if (
       this.activeLangCode !== cleanCode ||
@@ -1447,7 +1564,9 @@ export class SubtitleVoiceEngine {
       this.activeRawLangCode = normalizedRaw;
       this.activeLangCode = cleanCode;
       this.activeLangTag = nextTag;
+      this.generationId++;
       this.abortAllPendingRequests();
+      this.stopCurrentSpeechOnly();
       this.cache.clear();
       this.preDecodedTextMap.clear();
       this.queuedCueKeys.clear();
@@ -1457,8 +1576,12 @@ export class SubtitleVoiceEngine {
   }
 
   private getVoiceForProfile(profileId: ProfileId): string {
-    const isHindiMode = this.activeRawLangCode === 'hinglish' || this.activeLangCode === 'hi';
-    const bank = LANGUAGE_VOICE_BANKS[this.activeLangCode] || LANGUAGE_VOICE_BANKS.hi;
+    const isHindiMode = this.activeRawLangCode === 'hinglish' || this.activeRawLangCode === 'hi';
+    const bank =
+      LANGUAGE_VOICE_BANKS[this.activeRawLangCode] ||
+      LANGUAGE_VOICE_BANKS[this.activeLangCode] ||
+      LANGUAGE_VOICE_BANKS[this.activeLangCode.split('-')[0]] ||
+      LANGUAGE_VOICE_BANKS.hi;
     const pickMale = (idx: number) =>
       isHindiMode ? 'hi-IN-MadhurNeural' : bank.male[idx] || bank.male[0];
     const pickFemale = (idx: number) =>
@@ -1640,13 +1763,13 @@ export class SubtitleVoiceEngine {
         const lInvert = ctx.createGain();
         lInvert.gain.value = -1.0;
         const sideGain = ctx.createGain();
-        sideGain.gain.value = 0.48;
+        sideGain.gain.value = 0.92;
         this.splitterNode = splitter;
         this.mergerNode = merger;
         this.invertLeftGain = lGain;
         this.invertRightGain = rInvert;
 
-        // Stereo side stem preserves wide OST music & ambient effects cleanly
+        // Stereo side stem (L - R) preserves wide OST music, score & ambient SFX cleanly
         srcNode.connect(splitter);
         splitter.connect(lGain, 0);
         splitter.connect(rInvert, 1);
@@ -1658,24 +1781,24 @@ export class SubtitleVoiceEngine {
         lInvert.connect(merger, 0, 1);
         merger.connect(sideGain);
 
-        // Primary WebAudio Center-Vocal Peaking Attenuator: type='peaking', frequency=1100Hz, Q=0.85, -11dB speech / 0dB gap
+        // Deep Center-Vocal Notch Bank: suppresses original spoken voice while keeping BGM/SFX alive
         const nMid = ctx.createBiquadFilter();
         nMid.type = 'peaking';
         nMid.frequency.value = 1100;
-        nMid.Q.value = 0.85;
-        nMid.gain.value = 0;
+        nMid.Q.value = 0.7;
+        nMid.gain.value = -8;
 
         const nLow = ctx.createBiquadFilter();
         nLow.type = 'peaking';
-        nLow.frequency.value = 480;
-        nLow.Q.value = 1.1;
-        nLow.gain.value = 0;
+        nLow.frequency.value = 420;
+        nLow.Q.value = 0.9;
+        nLow.gain.value = -4;
 
         const nHigh = ctx.createBiquadFilter();
         nHigh.type = 'peaking';
-        nHigh.frequency.value = 2600;
-        nHigh.Q.value = 1.1;
-        nHigh.gain.value = 0;
+        nHigh.frequency.value = 2500;
+        nHigh.Q.value = 0.85;
+        nHigh.gain.value = -4;
 
         this.vocalNotchLow = nLow;
         this.vocalNotchMid = nMid;
@@ -1695,7 +1818,8 @@ export class SubtitleVoiceEngine {
         this.ambiencePreserveFilter = trebleShelf;
 
         const notchedCenterBed = ctx.createGain();
-        notchedCenterBed.gain.value = 0.56;
+        notchedCenterBed.gain.value = 0.42;
+        this.notchedCenterBedGain = notchedCenterBed;
 
         srcNode.connect(nMid);
         nMid.connect(nLow);
@@ -1727,6 +1851,7 @@ export class SubtitleVoiceEngine {
       this.vocalNotchLow?.disconnect();
       this.vocalNotchMid?.disconnect();
       this.vocalNotchHigh?.disconnect();
+      this.notchedCenterBedGain?.disconnect();
       this.subBassPreserveFilter?.disconnect();
       this.ambiencePreserveFilter?.disconnect();
       this.videoGainNode?.disconnect();
@@ -1742,13 +1867,14 @@ export class SubtitleVoiceEngine {
     this.vocalNotchLow = null;
     this.vocalNotchMid = null;
     this.vocalNotchHigh = null;
+    this.notchedCenterBedGain = null;
     this.subBassPreserveFilter = null;
     this.ambiencePreserveFilter = null;
     this.videoGainNode = null;
     this.corsAudioBlocked = false;
   }
 
-  // Layer 1 Acoustic Pitch Sample (~45-90ms look-sample from video audio)
+  // Layer 1 Acoustic Pitch Sample (~45-90ms look-sample from pre-attenuation video audio)
   private detectAcousticPitchGender(): 'M' | 'F' | null {
     if (!this.vocalAnalyser || !this.audioCtx) return null;
     try {
@@ -1756,8 +1882,8 @@ export class SubtitleVoiceEngine {
       this.vocalAnalyser.getFloatTimeDomainData(sampleBuf);
       const f0 = estimateF0FromSamples(sampleBuf, this.audioCtx.sampleRate);
       if (f0 === null) return null;
-      if (f0 >= 82 && f0 < 168) return 'M';
-      if (f0 > 175 && f0 <= 315) return 'F';
+      if (f0 >= 75 && f0 < 162) return 'M';
+      if (f0 >= 172 && f0 <= 380) return 'F';
       return null;
     } catch {
       return null;
@@ -1771,8 +1897,8 @@ export class SubtitleVoiceEngine {
       this.duckHoldTimer = null;
     }
 
-    // Keep videoElement.volume = 1.0 & suppress center vocals via WebAudio BiquadFilterNode (1100Hz, Q=0.85, -11dB active / 0dB gaps)
     const hasGraph = this.ensureVideoBgmGraph();
+    const isMuteOriginal = this.bgmMode === 'mute_original';
 
     if (
       hasGraph &&
@@ -1782,31 +1908,50 @@ export class SubtitleVoiceEngine {
       this.videoGainNode
     ) {
       const now = this.audioCtx.currentTime;
-      const targetGain = speakingNow ? 0.65 : 0.90;
-      const midNotchDb = speakingNow ? -11 : 0;
-      const sideNotchDb = speakingNow ? -5 : 0;
-      if (this.vocalNotchMid) {
-        this.vocalNotchMid.frequency.value = 1100;
-        this.vocalNotchMid.Q.value = 0.85;
-        this.vocalNotchMid.gain.setTargetAtTime(midNotchDb, now, 0.03);
+      if (isMuteOriginal) {
+        this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
+        this.midSideCancellerGain.gain.setTargetAtTime(0.0, now, 0.04);
+        this.videoGainNode.gain.setTargetAtTime(0.0, now, 0.04);
+      } else {
+        const midNotchDb = speakingNow ? -30 : -8;
+        const lowNotchDb = speakingNow ? -24 : -4;
+        const highNotchDb = speakingNow ? -24 : -4;
+        const centerBedTarget = speakingNow ? 0.12 : 0.42;
+
+        if (this.vocalNotchMid) {
+          this.vocalNotchMid.frequency.value = 1100;
+          this.vocalNotchMid.Q.value = 0.7;
+          this.vocalNotchMid.gain.setTargetAtTime(midNotchDb, now, 0.03);
+        }
+        if (this.vocalNotchLow) {
+          this.vocalNotchLow.frequency.value = 420;
+          this.vocalNotchLow.Q.value = 0.9;
+          this.vocalNotchLow.gain.setTargetAtTime(lowNotchDb, now, 0.03);
+        }
+        if (this.vocalNotchHigh) {
+          this.vocalNotchHigh.frequency.value = 2500;
+          this.vocalNotchHigh.Q.value = 0.85;
+          this.vocalNotchHigh.gain.setTargetAtTime(highNotchDb, now, 0.03);
+        }
+        if (this.notchedCenterBedGain) {
+          this.notchedCenterBedGain.gain.setTargetAtTime(centerBedTarget, now, 0.04);
+        }
+        this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
+        this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.04);
+        this.videoGainNode.gain.setTargetAtTime(0.95, now, 0.05);
       }
-      if (this.vocalNotchLow) this.vocalNotchLow.gain.setTargetAtTime(sideNotchDb, now, 0.03);
-      if (this.vocalNotchHigh) this.vocalNotchHigh.gain.setTargetAtTime(sideNotchDb, now, 0.03);
-      this.midSideDryGain.gain.setTargetAtTime(0.0, now, 0.04);
-      this.midSideCancellerGain.gain.setTargetAtTime(1.0, now, 0.04);
-      this.videoGainNode.gain.setTargetAtTime(targetGain, now, 0.05);
-      // Lock attachedVideo.volume strictly at 1.0 (100%)
+      // Lock attachedVideo.volume strictly at 1.0 (100%) so WebAudio graph does clean vocal suppression
       try {
         this.attachedVideo.dataset.afpInternalDuck = '0';
         if (this.attachedVideo.muted) this.attachedVideo.muted = false;
         if (this.attachedVideo.volume < 0.99) this.attachedVideo.volume = 1.0;
       } catch {}
     } else {
-      // Non-CORS fallback: tag afpInternalDuck so visible slider stays at 100% while lowering foreign audio gently during speech
+      // Non-CORS fallback: keep original audio clearly audible in silent gaps and duck softly during speech
       try {
         this.attachedVideo.dataset.afpInternalDuck = '1';
         this.attachedVideo.muted = false;
-        this.attachedVideo.volume = speakingNow ? 0.14 : 0.36;
+        this.attachedVideo.volume = isMuteOriginal ? 0.0 : speakingNow ? 0.12 : 0.58;
       } catch {}
     }
   }
@@ -1928,6 +2073,14 @@ export class SubtitleVoiceEngine {
   }
 
   private stopCurrentSpeechOnly(): void {
+    if (this.duckHoldTimer) {
+      clearTimeout(this.duckHoldTimer);
+      this.duckHoldTimer = null;
+    }
+    if (this.pauseGapTimer) {
+      clearTimeout(this.pauseGapTimer);
+      this.pauseGapTimer = null;
+    }
     if (this.activeAudioEl) {
       try {
         this.activeAudioEl.onended = null;
@@ -2032,12 +2185,24 @@ export class SubtitleVoiceEngine {
       let profileId: ProfileId | null = null;
       let explicitGender: 'M' | 'F' | null = null;
 
-      // Strip [M]/[F]/[Male]/[Female] cues & lock gender
+      // Strip [Name], [M]/[F]/[Male]/[Female], (Woman)/(Man) cues & lock gender before speaking
       const tagMatch = text.match(/^\[(M[123]?|F[123]?|Male[123]?|Female[123]?)\]\s*(.+)$/i);
       if (tagMatch) {
         profileId = this.resolveTagToken(tagMatch[1]);
         explicitGender = tagMatch[1].toUpperCase().startsWith('M') ? 'M' : 'F';
         text = tagMatch[2].trim();
+      }
+      const parenGenderMatch = text.match(/^\((Woman|Lady|Female|Girl|Man|Boy|Male|Sir|Elder|Emperor|Empress)\)\s*(.+)$/i);
+      if (parenGenderMatch) {
+        const gTok = parenGenderMatch[1].toLowerCase();
+        explicitGender = /^(woman|lady|female|girl|empress)$/.test(gTok) ? 'F' : 'M';
+        text = parenGenderMatch[2].trim();
+      }
+      const bracketNameMatch = text.match(/^\[([A-Za-z][A-Za-z0-9 ._-]{1,22})\]\s*(.+)$/);
+      if (!profileId && bracketNameMatch) {
+        profileId = this.assignNamedProfile(bracketNameMatch[1], explicitGender);
+        explicitGender = CHARACTER_PROFILES[profileId].gender;
+        text = bracketNameMatch[2].trim();
       }
 
       const grammarGender = detectGrammarGenderFromText(text);
@@ -2087,8 +2252,12 @@ export class SubtitleVoiceEngine {
           let chosenGender =
             explicitGender || (idx === 0 ? liveAcousticGender || acousticAnalysis.gender : null);
           if (!chosenGender && addresseeCtx.addressedGender) {
-            // Conversational counterpart heuristic when line addresses Sir/Madam without self verb gender
             chosenGender = addresseeCtx.addressedGender === 'M' ? 'F' : 'M';
+          }
+          // Rolling speaker continuity for brief 1-2 word reaction cues close to the previous line
+          const wordCount = text.split(/\s+/).filter(Boolean).length;
+          if (!chosenGender && wordCount <= 2 && gapSincePrev <= 1.6 && this.lastDetectedGender) {
+            chosenGender = this.lastDetectedGender;
           }
 
           if (chosenGender === 'M') {
@@ -2118,6 +2287,12 @@ export class SubtitleVoiceEngine {
             profileId = PROFILE_ROTATION[this.lastUnlabeledProfileIdx];
           }
         }
+      }
+
+      if (explicitGender) {
+        this.lastDetectedGender = explicitGender;
+      } else if (profileId) {
+        this.lastDetectedGender = CHARACTER_PROFILES[profileId].gender;
       }
 
       // Clean all bracketed SFX, Hindi/Hinglish/English noise cues, and speaker labels before speaking
@@ -2257,33 +2432,65 @@ export class SubtitleVoiceEngine {
       turn.text.slice(0, 220)
     )}`;
 
-    const attempts: Array<(signal: AbortSignal) => Promise<Response>> = [
-      (signal) =>
-        fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: postPayload,
-          signal,
-        }),
-      (signal) => fetch(`/api/neural-tts?${qsBase.toString()}`, { signal }),
-      (signal) => fetch(`/api/neural-tts?${qsBase.toString()}&provider=gtx`, { signal }),
-      (signal) => fetch(`https://corsproxy.io/?${encodeURIComponent(gtxDirectUrl)}`, { signal }),
-      (signal) => fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(gtxDirectUrl)}`, { signal }),
-    ];
+    const edgeBlocked = Date.now() < this.edge403CooldownUntil;
+    const attempts: Array<{ isEdge: boolean; run: (signal: AbortSignal) => Promise<Response> }> = [];
+    if (!edgeBlocked) {
+      attempts.push(
+        {
+          isEdge: true,
+          run: (signal) =>
+            fetch('/api/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: postPayload,
+              signal,
+            }),
+        },
+        {
+          isEdge: true,
+          run: (signal) => fetch(`/api/neural-tts?${qsBase.toString()}`, { signal }),
+        }
+      );
+    }
+    attempts.push(
+      {
+        isEdge: false,
+        run: (signal) => fetch(`/api/neural-tts?${qsBase.toString()}&provider=gtx`, { signal }),
+      },
+      {
+        isEdge: false,
+        run: (signal) => fetch(`https://corsproxy.io/?${encodeURIComponent(gtxDirectUrl)}`, { signal }),
+      },
+      {
+        isEdge: false,
+        run: (signal) => fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(gtxDirectUrl)}`, { signal }),
+      }
+    );
 
-    for (const doFetch of attempts) {
+    let skipRemainingEdge = false;
+    for (const attempt of attempts) {
+      if (attempt.isEdge && skipRemainingEdge) continue;
       if (epoch !== this.generationId || !this.enabled) return null;
       const controller = new AbortController();
       this.activeAbortControllers.add(controller);
       const timer = setTimeout(() => controller.abort(), 4000);
       try {
-        const resp = await doFetch(controller.signal);
+        const resp = await attempt.run(controller.signal);
         clearTimeout(timer);
         if (epoch !== this.generationId) return null;
+        if (resp.status === 403 && attempt.isEdge) {
+          this.edge403CooldownUntil = Date.now() + 2 * 60 * 1000;
+          skipRemainingEdge = true;
+          continue;
+        }
         if (!resp.ok) continue;
         const arr = await resp.arrayBuffer();
         if (arr.byteLength > 0) {
           const providerHeader = (resp.headers.get('X-TTS-Provider') || '').toLowerCase();
+          const edgeStatusHeader = resp.headers.get('X-TTS-Edge-Status') || '';
+          if (edgeStatusHeader === '403') {
+            this.edge403CooldownUntil = Date.now() + 2 * 60 * 1000;
+          }
           return { bytes: arr, usedGtxFallback: providerHeader === 'gtx' };
         }
       } catch {
@@ -2451,8 +2658,9 @@ export class SubtitleVoiceEngine {
     const cue = this.cues[cueIndex];
     if (!cue) return 1.5;
     const nextCue = cueIndex + 1 < this.cues.length ? this.cues[cueIndex + 1] : null;
-    const hardEnd = nextCue ? Math.min(cue.end, nextCue.start) : cue.end;
-    return Math.max(1.2, hardEnd - cue.start);
+    const cueWindow = (cue.end - cue.start) + 0.35;
+    const slot = nextCue ? Math.min(nextCue.start - cue.start - 0.04, cueWindow) : cueWindow;
+    return Math.max(0.85, slot);
   }
 
   private enqueueCue(cueIndex: number): void {
@@ -2590,8 +2798,13 @@ export class SubtitleVoiceEngine {
     if (gen === this.generationId) {
       this.isSpeaking = false;
       if (this.turnQueue.length > 0 && this.enabled) {
-        const pauseGapMs = Math.max(40, Math.round(90 / Math.max(0.5, this.videoPlaybackRate)));
-        await new Promise<void>((r) => setTimeout(r, pauseGapMs));
+        const pauseGapMs = Math.max(35, Math.round(70 / Math.max(0.5, this.videoPlaybackRate)));
+        await new Promise<void>((r) => {
+          this.pauseGapTimer = setTimeout(() => {
+            this.pauseGapTimer = null;
+            r();
+          }, pauseGapMs);
+        });
         if (this.enabled && gen === this.generationId) {
           void this.drainQueue();
         }
@@ -2618,7 +2831,7 @@ export class SubtitleVoiceEngine {
       }
 
       const naturalTtsDur = entry.buffer?.duration || 2.2;
-      const baseLipSyncRate = Math.min(1.18, Math.max(0.95, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
+      const baseLipSyncRate = Math.min(1.22, Math.max(1.0, naturalTtsDur / Math.max(0.75, cueDuration)));
       const videoRate = Math.max(0.5, Math.min(2.0, this.attachedVideo?.playbackRate || this.videoPlaybackRate || 1.0));
       const effectiveVoiceRate = Math.min(2.4, Math.max(0.5, baseLipSyncRate * videoRate));
 
@@ -2736,70 +2949,48 @@ export class SubtitleVoiceEngine {
 
         const profile = CHARACTER_PROFILES[turn.profileId];
         const naturalTtsDur = buffer.duration || 2.2;
-        const baseLipSyncRate = Math.min(1.18, Math.max(0.95, naturalTtsDur / Math.max(0.85, cueDuration * 0.92)));
+        const baseLipSyncRate = Math.min(1.22, Math.max(1.0, naturalTtsDur / Math.max(0.75, cueDuration)));
         const videoRate = Math.max(0.5, Math.min(2.0, this.attachedVideo?.playbackRate || this.videoPlaybackRate || 1.0));
         const effectiveRate = Math.min(2.4, Math.max(0.5, baseLipSyncRate * videoRate));
-
-        const isGtxMaleShift = usedGtxFallback && profile.gender === 'M';
-        const isGtxDeepShift =
-          usedGtxFallback &&
-          (turn.profileId === 'Deep_Male_Char' ||
-            turn.profileId === 'Emperor' ||
-            turn.profileId === 'SUPPORT_MALE_AUTHORITY' ||
-            this.voicePersona === 'deep_male');
-        const isYouthOrChild =
-          turn.profileId === 'Child_Char' ||
-          turn.profileId === 'SUPPORT_FEMALE_YOUTH' ||
-          this.voicePersona === 'child';
 
         this.activeBaseLipSyncRate = baseLipSyncRate;
         source.playbackRate.value = effectiveRate;
 
         if (typeof source.detune !== 'undefined') {
-          const emotionCents = Math.round((turn.pitchMult - 1) * 90);
-          const personaDetune = isGtxDeepShift
-            ? -140
-            : isGtxMaleShift
-            ? -90
-            : isYouthOrChild
-            ? usedGtxFallback
-              ? 85
-              : 55
-            : Math.max(-90, Math.min(65, profile.detuneCents));
+          const emotionCents = Math.round((turn.pitchMult - 1) * 45);
+          const personaDetune = Math.max(-28, Math.min(28, profile.detuneCents));
           source.detune.value = personaDetune + emotionCents;
         }
 
         const itemGain = ctx.createGain();
-        itemGain.gain.value = Math.min(1.38, turn.volumeMult);
+        itemGain.gain.value = Math.min(1.28, turn.volumeMult);
 
-        if (isGtxMaleShift || isGtxDeepShift || turn.profileId === 'Emperor' || turn.profileId === 'SUPPORT_MALE_AUTHORITY') {
-          const maleFormantShelf = ctx.createBiquadFilter();
-          maleFormantShelf.type = 'lowshelf';
-          maleFormantShelf.frequency.value =
-            isGtxDeepShift || turn.profileId === 'Emperor' || turn.profileId === 'SUPPORT_MALE_AUTHORITY' ? 145 : 165;
-          maleFormantShelf.gain.value =
-            isGtxDeepShift || turn.profileId === 'Emperor' || turn.profileId === 'SUPPORT_MALE_AUTHORITY' ? 5 : 3.5;
-          source.connect(maleFormantShelf);
-          maleFormantShelf.connect(itemGain);
-          itemGain.connect(gain);
-        } else if (isYouthOrChild) {
-          const childWarmth = ctx.createBiquadFilter();
-          childWarmth.type = 'peaking';
-          childWarmth.frequency.value = 420;
-          childWarmth.Q.value = 0.9;
-          childWarmth.gain.value = 2.8;
-          const childSoften = ctx.createBiquadFilter();
-          childSoften.type = 'highshelf';
-          childSoften.frequency.value = 5200;
-          childSoften.gain.value = -2.5;
-          source.connect(childWarmth);
-          childWarmth.connect(childSoften);
-          childSoften.connect(itemGain);
-          itemGain.connect(gain);
-        } else {
-          source.connect(itemGain);
-          itemGain.connect(gain);
-        }
+        // Universal Medium Vocal Polish (clean, crisp, non-muddy broadcast chain):
+        // High-pass 105 Hz -> Subtle presence peak 2800 Hz (+1.8 dB, Q=1.0) -> Gentle DynamicsCompressor
+        const highPass = ctx.createBiquadFilter();
+        highPass.type = 'highpass';
+        highPass.frequency.value = 105;
+        highPass.Q.value = 0.7;
+
+        const presencePeak = ctx.createBiquadFilter();
+        presencePeak.type = 'peaking';
+        presencePeak.frequency.value = 2800;
+        presencePeak.Q.value = 1.0;
+        presencePeak.gain.value = 1.8;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -20;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 3;
+        compressor.attack.value = 0.008;
+        compressor.release.value = 0.14;
+
+        source.connect(highPass);
+        highPass.connect(presencePeak);
+        presencePeak.connect(compressor);
+        compressor.connect(itemGain);
+        itemGain.connect(gain);
+
         this.activeSource = source;
         this.activeSpeechStartedAtMs = Date.now();
         this.activeSpeechExpectedMs = Math.max(400, (naturalTtsDur / effectiveRate) * 1000);
@@ -2813,6 +3004,9 @@ export class SubtitleVoiceEngine {
           this.activeSpeechExpectedMs = 0;
           try {
             source.disconnect();
+            highPass.disconnect();
+            presencePeak.disconnect();
+            compressor.disconnect();
             itemGain.disconnect();
           } catch {}
           resolve();

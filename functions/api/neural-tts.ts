@@ -80,50 +80,182 @@ async function generateSecMsGecWeb(): Promise<string> {
     .toUpperCase();
 }
 
+const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
+  // Indian & South Asian (native + script-matched Indian Neural voices)
+  hi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hinglish: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  anp: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  awa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bjk: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bho: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  brx: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bns: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hne: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  doi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  gbm: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  gon: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bgc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hoc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  xnr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  kfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  kru: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  mag: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  mai: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  mwr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  unr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  sck: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  pah: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  pa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  raj: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  sa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  sat: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  wbr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  'en-in': { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
+  kha: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
+  lus: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
+  as: { male: 'as-IN-PriyomNeural', female: 'as-IN-YashicaNeural' },
+  bn: { male: 'bn-IN-BashkarNeural', female: 'bn-IN-TanishaaNeural' },
+  trp: { male: 'bn-IN-BashkarNeural', female: 'bn-IN-TanishaaNeural' },
+  'mni-mtei': { male: 'bn-IN-BashkarNeural', female: 'bn-IN-TanishaaNeural' },
+  gu: { male: 'gu-IN-NiranjanNeural', female: 'gu-IN-DhwaniNeural' },
+  kn: { male: 'kn-IN-GaganNeural', female: 'kn-IN-SapnaNeural' },
+  tcy: { male: 'kn-IN-GaganNeural', female: 'kn-IN-SapnaNeural' },
+  ml: { male: 'ml-IN-MidhunNeural', female: 'ml-IN-SobhanaNeural' },
+  mr: { male: 'mr-IN-ManoharNeural', female: 'mr-IN-AarohiNeural' },
+  gom: { male: 'mr-IN-ManoharNeural', female: 'mr-IN-AarohiNeural' },
+  ne: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
+  new: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
+  or: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  si: { male: 'si-LK-SameeraNeural', female: 'si-LK-ThiliniNeural' },
+  ta: { male: 'ta-IN-ValluvarNeural', female: 'ta-IN-PallaviNeural' },
+  te: { male: 'te-IN-MohanNeural', female: 'te-IN-ShrutiNeural' },
+  ur: { male: 'ur-IN-SalmanNeural', female: 'ur-PK-UzmaNeural' },
+  ks: { male: 'ur-IN-SalmanNeural', female: 'ur-IN-GulNeural' },
+  'pa-arab': { male: 'ur-PK-AsadNeural', female: 'ur-PK-UzmaNeural' },
+  sd: { male: 'ur-PK-AsadNeural', female: 'ur-PK-UzmaNeural' },
+  // Global Neural Voices
+  af: { male: 'af-ZA-WillemNeural', female: 'af-ZA-AdriNeural' },
+  sq: { male: 'sq-AL-IlirNeural', female: 'sq-AL-AnilaNeural' },
+  am: { male: 'am-ET-AmehaNeural', female: 'am-ET-MekdesNeural' },
+  ar: { male: 'ar-SA-HamedNeural', female: 'ar-SA-ZariyahNeural' },
+  az: { male: 'az-AZ-BabekNeural', female: 'az-AZ-BanuNeural' },
+  bg: { male: 'bg-BG-BorislavNeural', female: 'bg-BG-KalinaNeural' },
+  my: { male: 'my-MM-ThihaNeural', female: 'my-MM-NilarNeural' },
+  yue: { male: 'zh-HK-WanLungNeural', female: 'zh-HK-HiuMaanNeural' },
+  ca: { male: 'ca-ES-EnricNeural', female: 'ca-ES-JoanaNeural' },
+  ceb: { male: 'fil-PH-AngeloNeural', female: 'fil-PH-BlessicaNeural' },
+  'zh-cn': { male: 'zh-CN-YunxiNeural', female: 'zh-CN-XiaoxiaoNeural' },
+  'zh-tw': { male: 'zh-TW-YunJheNeural', female: 'zh-TW-HsiaoChenNeural' },
+  zh: { male: 'zh-CN-YunxiNeural', female: 'zh-CN-XiaoxiaoNeural' },
+  hr: { male: 'hr-HR-SreckoNeural', female: 'hr-HR-GabrijelaNeural' },
+  cs: { male: 'cs-CZ-AntoninNeural', female: 'cs-CZ-VlastaNeural' },
+  da: { male: 'da-DK-JeppeNeural', female: 'da-DK-ChristelNeural' },
+  nl: { male: 'nl-NL-MaartenNeural', female: 'nl-NL-ColetteNeural' },
+  en: { male: 'en-US-AndrewNeural', female: 'en-US-AriaNeural' },
+  et: { male: 'et-EE-KertNeural', female: 'et-EE-AnuNeural' },
+  tl: { male: 'fil-PH-AngeloNeural', female: 'fil-PH-BlessicaNeural' },
+  fil: { male: 'fil-PH-AngeloNeural', female: 'fil-PH-BlessicaNeural' },
+  fi: { male: 'fi-FI-HarriNeural', female: 'fi-FI-NooraNeural' },
+  fr: { male: 'fr-FR-HenriNeural', female: 'fr-FR-DeniseNeural' },
+  gl: { male: 'gl-ES-RoiNeural', female: 'gl-ES-SabelaNeural' },
+  ka: { male: 'ka-GE-GiorgiNeural', female: 'ka-GE-EkaNeural' },
+  de: { male: 'de-DE-ConradNeural', female: 'de-DE-KatjaNeural' },
+  el: { male: 'el-GR-NestorasNeural', female: 'el-GR-AthinaNeural' },
+  he: { male: 'he-IL-AvriNeural', female: 'he-IL-HilaNeural' },
+  iw: { male: 'he-IL-AvriNeural', female: 'he-IL-HilaNeural' },
+  hu: { male: 'hu-HU-TamasNeural', female: 'hu-HU-NoemiNeural' },
+  is: { male: 'is-IS-GunnarNeural', female: 'is-IS-GudrunNeural' },
+  id: { male: 'id-ID-ArdiNeural', female: 'id-ID-GadisNeural' },
+  ga: { male: 'ga-IE-ColmNeural', female: 'ga-IE-OrlaNeural' },
+  it: { male: 'it-IT-DiegoNeural', female: 'it-IT-ElsaNeural' },
+  ja: { male: 'ja-JP-KeitaNeural', female: 'ja-JP-NanamiNeural' },
+  jw: { male: 'jv-ID-DimasNeural', female: 'jv-ID-SitiNeural' },
+  jv: { male: 'jv-ID-DimasNeural', female: 'jv-ID-SitiNeural' },
+  kk: { male: 'kk-KZ-DauletNeural', female: 'kk-KZ-AigulNeural' },
+  km: { male: 'km-KH-PisethNeural', female: 'km-KH-SreymomNeural' },
+  ko: { male: 'ko-KR-InJoonNeural', female: 'ko-KR-SunHiNeural' },
+  lo: { male: 'lo-LA-ChanthavongNeural', female: 'lo-LA-KeomanyNeural' },
+  lv: { male: 'lv-LV-NilsNeural', female: 'lv-LV-EveritaNeural' },
+  lt: { male: 'lt-LT-LeonasNeural', female: 'lt-LT-OnaNeural' },
+  mk: { male: 'mk-MK-AleksandarNeural', female: 'mk-MK-MarijaNeural' },
+  ms: { male: 'ms-MY-OsmanNeural', female: 'ms-MY-YasminNeural' },
+  mt: { male: 'mt-MT-JosephNeural', female: 'mt-MT-GraceNeural' },
+  mn: { male: 'mn-MN-BataaNeural', female: 'mn-MN-YesuiNeural' },
+  no: { male: 'nb-NO-FinnNeural', female: 'nb-NO-PernilleNeural' },
+  nb: { male: 'nb-NO-FinnNeural', female: 'nb-NO-PernilleNeural' },
+  ps: { male: 'ps-AF-GulNawazNeural', female: 'ps-AF-LatifaNeural' },
+  fa: { male: 'fa-IR-FaridNeural', female: 'fa-IR-DilaraNeural' },
+  pl: { male: 'pl-PL-MarekNeural', female: 'pl-PL-ZofiaNeural' },
+  pt: { male: 'pt-BR-AntonioNeural', female: 'pt-BR-FranciscaNeural' },
+  ro: { male: 'ro-RO-EmilNeural', female: 'ro-RO-AlinaNeural' },
+  ru: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  sr: { male: 'sr-RS-NicholasNeural', female: 'sr-RS-SophieNeural' },
+  sk: { male: 'sk-SK-LukasNeural', female: 'sk-SK-ViktoriaNeural' },
+  sl: { male: 'sl-SI-RokNeural', female: 'sl-SI-PetraNeural' },
+  so: { male: 'so-SO-MuuseNeural', female: 'so-SO-UbaxNeural' },
+  es: { male: 'es-ES-AlvaroNeural', female: 'es-ES-ElviraNeural' },
+  su: { male: 'su-ID-JajangNeural', female: 'su-ID-TutiNeural' },
+  sw: { male: 'sw-KE-RafikiNeural', female: 'sw-KE-ZuriNeural' },
+  sv: { male: 'sv-SE-MattiasNeural', female: 'sv-SE-SofieNeural' },
+  th: { male: 'th-TH-NiwatNeural', female: 'th-TH-PremwadeeNeural' },
+  tr: { male: 'tr-TR-AhmetNeural', female: 'tr-TR-EmelNeural' },
+  uk: { male: 'uk-UA-OstapNeural', female: 'uk-UA-PolinaNeural' },
+  uz: { male: 'uz-UZ-SardorNeural', female: 'uz-UZ-MadinaNeural' },
+  vi: { male: 'vi-VN-NamMinhNeural', female: 'vi-VN-HoaiMyNeural' },
+  cy: { male: 'cy-GB-AledNeural', female: 'cy-GB-NiaNeural' },
+  zu: { male: 'zu-ZA-ThembaNeural', female: 'zu-ZA-ThandoNeural' },
+  // Regional fallback bindings for Edge Neural when native Edge voice unavailable
+  hy: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  eu: { male: 'es-ES-AlvaroNeural', female: 'es-ES-ElviraNeural' },
+  be: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  bs: { male: 'hr-HR-SreckoNeural', female: 'hr-HR-GabrijelaNeural' },
+  ha: { male: 'en-NG-AbeoNeural', female: 'en-NG-EzinneNeural' },
+  ig: { male: 'en-NG-AbeoNeural', female: 'en-NG-EzinneNeural' },
+  yo: { male: 'en-NG-AbeoNeural', female: 'en-NG-EzinneNeural' },
+  hmn: { male: 'en-US-AndrewNeural', female: 'en-US-AriaNeural' },
+  ku: { male: 'tr-TR-AhmetNeural', female: 'tr-TR-EmelNeural' },
+  ky: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  lb: { male: 'de-DE-ConradNeural', female: 'de-DE-KatjaNeural' },
+  mi: { male: 'en-NZ-MitchellNeural', female: 'en-NZ-MollyNeural' },
+  tg: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  tk: { male: 'tr-TR-AhmetNeural', female: 'tr-TR-EmelNeural' },
+};
+
+const ALLOWED_NEURAL_VOICES = new Set<string>([
+  ...Object.values(NEURAL_VOICE_BY_LANG).flatMap((v) => [v.male, v.female]),
+  'as-IN-PriyomNeural',
+  'as-IN-YashicaNeural',
+  'en-US-GuyNeural',
+  'en-US-JennyNeural',
+  'ko-KR-HyunsuNeural',
+  'bn-BD-PradeepNeural',
+  'bn-BD-NabanitaNeural',
+  'zh-CN-YunjianNeural',
+  'zh-CN-XiaoyiNeural',
+  'ur-IN-GulNeural',
+]);
+
 function resolveNeuralVoice(lang: string, gender: 'male' | 'female', requestedVoice?: string): string {
-  const allowed = new Set([
-    'hi-IN-SwaraNeural',
-    'hi-IN-MadhurNeural',
-    'en-IN-NeerjaNeural',
-    'en-IN-PrabhatNeural',
-    'ur-IN-SalmanNeural',
-    'ur-PK-UzmaNeural',
-    'ur-PK-AsadNeural',
-    'ko-KR-SunHiNeural',
-    'ko-KR-InJoonNeural',
-    'bn-IN-TanishaaNeural',
-    'bn-IN-BashkarNeural',
-    'ta-IN-PallaviNeural',
-    'ta-IN-ValluvarNeural',
-    'te-IN-ShrutiNeural',
-    'te-IN-MohanNeural',
-    'mr-IN-AarohiNeural',
-    'mr-IN-ManoharNeural',
-    'ja-JP-NanamiNeural',
-    'ja-JP-KeitaNeural',
-    'zh-CN-XiaoxiaoNeural',
-    'zh-CN-YunxiNeural',
-  ]);
-  if (requestedVoice && allowed.has(requestedVoice)) return requestedVoice;
-  const baseLang = (lang || 'hi').split('-')[0].toLowerCase();
-  if (baseLang === 'en') return gender === 'male' ? 'en-IN-PrabhatNeural' : 'en-IN-NeerjaNeural';
-  if (baseLang === 'ur') return gender === 'male' ? 'ur-IN-SalmanNeural' : 'ur-PK-UzmaNeural';
-  if (baseLang === 'ko') return gender === 'male' ? 'ko-KR-InJoonNeural' : 'ko-KR-SunHiNeural';
-  if (baseLang === 'bn') return gender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
-  if (baseLang === 'ta') return gender === 'male' ? 'ta-IN-ValluvarNeural' : 'ta-IN-PallaviNeural';
-  if (baseLang === 'te') return gender === 'male' ? 'te-IN-MohanNeural' : 'te-IN-ShrutiNeural';
-  if (baseLang === 'mr') return gender === 'male' ? 'mr-IN-ManoharNeural' : 'mr-IN-AarohiNeural';
-  if (baseLang === 'ja') return gender === 'male' ? 'ja-JP-KeitaNeural' : 'ja-JP-NanamiNeural';
-  if (baseLang === 'zh') return gender === 'male' ? 'zh-CN-YunxiNeural' : 'zh-CN-XiaoxiaoNeural';
+  if (requestedVoice && ALLOWED_NEURAL_VOICES.has(requestedVoice)) return requestedVoice;
+  const fullLower = (lang || 'hi').trim().toLowerCase();
+  const baseLang = fullLower.split('-')[0];
+  const hit = NEURAL_VOICE_BY_LANG[fullLower] || NEURAL_VOICE_BY_LANG[baseLang];
+  if (hit) return gender === 'male' ? hit.male : hit.female;
   return gender === 'male' ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
 }
+
+let edge403CooldownUntilMs = 0;
 
 async function synthesizeEdgeCfWorker(
   text: string,
   voice: string,
   ratePct: string,
   pitchHz: string
-): Promise<Uint8Array | null> {
+): Promise<{ bytes: Uint8Array | null; status: number }> {
+  if (Date.now() < edge403CooldownUntilMs) {
+    return { bytes: null, status: 403 };
+  }
   try {
     const requestId = (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/-/g, '').slice(0, 32);
     const secMsGec = await generateSecMsGecWeb();
@@ -140,11 +272,16 @@ async function synthesizeEdgeCfWorker(
       },
     });
 
+    if (resp.status === 403) {
+      edge403CooldownUntilMs = Date.now() + 5 * 60 * 1000;
+      return { bytes: null, status: 403 };
+    }
+
     const ws = (resp as unknown as { webSocket?: WebSocket & { accept?: () => void } }).webSocket;
-    if (!ws || typeof ws.accept !== 'function') return null;
+    if (!ws || typeof ws.accept !== 'function') return { bytes: null, status: resp.status || 502 };
     ws.accept();
 
-    return await new Promise<Uint8Array | null>((resolve) => {
+    const audioOut = await new Promise<Uint8Array | null>((resolve) => {
       const audioParts: Uint8Array[] = [];
       let done = false;
       const timer = setTimeout(() => {
@@ -213,8 +350,9 @@ async function synthesizeEdgeCfWorker(
         `X-RequestId:${requestId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${ts}\r\nPath:ssml\r\n\r\n${ssml}`
       );
     });
+    return { bytes: audioOut, status: audioOut ? 200 : 502 };
   } catch {
-    return null;
+    return { bytes: null, status: 502 };
   }
 }
 
@@ -255,7 +393,7 @@ export async function onRequestOptions(): Promise<Response> {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Expose-Headers': 'X-TTS-Provider, X-TTS-Voice',
+      'Access-Control-Expose-Headers': 'X-TTS-Provider, X-TTS-Voice, X-TTS-Edge-Status',
     },
   });
 }
@@ -359,18 +497,49 @@ async function handleTtsRequest(request: Request): Promise<Response> {
 
     let audioBytes: Uint8Array | null = null;
     let usedProvider = 'edge';
+    let usedVoice = voice;
+    let edgeStatus = 0;
 
     if (providerForce !== 'gtx') {
-      audioBytes = await synthesizeEdgeCfWorker(cleanText, voice, ratePct, pitchHz);
+      const edgeRes = await synthesizeEdgeCfWorker(cleanText, voice, ratePct, pitchHz);
+      audioBytes = edgeRes.bytes;
+      edgeStatus = edgeRes.status;
+      if ((!audioBytes || audioBytes.byteLength === 0) && edgeStatus !== 403 && voice.startsWith('as-IN-')) {
+        const backupVoice = resolvedGender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
+        const backupRes = await synthesizeEdgeCfWorker(cleanText, backupVoice, ratePct, pitchHz);
+        if (backupRes.bytes && backupRes.bytes.byteLength > 0) {
+          audioBytes = backupRes.bytes;
+          usedVoice = backupVoice;
+        }
+        edgeStatus = backupRes.status;
+      }
     }
 
     if (!audioBytes || audioBytes.byteLength === 0) {
       usedProvider = 'gtx';
-      const baseLang = rawLang.split('-')[0].toLowerCase();
-      const tl = rawLang.toLowerCase().startsWith('zh')
+      const fullLower = rawLang.trim().toLowerCase();
+      const baseLang = fullLower.split('-')[0];
+      const HI_FALLBACK_DIALECTS = new Set([
+        'hi', 'hinglish', 'anp', 'awa', 'bfy', 'bjk', 'bho', 'brx', 'bns', 'hne', 'doi',
+        'gbm', 'gon', 'bgc', 'hoc', 'xnr', 'kfy', 'kru', 'mag', 'mai', 'mwr', 'unr',
+        'sck', 'pah', 'raj', 'sa', 'sat', 'wbr', 'ks', 'or',
+      ]);
+      const tl = fullLower.startsWith('zh-tw')
+        ? 'zh-TW'
+        : fullLower.startsWith('zh')
         ? 'zh-CN'
-        : baseLang === 'mai' || baseLang === 'bho' || baseLang === 'hinglish'
+        : HI_FALLBACK_DIALECTS.has(fullLower) || HI_FALLBACK_DIALECTS.has(baseLang)
         ? 'hi'
+        : baseLang === 'as' || fullLower === 'trp' || fullLower === 'mni-mtei'
+        ? 'bn'
+        : fullLower === 'new'
+        ? 'ne'
+        : fullLower === 'tcy'
+        ? 'kn'
+        : fullLower === 'pa-arab' || fullLower === 'sd'
+        ? 'ur'
+        : fullLower === 'kha' || fullLower === 'lus' || fullLower === 'en-in'
+        ? 'en'
         : baseLang || 'hi';
       const ttsspeed = clampedRate >= 1.1 ? '1.0' : clampedRate <= 0.88 ? '0.88' : '0.96';
       audioBytes = await synthesizeGtxChunked(cleanText, tl, ttsspeed);
@@ -388,11 +557,12 @@ async function handleTtsRequest(request: Request): Promise<Response> {
       headers: {
         'Content-Type': 'audio/mpeg',
         'X-TTS-Provider': usedProvider,
-        'X-TTS-Voice': voice,
+        'X-TTS-Voice': usedVoice,
         'X-TTS-Persona': `${rawPersona}:${resolvedGender}:${clampedPitch.toFixed(2)}`,
         'X-TTS-Emotion': rawEmotion,
+        ...(edgeStatus ? { 'X-TTS-Edge-Status': String(edgeStatus) } : {}),
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Expose-Headers': 'X-TTS-Provider, X-TTS-Voice, X-TTS-Persona, X-TTS-Emotion',
+        'Access-Control-Expose-Headers': 'X-TTS-Provider, X-TTS-Voice, X-TTS-Persona, X-TTS-Emotion, X-TTS-Edge-Status',
         'Cache-Control': 'public, max-age=3600',
       },
     });

@@ -28,7 +28,147 @@ const SEC_MS_GEC_VERSION = `1-${CHROMIUM_FULL_VERSION}`;
 const EDGE_WS_BASE =
   'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
 
-const ALLOWED_VOICES = new Set([
+const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
+  hi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hinglish: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  anp: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  awa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bjk: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bho: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  brx: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bns: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hne: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  doi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  gbm: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  gon: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  bgc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hoc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  xnr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  kfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  kru: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  mag: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  mai: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  mwr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  unr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  sck: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  pah: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  pa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  raj: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  sa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  sat: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  wbr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  'en-in': { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
+  kha: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
+  lus: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
+  as: { male: 'as-IN-PriyomNeural', female: 'as-IN-YashicaNeural' },
+  bn: { male: 'bn-IN-BashkarNeural', female: 'bn-IN-TanishaaNeural' },
+  trp: { male: 'bn-IN-BashkarNeural', female: 'bn-IN-TanishaaNeural' },
+  'mni-mtei': { male: 'bn-IN-BashkarNeural', female: 'bn-IN-TanishaaNeural' },
+  gu: { male: 'gu-IN-NiranjanNeural', female: 'gu-IN-DhwaniNeural' },
+  kn: { male: 'kn-IN-GaganNeural', female: 'kn-IN-SapnaNeural' },
+  tcy: { male: 'kn-IN-GaganNeural', female: 'kn-IN-SapnaNeural' },
+  ml: { male: 'ml-IN-MidhunNeural', female: 'ml-IN-SobhanaNeural' },
+  mr: { male: 'mr-IN-ManoharNeural', female: 'mr-IN-AarohiNeural' },
+  gom: { male: 'mr-IN-ManoharNeural', female: 'mr-IN-AarohiNeural' },
+  ne: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
+  new: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
+  or: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  si: { male: 'si-LK-SameeraNeural', female: 'si-LK-ThiliniNeural' },
+  ta: { male: 'ta-IN-ValluvarNeural', female: 'ta-IN-PallaviNeural' },
+  te: { male: 'te-IN-MohanNeural', female: 'te-IN-ShrutiNeural' },
+  ur: { male: 'ur-IN-SalmanNeural', female: 'ur-PK-UzmaNeural' },
+  ks: { male: 'ur-IN-SalmanNeural', female: 'ur-IN-GulNeural' },
+  'pa-arab': { male: 'ur-PK-AsadNeural', female: 'ur-PK-UzmaNeural' },
+  sd: { male: 'ur-PK-AsadNeural', female: 'ur-PK-UzmaNeural' },
+  af: { male: 'af-ZA-WillemNeural', female: 'af-ZA-AdriNeural' },
+  sq: { male: 'sq-AL-IlirNeural', female: 'sq-AL-AnilaNeural' },
+  am: { male: 'am-ET-AmehaNeural', female: 'am-ET-MekdesNeural' },
+  ar: { male: 'ar-SA-HamedNeural', female: 'ar-SA-ZariyahNeural' },
+  az: { male: 'az-AZ-BabekNeural', female: 'az-AZ-BanuNeural' },
+  bg: { male: 'bg-BG-BorislavNeural', female: 'bg-BG-KalinaNeural' },
+  my: { male: 'my-MM-ThihaNeural', female: 'my-MM-NilarNeural' },
+  yue: { male: 'zh-HK-WanLungNeural', female: 'zh-HK-HiuMaanNeural' },
+  ca: { male: 'ca-ES-EnricNeural', female: 'ca-ES-JoanaNeural' },
+  ceb: { male: 'fil-PH-AngeloNeural', female: 'fil-PH-BlessicaNeural' },
+  'zh-cn': { male: 'zh-CN-YunxiNeural', female: 'zh-CN-XiaoxiaoNeural' },
+  'zh-tw': { male: 'zh-TW-YunJheNeural', female: 'zh-TW-HsiaoChenNeural' },
+  zh: { male: 'zh-CN-YunxiNeural', female: 'zh-CN-XiaoxiaoNeural' },
+  hr: { male: 'hr-HR-SreckoNeural', female: 'hr-HR-GabrijelaNeural' },
+  cs: { male: 'cs-CZ-AntoninNeural', female: 'cs-CZ-VlastaNeural' },
+  da: { male: 'da-DK-JeppeNeural', female: 'da-DK-ChristelNeural' },
+  nl: { male: 'nl-NL-MaartenNeural', female: 'nl-NL-ColetteNeural' },
+  en: { male: 'en-US-AndrewNeural', female: 'en-US-AriaNeural' },
+  et: { male: 'et-EE-KertNeural', female: 'et-EE-AnuNeural' },
+  tl: { male: 'fil-PH-AngeloNeural', female: 'fil-PH-BlessicaNeural' },
+  fil: { male: 'fil-PH-AngeloNeural', female: 'fil-PH-BlessicaNeural' },
+  fi: { male: 'fi-FI-HarriNeural', female: 'fi-FI-NooraNeural' },
+  fr: { male: 'fr-FR-HenriNeural', female: 'fr-FR-DeniseNeural' },
+  gl: { male: 'gl-ES-RoiNeural', female: 'gl-ES-SabelaNeural' },
+  ka: { male: 'ka-GE-GiorgiNeural', female: 'ka-GE-EkaNeural' },
+  de: { male: 'de-DE-ConradNeural', female: 'de-DE-KatjaNeural' },
+  el: { male: 'el-GR-NestorasNeural', female: 'el-GR-AthinaNeural' },
+  he: { male: 'he-IL-AvriNeural', female: 'he-IL-HilaNeural' },
+  iw: { male: 'he-IL-AvriNeural', female: 'he-IL-HilaNeural' },
+  hu: { male: 'hu-HU-TamasNeural', female: 'hu-HU-NoemiNeural' },
+  is: { male: 'is-IS-GunnarNeural', female: 'is-IS-GudrunNeural' },
+  id: { male: 'id-ID-ArdiNeural', female: 'id-ID-GadisNeural' },
+  ga: { male: 'ga-IE-ColmNeural', female: 'ga-IE-OrlaNeural' },
+  it: { male: 'it-IT-DiegoNeural', female: 'it-IT-ElsaNeural' },
+  ja: { male: 'ja-JP-KeitaNeural', female: 'ja-JP-NanamiNeural' },
+  jw: { male: 'jv-ID-DimasNeural', female: 'jv-ID-SitiNeural' },
+  jv: { male: 'jv-ID-DimasNeural', female: 'jv-ID-SitiNeural' },
+  kk: { male: 'kk-KZ-DauletNeural', female: 'kk-KZ-AigulNeural' },
+  km: { male: 'km-KH-PisethNeural', female: 'km-KH-SreymomNeural' },
+  ko: { male: 'ko-KR-InJoonNeural', female: 'ko-KR-SunHiNeural' },
+  lo: { male: 'lo-LA-ChanthavongNeural', female: 'lo-LA-KeomanyNeural' },
+  lv: { male: 'lv-LV-NilsNeural', female: 'lv-LV-EveritaNeural' },
+  lt: { male: 'lt-LT-LeonasNeural', female: 'lt-LT-OnaNeural' },
+  mk: { male: 'mk-MK-AleksandarNeural', female: 'mk-MK-MarijaNeural' },
+  ms: { male: 'ms-MY-OsmanNeural', female: 'ms-MY-YasminNeural' },
+  mt: { male: 'mt-MT-JosephNeural', female: 'mt-MT-GraceNeural' },
+  mn: { male: 'mn-MN-BataaNeural', female: 'mn-MN-YesuiNeural' },
+  no: { male: 'nb-NO-FinnNeural', female: 'nb-NO-PernilleNeural' },
+  nb: { male: 'nb-NO-FinnNeural', female: 'nb-NO-PernilleNeural' },
+  ps: { male: 'ps-AF-GulNawazNeural', female: 'ps-AF-LatifaNeural' },
+  fa: { male: 'fa-IR-FaridNeural', female: 'fa-IR-DilaraNeural' },
+  pl: { male: 'pl-PL-MarekNeural', female: 'pl-PL-ZofiaNeural' },
+  pt: { male: 'pt-BR-AntonioNeural', female: 'pt-BR-FranciscaNeural' },
+  ro: { male: 'ro-RO-EmilNeural', female: 'ro-RO-AlinaNeural' },
+  ru: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  sr: { male: 'sr-RS-NicholasNeural', female: 'sr-RS-SophieNeural' },
+  sk: { male: 'sk-SK-LukasNeural', female: 'sk-SK-ViktoriaNeural' },
+  sl: { male: 'sl-SI-RokNeural', female: 'sl-SI-PetraNeural' },
+  so: { male: 'so-SO-MuuseNeural', female: 'so-SO-UbaxNeural' },
+  es: { male: 'es-ES-AlvaroNeural', female: 'es-ES-ElviraNeural' },
+  su: { male: 'su-ID-JajangNeural', female: 'su-ID-TutiNeural' },
+  sw: { male: 'sw-KE-RafikiNeural', female: 'sw-KE-ZuriNeural' },
+  sv: { male: 'sv-SE-MattiasNeural', female: 'sv-SE-SofieNeural' },
+  th: { male: 'th-TH-NiwatNeural', female: 'th-TH-PremwadeeNeural' },
+  tr: { male: 'tr-TR-AhmetNeural', female: 'tr-TR-EmelNeural' },
+  uk: { male: 'uk-UA-OstapNeural', female: 'uk-UA-PolinaNeural' },
+  uz: { male: 'uz-UZ-SardorNeural', female: 'uz-UZ-MadinaNeural' },
+  vi: { male: 'vi-VN-NamMinhNeural', female: 'vi-VN-HoaiMyNeural' },
+  cy: { male: 'cy-GB-AledNeural', female: 'cy-GB-NiaNeural' },
+  zu: { male: 'zu-ZA-ThembaNeural', female: 'zu-ZA-ThandoNeural' },
+  hy: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  eu: { male: 'es-ES-AlvaroNeural', female: 'es-ES-ElviraNeural' },
+  be: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  bs: { male: 'hr-HR-SreckoNeural', female: 'hr-HR-GabrijelaNeural' },
+  ha: { male: 'en-NG-AbeoNeural', female: 'en-NG-EzinneNeural' },
+  ig: { male: 'en-NG-AbeoNeural', female: 'en-NG-EzinneNeural' },
+  yo: { male: 'en-NG-AbeoNeural', female: 'en-NG-EzinneNeural' },
+  hmn: { male: 'en-US-AndrewNeural', female: 'en-US-AriaNeural' },
+  ku: { male: 'tr-TR-AhmetNeural', female: 'tr-TR-EmelNeural' },
+  ky: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  lb: { male: 'de-DE-ConradNeural', female: 'de-DE-KatjaNeural' },
+  mi: { male: 'en-NZ-MitchellNeural', female: 'en-NZ-MollyNeural' },
+  tg: { male: 'ru-RU-DmitryNeural', female: 'ru-RU-SvetlanaNeural' },
+  tk: { male: 'tr-TR-AhmetNeural', female: 'tr-TR-EmelNeural' },
+};
+
+const ALLOWED_VOICES = new Set<string>([
+  ...Object.values(NEURAL_VOICE_BY_LANG).flatMap((v) => [v.male, v.female]),
   'hi-IN-MadhurNeural',
   'hi-IN-SwaraNeural',
   'en-IN-PrabhatNeural',
@@ -44,6 +184,8 @@ const ALLOWED_VOICES = new Set([
   'ur-PK-UzmaNeural',
   'ur-IN-SalmanNeural',
   'ur-IN-GulNeural',
+  'as-IN-PriyomNeural',
+  'as-IN-YashicaNeural',
   'bn-IN-BashkarNeural',
   'bn-IN-TanishaaNeural',
   'bn-BD-PradeepNeural',
@@ -178,12 +320,19 @@ function clampPitchHz(raw: unknown, fallback = '+0Hz'): string {
   return fallback;
 }
 
+let edge403CooldownUntil = 0;
+
 function synthesizeEdgeNeuralTts(
   text: string,
   voice: string,
   rate: string,
   pitch: string
 ): Promise<Buffer> {
+  if (Date.now() < edge403CooldownUntil) {
+    const err = new Error('Edge TTS 403 cooldown active') as Error & { statusCode?: number };
+    err.statusCode = 403;
+    return Promise.reject(err);
+  }
   return new Promise((resolve, reject) => {
     const requestId = crypto.randomBytes(16).toString('hex');
     const secMsGec = generateSecMsGec();
@@ -295,8 +444,25 @@ function synthesizeEdgeNeuralTts(
       }
     });
 
+    ws.on('unexpected-response', (_req, res) => {
+      const code = res.statusCode || 502;
+      if (code === 403) {
+        edge403CooldownUntil = Date.now() + 5 * 60 * 1000;
+      }
+      try {
+        res.resume();
+      } catch {}
+      const err = new Error(`Edge WS unexpected HTTP ${code}`) as Error & { statusCode?: number };
+      err.statusCode = code;
+      finishError(err);
+    });
+
     ws.on('error', (err) => {
-      finishError(err instanceof Error ? err : new Error('Edge WS error'));
+      const msg = err instanceof Error ? err.message : 'Edge WS error';
+      if (/\b403\b/.test(msg)) {
+        edge403CooldownUntil = Date.now() + 5 * 60 * 1000;
+      }
+      finishError(err instanceof Error ? err : new Error(msg));
     });
 
     ws.on('close', () => {
@@ -353,7 +519,9 @@ async function synthesizeGoogleGtxTts(text: string, lang: string): Promise<Buffe
     ? 'zh-CN'
     : base === 'mai' || base === 'bho' || base === 'hinglish'
       ? 'hi'
-      : base || 'hi';
+      : base === 'as' || base === 'trp' || base === 'mni'
+        ? 'bn'
+        : base || 'hi';
   const chunks = splitServerTtsChunks(text.slice(0, 600), 180);
   const bufs: Buffer[] = [];
   for (const chunk of chunks) {
@@ -1440,12 +1608,80 @@ async function startServer(): Promise<void> {
     }
   );
 
-  // 0. Server-side Subtitle / Caption Translation Proxy (/api/translate — supports GET & POST)
-  const handleTranslate = async (text: string, targetLang: string, res: Response) => {
+  // 0. Server-side Subtitle / Caption Translation Proxy (/api/translate — supports GET & POST + optional Gemini dialect)
+  const translateDialectWithGemini = async (
+    text: string,
+    dialectName: string
+  ): Promise<string | null> => {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+    const safeDialect = dialectName.replace(/[\r\n\t\u0000-\u001F]/g, ' ').trim().slice(0, 60);
+    if (!safeDialect) return null;
+    const expectedParts = text.includes('@@AFP@@')
+      ? text.split(/\s*@@\s*AFP\s*@@\s*/i).length
+      : 1;
+    const dialectModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+    const prompt =
+      `Translate the following drama subtitle text into natural, authentic, conversational ${safeDialect} ` +
+      `(using genuine ${safeDialect} vocabulary, grammar, and idiomatic expressions rather than generic standard language).\n` +
+      `CRITICAL RULES:\n` +
+      `1. Preserve every "@@AFP@@" separator verbatim in the exact same positions so the output has exactly ${expectedParts} segment(s).\n` +
+      `2. Return ONLY the translated subtitle text with no notes, labels, quotes, or markdown.\n\n` +
+      text.slice(0, 4500);
+
+    for (const model of dialectModels) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'aistudio-build' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.3, maxOutputTokens: 4096 },
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) continue;
+        const json = (await resp.json().catch(() => ({}))) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const out = (json?.candidates?.[0]?.content?.parts || [])
+          .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+          .join('')
+          .trim();
+        if (!out) continue;
+        if (expectedParts > 1) {
+          const outParts = out.split(/\s*@@\s*AFP\s*@@\s*/i);
+          if (outParts.length !== expectedParts) continue;
+        }
+        return out;
+      } catch {
+        clearTimeout(timer);
+      }
+    }
+    return null;
+  };
+
+  const handleTranslate = async (
+    text: string,
+    targetLang: string,
+    dialectName: string,
+    res: Response
+  ) => {
     try {
       if (!text || !targetLang) {
         res.status(400).json({ error: 'Missing text or targetLang' });
         return;
+      }
+      if (dialectName) {
+        const geminiOut = await translateDialectWithGemini(text, dialectName);
+        if (geminiOut) {
+          res.json({ ok: true, translatedText: geminiOut, provider: 'gemini', dialect: dialectName });
+          return;
+        }
       }
       const endpoint = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
         targetLang
@@ -1463,7 +1699,7 @@ async function startServer(): Promise<void> {
       const data = (await resp.json()) as unknown[];
       const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
       const translatedText = sentences.map((s) => (typeof s?.[0] === 'string' ? s[0] : '')).join('');
-      res.json({ ok: true, translatedText });
+      res.json({ ok: true, translatedText, provider: 'gtx' });
     } catch {
       res.status(500).json({ error: 'Translate proxy failed' });
     }
@@ -1472,14 +1708,16 @@ async function startServer(): Promise<void> {
   app.get('/api/translate', async (req: Request, res: Response) => {
     const text = typeof req.query.text === 'string' ? req.query.text : '';
     const targetLang = typeof req.query.targetLang === 'string' ? req.query.targetLang.trim() : '';
-    await handleTranslate(text, targetLang, res);
+    const dialectName = typeof req.query.dialectName === 'string' ? req.query.dialectName.trim() : '';
+    await handleTranslate(text, targetLang, dialectName, res);
   });
 
   app.post('/api/translate', async (req: Request, res: Response) => {
     const body = req.body || {};
     const text = typeof body.text === 'string' ? body.text : '';
     const targetLang = typeof body.targetLang === 'string' ? body.targetLang.trim() : '';
-    await handleTranslate(text, targetLang, res);
+    const dialectName = typeof body.dialectName === 'string' ? body.dialectName.trim() : '';
+    await handleTranslate(text, targetLang, dialectName, res);
   });
 
   // 0B. Telegram Group Message Controller Proxy (/api/telegram/manage — edit, pin, delete with multi-token failover)
@@ -1635,13 +1873,37 @@ async function startServer(): Promise<void> {
 
       let audioBuffer: Buffer | null = null;
       let ttsProvider: 'edge' | 'gtx' = 'edge';
-      if (!forceGtx) {
+      let usedVoice = requestedVoice;
+      let edgeStatus = 0;
+      if (!forceGtx && Date.now() >= edge403CooldownUntil) {
         try {
           audioBuffer = await synthesizeEdgeNeuralTts(cleanText, requestedVoice, rate, pitch);
           ttsProvider = 'edge';
-        } catch {
-          audioBuffer = null;
+          edgeStatus = 200;
+        } catch (err) {
+          const code = (err as { statusCode?: number })?.statusCode || 0;
+          const msg = err instanceof Error ? err.message : '';
+          edgeStatus = code || (/\b403\b/.test(msg) ? 403 : 502);
+          if (edgeStatus === 403) {
+            edge403CooldownUntil = Date.now() + 5 * 60 * 1000;
+          } else if (requestedVoice.startsWith('as-IN-')) {
+            const backupVoice = requestedVoice.includes('Priyom')
+              ? 'bn-IN-BashkarNeural'
+              : 'bn-IN-TanishaaNeural';
+            try {
+              audioBuffer = await synthesizeEdgeNeuralTts(cleanText, backupVoice, rate, pitch);
+              usedVoice = backupVoice;
+              ttsProvider = 'edge';
+              edgeStatus = 200;
+            } catch {
+              audioBuffer = null;
+            }
+          } else {
+            audioBuffer = null;
+          }
         }
+      } else if (!forceGtx) {
+        edgeStatus = 403;
       }
       if (!audioBuffer || audioBuffer.length === 0) {
         try {
@@ -1659,7 +1921,9 @@ async function startServer(): Promise<void> {
 
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('X-TTS-Provider', ttsProvider);
-      res.setHeader('Access-Control-Expose-Headers', 'X-TTS-Provider');
+      res.setHeader('X-TTS-Voice', usedVoice);
+      if (edgeStatus) res.setHeader('X-TTS-Edge-Status', String(edgeStatus));
+      res.setHeader('Access-Control-Expose-Headers', 'X-TTS-Provider, X-TTS-Voice, X-TTS-Edge-Status');
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.send(audioBuffer);
     } catch {
@@ -1694,17 +1958,11 @@ async function startServer(): Promise<void> {
             ? 'hi-IN-MadhurNeural'
             : 'hi-IN-SwaraNeural';
       if (!requestedVoice || !ALLOWED_VOICES.has(requestedVoice)) {
-        if (baseLang === 'en') voice = gender === 'male' ? 'en-IN-PrabhatNeural' : 'en-IN-NeerjaNeural';
-        else if (baseLang === 'ko') voice = gender === 'male' ? 'ko-KR-InJoonNeural' : 'ko-KR-SunHiNeural';
-        else if (baseLang === 'ur') voice = gender === 'male' ? 'ur-IN-SalmanNeural' : 'ur-PK-UzmaNeural';
-        else if (baseLang === 'bn') voice = gender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
-        else if (baseLang === 'ta') voice = gender === 'male' ? 'ta-IN-ValluvarNeural' : 'ta-IN-PallaviNeural';
-        else if (baseLang === 'te') voice = gender === 'male' ? 'te-IN-MohanNeural' : 'te-IN-ShrutiNeural';
-        else if (baseLang === 'mr') voice = gender === 'male' ? 'mr-IN-ManoharNeural' : 'mr-IN-AarohiNeural';
-        else if (baseLang === 'mai' || baseLang === 'bho' || baseLang === 'hinglish')
-          voice = gender === 'male' ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
-        else if (baseLang === 'ja') voice = gender === 'male' ? 'ja-JP-KeitaNeural' : 'ja-JP-NanamiNeural';
-        else if (baseLang === 'zh') voice = gender === 'male' ? 'zh-CN-YunxiNeural' : 'zh-CN-XiaoxiaoNeural';
+        const fullLower = lang.toLowerCase();
+        const hit = NEURAL_VOICE_BY_LANG[fullLower] || NEURAL_VOICE_BY_LANG[baseLang];
+        if (hit) {
+          voice = gender === 'male' ? hit.male : hit.female;
+        }
       }
 
       const rate = clampPercentDelta(params.rate, '+0%');
@@ -1712,13 +1970,35 @@ async function startServer(): Promise<void> {
 
       let audioBuffer: Buffer | null = null;
       let ttsProvider: 'edge' | 'gtx' = 'edge';
-      if (!forceGtx) {
+      let usedVoice = voice;
+      let edgeStatus = 0;
+      if (!forceGtx && Date.now() >= edge403CooldownUntil) {
         try {
           audioBuffer = await synthesizeEdgeNeuralTts(cleanText, voice, rate, pitch);
           ttsProvider = 'edge';
-        } catch {
-          audioBuffer = null;
+          edgeStatus = 200;
+        } catch (err) {
+          const code = (err as { statusCode?: number })?.statusCode || 0;
+          const msg = err instanceof Error ? err.message : '';
+          edgeStatus = code || (/\b403\b/.test(msg) ? 403 : 502);
+          if (edgeStatus === 403) {
+            edge403CooldownUntil = Date.now() + 5 * 60 * 1000;
+          } else if (voice.startsWith('as-IN-')) {
+            const backupVoice = gender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
+            try {
+              audioBuffer = await synthesizeEdgeNeuralTts(cleanText, backupVoice, rate, pitch);
+              usedVoice = backupVoice;
+              ttsProvider = 'edge';
+              edgeStatus = 200;
+            } catch {
+              audioBuffer = null;
+            }
+          } else {
+            audioBuffer = null;
+          }
         }
+      } else if (!forceGtx) {
+        edgeStatus = 403;
       }
       if (!audioBuffer || audioBuffer.length === 0) {
         try {
@@ -1736,7 +2016,9 @@ async function startServer(): Promise<void> {
 
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('X-TTS-Provider', ttsProvider);
-      res.setHeader('Access-Control-Expose-Headers', 'X-TTS-Provider');
+      res.setHeader('X-TTS-Voice', usedVoice);
+      if (edgeStatus) res.setHeader('X-TTS-Edge-Status', String(edgeStatus));
+      res.setHeader('Access-Control-Expose-Headers', 'X-TTS-Provider, X-TTS-Voice, X-TTS-Edge-Status');
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.send(audioBuffer);
     } catch {

@@ -48,6 +48,8 @@ import {
   Trash2,
   Bell,
   Download,
+  DownloadCloud,
+  Search,
   GripHorizontal,
   HardDrive,
   Loader2,
@@ -1514,6 +1516,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const voiceEngineRef = useRef<SubtitleVoiceEngine | null>(null);
   if (!voiceEngineRef.current) {
     voiceEngineRef.current = new SubtitleVoiceEngine();
+    voiceEngineRef.current.setBgmMode('keep_bgm');
   }
 
   const isAdmin = Boolean(isAdminAuthenticated);
@@ -2469,9 +2472,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [activeSubLang, setActiveSubLang] = useState<string>(() => {
     const pref = (vipProfileDefaults?.preferredSubLang || '').trim().toLowerCase();
     if (pref === 'off') return 'off';
-    if (!pref || pref === 'hi' || pref === 'hin' || pref === 'hindi' || pref === 'hinglish') {
-      return 'hinglish';
-    }
+    if (!pref || pref === 'hinglish' || pref === 'hng') return 'hinglish';
+    if (pref === 'hi' || pref === 'hin' || pref === 'hindi') return 'hi';
     return pref;
   });
   const [uploadedSubCues, setUploadedSubCues] = useState<{ label: string; cues: SubtitleCue[] } | null>(null);
@@ -2485,6 +2487,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [subColor, setSubColor] = useState<'white' | 'silver' | 'slate' | 'yellow' | 'cyan' | 'pink'>('white');
   const [isSubLoading, setIsSubLoading] = useState<boolean>(false);
   const [isCaptionMenuOpen, setIsCaptionMenuOpen] = useState<boolean>(false);
+  const [subLangSearch, setSubLangSearch] = useState<string>('');
+  const [secondarySubLangSearch, setSecondarySubLangSearch] = useState<string>('');
+  const [bgmMode, setBgmMode] = useState<'keep_bgm' | 'mute_original'>('keep_bgm');
+  const [downloadViewMode, setDownloadViewMode] = useState<'rail' | 'grid'>('rail');
   const [isInCaptionGapWatermark, setIsInCaptionGapWatermark] = useState<boolean>(false);
   const [captionShowBrandPrefix, setCaptionShowBrandPrefix] = useState<boolean>(false);
   const activeCueRef = useRef<{ id: number; start: number; end: number; text: string } | null>(null);
@@ -2657,7 +2663,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [selectedDirector, setSelectedDirector] = useState<DirectorProfile | null>(null);
   const [directorPhotoUrl, setDirectorPhotoUrl] = useState<string | null>(null);
   const [isAboutExpanded, setIsAboutExpanded] = useState<boolean>(false);
-  const [activeDetailNav, setActiveDetailNav] = useState<'about' | 'cast' | 'director' | 'episodes' | 'similar'>('about');
+  const [activeDetailNav, setActiveDetailNav] = useState<'about' | 'cast' | 'director' | 'episodes' | 'download' | 'similar'>('about');
   const [wikiDetails, setWikiDetails] = useState<DramaWikiDetails | null>(null);
   const [wikiLoading, setWikiLoading] = useState<boolean>(false);
   const [castPhotoMap, setCastPhotoMap] = useState<Record<string, string | null>>({});
@@ -2917,12 +2923,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setActiveSubLang(
       rawPrefSub === 'off'
         ? 'off'
-        : !rawPrefSub ||
-            rawPrefSub === 'hi' ||
-            rawPrefSub === 'hin' ||
-            rawPrefSub === 'hindi' ||
-            rawPrefSub === 'hinglish'
+        : !rawPrefSub || rawPrefSub === 'hinglish' || rawPrefSub === 'hng'
         ? 'hinglish'
+        : rawPrefSub === 'hi' || rawPrefSub === 'hin' || rawPrefSub === 'hindi'
+        ? 'hi'
         : rawPrefSub
     );
     setParsedSubCues([]);
@@ -3810,17 +3814,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       displayLabel: string;
       isDirect: boolean;
       gtxCode: string;
+      englishName: string;
+      nativeName?: string;
+      aliases?: string[];
+      useGeminiDialect?: boolean;
     };
 
     const directByCode = new Map<string, SubOptionItem>();
 
     Object.values(subMap).forEach((item) => {
       const rawMeta = resolveSubtitleLangMeta(item.code);
-      const isMergedHinglish = rawMeta.code === 'hi' || rawMeta.code === 'hinglish';
-      const normCode = isMergedHinglish ? 'hinglish' : rawMeta.code;
-      const normLabel = isMergedHinglish ? '🇮🇳 Hinglish (Natural Hindi + English)' : rawMeta.label;
-      const normShort = isMergedHinglish ? 'Hng' : rawMeta.shortPrefix;
-      const normGtx = isMergedHinglish ? 'hinglish' : rawMeta.gtxCode;
+      const normCode = rawMeta.code;
+      const normLabel = rawMeta.label;
+      const normShort = rawMeta.shortPrefix;
+      const normGtx = rawMeta.gtxCode;
       const epTag =
         activeEpNumForLookup !== null && !isMovie ? `${normShort}${activeEpNumForLookup}` : normShort;
       if (!directByCode.has(normCode)) {
@@ -3832,6 +3839,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           displayLabel: `${normLabel} (${epTag})`,
           isDirect: true,
           gtxCode: normGtx,
+          englishName: rawMeta.englishName,
+          nativeName: rawMeta.nativeName,
+          aliases: rawMeta.aliases,
+          useGeminiDialect: rawMeta.useGeminiDialect,
         });
       }
     });
@@ -3843,23 +3854,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           ? 'en'
           : lower.includes('kor')
           ? 'ko'
-          : lower.includes('hin')
+          : lower.includes('hing')
           ? 'hinglish'
+          : lower.includes('hin')
+          ? 'hi'
           : `sub${idx + 1}`;
         const rawMeta = resolveSubtitleLangMeta(guessedToken);
-        const isMergedHinglish = rawMeta.code === 'hi' || rawMeta.code === 'hinglish';
-        const normCode = isMergedHinglish ? 'hinglish' : rawMeta.code;
-        const normLabel = isMergedHinglish ? '🇮🇳 Hinglish (Natural Hindi + English)' : rawMeta.label;
-        const normGtx = isMergedHinglish ? 'hinglish' : rawMeta.gtxCode;
+        const normCode = rawMeta.code;
         if (!directByCode.has(normCode)) {
           directByCode.set(normCode, {
             code: normCode,
-            label: normLabel || legacy.label,
+            label: rawMeta.label || legacy.label,
             langTag: rawMeta.langTag,
             url: legacy.url,
             displayLabel: legacy.label,
             isDirect: true,
-            gtxCode: normGtx,
+            gtxCode: rawMeta.gtxCode,
+            englishName: rawMeta.englishName,
+            nativeName: rawMeta.nativeName,
+            aliases: rawMeta.aliases,
+            useGeminiDialect: rawMeta.useGeminiDialect,
           });
         }
       });
@@ -3867,16 +3881,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     const directList = Array.from(directByCode.values());
 
-    // If no SRT link was uploaded in Google Sheet, expose unified Auto-AI subtitle languages (single Hinglish option)
+    // Prefer English or Hindi/Hinglish as base source track for auto-translating into all 130+ languages
     const primaryBaseTrack =
-      directByCode.get('en') || directByCode.get('hinglish') || directList[0];
+      directByCode.get('en') ||
+      directByCode.get('hi') ||
+      directByCode.get('hinglish') ||
+      directList[0];
 
     const finalOptions: SubOptionItem[] = [];
     const includedCodes = new Set<string>();
 
-    // First include all directly uploaded tracks in catalog order (merging 'hi' into unified 'hinglish')
+    // Include ALL 130+ catalog languages (both Hindi & Hinglish available) in strict A-Z order
     SUBTITLE_LANGUAGE_CATALOG.forEach((cat) => {
-      if (cat.code === 'hi') return;
       includedCodes.add(cat.code);
       const directHit = directByCode.get(cat.code);
       if (directHit) {
@@ -3890,18 +3906,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           displayLabel: `${cat.label} (${primaryBaseTrack?.url ? 'Auto' : 'Auto AI'})`,
           isDirect: false,
           gtxCode: cat.gtxCode,
+          englishName: cat.englishName,
+          nativeName: cat.nativeName,
+          aliases: cat.aliases,
+          useGeminiDialect: cat.useGeminiDialect,
         });
       }
     });
 
-    // Append any custom uploaded languages outside the core list
+    // Append any custom uploaded languages outside the catalog
     directList.forEach((d) => {
       if (!includedCodes.has(d.code)) {
         finalOptions.push(d);
       }
     });
 
-    return finalOptions;
+    // Enforce strict A-Z alphabetical sort by English name (never pin Indian languages separately)
+    return finalOptions.sort((a, b) =>
+      (a.englishName || a.label).localeCompare(b.englishName || b.label, 'en', { sensitivity: 'base' })
+    );
   }, [currentEpObj, activeEpNumForLookup, drama.episodes, drama.subtitles, sheetSubtitleTracks, isMovie, hasMultipleSeasons, selectedSeason]);
 
   const hasEpisodeSubtitles = useMemo(() => {
@@ -5775,8 +5798,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleSelectSubLang = (langCode: string) => {
+    const lowerLang = (langCode || '').trim().toLowerCase();
     const normCode =
-      langCode === 'hi' || langCode === 'hin' || langCode === 'hindi' ? 'hinglish' : langCode;
+      lowerLang === 'hin' || lowerLang === 'hindi'
+        ? 'hi'
+        : lowerLang === 'hng' || lowerLang === 'hinglish'
+        ? 'hinglish'
+        : langCode;
     userManualSubSelectionKeyRef.current = currentSubScopeKey;
     setActiveSubLang(normCode);
     setActiveCue(null);
@@ -5857,7 +5885,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             const translatedCues = await translateSubtitleCues(
               baseCues,
               track.gtxCode,
-              `${drama?.id || 'ep'}::S${selectedSeason}::E${activeEpNumForLookup || 1}::${track.code}::${resolvedUrl}`
+              `${drama?.id || 'ep'}::S${selectedSeason}::E${activeEpNumForLookup || 1}::${track.code}::${resolvedUrl}`,
+              track.useGeminiDialect
+                ? { dialectName: track.englishName, useGeminiDialect: true }
+                : undefined
             );
             if (!cancelled) {
               setParsedSubCues(translatedCues);
@@ -5951,7 +5982,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             const translatedCues = await translateSubtitleCues(
               baseCues,
               track.gtxCode,
-              `${drama?.id || 'ep'}::S${selectedSeason}::E${activeEpNumForLookup || 1}::sec::${track.code}::${resolvedUrl}`
+              `${drama?.id || 'ep'}::S${selectedSeason}::E${activeEpNumForLookup || 1}::sec::${track.code}::${resolvedUrl}`,
+              track.useGeminiDialect
+                ? { dialectName: track.englishName, useGeminiDialect: true }
+                : undefined
             );
             if (!cancelled) {
               setParsedSecondarySubCues(translatedCues);
@@ -11866,9 +11900,35 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
             <div className="space-y-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">
-                Primary Subtitle ({availableSubLanguages.length > 0 ? `${availableSubLanguages.length} Languages` : 'None'})
+                {availableSubLanguages.length > 0
+                  ? `PRIMARY SUBTITLE (${availableSubLanguages.length} Languages · A–Z)`
+                  : 'PRIMARY SUBTITLE (None)'}
               </span>
-              <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
+              {availableSubLanguages.length > 0 && (
+                <div className="sticky top-0 z-10 bg-[#0e101c] pb-1.5">
+                  <div className="relative flex items-center">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={subLangSearch}
+                      onChange={(e) => setSubLangSearch(e.target.value)}
+                      placeholder={`Search ${availableSubLanguages.length}+ languages...`}
+                      className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-black/60 border border-white/15 text-[11.5px] font-semibold text-white placeholder:text-zinc-500 outline-none focus:border-cyan-400/70 transition-colors"
+                    />
+                    {subLangSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setSubLangSearch('')}
+                        aria-label="Clear language search"
+                        className="absolute right-2 w-4 h-4 rounded-full bg-white/10 hover:bg-white/25 text-zinc-200 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-col gap-1.5 max-h-52 overflow-y-auto pr-1 custom-scrollbar">
                 <button
                   type="button"
                   onClick={() => handleSelectSubLang('off')}
@@ -11881,24 +11941,50 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   <span>🚫 Off</span>
                   {activeSubLang === 'off' && <Check className="w-3.5 h-3.5 shrink-0" />}
                 </button>
-                {availableSubLanguages.map((sub) => {
-                  const isActive = activeSubLang === sub.code;
-                  return (
-                    <button
-                      type="button"
-                      key={`pop-sub-${sub.code}`}
-                      onClick={() => handleSelectSubLang(sub.code)}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer shrink-0 ${
-                        isActive
-                          ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff1e56]/70 shadow-[0_0_12px_rgba(229,9,20,0.4)]'
-                          : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
-                      }`}
-                    >
-                      <span className="truncate">{sub.label}</span>
-                      {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
-                    </button>
-                  );
-                })}
+                {availableSubLanguages
+                  .filter((sub) => {
+                    const q = subLangSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      sub.englishName.toLowerCase().includes(q) ||
+                      sub.label.toLowerCase().includes(q) ||
+                      sub.code.toLowerCase().includes(q) ||
+                      (sub.nativeName || '').toLowerCase().includes(q) ||
+                      (sub.aliases || []).some((al) => al.toLowerCase().includes(q))
+                    );
+                  })
+                  .map((sub) => {
+                    const isActive = activeSubLang === sub.code;
+                    return (
+                      <button
+                        type="button"
+                        key={`pop-sub-${sub.code}`}
+                        onClick={() => handleSelectSubLang(sub.code)}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer shrink-0 ${
+                          isActive
+                            ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff1e56]/70 shadow-[0_0_12px_rgba(229,9,20,0.4)]'
+                            : 'bg-white/[0.05] text-zinc-200 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="truncate">{sub.label}</span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {sub.isDirect ? (
+                            <span className="px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-black uppercase">
+                              SRT
+                            </span>
+                          ) : sub.useGeminiDialect ? (
+                            <span
+                              title={`AI dialect translation (${sub.englishName})`}
+                              className="px-1 py-0.5 rounded bg-violet-500/25 text-violet-200 border border-violet-400/30 text-[9px] font-black uppercase"
+                            >
+                              AI
+                            </span>
+                          ) : null}
+                          {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </span>
+                      </button>
+                    );
+                  })}
                 {isAdmin && uploadedSubCues && (
                   <button
                     type="button"
@@ -11937,6 +12023,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     </button>
                   )}
                 </div>
+                <div className="relative flex items-center">
+                  <Search className="w-3 h-3 text-zinc-400 absolute left-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={secondarySubLangSearch}
+                    onChange={(e) => setSecondarySubLangSearch(e.target.value)}
+                    placeholder="Filter secondary language (A–Z)..."
+                    className="w-full pl-7 pr-6 py-1 rounded-lg bg-black/50 border border-white/10 text-[11px] font-semibold text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-amber-400/70"
+                  />
+                  {secondarySubLangSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setSecondarySubLangSearch('')}
+                      aria-label="Clear secondary language search"
+                      className="absolute right-1.5 w-4 h-4 rounded-full bg-white/10 hover:bg-white/25 text-zinc-200 flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </div>
                 <select
                   value={secondarySubLang}
                   onChange={(e) => {
@@ -11953,7 +12059,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 >
                   <option value="off">🚫 Secondary Subtitle: Off</option>
                   {availableSubLanguages
-                    .filter((s) => s.code !== activeSubLang)
+                    .filter((s) => {
+                      if (s.code === activeSubLang) return false;
+                      const q = secondarySubLangSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        s.englishName.toLowerCase().includes(q) ||
+                        s.label.toLowerCase().includes(q) ||
+                        s.code.toLowerCase().includes(q) ||
+                        (s.nativeName || '').toLowerCase().includes(q) ||
+                        (s.aliases || []).some((al) => al.toLowerCase().includes(q))
+                      );
+                    })
                     .map((sub) => (
                       <option key={`sec-sub-${sub.code}`} value={sub.code}>
                         {sub.label}
@@ -11977,6 +12094,38 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     }`}
                   >
                     {isSubtitleAudioOn ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBgmMode('keep_bgm');
+                      voiceEngineRef.current?.setBgmMode('keep_bgm');
+                      showHudFeedback('🎵 Keep BGM (Original Voice Removed)');
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black border cursor-pointer transition-all truncate ${
+                      bgmMode === 'keep_bgm'
+                        ? 'bg-gradient-to-r from-cyan-500/25 to-emerald-500/25 text-cyan-200 border-cyan-400/70 shadow-[0_0_10px_rgba(0,242,254,0.25)]'
+                        : 'bg-white/[0.05] text-zinc-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    🎵 Keep BGM (Remove Voice)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBgmMode('mute_original');
+                      voiceEngineRef.current?.setBgmMode('mute_original');
+                      showHudFeedback('🔇 Original Audio Muted');
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black border cursor-pointer transition-all truncate ${
+                      bgmMode === 'mute_original'
+                        ? 'bg-[#e50914]/25 text-red-200 border-red-400/70 shadow-[0_0_10px_rgba(229,9,20,0.3)]'
+                        : 'bg-white/[0.05] text-zinc-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    🔇 Mute Original
                   </button>
                 </div>
                 <div className="space-y-1.5">
@@ -12391,14 +12540,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
             {availableSubLanguages.length > 0 || isAdmin ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-black text-sky-300 uppercase tracking-wider flex items-center gap-1 mr-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full pb-0.5">
+                <span className="text-[11px] font-black text-sky-300 uppercase tracking-wider flex items-center gap-1 mr-1 shrink-0">
                   <Captions className="w-3.5 h-3.5" />
-                  <span>CC:</span>
+                  <span>CC ({availableSubLanguages.length} A–Z):</span>
                 </span>
                 <button
                   onClick={() => handleSelectSubLang('off')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer shrink-0 ${
                     activeSubLang === 'off'
                       ? 'bg-sky-500 text-black border-sky-300'
                       : 'bg-[#141622] text-zinc-300 border-white/10'
@@ -12410,13 +12559,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   <button
                     key={`studio-sub-${sub.code}`}
                     onClick={() => handleSelectSubLang(sub.code)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer whitespace-nowrap shrink-0 ${
                       activeSubLang === sub.code
                         ? 'bg-sky-500 text-black border-sky-300'
                         : 'bg-[#141622] text-zinc-300 border-white/10'
                     }`}
                   >
-                    {sub.displayLabel}
+                    {sub.englishName || sub.label}
                   </button>
                 ))}
                 {isAdmin && uploadedSubCues && (
@@ -12518,7 +12667,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     </div>
   );
 
-  const scrollToDetailSection = (sec: 'about' | 'cast' | 'director' | 'episodes' | 'similar') => {
+  const scrollToDetailSection = (sec: 'about' | 'cast' | 'director' | 'episodes' | 'download' | 'similar') => {
     setActiveDetailNav(sec);
     const el = document.getElementById(`detail-sec-${sec}`);
     if (el) {
@@ -13022,6 +13171,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               { id: 'cast', label: 'Cast & Crew' },
               { id: 'director', label: 'Director' },
               { id: 'episodes', label: isMovie ? 'Audio & Play' : 'Episodes' },
+              ...(activeAudio === 'Hindi Dubbed' &&
+              (episodesForActiveAudio.some((ep) => Boolean(sanitizeHttpUrl(ep.pixelDrainUrl))) ||
+                (isMovie && Boolean(sanitizeHttpUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl))))
+                ? [{ id: 'download' as const, label: 'Download' }]
+                : []),
               { id: 'similar', label: 'Similar Series' },
             ] as const
           ).map((item) => (
@@ -13789,7 +13943,31 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           ) : !isMovie && showIndividualEpisodeCards ? (
             <div className="space-y-2.5">
-              {episodesForActiveAudio.map((ep) => {
+              {(() => {
+                const streamableList = episodesForActiveAudio.filter((ep) => {
+                  const sUrl = getStreamLinkForTrack(ep, activeAudio, drama);
+                  const hasStream = Boolean(sUrl && /^https?:\/\//i.test(sUrl));
+                  const pUrl = activeAudio === 'Hindi Dubbed' ? sanitizeHttpUrl(ep.pixelDrainUrl) : null;
+                  return hasStream || !pUrl;
+                });
+                if (streamableList.length === 0) {
+                  return (
+                    <div className="p-4 rounded-2xl bg-[#0b0e18]/90 border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs font-bold text-zinc-300">
+                        All episodes for this track are available in the dedicated <span className="text-white font-black">Download</span> HD Vault below.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => scrollToDetailSection('download')}
+                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer border border-white/20"
+                      >
+                        <DownloadCloud className="w-3.5 h-3.5" />
+                        <span>Jump to Download Row</span>
+                      </button>
+                    </div>
+                  );
+                }
+                return streamableList.map((ep) => {
                 const isWatched = watchedEpisodes.includes(ep.episodeNumber) || watchedEpisodes.includes('all');
                 const streamUrl = getStreamLinkForTrack(ep, activeAudio, drama);
                 const hasStreamLink = Boolean(streamUrl && /^https?:\/\//i.test(streamUrl));
@@ -13797,12 +13975,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   !hideTelegramSeriesLinks && Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl));
                 const numericEp = extractNumericEp(ep.episodeNumber);
                 const isCurrentlyPlaying = activeStreamEp === numericEp;
-                const epCustomThumbnail =
-                  ep.thumbnailUrl ||
-                  drama.episodeThumbnails?.[numericEp] ||
-                  drama.thumbnailUrl ||
-                  drama.backdrop ||
-                  drama.poster;
                 const isSpoilerBlurred =
                   isAntiSpoilerOn && !isWatched && !isCurrentlyPlaying && !revealedSpoilerEpKeys[ep.id];
 
@@ -13816,13 +13988,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     ? ep.fanDubCustomAudioLink
                     : ep.origCustomAudioLink;
                 const pxUrl = activeAudio === 'Hindi Dubbed' ? sanitizeHttpUrl(ep.pixelDrainUrl) : null;
-                const hasPixelDrain = Boolean(pxUrl);
                 const hideSaveForHost = isHostPlayDriveOrEmbedOnly(streamUrl);
                 const triggerRowPrimaryAction = (e: React.MouseEvent) => {
-                  if (hasPixelDrain && pxUrl) {
-                    startPixelDrainVerification(pxUrl, numericEp, ep.title);
-                  } else if (hasStreamLink) {
+                  if (hasStreamLink) {
                     handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e);
+                  } else if (pxUrl) {
+                    startPixelDrainVerification(pxUrl, numericEp, ep.title);
                   }
                 };
 
@@ -13875,18 +14046,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                                 wsrvSuffix="&w=480&output=webp&n=-1"
                                 className={`w-full h-full object-cover ${isSpoilerBlurred ? 'blur-md brightness-50 scale-110' : ''}`}
                               />
-                              {(hasStreamLink || hasPixelDrain) && (
+                              {hasStreamLink && (
                                 <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                                  <div
-                                    className={`w-7 h-7 rounded-full flex items-center justify-center shadow ${
-                                      hasPixelDrain ? 'bg-gradient-to-br from-[#ff1e1e] to-[#99000d]' : 'bg-[#e50914]/90'
-                                    }`}
-                                  >
-                                    {hasPixelDrain ? (
-                                      <Flame className="w-3.5 h-3.5 text-amber-200 fill-orange-400" />
-                                    ) : (
-                                      <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
-                                    )}
+                                  <div className="w-7 h-7 rounded-full flex items-center justify-center shadow bg-[#e50914]/90">
+                                    <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
                                   </div>
                                 </div>
                               )}
@@ -13935,34 +14098,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                      {hasPixelDrain && pxUrl ? (
+                      {hasStreamLink && (
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            startPixelDrainVerification(pxUrl, numericEp, ep.title);
-                          }}
-                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#ff1e1e] via-[#dc0914] to-[#99000d] hover:brightness-110 text-white border border-orange-400/60 shadow-[0_0_18px_rgba(255,45,32,0.5)] animate-pulse flex items-center gap-2 cursor-pointer"
+                          onClick={(e) => handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e)}
+                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 min-h-[40px] rounded-lg bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow active:scale-[0.98]"
                         >
-                          <Flame className="w-4 h-4 text-amber-200 fill-orange-400 shrink-0" />
-                          <span className="flex flex-col items-start leading-tight text-left">
-                            <span className="text-xs font-extrabold">🔥 Watch / Download</span>
-                            <span className="text-[9.5px] font-bold text-amber-100/90">Hindi Dubbed • External Chrome HD</span>
-                          </span>
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          <span>Stream HD</span>
                         </button>
-                      ) : (
-                        hasStreamLink && (
-                          <button
-                            type="button"
-                            onClick={(e) => handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e)}
-                            className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-white" />
-                            <span>Stream HD</span>
-                          </button>
-                        )
                       )}
-                      {hasStreamLink && streamUrl && !hideSaveForHost && !hasPixelDrain && !isFanDubActiveTrack && (
+                      {hasStreamLink && streamUrl && !hideSaveForHost && !pxUrl && !isFanDubActiveTrack && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -14009,7 +14155,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     </div>
                   </div>
                 );
-              })}
+              });
+              })()}
             </div>
           ) : (
             <div className="p-4 rounded-xl bg-white/[0.05] backdrop-blur-xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
@@ -14018,42 +14165,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <p className="text-xs text-emerald-400 font-semibold">1080p FHD Full Stream Ready</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {(() => {
-                  const moviePxUrl =
-                    activeAudio === 'Hindi Dubbed'
-                      ? sanitizeHttpUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl)
-                      : null;
-                  if (moviePxUrl) {
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => startPixelDrainVerification(moviePxUrl, 1, 'Full Movie')}
-                        className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#ff1e1e] via-[#dc0914] to-[#99000d] hover:brightness-110 text-white border border-orange-400/60 shadow-[0_0_18px_rgba(255,45,32,0.5)] animate-pulse flex items-center gap-2 cursor-pointer"
-                      >
-                        <Flame className="w-4 h-4 text-amber-200 fill-orange-400 shrink-0" />
-                        <span className="flex flex-col items-start leading-tight text-left">
-                          <span className="text-xs font-extrabold">🔥 Watch / Download</span>
-                          <span className="text-[9.5px] font-bold text-amber-100/90">Hindi Dubbed • External Chrome HD</span>
-                        </span>
-                      </button>
-                    );
-                  }
-                  if (activeTrackStreamables.length > 0) {
-                    return (
-                      <button
-                        type="button"
-                        onClick={(e) =>
-                          handleOpenStream(activeTrackStreamables[0].epNum, activeAudio, activeTrackStreamables[0].episodeKey, e)
-                        }
-                        className="px-4 py-2 rounded-lg bg-[#e50914] hover:bg-[#f6121d] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-white" />
-                        <span>Stream HD</span>
-                      </button>
-                    );
-                  }
-                  return null;
-                })()}
+                {activeTrackStreamables.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) =>
+                      handleOpenStream(activeTrackStreamables[0].epNum, activeAudio, activeTrackStreamables[0].episodeKey, e)
+                    }
+                    className="px-4 py-2 rounded-lg bg-[#e50914] hover:bg-[#f6121d] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-white" />
+                    <span>Stream HD</span>
+                  </button>
+                )}
                 {currentAudioLink && (
                   <a
                     href={currentAudioLink}
@@ -14069,6 +14192,200 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
         </section>
+
+        {/* STANDALONE LUXURY "DOWNLOAD" SHOWCASE ROW (External HD Fast Vaults) */}
+        {(() => {
+          const externalDownloadVaults =
+            activeAudio !== 'Hindi Dubbed'
+              ? []
+              : isMovie
+              ? (() => {
+                  const moviePxUrl = sanitizeHttpUrl(
+                    drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl
+                  );
+                  if (!moviePxUrl) return [];
+                  return [
+                    {
+                      id: `vault-movie-${drama.id}`,
+                      epNum: 1,
+                      badge: 'FULL MOVIE',
+                      title: drama.title,
+                      summary: effectiveSynopsis || drama.synopsis || 'Full-length high-speed Hindi dubbed HD vault.',
+                      quality: '1080p FHD',
+                      runtimeMin: episodeMetaMap[1]?.runtimeMin,
+                      thumbUrls: [
+                        drama.thumbnailUrl,
+                        drama.heroBanner2,
+                        drama.backdrop,
+                        drama.poster,
+                      ],
+                      url: moviePxUrl,
+                      labelForVerify: 'Full Movie',
+                    },
+                  ];
+                })()
+              : episodesForActiveAudio
+                  .map((ep) => {
+                    const pxUrl = sanitizeHttpUrl(ep.pixelDrainUrl);
+                    if (!pxUrl) return null;
+                    const numericEp = extractNumericEp(ep.episodeNumber);
+                    const epMeta = episodeMetaMap[numericEp];
+                    const cleanTitle =
+                      ep.title && !/^ep(isode)?\s*\d+$/i.test(ep.title.trim())
+                        ? ep.title
+                        : epMeta?.title || `${drama.title} — Episode ${numericEp}`;
+                    return {
+                      id: `vault-${ep.id}`,
+                      epNum: numericEp,
+                      badge: `EP ${String(numericEp).padStart(2, '0')}`,
+                      title: cleanTitle,
+                      summary:
+                        epMeta?.summary ||
+                        effectiveSynopsis ||
+                        drama.synopsis ||
+                        'Fast external HD server ready for instant streaming or download.',
+                      quality: ep.quality || '1080p FHD',
+                      runtimeMin: epMeta?.runtimeMin,
+                      thumbUrls: [
+                        ep.thumbnailUrl,
+                        epMeta?.stillUrl,
+                        drama.episodeThumbnails?.[numericEp],
+                        drama.thumbnailUrl,
+                        drama.heroBanner2,
+                        drama.backdrop,
+                        drama.poster,
+                      ],
+                      url: pxUrl,
+                      labelForVerify: ep.title,
+                    };
+                  })
+                  .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+          if (externalDownloadVaults.length === 0) return null;
+
+          return (
+            <section id="detail-sec-download" className="scroll-mt-28 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                    <DownloadCloud className="w-4 h-4 text-[#ff1e56]" />
+                    <span>Download</span>
+                  </h3>
+                  <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#ff1e56]/25 to-fuchsia-500/20 border border-[#ff1e56]/45 text-[10.5px] font-black text-rose-100 tabular-nums">
+                    {externalDownloadVaults.length} {externalDownloadVaults.length === 1 ? 'HD Vault' : 'HD Vaults'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 p-0.5 rounded-xl bg-white/[0.05] border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setDownloadViewMode('rail')}
+                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
+                      downloadViewMode === 'rail'
+                        ? 'bg-[#e50914] text-white shadow'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Rail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDownloadViewMode('grid')}
+                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
+                      downloadViewMode === 'grid'
+                        ? 'bg-[#e50914] text-white shadow'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Grid
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className={
+                  downloadViewMode === 'rail'
+                    ? 'flex gap-3.5 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory -mx-1 px-1'
+                    : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
+                }
+              >
+                {externalDownloadVaults.map((vault) => (
+                  <article
+                    key={vault.id}
+                    className={`group relative rounded-2xl bg-[#0b0e18] border border-white/12 hover:border-[#ff1e56]/55 overflow-hidden shadow-[0_14px_38px_rgba(0,0,0,0.65)] transition-all duration-300 flex flex-col ${
+                      downloadViewMode === 'rail' ? 'w-[272px] sm:w-[292px] shrink-0 snap-start' : 'w-full'
+                    }`}
+                  >
+                    {/* Crimson-to-fuchsia top accent glow */}
+                    <div className="h-[3px] w-full bg-gradient-to-r from-[#ff1e56] via-fuchsia-500 to-[#ff6b35] shadow-[0_0_16px_rgba(255,30,86,0.75)]" />
+
+                    <div
+                      onClick={() => startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify)}
+                      className="relative aspect-video w-full overflow-hidden bg-black cursor-pointer"
+                    >
+                      <SmartImage
+                        urls={vault.thumbUrls}
+                        alt={vault.title}
+                        wsrvSuffix="&w=560&output=webp&n=-1"
+                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0b0e18] via-black/25 to-transparent" />
+                      <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#ff1e56] to-[#e50914] text-white text-[10px] font-black tracking-wide border border-white/25 shadow-[0_0_14px_rgba(255,30,86,0.65)]">
+                        {vault.badge}
+                      </span>
+                      <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/75 backdrop-blur-md border border-emerald-400/40 text-emerald-300 text-[9.5px] font-black">
+                        Fast Vault
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 flex flex-col flex-1 gap-2.5">
+                      <div className="space-y-1 flex-1">
+                        <h4 className="text-[13px] sm:text-sm font-black text-white leading-snug line-clamp-1">
+                          {vault.title}
+                        </h4>
+                        <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-2">
+                          {vault.summary}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[9.5px] font-bold text-zinc-200">
+                          {vault.quality}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-[#e50914]/15 border border-[#e50914]/35 text-[9.5px] font-bold text-rose-200">
+                          Hindi Dubbed
+                        </span>
+                        {vault.runtimeMin ? (
+                          <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[9.5px] font-bold text-zinc-300">
+                            {vault.runtimeMin}m
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify);
+                        }}
+                        className="relative overflow-hidden w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] border border-white/20 text-white shadow-[0_6px_22px_rgba(229,9,20,0.45)] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-white/25 to-transparent" />
+                        <span className="flex items-center gap-1 shrink-0 relative">
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          <DownloadCloud className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="flex flex-col items-start leading-tight text-left relative">
+                          <span className="text-xs font-black tracking-wide">Watch / Download</span>
+                          <span className="text-[9.5px] font-bold text-white/85">HD Fast Server · Tap to Open</span>
+                        </span>
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* Official OST & Music Videos (AFM) */}
         {drama.musicVideos && drama.musicVideos.length > 0 && (
@@ -15010,12 +15327,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => startPixelDrainVerification(moviePxHero, 1, 'Full Movie')}
-                        className="w-full h-12 rounded-xl bg-gradient-to-r from-[#ff1e1e] via-[#dc0914] to-[#99000d] hover:brightness-110 text-white border border-orange-400/60 shadow-[0_0_22px_rgba(255,45,32,0.55)] animate-pulse flex items-center justify-center gap-2.5 cursor-pointer transition-all active:scale-[0.99]"
+                        className="group relative overflow-hidden w-full min-h-[46px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white border border-white/20 shadow-[0_6px_24px_rgba(229,9,20,0.5)] flex items-center justify-center gap-2.5 cursor-pointer transition-all active:scale-[0.98]"
                       >
-                        <Flame className="w-4 h-4 text-amber-200 fill-orange-400 shrink-0" />
-                        <span className="flex flex-col items-start leading-tight text-left">
-                          <span className="text-sm font-extrabold">🔥 Watch / Download</span>
-                          <span className="text-[10px] font-bold text-amber-100/90">Hindi Dubbed • External Chrome HD</span>
+                        <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-white/25 to-transparent" />
+                        <span className="flex items-center gap-1 shrink-0 relative">
+                          <Play className="w-4 h-4 fill-white" />
+                          <DownloadCloud className="w-4 h-4" />
+                        </span>
+                        <span className="flex flex-col items-start leading-tight text-left relative">
+                          <span className="text-sm font-black tracking-wide">Watch / Download</span>
+                          <span className="text-[10px] font-bold text-white/85">HD Fast Server · Tap to Open</span>
                         </span>
                       </button>
                     );
@@ -15639,12 +15960,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => startPixelDrainVerification(moviePxDesktop, 1, 'Full Movie')}
-                        className="flex items-center gap-2.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff1e1e] via-[#dc0914] to-[#99000d] hover:brightness-110 text-white border border-orange-400/60 shadow-[0_0_25px_rgba(255,45,32,0.55)] animate-pulse hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                        className="group relative overflow-hidden flex items-center gap-2.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white border border-white/20 shadow-[0_6px_24px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
                       >
-                        <Flame className="w-4 h-4 text-amber-200 fill-orange-400 shrink-0" />
-                        <span className="flex flex-col items-start leading-tight text-left">
-                          <span className="text-xs font-black">🔥 Watch / Download</span>
-                          <span className="text-[10px] font-bold text-amber-100/90">Hindi Dubbed • External Chrome HD</span>
+                        <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-white/25 to-transparent" />
+                        <span className="flex items-center gap-1 shrink-0 relative">
+                          <Play className="w-4 h-4 fill-white" />
+                          <DownloadCloud className="w-4 h-4" />
+                        </span>
+                        <span className="flex flex-col items-start leading-tight text-left relative">
+                          <span className="text-xs font-black tracking-wide">Watch / Download</span>
+                          <span className="text-[10px] font-bold text-white/85">HD Fast Server · Tap to Open</span>
                         </span>
                       </button>
                     );

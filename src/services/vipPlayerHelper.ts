@@ -2068,89 +2068,199 @@ export function parseSrtOrVttContent(rawText: string): SubtitleCue[] {
 export interface SubtitleLanguageDefinition {
   code: string;
   shortPrefix: string;
+  englishName: string;
+  nativeName?: string;
   label: string;
   langTag: string;
   gtxCode: string;
   aliases: string[];
+  isIndian?: boolean;
+  useGeminiDialect?: boolean;
 }
 
-export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageDefinition[] = [
-  { code: 'hi', shortPrefix: 'Hin', label: '🇮🇳 Hindi (Pure Translated)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['hin', 'hi', 'hindi', 'sub', 'srt', 'cc'] },
-  { code: 'hinglish', shortPrefix: 'Hng', label: '🇮🇳 Hinglish (Hindi + Natural English Mix)', langTag: 'hi-IN', gtxCode: 'hinglish', aliases: ['hinglish', 'hng'] },
-  { code: 'en', shortPrefix: 'Eng', label: '🇬🇧 English', langTag: 'en-US', gtxCode: 'en', aliases: ['eng', 'en', 'english'] },
-  { code: 'ko', shortPrefix: 'Kor', label: '🇰🇷 Korean', langTag: 'ko-KR', gtxCode: 'ko', aliases: ['kor', 'ko', 'korean'] },
-  { code: 'ur', shortPrefix: 'Urd', label: '🇵🇰 Urdu (اردو)', langTag: 'ur-PK', gtxCode: 'ur', aliases: ['urd', 'ur', 'urdu'] },
-  { code: 'bn', shortPrefix: 'Ben', label: '🇧🇩 Bengali (বাংলা)', langTag: 'bn-IN', gtxCode: 'bn', aliases: ['ben', 'bn', 'bengali', 'bangla'] },
-  { code: 'mai', shortPrefix: 'Mai', label: '🇮🇳 Maithili (मैथिली)', langTag: 'mai-IN', gtxCode: 'mai', aliases: ['mai', 'maithili'] },
-  { code: 'bho', shortPrefix: 'Bho', label: '🇮🇳 Bhojpuri (भोजपुरी)', langTag: 'bho-IN', gtxCode: 'bho', aliases: ['bho', 'bhojpuri'] },
-  { code: 'mr', shortPrefix: 'Mar', label: '🇮🇳 Marathi (मराठी)', langTag: 'mr-IN', gtxCode: 'mr', aliases: ['mar', 'mr', 'marathi'] },
-  { code: 'ta', shortPrefix: 'Tam', label: '🇮🇳 Tamil (தமிழ்)', langTag: 'ta-IN', gtxCode: 'ta', aliases: ['tam', 'ta', 'tamil'] },
-  { code: 'te', shortPrefix: 'Tel', label: '🇮🇳 Telugu (తెలుగు)', langTag: 'te-IN', gtxCode: 'te', aliases: ['tel', 'te', 'telugu'] },
-  { code: 'gu', shortPrefix: 'Guj', label: '🇮🇳 Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'] },
-  { code: 'pa', shortPrefix: 'Pun', label: '🇮🇳 Punjabi (ਪੰਜਾਬੀ)', langTag: 'pa-IN', gtxCode: 'pa', aliases: ['pun', 'pa', 'pan', 'punjabi'] },
-  { code: 'ne', shortPrefix: 'Nep', label: '🇳🇵 Nepali (नेपाली)', langTag: 'ne-NP', gtxCode: 'ne', aliases: ['nep', 'ne', 'nepali'] },
-  { code: 'zh', shortPrefix: 'Chi', label: '🇨🇳 Chinese', langTag: 'zh-CN', gtxCode: 'zh-CN', aliases: ['chi', 'zh', 'chinese', 'mandarin'] },
-  { code: 'ja', shortPrefix: 'Jap', label: '🇯🇵 Japanese', langTag: 'ja-JP', gtxCode: 'ja', aliases: ['jap', 'ja', 'jpn', 'japanese'] },
+const RAW_SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageDefinition[] = [
+  // --- 52 Indian & South Asian Languages & Dialects ---
+  { code: 'anp', shortPrefix: 'Anp', englishName: 'Angika', nativeName: 'अंगिका', label: '🇮🇳 Angika (अंगिका)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['anp', 'angika'], isIndian: true, useGeminiDialect: true },
+  { code: 'as', shortPrefix: 'Asm', englishName: 'Assamese', nativeName: 'অসমীয়া', label: '🇮🇳 Assamese (অসমীয়া)', langTag: 'as-IN', gtxCode: 'as', aliases: ['as', 'asm', 'assamese', 'axomiya'], isIndian: true },
+  { code: 'awa', shortPrefix: 'Awa', englishName: 'Awadhi', nativeName: 'अवधी', label: '🇮🇳 Awadhi (अवधी)', langTag: 'hi-IN', gtxCode: 'awa', aliases: ['awa', 'awadhi', 'avadhi'], isIndian: true, useGeminiDialect: true },
+  { code: 'bfy', shortPrefix: 'Bfy', englishName: 'Bagheli', nativeName: 'बघेली', label: '🇮🇳 Bagheli (बघेली)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['bfy', 'bagheli', 'baghelkhandi'], isIndian: true, useGeminiDialect: true },
+  { code: 'bjk', shortPrefix: 'Bjk', englishName: 'Bajjika', nativeName: 'बज्जिका', label: '🇮🇳 Bajjika (बज्जिका)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['bjk', 'bajjika'], isIndian: true, useGeminiDialect: true },
+  { code: 'bn', shortPrefix: 'Ben', englishName: 'Bengali', nativeName: 'বাংলা', label: '🇮🇳 Bengali (বাংলা)', langTag: 'bn-IN', gtxCode: 'bn', aliases: ['ben', 'bn', 'bengali', 'bangla'], isIndian: true },
+  { code: 'bho', shortPrefix: 'Bho', englishName: 'Bhojpuri', nativeName: 'भोजपुरी', label: '🇮🇳 Bhojpuri (भोजपुरी)', langTag: 'bho-IN', gtxCode: 'bho', aliases: ['bho', 'bhojpuri'], isIndian: true, useGeminiDialect: true },
+  { code: 'brx', shortPrefix: 'Brx', englishName: 'Bodo', nativeName: 'बड़ो', label: '🇮🇳 Bodo (बड़ो)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['brx', 'bodo', 'boro'], isIndian: true, useGeminiDialect: true },
+  { code: 'bns', shortPrefix: 'Bns', englishName: 'Bundeli', nativeName: 'बुंदेली', label: '🇮🇳 Bundeli (बुंदेली)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['bns', 'bundeli', 'bundelkhandi'], isIndian: true, useGeminiDialect: true },
+  { code: 'hne', shortPrefix: 'Hne', englishName: 'Chhattisgarhi', nativeName: 'छत्तीसगढ़ी', label: '🇮🇳 Chhattisgarhi (छत्तीसगढ़ी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['hne', 'chhattisgarhi', 'cg'], isIndian: true, useGeminiDialect: true },
+  { code: 'doi', shortPrefix: 'Doi', englishName: 'Dogri', nativeName: 'डोगरी', label: '🇮🇳 Dogri (डोगरी)', langTag: 'hi-IN', gtxCode: 'doi', aliases: ['doi', 'dogri'], isIndian: true, useGeminiDialect: true },
+  { code: 'en-IN', shortPrefix: 'EnI', englishName: 'English (India)', nativeName: 'Indian English', label: '🇮🇳 English (India)', langTag: 'en-IN', gtxCode: 'en', aliases: ['en-in', 'enin', 'indianenglish', 'eng-in'], isIndian: true },
+  { code: 'gbm', shortPrefix: 'Gbm', englishName: 'Garhwali', nativeName: 'गढ़वाली', label: '🇮🇳 Garhwali (गढ़वाली)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['gbm', 'garhwali'], isIndian: true, useGeminiDialect: true },
+  { code: 'gon', shortPrefix: 'Gon', englishName: 'Gondi', nativeName: 'गोंडी', label: '🇮🇳 Gondi (गोंडी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['gon', 'gondi'], isIndian: true, useGeminiDialect: true },
+  { code: 'gu', shortPrefix: 'Guj', englishName: 'Gujarati', nativeName: 'ગુજરાતી', label: '🇮🇳 Gujarati (ગુજરાતી)', langTag: 'gu-IN', gtxCode: 'gu', aliases: ['guj', 'gu', 'gujarati'], isIndian: true },
+  { code: 'bgc', shortPrefix: 'Bgc', englishName: 'Haryanvi', nativeName: 'हरियाणवी', label: '🇮🇳 Haryanvi (हरियाणवी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['bgc', 'haryanvi', 'hariyanvi'], isIndian: true, useGeminiDialect: true },
+  { code: 'hi', shortPrefix: 'Hin', englishName: 'Hindi', nativeName: 'हिन्दी', label: '🇮🇳 Hindi (हिन्दी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['hin', 'hi', 'hindi', 'sub', 'srt', 'cc'], isIndian: true },
+  { code: 'hinglish', shortPrefix: 'Hng', englishName: 'Hinglish', nativeName: 'Hindi + English Mix', label: '🇮🇳 Hinglish (Natural Hindi + English)', langTag: 'hi-IN', gtxCode: 'hinglish', aliases: ['hinglish', 'hng'], isIndian: true },
+  { code: 'hoc', shortPrefix: 'Hoc', englishName: 'Ho', nativeName: 'हो', label: '🇮🇳 Ho (हो)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['hoc', 'ho'], isIndian: true, useGeminiDialect: true },
+  { code: 'xnr', shortPrefix: 'Xnr', englishName: 'Kangri', nativeName: 'कांगड़ी', label: '🇮🇳 Kangri (कांगड़ी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['xnr', 'kangri'], isIndian: true, useGeminiDialect: true },
+  { code: 'kn', shortPrefix: 'Kan', englishName: 'Kannada', nativeName: 'ಕನ್ನಡ', label: '🇮🇳 Kannada (ಕನ್ನಡ)', langTag: 'kn-IN', gtxCode: 'kn', aliases: ['kn', 'kan', 'kannada'], isIndian: true },
+  { code: 'ks', shortPrefix: 'Kas', englishName: 'Kashmiri', nativeName: 'کٲشُر / कश्मीरी', label: '🇮🇳 Kashmiri (کٲشُر)', langTag: 'ur-IN', gtxCode: 'hi', aliases: ['ks', 'kas', 'kashmiri'], isIndian: true, useGeminiDialect: true },
+  { code: 'kha', shortPrefix: 'Kha', englishName: 'Khasi', nativeName: 'Ka Ktien Khasi', label: '🇮🇳 Khasi (Ka Ktien Khasi)', langTag: 'en-IN', gtxCode: 'en', aliases: ['kha', 'khasi'], isIndian: true, useGeminiDialect: true },
+  { code: 'trp', shortPrefix: 'Trp', englishName: 'Kokborok', nativeName: 'কোকবোরোক', label: '🇮🇳 Kokborok (Tripuri)', langTag: 'bn-IN', gtxCode: 'bn', aliases: ['trp', 'kokborok', 'tripuri'], isIndian: true, useGeminiDialect: true },
+  { code: 'gom', shortPrefix: 'Gom', englishName: 'Konkani', nativeName: 'कोंकणी', label: '🇮🇳 Konkani (कोंकणी)', langTag: 'mr-IN', gtxCode: 'gom', aliases: ['gom', 'kok', 'konkani'], isIndian: true, useGeminiDialect: true },
+  { code: 'kfy', shortPrefix: 'Kfy', englishName: 'Kumaoni', nativeName: 'कुमाऊँनी', label: '🇮🇳 Kumaoni (कुमाऊँनी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['kfy', 'kumaoni', 'kumauni'], isIndian: true, useGeminiDialect: true },
+  { code: 'kru', shortPrefix: 'Kru', englishName: 'Kurukh', nativeName: 'कुड़ुख़', label: '🇮🇳 Kurukh (Oraon)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['kru', 'kurukh', 'oraon'], isIndian: true, useGeminiDialect: true },
+  { code: 'mag', shortPrefix: 'Mag', englishName: 'Magahi', nativeName: 'मगही', label: '🇮🇳 Magahi (मगही)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['mag', 'magahi', 'magadhi'], isIndian: true, useGeminiDialect: true },
+  { code: 'mai', shortPrefix: 'Mai', englishName: 'Maithili', nativeName: 'मैथिली', label: '🇮🇳 Maithili (मैथिली)', langTag: 'mai-IN', gtxCode: 'mai', aliases: ['mai', 'maithili'], isIndian: true, useGeminiDialect: true },
+  { code: 'ml', shortPrefix: 'Mal', englishName: 'Malayalam', nativeName: 'മലയാളം', label: '🇮🇳 Malayalam (മലയാളം)', langTag: 'ml-IN', gtxCode: 'ml', aliases: ['ml', 'mal', 'malayalam'], isIndian: true },
+  { code: 'mr', shortPrefix: 'Mar', englishName: 'Marathi', nativeName: 'मराठी', label: '🇮🇳 Marathi (मराठी)', langTag: 'mr-IN', gtxCode: 'mr', aliases: ['mar', 'mr', 'marathi'], isIndian: true },
+  { code: 'mwr', shortPrefix: 'Mwr', englishName: 'Marwadi', nativeName: 'मारवाड़ी', label: '🇮🇳 Marwadi (मारवाड़ी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['mwr', 'marwadi', 'marwari'], isIndian: true, useGeminiDialect: true },
+  { code: 'mni-Mtei', shortPrefix: 'Mni', englishName: 'Meiteilon (Manipuri)', nativeName: 'ꯃꯩꯇꯩꯂꯣꯟ', label: '🇮🇳 Meiteilon / Manipuri', langTag: 'bn-IN', gtxCode: 'mni-Mtei', aliases: ['mni', 'mni-mtei', 'meitei', 'meiteilon', 'manipuri'], isIndian: true, useGeminiDialect: true },
+  { code: 'lus', shortPrefix: 'Lus', englishName: 'Mizo', nativeName: 'Mizo ṭawng', label: '🇮🇳 Mizo (Mizo ṭawng)', langTag: 'en-IN', gtxCode: 'lus', aliases: ['lus', 'mizo', 'lushai'], isIndian: true, useGeminiDialect: true },
+  { code: 'unr', shortPrefix: 'Unr', englishName: 'Mundari', nativeName: 'मुंडारी', label: '🇮🇳 Mundari (मुंडारी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['unr', 'mundari'], isIndian: true, useGeminiDialect: true },
+  { code: 'sck', shortPrefix: 'Sck', englishName: 'Nagpuri (Sadri)', nativeName: 'नागपुरी', label: '🇮🇳 Nagpuri / Sadri (नागपुरी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['sck', 'nagpuri', 'sadri'], isIndian: true, useGeminiDialect: true },
+  { code: 'ne', shortPrefix: 'Nep', englishName: 'Nepali', nativeName: 'नेपाली', label: '🇳🇵 Nepali (नेपाली)', langTag: 'ne-NP', gtxCode: 'ne', aliases: ['nep', 'ne', 'nepali'], isIndian: true },
+  { code: 'new', shortPrefix: 'New', englishName: 'Newari (Nepal Bhasa)', nativeName: 'नेपाल भाषा', label: '🇳🇵 Newari / Nepal Bhasa', langTag: 'ne-NP', gtxCode: 'ne', aliases: ['new', 'newari', 'nepalbhasa'], isIndian: true, useGeminiDialect: true },
+  { code: 'or', shortPrefix: 'Ori', englishName: 'Odia (Oriya)', nativeName: 'ଓଡ଼ିଆ', label: '🇮🇳 Odia (ଓଡ଼ିଆ)', langTag: 'or-IN', gtxCode: 'or', aliases: ['or', 'ori', 'odia', 'oriya'], isIndian: true },
+  { code: 'pah', shortPrefix: 'Pah', englishName: 'Pahari', nativeName: 'पहाड़ी', label: '🇮🇳 Pahari (पहाड़ी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['pah', 'pahari', 'pahadi'], isIndian: true, useGeminiDialect: true },
+  { code: 'pa', shortPrefix: 'Pun', englishName: 'Punjabi (Gurmukhi)', nativeName: 'ਪੰਜਾਬੀ', label: '🇮🇳 Punjabi (ਪੰਜਾਬੀ)', langTag: 'pa-IN', gtxCode: 'pa', aliases: ['pun', 'pa', 'pan', 'punjabi', 'gurmukhi'], isIndian: true },
+  { code: 'pa-Arab', shortPrefix: 'PaA', englishName: 'Punjabi (Shahmukhi)', nativeName: 'پنجابی', label: '🇵🇰 Punjabi (Shahmukhi)', langTag: 'ur-PK', gtxCode: 'ur', aliases: ['pa-arab', 'shahmukhi', 'punjabi-urdu'], isIndian: true, useGeminiDialect: true },
+  { code: 'raj', shortPrefix: 'Raj', englishName: 'Rajasthani', nativeName: 'राजस्थानी', label: '🇮🇳 Rajasthani (राजस्थानी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['raj', 'rajasthani'], isIndian: true, useGeminiDialect: true },
+  { code: 'sa', shortPrefix: 'San', englishName: 'Sanskrit', nativeName: 'संस्कृतम्', label: '🇮🇳 Sanskrit (संस्कृतम्)', langTag: 'hi-IN', gtxCode: 'sa', aliases: ['sa', 'san', 'sanskrit'], isIndian: true },
+  { code: 'sat', shortPrefix: 'Sat', englishName: 'Santali', nativeName: 'ᱥᱟᱱᱛᱟᱲᱤ', label: '🇮🇳 Santali (ᱥᱟᱱᱛᱟᱲᱤ)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['sat', 'santali', 'santhali'], isIndian: true, useGeminiDialect: true },
+  { code: 'sd', shortPrefix: 'Snd', englishName: 'Sindhi', nativeName: 'سنڌي / सिन्धी', label: '🇮🇳 Sindhi (سنڌي)', langTag: 'ur-PK', gtxCode: 'sd', aliases: ['sd', 'snd', 'sindhi'], isIndian: true },
+  { code: 'si', shortPrefix: 'Sin', englishName: 'Sinhala', nativeName: 'සිංහල', label: '🇱🇰 Sinhala (සිංහල)', langTag: 'si-LK', gtxCode: 'si', aliases: ['si', 'sin', 'sinhala', 'sinhalese'], isIndian: true },
+  { code: 'ta', shortPrefix: 'Tam', englishName: 'Tamil', nativeName: 'தமிழ்', label: '🇮🇳 Tamil (தமிழ்)', langTag: 'ta-IN', gtxCode: 'ta', aliases: ['tam', 'ta', 'tamil'], isIndian: true },
+  { code: 'te', shortPrefix: 'Tel', englishName: 'Telugu', nativeName: 'తెలుగు', label: '🇮🇳 Telugu (తెలుగు)', langTag: 'te-IN', gtxCode: 'te', aliases: ['tel', 'te', 'telugu'], isIndian: true },
+  { code: 'tcy', shortPrefix: 'Tcy', englishName: 'Tulu', nativeName: 'ತುಳು', label: '🇮🇳 Tulu (ತುಳು)', langTag: 'kn-IN', gtxCode: 'kn', aliases: ['tcy', 'tulu'], isIndian: true, useGeminiDialect: true },
+  { code: 'ur', shortPrefix: 'Urd', englishName: 'Urdu', nativeName: 'اردو', label: '🇵🇰 Urdu (اردو)', langTag: 'ur-PK', gtxCode: 'ur', aliases: ['urd', 'ur', 'urdu'], isIndian: true },
+  { code: 'wbr', shortPrefix: 'Wbr', englishName: 'Wagdi', nativeName: 'वागड़ी', label: '🇮🇳 Wagdi (वागड़ी)', langTag: 'hi-IN', gtxCode: 'hi', aliases: ['wbr', 'wagdi'], isIndian: true, useGeminiDialect: true },
+
+  // --- 79 Global Languages ---
+  { code: 'af', shortPrefix: 'Afr', englishName: 'Afrikaans', nativeName: 'Afrikaans', label: '🇿🇦 Afrikaans', langTag: 'af-ZA', gtxCode: 'af', aliases: ['af', 'afr', 'afrikaans'] },
+  { code: 'sq', shortPrefix: 'Sqi', englishName: 'Albanian', nativeName: 'Shqip', label: '🇦🇱 Albanian (Shqip)', langTag: 'sq-AL', gtxCode: 'sq', aliases: ['sq', 'sqi', 'alb', 'albanian'] },
+  { code: 'am', shortPrefix: 'Amh', englishName: 'Amharic', nativeName: 'አማርኛ', label: '🇪🇹 Amharic (አማርኛ)', langTag: 'am-ET', gtxCode: 'am', aliases: ['am', 'amh', 'amharic'] },
+  { code: 'ar', shortPrefix: 'Ara', englishName: 'Arabic', nativeName: 'العربية', label: '🇸🇦 Arabic (العربية)', langTag: 'ar-SA', gtxCode: 'ar', aliases: ['ar', 'ara', 'arabic'] },
+  { code: 'hy', shortPrefix: 'Hye', englishName: 'Armenian', nativeName: 'Հայերեն', label: '🇦🇲 Armenian (Հայերեն)', langTag: 'hy-AM', gtxCode: 'hy', aliases: ['hy', 'hye', 'arm', 'armenian'] },
+  { code: 'az', shortPrefix: 'Aze', englishName: 'Azerbaijani', nativeName: 'Azərbaycan', label: '🇦🇿 Azerbaijani', langTag: 'az-AZ', gtxCode: 'az', aliases: ['az', 'aze', 'azerbaijani', 'azeri'] },
+  { code: 'eu', shortPrefix: 'Eus', englishName: 'Basque', nativeName: 'Euskara', label: '🇪🇸 Basque (Euskara)', langTag: 'eu-ES', gtxCode: 'eu', aliases: ['eu', 'eus', 'baq', 'basque'] },
+  { code: 'be', shortPrefix: 'Bel', englishName: 'Belarusian', nativeName: 'Беларуская', label: '🇧🇾 Belarusian', langTag: 'be-BY', gtxCode: 'be', aliases: ['be', 'bel', 'belarusian'] },
+  { code: 'bs', shortPrefix: 'Bos', englishName: 'Bosnian', nativeName: 'Bosanski', label: '🇧🇦 Bosnian', langTag: 'bs-BA', gtxCode: 'bs', aliases: ['bs', 'bos', 'bosnian'] },
+  { code: 'bg', shortPrefix: 'Bul', englishName: 'Bulgarian', nativeName: 'Български', label: '🇧🇬 Bulgarian', langTag: 'bg-BG', gtxCode: 'bg', aliases: ['bg', 'bul', 'bulgarian'] },
+  { code: 'my', shortPrefix: 'Mya', englishName: 'Burmese (Myanmar)', nativeName: 'မြန်မာ', label: '🇲🇲 Burmese (မြန်မာ)', langTag: 'my-MM', gtxCode: 'my', aliases: ['my', 'mya', 'bur', 'burmese', 'myanmar'] },
+  { code: 'yue', shortPrefix: 'Yue', englishName: 'Cantonese', nativeName: '廣東話', label: '🇭🇰 Cantonese (廣東話)', langTag: 'zh-HK', gtxCode: 'yue', aliases: ['yue', 'cantonese', 'zh-hk'] },
+  { code: 'ca', shortPrefix: 'Cat', englishName: 'Catalan', nativeName: 'Català', label: '🇪🇸 Catalan (Català)', langTag: 'ca-ES', gtxCode: 'ca', aliases: ['ca', 'cat', 'catalan'] },
+  { code: 'ceb', shortPrefix: 'Ceb', englishName: 'Cebuano', nativeName: 'Binisaya', label: '🇵🇭 Cebuano', langTag: 'fil-PH', gtxCode: 'ceb', aliases: ['ceb', 'cebuano', 'bisaya'] },
+  { code: 'zh-CN', shortPrefix: 'Chi', englishName: 'Chinese (Simplified)', nativeName: '简体中文', label: '🇨🇳 Chinese Simplified (简体中文)', langTag: 'zh-CN', gtxCode: 'zh-CN', aliases: ['zh', 'zh-cn', 'chi', 'chinese', 'mandarin', 'simplified'] },
+  { code: 'zh-TW', shortPrefix: 'ZhT', englishName: 'Chinese (Traditional)', nativeName: '繁體中文', label: '🇹🇼 Chinese Traditional (繁體中文)', langTag: 'zh-TW', gtxCode: 'zh-TW', aliases: ['zh-tw', 'zht', 'traditional', 'taiwanese'] },
+  { code: 'hr', shortPrefix: 'Hrv', englishName: 'Croatian', nativeName: 'Hrvatski', label: '🇭🇷 Croatian', langTag: 'hr-HR', gtxCode: 'hr', aliases: ['hr', 'hrv', 'croatian'] },
+  { code: 'cs', shortPrefix: 'Ces', englishName: 'Czech', nativeName: 'Čeština', label: '🇨🇿 Czech (Čeština)', langTag: 'cs-CZ', gtxCode: 'cs', aliases: ['cs', 'ces', 'cze', 'czech'] },
+  { code: 'da', shortPrefix: 'Dan', englishName: 'Danish', nativeName: 'Dansk', label: '🇩🇰 Danish (Dansk)', langTag: 'da-DK', gtxCode: 'da', aliases: ['da', 'dan', 'danish'] },
+  { code: 'nl', shortPrefix: 'Nld', englishName: 'Dutch', nativeName: 'Nederlands', label: '🇳🇱 Dutch (Nederlands)', langTag: 'nl-NL', gtxCode: 'nl', aliases: ['nl', 'nld', 'dut', 'dutch'] },
+  { code: 'en', shortPrefix: 'Eng', englishName: 'English', nativeName: 'English', label: '🇬🇧 English', langTag: 'en-US', gtxCode: 'en', aliases: ['eng', 'en', 'english', 'en-us', 'en-gb'] },
+  { code: 'et', shortPrefix: 'Est', englishName: 'Estonian', nativeName: 'Eesti', label: '🇪🇪 Estonian (Eesti)', langTag: 'et-EE', gtxCode: 'et', aliases: ['et', 'est', 'estonian'] },
+  { code: 'tl', shortPrefix: 'Fil', englishName: 'Filipino (Tagalog)', nativeName: 'Tagalog', label: '🇵🇭 Filipino (Tagalog)', langTag: 'fil-PH', gtxCode: 'tl', aliases: ['tl', 'fil', 'tgl', 'filipino', 'tagalog'] },
+  { code: 'fi', shortPrefix: 'Fin', englishName: 'Finnish', nativeName: 'Suomi', label: '🇫🇮 Finnish (Suomi)', langTag: 'fi-FI', gtxCode: 'fi', aliases: ['fi', 'fin', 'finnish'] },
+  { code: 'fr', shortPrefix: 'Fre', englishName: 'French', nativeName: 'Français', label: '🇫🇷 French (Français)', langTag: 'fr-FR', gtxCode: 'fr', aliases: ['fr', 'fre', 'fra', 'french'] },
+  { code: 'gl', shortPrefix: 'Glg', englishName: 'Galician', nativeName: 'Galego', label: '🇪🇸 Galician (Galego)', langTag: 'gl-ES', gtxCode: 'gl', aliases: ['gl', 'glg', 'galician'] },
+  { code: 'ka', shortPrefix: 'Kat', englishName: 'Georgian', nativeName: 'ქართული', label: '🇬🇪 Georgian (ქართული)', langTag: 'ka-GE', gtxCode: 'ka', aliases: ['ka', 'kat', 'geo', 'georgian'] },
+  { code: 'de', shortPrefix: 'Ger', englishName: 'German', nativeName: 'Deutsch', label: '🇩🇪 German (Deutsch)', langTag: 'de-DE', gtxCode: 'de', aliases: ['de', 'deu', 'ger', 'german'] },
+  { code: 'el', shortPrefix: 'Ell', englishName: 'Greek', nativeName: 'Ελληνικά', label: '🇬🇷 Greek (Ελληνικά)', langTag: 'el-GR', gtxCode: 'el', aliases: ['el', 'ell', 'gre', 'greek'] },
+  { code: 'ha', shortPrefix: 'Hau', englishName: 'Hausa', nativeName: 'Hausa', label: '🇳🇬 Hausa', langTag: 'en-NG', gtxCode: 'ha', aliases: ['ha', 'hau', 'hausa'] },
+  { code: 'he', shortPrefix: 'Heb', englishName: 'Hebrew', nativeName: 'עברית', label: '🇮🇱 Hebrew (עברית)', langTag: 'he-IL', gtxCode: 'iw', aliases: ['he', 'iw', 'heb', 'hebrew'] },
+  { code: 'hmn', shortPrefix: 'Hmn', englishName: 'Hmong', nativeName: 'Hmoob', label: '🌐 Hmong (Hmoob)', langTag: 'en-US', gtxCode: 'hmn', aliases: ['hmn', 'hmong'] },
+  { code: 'hu', shortPrefix: 'Hun', englishName: 'Hungarian', nativeName: 'Magyar', label: '🇭🇺 Hungarian (Magyar)', langTag: 'hu-HU', gtxCode: 'hu', aliases: ['hu', 'hun', 'hungarian'] },
+  { code: 'is', shortPrefix: 'Isl', englishName: 'Icelandic', nativeName: 'Íslenska', label: '🇮🇸 Icelandic', langTag: 'is-IS', gtxCode: 'is', aliases: ['is', 'isl', 'ice', 'icelandic'] },
+  { code: 'ig', shortPrefix: 'Ibo', englishName: 'Igbo', nativeName: 'Igbo', label: '🇳🇬 Igbo', langTag: 'en-NG', gtxCode: 'ig', aliases: ['ig', 'ibo', 'igbo'] },
+  { code: 'id', shortPrefix: 'Ind', englishName: 'Indonesian', nativeName: 'Bahasa Indonesia', label: '🇮🇩 Indonesian', langTag: 'id-ID', gtxCode: 'id', aliases: ['id', 'ind', 'indonesian', 'bahasa'] },
+  { code: 'ga', shortPrefix: 'Gle', englishName: 'Irish', nativeName: 'Gaeilge', label: '🇮🇪 Irish (Gaeilge)', langTag: 'ga-IE', gtxCode: 'ga', aliases: ['ga', 'gle', 'irish', 'gaelic'] },
+  { code: 'it', shortPrefix: 'Ita', englishName: 'Italian', nativeName: 'Italiano', label: '🇮🇹 Italian (Italiano)', langTag: 'it-IT', gtxCode: 'it', aliases: ['it', 'ita', 'italian'] },
+  { code: 'ja', shortPrefix: 'Jap', englishName: 'Japanese', nativeName: '日本語', label: '🇯🇵 Japanese (日本語)', langTag: 'ja-JP', gtxCode: 'ja', aliases: ['jap', 'ja', 'jpn', 'japanese'] },
+  { code: 'jw', shortPrefix: 'Jav', englishName: 'Javanese', nativeName: 'Basa Jawa', label: '🇮🇩 Javanese', langTag: 'jv-ID', gtxCode: 'jw', aliases: ['jw', 'jv', 'jav', 'javanese'] },
+  { code: 'kk', shortPrefix: 'Kaz', englishName: 'Kazakh', nativeName: 'Қазақша', label: '🇰🇿 Kazakh (Қазақша)', langTag: 'kk-KZ', gtxCode: 'kk', aliases: ['kk', 'kaz', 'kazakh'] },
+  { code: 'km', shortPrefix: 'Khm', englishName: 'Khmer', nativeName: 'ខ្មែរ', label: '🇰🇭 Khmer (ខ្មែរ)', langTag: 'km-KH', gtxCode: 'km', aliases: ['km', 'khm', 'khmer', 'cambodian'] },
+  { code: 'ko', shortPrefix: 'Kor', englishName: 'Korean', nativeName: '한국어', label: '🇰🇷 Korean (한국어)', langTag: 'ko-KR', gtxCode: 'ko', aliases: ['kor', 'ko', 'korean'] },
+  { code: 'ku', shortPrefix: 'Kur', englishName: 'Kurdish', nativeName: 'Kurdî', label: '🌐 Kurdish (Kurdî)', langTag: 'tr-TR', gtxCode: 'ku', aliases: ['ku', 'kur', 'kurdish', 'kurmanji'] },
+  { code: 'ky', shortPrefix: 'Kir', englishName: 'Kyrgyz', nativeName: 'Кыргызча', label: '🇰🇬 Kyrgyz', langTag: 'ru-RU', gtxCode: 'ky', aliases: ['ky', 'kir', 'kyrgyz'] },
+  { code: 'lo', shortPrefix: 'Lao', englishName: 'Lao', nativeName: 'ລາວ', label: '🇱🇦 Lao (ລາວ)', langTag: 'lo-LA', gtxCode: 'lo', aliases: ['lo', 'lao'] },
+  { code: 'lv', shortPrefix: 'Lav', englishName: 'Latvian', nativeName: 'Latviešu', label: '🇱🇻 Latvian', langTag: 'lv-LV', gtxCode: 'lv', aliases: ['lv', 'lav', 'latvian'] },
+  { code: 'lt', shortPrefix: 'Lit', englishName: 'Lithuanian', nativeName: 'Lietuvių', label: '🇱🇹 Lithuanian', langTag: 'lt-LT', gtxCode: 'lt', aliases: ['lt', 'lit', 'lithuanian'] },
+  { code: 'lb', shortPrefix: 'Ltz', englishName: 'Luxembourgish', nativeName: 'Lëtzebuergesch', label: '🇱🇺 Luxembourgish', langTag: 'de-DE', gtxCode: 'lb', aliases: ['lb', 'ltz', 'luxembourgish'] },
+  { code: 'mk', shortPrefix: 'Mkd', englishName: 'Macedonian', nativeName: 'Македонски', label: '🇲🇰 Macedonian', langTag: 'mk-MK', gtxCode: 'mk', aliases: ['mk', 'mkd', 'mac', 'macedonian'] },
+  { code: 'ms', shortPrefix: 'Msa', englishName: 'Malay', nativeName: 'Bahasa Melayu', label: '🇲🇾 Malay (Bahasa Melayu)', langTag: 'ms-MY', gtxCode: 'ms', aliases: ['ms', 'msa', 'may', 'malay'] },
+  { code: 'mt', shortPrefix: 'Mlt', englishName: 'Maltese', nativeName: 'Malti', label: '🇲🇹 Maltese (Malti)', langTag: 'mt-MT', gtxCode: 'mt', aliases: ['mt', 'mlt', 'maltese'] },
+  { code: 'mi', shortPrefix: 'Mri', englishName: 'Maori', nativeName: 'Te Reo Māori', label: '🇳🇿 Maori (Māori)', langTag: 'en-NZ', gtxCode: 'mi', aliases: ['mi', 'mri', 'mao', 'maori'] },
+  { code: 'mn', shortPrefix: 'Mon', englishName: 'Mongolian', nativeName: 'Монгол', label: '🇲🇳 Mongolian (Монгол)', langTag: 'mn-MN', gtxCode: 'mn', aliases: ['mn', 'mon', 'mongolian'] },
+  { code: 'no', shortPrefix: 'Nor', englishName: 'Norwegian', nativeName: 'Norsk', label: '🇳🇴 Norwegian (Norsk)', langTag: 'nb-NO', gtxCode: 'no', aliases: ['no', 'nb', 'nor', 'norwegian', 'bokmal'] },
+  { code: 'ps', shortPrefix: 'Pus', englishName: 'Pashto', nativeName: 'پښتو', label: '🇦🇫 Pashto (پښتو)', langTag: 'ps-AF', gtxCode: 'ps', aliases: ['ps', 'pus', 'pashto'] },
+  { code: 'fa', shortPrefix: 'Fas', englishName: 'Persian (Farsi)', nativeName: 'فارسی', label: '🇮🇷 Persian / Farsi (فارسی)', langTag: 'fa-IR', gtxCode: 'fa', aliases: ['fa', 'fas', 'per', 'persian', 'farsi'] },
+  { code: 'pl', shortPrefix: 'Pol', englishName: 'Polish', nativeName: 'Polski', label: '🇵🇱 Polish (Polski)', langTag: 'pl-PL', gtxCode: 'pl', aliases: ['pl', 'pol', 'polish'] },
+  { code: 'pt', shortPrefix: 'Por', englishName: 'Portuguese', nativeName: 'Português', label: '🇧🇷 Portuguese (Português)', langTag: 'pt-BR', gtxCode: 'pt', aliases: ['pt', 'por', 'pt-br', 'pt-pt', 'portuguese'] },
+  { code: 'ro', shortPrefix: 'Ron', englishName: 'Romanian', nativeName: 'Română', label: '🇷🇴 Romanian (Română)', langTag: 'ro-RO', gtxCode: 'ro', aliases: ['ro', 'ron', 'rum', 'romanian'] },
+  { code: 'ru', shortPrefix: 'Rus', englishName: 'Russian', nativeName: 'Русский', label: '🇷🇺 Russian (Русский)', langTag: 'ru-RU', gtxCode: 'ru', aliases: ['ru', 'rus', 'russian'] },
+  { code: 'sr', shortPrefix: 'Srp', englishName: 'Serbian', nativeName: 'Српски', label: '🇷🇸 Serbian (Српски)', langTag: 'sr-RS', gtxCode: 'sr', aliases: ['sr', 'srp', 'serbian'] },
+  { code: 'sk', shortPrefix: 'Slk', englishName: 'Slovak', nativeName: 'Slovenčina', label: '🇸🇰 Slovak (Slovenčina)', langTag: 'sk-SK', gtxCode: 'sk', aliases: ['sk', 'slk', 'slo', 'slovak'] },
+  { code: 'sl', shortPrefix: 'Slv', englishName: 'Slovenian', nativeName: 'Slovenščina', label: '🇸🇮 Slovenian', langTag: 'sl-SI', gtxCode: 'sl', aliases: ['sl', 'slv', 'slovenian'] },
+  { code: 'so', shortPrefix: 'Som', englishName: 'Somali', nativeName: 'Soomaali', label: '🇸🇴 Somali', langTag: 'so-SO', gtxCode: 'so', aliases: ['so', 'som', 'somali'] },
+  { code: 'es', shortPrefix: 'Spa', englishName: 'Spanish', nativeName: 'Español', label: '🇪🇸 Spanish (Español)', langTag: 'es-ES', gtxCode: 'es', aliases: ['es', 'esp', 'spa', 'spanish'] },
+  { code: 'su', shortPrefix: 'Sun', englishName: 'Sundanese', nativeName: 'Basa Sunda', label: '🇮🇩 Sundanese', langTag: 'su-ID', gtxCode: 'su', aliases: ['su', 'sun', 'sundanese'] },
+  { code: 'sw', shortPrefix: 'Swa', englishName: 'Swahili', nativeName: 'Kiswahili', label: '🇰🇪 Swahili (Kiswahili)', langTag: 'sw-KE', gtxCode: 'sw', aliases: ['sw', 'swa', 'swahili', 'kiswahili'] },
+  { code: 'sv', shortPrefix: 'Swe', englishName: 'Swedish', nativeName: 'Svenska', label: '🇸🇪 Swedish (Svenska)', langTag: 'sv-SE', gtxCode: 'sv', aliases: ['sv', 'swe', 'swedish'] },
+  { code: 'tg', shortPrefix: 'Tgk', englishName: 'Tajik', nativeName: 'Тоҷикӣ', label: '🇹🇯 Tajik (Тоҷикӣ)', langTag: 'ru-RU', gtxCode: 'tg', aliases: ['tg', 'tgk', 'tajik'] },
+  { code: 'th', shortPrefix: 'Tha', englishName: 'Thai', nativeName: 'ไทย', label: '🇹🇭 Thai (ไทย)', langTag: 'th-TH', gtxCode: 'th', aliases: ['th', 'tha', 'thai'] },
+  { code: 'tr', shortPrefix: 'Tur', englishName: 'Turkish', nativeName: 'Türkçe', label: '🇹🇷 Turkish (Türkçe)', langTag: 'tr-TR', gtxCode: 'tr', aliases: ['tr', 'tur', 'turkish'] },
+  { code: 'tk', shortPrefix: 'Tuk', englishName: 'Turkmen', nativeName: 'Türkmençe', label: '🇹🇲 Turkmen', langTag: 'tr-TR', gtxCode: 'tk', aliases: ['tk', 'tuk', 'turkmen'] },
+  { code: 'uk', shortPrefix: 'Ukr', englishName: 'Ukrainian', nativeName: 'Українська', label: '🇺🇦 Ukrainian (Українська)', langTag: 'uk-UA', gtxCode: 'uk', aliases: ['uk', 'ukr', 'ukrainian'] },
+  { code: 'uz', shortPrefix: 'Uzb', englishName: 'Uzbek', nativeName: 'Oʻzbekcha', label: '🇺🇿 Uzbek', langTag: 'uz-UZ', gtxCode: 'uz', aliases: ['uz', 'uzb', 'uzbek'] },
+  { code: 'vi', shortPrefix: 'Vie', englishName: 'Vietnamese', nativeName: 'Tiếng Việt', label: '🇻🇳 Vietnamese (Tiếng Việt)', langTag: 'vi-VN', gtxCode: 'vi', aliases: ['vi', 'vie', 'vietnamese'] },
+  { code: 'cy', shortPrefix: 'Cym', englishName: 'Welsh', nativeName: 'Cymraeg', label: '🏴 Welsh (Cymraeg)', langTag: 'cy-GB', gtxCode: 'cy', aliases: ['cy', 'cym', 'wel', 'welsh'] },
+  { code: 'yo', shortPrefix: 'Yor', englishName: 'Yoruba', nativeName: 'Yorùbá', label: '🇳🇬 Yoruba', langTag: 'en-NG', gtxCode: 'yo', aliases: ['yo', 'yor', 'yoruba'] },
+  { code: 'zu', shortPrefix: 'Zul', englishName: 'Zulu', nativeName: 'isiZulu', label: '🇿🇦 Zulu (isiZulu)', langTag: 'zu-ZA', gtxCode: 'zu', aliases: ['zu', 'zul', 'zulu'] },
 ];
 
-const EXTRA_SUBTITLE_LANG_META: Record<string, { code: string; label: string; langTag: string; gtxCode: string }> = {
-  ind: { code: 'id', label: '🇮🇩 Indonesian', langTag: 'id-ID', gtxCode: 'id' },
-  id: { code: 'id', label: '🇮🇩 Indonesian', langTag: 'id-ID', gtxCode: 'id' },
-  indonesian: { code: 'id', label: '🇮🇩 Indonesian', langTag: 'id-ID', gtxCode: 'id' },
-  ara: { code: 'ar', label: '🇸🇦 Arabic', langTag: 'ar-SA', gtxCode: 'ar' },
-  ar: { code: 'ar', label: '🇸🇦 Arabic', langTag: 'ar-SA', gtxCode: 'ar' },
-  arabic: { code: 'ar', label: '🇸🇦 Arabic', langTag: 'ar-SA', gtxCode: 'ar' },
-  esp: { code: 'es', label: '🇪🇸 Spanish', langTag: 'es-ES', gtxCode: 'es' },
-  es: { code: 'es', label: '🇪🇸 Spanish', langTag: 'es-ES', gtxCode: 'es' },
-  spanish: { code: 'es', label: '🇪🇸 Spanish', langTag: 'es-ES', gtxCode: 'es' },
-  tha: { code: 'th', label: '🇹🇭 Thai', langTag: 'th-TH', gtxCode: 'th' },
-  th: { code: 'th', label: '🇹🇭 Thai', langTag: 'th-TH', gtxCode: 'th' },
-  thai: { code: 'th', label: '🇹🇭 Thai', langTag: 'th-TH', gtxCode: 'th' },
-  mal: { code: 'ml', label: '🇮🇳 Malayalam', langTag: 'ml-IN', gtxCode: 'ml' },
-  ml: { code: 'ml', label: '🇮🇳 Malayalam', langTag: 'ml-IN', gtxCode: 'ml' },
-  malayalam: { code: 'ml', label: '🇮🇳 Malayalam', langTag: 'ml-IN', gtxCode: 'ml' },
-  kan: { code: 'kn', label: '🇮🇳 Kannada', langTag: 'kn-IN', gtxCode: 'kn' },
-  kn: { code: 'kn', label: '🇮🇳 Kannada', langTag: 'kn-IN', gtxCode: 'kn' },
-  kannada: { code: 'kn', label: '🇮🇳 Kannada', langTag: 'kn-IN', gtxCode: 'kn' },
-  fre: { code: 'fr', label: '🇫🇷 French', langTag: 'fr-FR', gtxCode: 'fr' },
-  fr: { code: 'fr', label: '🇫🇷 French', langTag: 'fr-FR', gtxCode: 'fr' },
-  french: { code: 'fr', label: '🇫🇷 French', langTag: 'fr-FR', gtxCode: 'fr' },
-};
+// Strictly A-Z alphabetical order by English name
+export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageDefinition[] = [...RAW_SUBTITLE_LANGUAGE_CATALOG].sort(
+  (a, b) => a.englishName.localeCompare(b.englishName, 'en', { sensitivity: 'base' })
+);
 
 export function resolveSubtitleLangMeta(rawToken: string): {
   code: string;
   shortPrefix: string;
+  englishName: string;
+  nativeName?: string;
   label: string;
   langTag: string;
   gtxCode: string;
+  aliases: string[];
+  useGeminiDialect?: boolean;
 } {
   const clean = (rawToken || '').trim().toLowerCase();
   for (const entry of SUBTITLE_LANGUAGE_CATALOG) {
-    if (entry.code === clean || entry.aliases.includes(clean)) {
+    if (
+      entry.code.toLowerCase() === clean ||
+      entry.englishName.toLowerCase() === clean ||
+      entry.aliases.includes(clean)
+    ) {
       return {
         code: entry.code,
         shortPrefix: entry.shortPrefix,
+        englishName: entry.englishName,
+        nativeName: entry.nativeName,
         label: entry.label,
         langTag: entry.langTag,
         gtxCode: entry.gtxCode,
+        aliases: entry.aliases,
+        useGeminiDialect: entry.useGeminiDialect,
       };
     }
   }
-  if (EXTRA_SUBTITLE_LANG_META[clean]) {
-    const extra = EXTRA_SUBTITLE_LANG_META[clean];
-    return {
-      ...extra,
-      shortPrefix: clean.charAt(0).toUpperCase() + clean.slice(1, 3),
-    };
-  }
-  const safeCode = clean.replace(/[^a-z0-9]/g, '') || 'hi';
+  const safeCode = clean.replace(/[^a-z0-9-]/g, '') || 'hi';
   const titleLabel = safeCode.charAt(0).toUpperCase() + safeCode.slice(1);
   return {
     code: safeCode,
     shortPrefix: titleLabel.slice(0, 3),
+    englishName: titleLabel,
     label: `🌐 ${titleLabel}`,
     langTag: safeCode.length === 2 ? `${safeCode}-${safeCode.toUpperCase()}` : `${safeCode}-IN`,
     gtxCode: safeCode,
+    aliases: [safeCode],
   };
 }
 
@@ -2433,7 +2543,84 @@ export function parseSheetAudioCell(rawAudioCell: string): {
 }
 
 const translatedCueMemCache = new Map<string, SubtitleCue[]>();
-const TRANSLATED_SUBS_SESSION_KEY = 'asiaflix_translated_subs_v2';
+const TRANSLATED_SUBS_SESSION_KEY = 'asiaflix_translated_subs_v3';
+const TRANSLATED_SUBS_IDB_NAME = 'asiaflix_translated_subs_idb_v1';
+const TRANSLATED_SUBS_IDB_STORE = 'tracks';
+
+function openTranslatedSubsDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(TRANSLATED_SUBS_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(TRANSLATED_SUBS_IDB_STORE)) {
+          db.createObjectStore(TRANSLATED_SUBS_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function readTranslatedSubsIdb(key: string): Promise<SubtitleCue[] | null> {
+  try {
+    const db = await openTranslatedSubsDb();
+    if (!db) return null;
+    return await new Promise<SubtitleCue[] | null>((resolve) => {
+      try {
+        const tx = db.transaction(TRANSLATED_SUBS_IDB_STORE, 'readonly');
+        const store = tx.objectStore(TRANSLATED_SUBS_IDB_STORE);
+        const req = store.get(key);
+        req.onsuccess = () => {
+          const val = req.result as { cues?: SubtitleCue[]; ts?: number } | undefined;
+          if (val && Array.isArray(val.cues) && val.cues.length > 0) {
+            resolve(val.cues);
+          } else {
+            resolve(null);
+          }
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function writeTranslatedSubsIdb(key: string, cues: SubtitleCue[]): Promise<void> {
+  try {
+    const db = await openTranslatedSubsDb();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(TRANSLATED_SUBS_IDB_STORE, 'readwrite');
+        tx.objectStore(TRANSLATED_SUBS_IDB_STORE).put({ cues, ts: Date.now() }, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  } catch {}
+}
+
+function cleanCueForTranslation(raw: string): string {
+  return (raw || '')
+    .replace(/\{\\[^}]+\}/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\[[^\]]{1,28}\]/g, ' ')
+    .replace(/\([^)]{1,24}\)/g, ' ')
+    .replace(/\n+/g, ' ')
+    .replace(/\s*@@\s*AFP\s*@@\s*/gi, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 export async function fetchSubtitleTextWithFallback(rawUrl: string): Promise<string> {
   const cleanUrl = normalizeSubtitleUrl(rawUrl);
@@ -2457,19 +2644,35 @@ export async function fetchSubtitleTextWithFallback(rawUrl: string): Promise<str
   throw new Error('Subtitle fetch failed');
 }
 
-async function translateTextChunkGtx(text: string, targetLang: string): Promise<string> {
-  // 1. Try server-side proxy first (zero CORS issues)
-  if (typeof window !== 'undefined' && !window.location.hostname.includes('pages.dev')) {
+async function translateTextChunkGtx(
+  text: string,
+  targetLang: string,
+  dialectName?: string
+): Promise<{ text: string; usedGemini: boolean }> {
+  // 1. Try server-side proxy first (zero CORS issues + optional Gemini dialect translation on Express & Cloudflare Pages)
+  if (
+    typeof window !== 'undefined' &&
+    (Boolean(dialectName) || !window.location.hostname.includes('pages.dev'))
+  ) {
     try {
+      const payload: { text: string; targetLang: string; dialectName?: string } = {
+        text,
+        targetLang,
+      };
+      if (dialectName) payload.dialectName = dialectName;
       const proxyResp = await fetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, targetLang }),
+        body: JSON.stringify(payload),
       });
       if (proxyResp.ok) {
-        const json = (await proxyResp.json()) as { ok?: boolean; translatedText?: string };
+        const json = (await proxyResp.json()) as {
+          ok?: boolean;
+          translatedText?: string;
+          provider?: string;
+        };
         if (json?.ok && typeof json.translatedText === 'string' && json.translatedText.length > 0) {
-          return json.translatedText;
+          return { text: json.translatedText, usedGemini: json.provider === 'gemini' };
         }
       }
     } catch {
@@ -2485,7 +2688,10 @@ async function translateTextChunkGtx(text: string, targetLang: string): Promise<
   if (!resp.ok) throw new Error(`GTX translate error ${resp.status}`);
   const data = (await resp.json()) as unknown[];
   const sentences = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
-  return sentences.map((s) => (typeof s?.[0] === 'string' ? s[0] : '')).join('');
+  return {
+    text: sentences.map((s) => (typeof s?.[0] === 'string' ? s[0] : '')).join(''),
+    usedGemini: false,
+  };
 }
 
 export function convertToNaturalHinglish(text: string): string {
@@ -2518,20 +2724,32 @@ export function convertToNaturalHinglish(text: string): string {
 export async function translateSubtitleCues(
   sourceCues: SubtitleCue[],
   targetGtxCode: string,
-  cacheKey?: string
+  cacheKey?: string,
+  options?: { dialectName?: string; useGeminiDialect?: boolean }
 ): Promise<SubtitleCue[]> {
   if (!sourceCues || sourceCues.length === 0) return [];
   const rawTarget = (targetGtxCode || '').trim();
   if (!rawTarget) return sourceCues;
   const isHinglishMode = rawTarget.toLowerCase() === 'hinglish';
   const cleanTarget = isHinglishMode ? 'hi' : rawTarget;
+  const targetIsEnglish = cleanTarget.toLowerCase().startsWith('en');
+  const dialectName =
+    options?.useGeminiDialect && options.dialectName && options.dialectName.trim()
+      ? options.dialectName.trim()
+      : '';
 
   const fullCacheKey = cacheKey
-    ? `${cacheKey}::${rawTarget}`
-    : `${rawTarget}:${sourceCues.length}:${sourceCues[0]?.text.slice(0, 32)}`;
+    ? `${cacheKey}::${dialectName || rawTarget}`
+    : `${dialectName || rawTarget}:${sourceCues.length}:${sourceCues[0]?.text.slice(0, 32)}`;
 
   const memHit = translatedCueMemCache.get(fullCacheKey);
   if (memHit && memHit.length === sourceCues.length) return memHit;
+
+  const idbHit = await readTranslatedSubsIdb(fullCacheKey);
+  if (idbHit && idbHit.length === sourceCues.length) {
+    translatedCueMemCache.set(fullCacheKey, idbHit);
+    return idbHit;
+  }
 
   const sessHit = readSessionCacheEntry<SubtitleCue[]>(TRANSLATED_SUBS_SESSION_KEY, fullCacheKey);
   if (sessHit && Array.isArray(sessHit) && sessHit.length === sourceCues.length) {
@@ -2541,54 +2759,79 @@ export async function translateSubtitleCues(
 
   const SEP_TOKEN = '\n@@AFP@@\n';
   const resultCues: SubtitleCue[] = new Array(sourceCues.length);
-  const batches: Array<{ startIdx: number; items: SubtitleCue[] }> = [];
+  const batches: Array<{ startIdx: number; items: SubtitleCue[]; cleaned: string[] }> = [];
 
+  // Context-aware batches of 25-30 lines for accurate conversational phrasing & strict alignment
   let i = 0;
   while (i < sourceCues.length) {
     const batch: SubtitleCue[] = [];
+    const cleaned: string[] = [];
     let charLen = 0;
     const startIdx = i;
-    while (i < sourceCues.length && batch.length < 16) {
-      const piece = sourceCues[i].text.replace(/\n+/g, ' ').trim();
-      if (batch.length > 0 && charLen + piece.length > 1250) break;
+    while (i < sourceCues.length && batch.length < 28) {
+      const piece = cleanCueForTranslation(sourceCues[i].text);
+      if (batch.length > 0 && charLen + piece.length > 2200) break;
       batch.push(sourceCues[i]);
-      charLen += piece.length + 12;
+      cleaned.push(piece || sourceCues[i].text.replace(/\n+/g, ' ').trim());
+      charLen += (piece.length || 12) + 12;
       i++;
     }
-    batches.push({ startIdx, items: batch });
+    batches.push({ startIdx, items: batch, cleaned });
   }
+
+  const looksUntranslated = (orig: string, out: string): boolean => {
+    const a = orig.trim().toLowerCase();
+    const b = out.trim().toLowerCase();
+    if (!b) return true;
+    if (a.length >= 6 && a === b && !targetIsEnglish) return true;
+    return false;
+  };
 
   // Run up to 3 translation batches concurrently for snappy response
   const CONCURRENCY = 3;
   let anyBatchSucceeded = false;
 
+  let dialectAvailable = Boolean(dialectName);
   for (let b = 0; b < batches.length; b += CONCURRENCY) {
     const group = batches.slice(b, b + CONCURRENCY);
     await Promise.all(
-      group.map(async ({ startIdx, items }) => {
-        const joined = items
-          .map((c) => c.text.replace(/\n+/g, ' ').replace(/@@AFP@@/g, ' '))
-          .join(SEP_TOKEN);
+      group.map(async ({ startIdx, items, cleaned }) => {
+        const joined = cleaned.join(SEP_TOKEN);
         try {
-          const translatedJoined = await translateTextChunkGtx(joined, cleanTarget);
+          const activeDialect = dialectAvailable ? dialectName : undefined;
+          const batchRes = await translateTextChunkGtx(joined, cleanTarget, activeDialect);
+          if (activeDialect && !batchRes.usedGemini) {
+            dialectAvailable = false;
+          }
+          const translatedJoined = batchRes.text;
           const splitParts = translatedJoined.split(/\s*@@\s*AFP\s*@@\s*/i);
           if (splitParts.length === items.length) {
             anyBatchSucceeded = true;
-            items.forEach((c, idx) => {
-              resultCues[startIdx + idx] = {
-                ...c,
-                text: (splitParts[idx] || c.text).trim(),
-              };
-            });
+            // Assign aligned outputs, then auto-retry any empty or leaked untranslated cues
+            await Promise.all(
+              items.map(async (c, idx) => {
+                let candidate = (splitParts[idx] || '').trim();
+                if (looksUntranslated(cleaned[idx], candidate)) {
+                  try {
+                    const retryOut = await translateTextChunkGtx(cleaned[idx], cleanTarget);
+                    if (retryOut.text && retryOut.text.trim()) candidate = retryOut.text.trim();
+                  } catch {}
+                }
+                resultCues[startIdx + idx] = {
+                  ...c,
+                  text: candidate || c.text,
+                };
+              })
+            );
             return;
           }
-          // Fallback: line-by-line within small mismatched batch
+          // Fallback: line-by-line within mismatched batch
           const lineTranslated = await Promise.all(
-            items.map(async (c) => {
+            items.map(async (c, idx) => {
               try {
-                const t = await translateTextChunkGtx(c.text.replace(/\n+/g, ' '), cleanTarget);
-                if (t && t.trim()) anyBatchSucceeded = true;
-                return t.trim() || c.text;
+                const t = await translateTextChunkGtx(cleaned[idx], cleanTarget);
+                if (t.text && t.text.trim()) anyBatchSucceeded = true;
+                return t.text.trim() || c.text;
               } catch {
                 return c.text;
               }
@@ -2613,6 +2856,7 @@ export async function translateSubtitleCues(
   if (anyBatchSucceeded || isHinglishMode) {
     translatedCueMemCache.set(fullCacheKey, finalCues);
     writeSessionCacheEntry(TRANSLATED_SUBS_SESSION_KEY, fullCacheKey, finalCues, 60 * 60 * 1000);
+    void writeTranslatedSubsIdb(fullCacheKey, finalCues);
   }
   return finalCues;
 }

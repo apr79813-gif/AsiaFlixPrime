@@ -1353,6 +1353,11 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
                     poster={activeMediaItem.thumbnailUrl}
                     playsInline
                     preload="metadata"
+                    controlsList="nodownload noplaybackrate noremoteplayback"
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    onContextMenu={(e) => e.preventDefault()}
+                    onDragStart={(e) => e.preventDefault()}
                     onClick={handleTogglePlay}
                     onLoadedMetadata={(e) => {
                       const d = e.currentTarget.duration;

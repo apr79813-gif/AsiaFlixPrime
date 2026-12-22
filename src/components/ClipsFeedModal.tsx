@@ -1082,8 +1082,11 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               playsInline
               loop={!(endOffset > startOffset)}
               preload={isNearActive ? 'auto' : 'none'}
-              controlsList="nodownload noplaybackrate"
+              controlsList="nodownload noplaybackrate noremoteplayback"
+              disablePictureInPicture
+              disableRemotePlayback
               onContextMenu={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
               crossOrigin={isSameOriginStream ? 'anonymous' : undefined}
               onLoadedMetadata={handleVideoLoadedMetadata}
               onProgress={(e) => {
@@ -1161,6 +1164,11 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
             className="hidden"
             playsInline
             preload="auto"
+            controlsList="nodownload noplaybackrate noremoteplayback"
+            disablePictureInPicture
+            disableRemotePlayback
+            onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
             onCanPlay={() => setExtAudioReady(true)}
             onError={() => {
               if (!audioProxyRetriedRef.current && extAudioSrc && !extAudioSrc.includes('/api/okru-proxy')) {

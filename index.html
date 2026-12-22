@@ -2,6 +2,56 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        function createMemoryStorage() {
+          var store = Object.create(null);
+          return {
+            getItem: function (key) {
+              var k = String(key);
+              return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null;
+            },
+            setItem: function (key, value) {
+              store[String(key)] = String(value);
+            },
+            removeItem: function (key) {
+              delete store[String(key)];
+            },
+            clear: function () {
+              store = Object.create(null);
+            },
+            key: function (index) {
+              var keys = Object.keys(store);
+              return index >= 0 && index < keys.length ? keys[index] : null;
+            },
+            get length() {
+              return Object.keys(store).length;
+            }
+          };
+        }
+
+        function ensureStorage(name) {
+          var probeKey = '__afx_storage_probe__';
+          try {
+            var s = window[name];
+            if (!s) throw new Error('Storage unavailable');
+            s.setItem(probeKey, '1');
+            s.removeItem(probeKey);
+          } catch (e) {
+            try {
+              Object.defineProperty(window, name, {
+                value: createMemoryStorage(),
+                configurable: true,
+                writable: true
+              });
+            } catch (defineErr) {}
+          }
+        }
+
+        ensureStorage('localStorage');
+        ensureStorage('sessionStorage');
+      })();
+    </script>
     <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=1360, initial-scale=0.28, minimum-scale=0.2, maximum-scale=2.0, user-scalable=yes" />
     <script>

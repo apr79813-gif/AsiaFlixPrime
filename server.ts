@@ -2108,7 +2108,13 @@ async function startServer(): Promise<void> {
     return pairs.join('; ');
   };
 
-  const STREAM_SIGNING_SECRET = (process.env.STREAM_SIGNING_SECRET || 'afp-edge-vault-2026-v1').trim() || 'afp-edge-vault-2026-v1';
+  const rawSigningSecret = (process.env.STREAM_SIGNING_SECRET || '').trim();
+  if (!rawSigningSecret && process.env.NODE_ENV === 'production') {
+    console.warn('[AsiaFlix Security] STREAM_SIGNING_SECRET is missing in production environment. Set STREAM_SIGNING_SECRET in server environment variables.');
+  }
+  const STREAM_SIGNING_SECRET = rawSigningSecret || 'afp-local-dev-only-key';
+  const VIDEO_AUDIO_BYPASS_RE = /\.(mp4|m4v|m3u8|m3u|ts|m4s|mpd|webm|mkv|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
+  const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa|sub|txt)(?:$|[?#&])/i;
   const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
   const SCRAPER_UA_RE =
     /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
@@ -2274,6 +2280,109 @@ async function startServer(): Promise<void> {
       res.status(403).send(blocked);
       return;
     }
+    const parseCoAdminSheetSource = (rawUrl: string): { kind: 'sheet'; sheetId: string; gid: string } | { kind: 'script'; url: string } | null => {
+      const trimmed = rawUrl.trim();
+      if (!trimmed) return null;
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+        const h = parsed.hostname.toLowerCase();
+        if (h === 'docs.google.com') {
+          const idM = trimmed.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,80})/);
+          const gidM = trimmed.match(/[?&#]gid=(\d{1,12})/);
+          if (idM?.[1]) return { kind: 'sheet', sheetId: idM[1], gid: gidM?.[1] || '0' };
+          return null;
+        }
+        if (h === 'script.google.com' && /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(parsed.pathname)) {
+          return { kind: 'script', url: parsed.toString() };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    };
+
+    const slot = typeof req.query.slot === 'string' ? req.query.slot.trim().toLowerCase() : '';
+    if (slot === 'coadmin') {
+      const rawCoAdminEnv = (process.env.ASIAFLIX_COADMIN_SHEET_URLS || '').trim();
+      const entries = rawCoAdminEnv
+        .split(',')
+        .map((s) => parseCoAdminSheetSource(s))
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, 12);
+      const idRaw = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+      const reqIdx = /^\d+$/.test(idRaw) ? parseInt(idRaw, 10) : -1;
+      const targets = reqIdx >= 0 && reqIdx < entries.length ? [entries[reqIdx]] : entries;
+      const results: Array<{ slot: number; kind: 'csv' | 'json'; data: string | unknown }> = [];
+      for (let i = 0; i < targets.length; i++) {
+        const target = targets[i];
+        const slotIndex = reqIdx >= 0 ? reqIdx : i;
+        if (target.kind === 'sheet') {
+          const tNow = Date.now();
+          const sheetUrls = [
+            `https://docs.google.com/spreadsheets/d/${target.sheetId}/gviz/tq?tqx=out:csv&gid=${target.gid}&t=${tNow}`,
+            `https://docs.google.com/spreadsheets/d/${target.sheetId}/export?format=csv&gid=${target.gid}&t=${tNow}`,
+          ];
+          for (const u of sheetUrls) {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 9000);
+            try {
+              const upstream = await fetch(u, {
+                headers: { 'User-Agent': OKRU_DESKTOP_UA, Accept: 'text/csv,text/plain,*/*' },
+                redirect: 'follow',
+                signal: ctrl.signal,
+              });
+              if (!upstream.ok) continue;
+              const body = await upstream.text();
+              if (!body || body.length < 50) continue;
+              const trimmed = body.trim();
+              if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) continue;
+              results.push({ slot: slotIndex, kind: 'csv', data: body.replace(/^\uFEFF/, '') });
+              break;
+            } catch {
+              // try next endpoint
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+        } else {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 9000);
+          try {
+            const upstream = await fetch(target.url, {
+              headers: { 'User-Agent': OKRU_DESKTOP_UA, Accept: 'application/json,text/csv,text/plain,*/*' },
+              redirect: 'follow',
+              signal: ctrl.signal,
+            });
+            if (!upstream.ok) continue;
+            const text = await upstream.text();
+            if (!text || text.length < 2) continue;
+            const trimmed = text.trim();
+            if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) continue;
+            if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+              try {
+                results.push({ slot: slotIndex, kind: 'json', data: JSON.parse(trimmed) });
+                continue;
+              } catch {
+                // fall back to csv
+              }
+            }
+            if (trimmed.length >= 20) {
+              results.push({ slot: slotIndex, kind: 'csv', data: trimmed.replace(/^\uFEFF/, '') });
+            }
+          } catch {
+            // skip unavailable script endpoint
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, private');
+      res.status(200).json({ ok: true, sheets: results });
+      return;
+    }
+
     const envRaw = (process.env.ASIAFLIX_SHEET_URL || DEFAULT_SHEET_CSV_URL).trim();
     const envIdMatch = envRaw.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,80})/);
     const envGidMatch = envRaw.match(/[?&#]gid=(\d{1,12})/);
@@ -3829,6 +3938,15 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      // Strictly require HMAC signed token (?st=) for ALL video/audio proxy requests; allow lightweight subtitles via same-origin
+      const isVideoOrAudio = VIDEO_AUDIO_BYPASS_RE.test(legacyUrl);
+      const isSubtitle = SUBTITLE_EXT_RE.test(legacyUrl);
+      if (isVideoOrAudio || !isSubtitle) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).send('Signed stream token required for media streams');
+        return;
+      }
+
       rawTarget = legacyUrl;
       ckToken = typeof req.query.ck === 'string' ? req.query.ck.trim() : '';
       refParam = typeof req.query.ref === 'string' && req.query.ref.trim() ? req.query.ref.trim() : 'https://ok.ru/';
@@ -4329,23 +4447,56 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // 2C-quater-pd. Zero-Hotlink PixelDrain Stream & Download Proxy (GET /api/pd-stream?url=...)
-  app.options('/api/pd-stream', (_req: Request, res: Response) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  // 2C-quater-pd. Zero-Hotlink PixelDrain Stream Proxy (GET /api/pd-stream?url=...) — Same-Origin Inline Only
+  app.options('/api/pd-stream', (req: Request, res: Response) => {
+    applySameOriginCorsServer(req, res, true);
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.status(204).end();
   });
 
   app.get('/api/pd-stream', async (req: Request, res: Response) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    applySameOriginCorsServer(req, res, true);
+    const blockedPd = checkAntiTheftServer(req, 'media');
+    if (blockedPd) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({ ok: false, error: blockedPd });
+      return;
+    }
+    const allowedHostsPd = getAllowedRequestHosts(req);
+    const secFetchSitePd = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    let hasPdSameOriginProof = secFetchSitePd === 'same-origin';
+    if (!hasPdSameOriginProof) {
+      const origPd = String(req.headers.origin || '').trim();
+      if (origPd && origPd !== 'null') {
+        try {
+          hasPdSameOriginProof = isSameOriginHostServer(new URL(origPd).host, allowedHostsPd);
+        } catch {
+          hasPdSameOriginProof = false;
+        }
+      }
+    }
+    if (!hasPdSameOriginProof) {
+      const refPd = String(req.headers.referer || '').trim();
+      if (refPd) {
+        try {
+          hasPdSameOriginProof = isSameOriginHostServer(new URL(refPd).host, allowedHostsPd);
+        } catch {
+          hasPdSameOriginProof = false;
+        }
+      }
+    }
+    if (!hasPdSameOriginProof) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({ ok: false, error: 'Same-origin verification required' });
+      return;
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type');
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-    const forceDownload = req.query.dl === '1';
+    // Direct public ?dl=1 attachment downloads are permanently disabled on the proxy endpoint
+    const forceDownload = false;
     if (!rawUrl || rawUrl.length > 3000) {
       res.status(400).json({ ok: false, error: 'Missing or invalid url parameter' });
       return;
@@ -4512,7 +4663,7 @@ async function startServer(): Promise<void> {
             res.status(upstream.status);
             res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
             res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
-            res.setHeader('Content-Disposition', forceDownload ? `attachment; filename="${fileId}.mp4"` : 'inline');
+            res.setHeader('Content-Disposition', 'inline');
             res.setHeader('Cache-Control', 'private, max-age=1800');
             res.setHeader('X-Content-Type-Options', 'nosniff');
             const len = upstream.headers.get('content-length');

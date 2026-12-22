@@ -65,12 +65,16 @@ function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
     return 'Client blocked';
   }
   const allowedHosts = getAllowedHosts(request, reqUrl);
+  const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase();
+  let hasSameOriginProof = secFetchSite === 'same-origin';
+
   const origin = (request.headers.get('origin') || '').trim();
   if (origin && origin !== 'null') {
     try {
       if (!isSameOriginHost(new URL(origin).host, allowedHosts)) {
         return 'Cross-origin request blocked';
       }
+      hasSameOriginProof = true;
     } catch {
       return 'Invalid origin';
     }
@@ -81,9 +85,13 @@ function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
       if (!isSameOriginHost(new URL(referer).host, allowedHosts)) {
         return 'External referer blocked';
       }
+      hasSameOriginProof = true;
     } catch {
       return 'Invalid referer';
     }
+  }
+  if (!hasSameOriginProof) {
+    return 'Same-origin verification required';
   }
   return null;
 }
@@ -231,7 +239,8 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
   }
 
   const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
-  const forceDownload = reqUrl.searchParams.get('dl') === '1';
+  // Direct public ?dl=1 attachment downloads are permanently disabled on the proxy endpoint
+  const forceDownload = false;
 
   if (!rawTarget || rawTarget.length > 3000) {
     return new Response(JSON.stringify({ ok: false, error: 'Missing or invalid url parameter' }), {
@@ -342,9 +351,7 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
           const outHeaders: Record<string, string> = {
             'Content-Type': upstream.headers.get('content-type') || 'video/mp4',
             'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
-            'Content-Disposition': forceDownload
-              ? `attachment; filename="${fileId}.mp4"`
-              : 'inline',
+            'Content-Disposition': 'inline',
             'Cache-Control': 'private, max-age=1800',
             'X-Content-Type-Options': 'nosniff',
             ...corsHeaders,

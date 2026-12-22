@@ -13,8 +13,20 @@ interface ProxyEnv {
   STREAM_SIGNING_SECRET?: string;
 }
 
-const DEFAULT_SIGNING_SECRET = 'afp-edge-vault-2026-v1';
+const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
 const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
+const VIDEO_AUDIO_BYPASS_RE = /\.(mp4|m4v|m3u8|m3u|ts|m4s|mpd|webm|mkv|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
+const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa|sub|txt)(?:$|[?#&])/i;
+
+function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
+  const configured = (envSecret || '').trim();
+  if (configured) return configured;
+  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1';
+  if (!isLocal) {
+    console.warn('[AsiaFlix Security] STREAM_SIGNING_SECRET is missing in production environment. Set STREAM_SIGNING_SECRET in Cloudflare/Server environment variables.');
+  }
+  return DEV_LOCAL_SIGNING_SECRET;
+}
 const SCRAPER_UA_RE =
   /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
 
@@ -1529,7 +1541,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       headers: { ...corsBase, 'Cache-Control': 'no-store' },
     });
   }
-  const secret = (context.env?.STREAM_SIGNING_SECRET || DEFAULT_SIGNING_SECRET).trim() || DEFAULT_SIGNING_SECRET;
+  const secret = resolveSigningSecret(context.env?.STREAM_SIGNING_SECRET, reqUrl.hostname.toLowerCase());
 
   try {
     const audioTrackParam = (reqUrl.searchParams.get('audio_track') || '').trim().toLowerCase();
@@ -1660,6 +1672,47 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
       if (!legacyUrl || !hasSameOriginProof) {
         return new Response('Signed stream token required', {
+          status: 403,
+          headers: { ...corsBase, 'Cache-Control': 'no-store' },
+        });
+      }
+
+      // Keep strict signed token (?st=) mandatory for OK.ru / VK CDN streams.
+      // For whitelisted audio/drive/storage hosts and subtitles, allow legacy ?url= ONLY on
+      // strict same-origin non-navigate requests (blocks IDM/curl/direct-URL pasting).
+      let legacyHost = '';
+      try {
+        legacyHost = new URL(legacyUrl).hostname.toLowerCase();
+      } catch {
+        return new Response('Invalid url', { status: 400, headers: corsBase });
+      }
+      const matchesHostSuffix = (host: string, list: readonly string[]) =>
+        list.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+
+      const isStrictSignedHost = matchesHostSuffix(legacyHost, [
+        'okcdn.ru',
+        'mycdn.me',
+        'vkuser.net',
+        'userapi.com',
+        'vk.com',
+        'ok.ru',
+      ]);
+      const isWhitelistedLegacyHost = matchesHostSuffix(legacyHost, [
+        'huggingface.co',
+        'hf.co',
+        'catbox.moe',
+        'drive.google.com',
+        'googleusercontent.com',
+        'archive.org',
+        'raw.githubusercontent.com',
+        'github.com',
+      ]);
+      const isSubtitle = SUBTITLE_EXT_RE.test(legacyUrl);
+      const secFetchMode = (context.request.headers.get('sec-fetch-mode') || '').toLowerCase();
+      const isStrictSameOriginNonNavigate = secFetchSite === 'same-origin' && secFetchMode !== 'navigate';
+
+      if (isStrictSignedHost || !((isWhitelistedLegacyHost || isSubtitle) && isStrictSameOriginNonNavigate)) {
+        return new Response('Signed stream token required for media streams', {
           status: 403,
           headers: { ...corsBase, 'Cache-Control': 'no-store' },
         });

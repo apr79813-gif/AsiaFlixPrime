@@ -1075,6 +1075,11 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         playsInline
                         preload="auto"
                         autoPlay
+                        controlsList="nodownload noplaybackrate noremoteplayback"
+                        disablePictureInPicture
+                        disableRemotePlayback
+                        onContextMenu={(e) => e.preventDefault()}
+                        onDragStart={(e) => e.preventDefault()}
                         style={{
                           filter: buildVideoEditCssFilter(activeEditProfile) || undefined,
                           transform: buildVideoTransformStyle(activeEditProfile).transform,
@@ -1220,6 +1225,9 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         ref={audioRef}
                         src={resolvedAudioSrc}
                         preload="auto"
+                        controlsList="nodownload noplaybackrate noremoteplayback"
+                        onContextMenu={(e) => e.preventDefault()}
+                        onDragStart={(e) => e.preventDefault()}
                         onCanPlay={() => syncAudioWithVideo()}
                         onError={() => setResolvedAudioSrc('')}
                         className="hidden"
@@ -1241,6 +1249,11 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                           preload="auto"
                           playsInline
                           muted
+                          controlsList="nodownload noplaybackrate noremoteplayback"
+                          disablePictureInPicture
+                          disableRemotePlayback
+                          onContextMenu={(e) => e.preventDefault()}
+                          onDragStart={(e) => e.preventDefault()}
                           aria-hidden="true"
                           className="hidden"
                         />

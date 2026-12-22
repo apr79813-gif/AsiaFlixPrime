@@ -128,12 +128,15 @@ import {
   getScreenTimeChartData,
   getScreenTimeStatus,
 } from '../services/screenTimeService';
-import { ADMIN_EMAIL, ADMIN_EMAILS } from '../lib/supabase';
+import { ADMIN_EMAIL, ADMIN_EMAILS, isOwnerAdminEmail } from '../lib/supabase';
 import {
   loginWithSupabaseAuth,
   signOutFromSupabase,
   syncAppUserProfileToSupabase,
   logUserInAppActivity,
+  CoAdminAccount,
+  getLocalCoAdmins,
+  fetchCoAdminsFromSupabase,
 } from '../services/supabaseService';
 
 export const VIP_PROFILE_STORAGE_KEY = 'asiaflix_vip_profile';
@@ -552,8 +555,10 @@ interface UserProfileModalProps {
   onOpenAppDownloadModal?: () => void;
   isAppInstalled?: boolean;
   onOpenAdmin?: () => void;
-  onAdminAuthSuccess?: () => void;
+  onAdminAuthSuccess?: (role?: 'owner' | 'co_admin', coAdmin?: CoAdminAccount | null) => void;
   isAdminAuthenticated?: boolean;
+  adminRole?: 'owner' | 'co_admin' | null;
+  coAdminProfile?: CoAdminAccount | null;
   customLogoUrl?: string;
   onOpenAppUpdate?: () => void;
   hasAppUpdate?: boolean;
@@ -588,6 +593,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenAdmin,
   onAdminAuthSuccess,
   isAdminAuthenticated = false,
+  adminRole = null,
+  coAdminProfile = null,
   customLogoUrl,
   onOpenAppUpdate,
   hasAppUpdate = false,
@@ -1120,13 +1127,35 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
   };
 
-  const isOfficialAdminProfile = Boolean(
+  const matchedCoAdminForProfile = useMemo(() => {
+    if (coAdminProfile && profile?.contact && coAdminProfile.email.toLowerCase() === profile.contact.trim().toLowerCase()) {
+      return coAdminProfile;
+    }
+    if (adminRole === 'co_admin' && coAdminProfile) return coAdminProfile;
+    const emailLower = (profile?.contact || '').trim().toLowerCase();
+    const handleLower = (profile?.username || '').trim().toLowerCase();
+    if (!emailLower && !handleLower) return null;
+    const list = getLocalCoAdmins();
+    return (
+      list.find(
+        (a) =>
+          a.active &&
+          ((emailLower && a.email.toLowerCase() === emailLower) ||
+            (handleLower && a.username.toLowerCase() === handleLower))
+      ) || null
+    );
+  }, [adminRole, coAdminProfile, profile?.contact, profile?.username]);
+
+  const isOwnerProfile = Boolean(
     profile &&
-      (isAdminAuthenticated ||
-        profile.contact?.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase() ||
-        ADMIN_EMAILS.some((adm) => adm.toLowerCase() === (profile.contact || '').trim().toLowerCase()) ||
+      ((isAdminAuthenticated && adminRole === 'owner') ||
+        isOwnerAdminEmail(profile.contact) ||
         profile.username?.trim().toLowerCase() === 'asiaflixprimeofficial')
   );
+
+  const isCoAdminProfile = Boolean(profile && !isOwnerProfile && (matchedCoAdminForProfile || (isAdminAuthenticated && adminRole === 'co_admin')));
+
+  const isOfficialAdminProfile = isOwnerProfile || isCoAdminProfile;
 
   const buildOfficialAdminProfile = (
     userId?: string,
@@ -1149,6 +1178,28 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     updatedAt: Date.now(),
   });
 
+  const buildCoAdminVipProfile = (
+    coAdmin: CoAdminAccount,
+    userId?: string,
+    existingMeta?: VipProfile
+  ): VipProfile => ({
+    id: userId || existingMeta?.id || coAdmin.id,
+    name: coAdmin.name,
+    username: coAdmin.username,
+    dob: existingMeta?.dob || '',
+    contact: coAdmin.email,
+    pinOrPassword: '',
+    avatar: existingMeta?.avatar || avatarPhotoInput || '',
+    coverBannerUrl: existingMeta?.coverBannerUrl || coverBannerInput || '',
+    defaultAudio: existingMeta?.defaultAudio || audioInput || 'Hindi Dubbed',
+    preferredSubLang: existingMeta?.preferredSubLang || subLangInput || 'off',
+    autoPlayNext: existingMeta?.autoPlayNext ?? autoPlayNextInput,
+    autoSkipIntro: existingMeta?.autoSkipIntro ?? autoSkipIntroInput,
+    dataSaverDefault: existingMeta?.dataSaverDefault ?? dataSaverInput,
+    createdAt: existingMeta?.createdAt || coAdmin.createdAt || Date.now(),
+    updatedAt: Date.now(),
+  });
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -1166,16 +1217,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         return;
       }
 
-      const mappedAdminLogin =
+      const mappedOwnerLogin =
         identUsername === 'asiaflixprimeofficial' ||
         identLower === ADMIN_EMAIL.toLowerCase() ||
         ADMIN_EMAILS.some((adm) => adm.toLowerCase() === identLower);
 
-      // 1. Official Admin Login via real Supabase Auth (zero hardcoded passwords)
-      if (mappedAdminLogin) {
+      // 1. Official Owner Admin Login via real Supabase Auth (zero hardcoded passwords)
+      if (mappedOwnerLogin) {
         const targetAdminEmail =
           identUsername === 'asiaflixprimeofficial' ? ADMIN_EMAIL : identLower;
-        const { user, isAdmin, error } = await loginWithSupabaseAuth(
+        const { user, isAdmin, adminRole: loginRole, coAdminProfile: loginCoAdmin, error } = await loginWithSupabaseAuth(
           targetAdminEmail,
           pinInput
         );
@@ -1197,7 +1248,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         const adminProfile = buildOfficialAdminProfile(user.id, existingMeta);
         saveVipProfile(adminProfile);
         onSaveProfile(adminProfile);
-        onAdminAuthSuccess?.();
+        onAdminAuthSuccess?.(loginRole || 'owner', loginCoAdmin);
         void syncAppUserProfileToSupabase({
           userId: adminProfile.id,
           email: ADMIN_EMAIL,
@@ -1215,6 +1266,57 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           activityType: 'sign_in',
           title: 'Official Admin Signed In',
           details: ADMIN_EMAIL,
+        });
+        if (forceGate) onClose();
+        return;
+      }
+
+      // 1B. Registered Co-Admin Login (handle or email verified via Supabase Auth — zero hardcoded passwords)
+      const coAdminsRegistry = await fetchCoAdminsFromSupabase().catch(() => getLocalCoAdmins());
+      const matchedCoAdmin = coAdminsRegistry.find(
+        (a) =>
+          a.active &&
+          (a.email.toLowerCase() === identLower || a.username.toLowerCase() === identUsername)
+      );
+      if (matchedCoAdmin) {
+        const { user, isAdmin, adminRole: loginRole, coAdminProfile: loginCoAdmin, error } = await loginWithSupabaseAuth(
+          matchedCoAdmin.email,
+          pinInput
+        );
+        if (error || !user || !isAdmin) {
+          setAuthError(
+            error ||
+              'Authentication failed. Ensure this Co-Admin email & password exist in Supabase Authentication.'
+          );
+          return;
+        }
+        let existingMeta: VipProfile | undefined;
+        try {
+          const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
+          const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
+          existingMeta = reg[matchedCoAdmin.email.toLowerCase()];
+        } catch {
+          existingMeta = undefined;
+        }
+        const resolvedCo = loginCoAdmin || matchedCoAdmin;
+        const coProfile = buildCoAdminVipProfile(resolvedCo, user.id, existingMeta);
+        saveVipProfile(coProfile);
+        onSaveProfile(coProfile);
+        onAdminAuthSuccess?.(loginRole || 'co_admin', resolvedCo);
+        void syncAppUserProfileToSupabase({
+          userId: coProfile.id,
+          email: resolvedCo.email,
+          username: resolvedCo.username,
+          name: resolvedCo.name,
+          avatar: coProfile.avatar,
+          isInstalled: isAppInstalled,
+          totalWatchMinutes: vipStats.totalMinutes,
+        });
+        void logUserInAppActivity({
+          userId: coProfile.id,
+          activityType: 'sign_in',
+          title: `${resolvedCo.roleLabel} Signed In`,
+          details: resolvedCo.email,
         });
         if (forceGate) onClose();
         return;
@@ -1326,21 +1428,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
       // Fallback Supabase email+password sign-in for cross-device accounts
       if (identLower.includes('@')) {
-        const { user, isAdmin, error } = await loginWithSupabaseAuth(identLower, pinInput);
+        const { user, isAdmin, adminRole: loginRole, coAdminProfile: loginCoAdmin, error } = await loginWithSupabaseAuth(identLower, pinInput);
         if (user && !error) {
           if (isAdmin) {
-            const adminProfile = buildOfficialAdminProfile(user.id);
+            const adminProfile =
+              loginRole === 'co_admin' && loginCoAdmin
+                ? buildCoAdminVipProfile(loginCoAdmin, user.id)
+                : buildOfficialAdminProfile(user.id);
             saveVipProfile(adminProfile);
             onSaveProfile(adminProfile);
-            onAdminAuthSuccess?.();
+            onAdminAuthSuccess?.(loginRole || 'owner', loginCoAdmin);
             void syncAppUserProfileToSupabase({
               userId: adminProfile.id,
-              email: ADMIN_EMAIL,
-              username: 'asiaflixprimeofficial',
-              firstName: 'AsiaFlix Prime',
-              lastName: 'Official',
-              name: 'AsiaFlix Prime Official',
-              dob: '2007-08-30',
+              email: adminProfile.contact,
+              username: adminProfile.username || 'member',
+              firstName: loginRole === 'co_admin' ? adminProfile.name : 'AsiaFlix Prime',
+              lastName: loginRole === 'co_admin' ? '' : 'Official',
+              name: adminProfile.name,
+              dob: adminProfile.dob || '',
               avatar: adminProfile.avatar,
               isInstalled: isAppInstalled,
               totalWatchMinutes: vipStats.totalMinutes,
@@ -1348,8 +1453,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             void logUserInAppActivity({
               userId: adminProfile.id,
               activityType: 'sign_in',
-              title: 'Official Admin Signed In',
-              details: ADMIN_EMAIL,
+              title: loginRole === 'co_admin' ? `${loginCoAdmin?.roleLabel || 'Co-Admin'} Signed In` : 'Official Admin Signed In',
+              details: adminProfile.contact,
             });
             if (forceGate) onClose();
             return;
@@ -3121,10 +3226,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   {profile.contact ? ` • ${profile.contact}` : ''}
                 </p>
                 <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
-                  {isOfficialAdminProfile ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] border border-amber-300/60 text-white text-[11px] font-black shadow-[0_0_18px_rgba(229,9,20,0.5)]">
+                  {isOwnerProfile ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] border border-amber-300/60 text-white text-[11px] font-black shadow-[0_0_18px_rgba(229,9,20,0.5)]">
                       <ShieldCheck className="w-3.5 h-3.5 text-amber-200" />
                       <span>OFFICIAL ADMIN</span>
+                    </span>
+                  ) : isCoAdminProfile ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-fuchsia-600 via-[#e50914] to-rose-600 border border-pink-300/60 text-white text-[11px] font-black shadow-[0_0_18px_rgba(229,9,20,0.45)] uppercase tracking-wide">
+                      <ShieldCheck className="w-3.5 h-3.5 text-pink-100" />
+                      <span>{matchedCoAdminForProfile?.roleLabel || 'CO-ADMIN'}</span>
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914]/25 via-[#ff1e56]/20 to-[#ff7a00]/20 border border-[#ff1e56]/45 text-pink-100 text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.3)]">
@@ -3880,7 +3990,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <div className="min-w-0">
                           <span className="block text-sm font-black text-white">Open Admin Studio</span>
                           <span className="block text-[11px] text-amber-200/90 truncate">
-                            Manage users, catalog, ads, broadcasts &amp; analytics
+                            {isCoAdminProfile
+                              ? `Open your permitted ${matchedCoAdminForProfile?.roleLabel || 'Co-Admin'} modules`
+                              : 'Manage users, catalog, ads, broadcasts & analytics'}
                           </span>
                         </div>
                       </div>
@@ -4465,6 +4577,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                             <span className="text-zinc-500">•</span>
                             <span className="text-[#ff7a00]">{formatBytesReadable(item.sizeBytes)}</span>
                           </div>
+                          {item.track.toLowerCase().includes('fan') && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[9.5px] font-extrabold">
+                              🔒 Saved with Hindi Fan-Dub Audio · In-App Only
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button

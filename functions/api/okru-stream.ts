@@ -7,8 +7,18 @@ interface PagesContext {
   };
 }
 
-const DEFAULT_SIGNING_SECRET = 'afp-edge-vault-2026-v1';
+const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
 const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
+
+function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
+  const configured = (envSecret || '').trim();
+  if (configured) return configured;
+  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1';
+  if (!isLocal) {
+    console.warn('[AsiaFlix Security] STREAM_SIGNING_SECRET is missing in production environment. Set STREAM_SIGNING_SECRET in Cloudflare/Server environment variables.');
+  }
+  return DEV_LOCAL_SIGNING_SECRET;
+}
 const SCRAPER_UA_RE =
   /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
 
@@ -245,7 +255,7 @@ async function buildProxyUrl(
   targetUrl: string,
   ckToken: string,
   referer?: string,
-  secret = DEFAULT_SIGNING_SECRET
+  secret = DEV_LOCAL_SIGNING_SECRET
 ): Promise<string> {
   const token = await signStreamToken(
     {
@@ -869,7 +879,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   if (blockedReason) {
     return jsonResponse({ ok: false, error: blockedReason }, 403, corsHeaders);
   }
-  const secret = (context.env?.STREAM_SIGNING_SECRET || DEFAULT_SIGNING_SECRET).trim() || DEFAULT_SIGNING_SECRET;
+  const secret = resolveSigningSecret(context.env?.STREAM_SIGNING_SECRET, reqUrl.hostname.toLowerCase());
 
   try {
     const rawUrl = (reqUrl.searchParams.get('url') || '').trim();

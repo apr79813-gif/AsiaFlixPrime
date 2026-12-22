@@ -1261,7 +1261,36 @@ interface PrimeEmbedFrameProps {
   onRetry: () => void;
 }
 
-const PrimeEmbedFrame: React.FC<PrimeEmbedFrameProps> = React.memo(
+const TERABOX_HOST_RE =
+  /(?:^|\.)(?:terabox\.com|1024terabox\.com|teraboxapp\.com|teraboxlink\.com|terasharelink\.com|4funbox\.com|mirrobox\.com|momerybox\.com|nephobox\.com|tibibox\.com|1024tera\.com|freeterabox\.com)$/i;
+
+function isTeraBoxHostUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return TERABOX_HOST_RE.test(parsed.hostname.toLowerCase());
+  } catch {
+    return /terabox|1024tera|terasharelink|4funbox|mirrobox|momerybox|nephobox|tibibox/i.test(rawUrl);
+  }
+}
+
+const TeraBoxLogo: React.FC<{ className?: string }> = ({ className = 'w-4 h-4 shrink-0' }) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="#2563EB" />
+    <path
+      d="M7.6 15.8h8.7a2.8 2.8 0 0 0 .3-5.58 4.2 4.2 0 0 0-8.1-1.05A3.1 3.1 0 0 0 7.6 15.8Z"
+      fill="#FFFFFF"
+    />
+    <path
+      d="M9.6 11.4h4.8M12 11.4v3.4"
+      stroke="#2563EB"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+const PrimeEmbedFrame = React.memo<PrimeEmbedFrameProps>(
   ({ src, title, episodeKey, reloadNonce, errorMessage, onRetry }) => {
     const [isLoading, setIsLoading] = useState<boolean>(!errorMessage && Boolean(src));
     const [hasLoadError, setHasLoadError] = useState<boolean>(Boolean(errorMessage || !src));
@@ -8606,6 +8635,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
+          {/* In-App Only Offline Fan-Dub Audio Pill */}
+          {isFanDubActiveTrack &&
+            isStreamUnlocked &&
+            Boolean(offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey) && (
+              <div className="pointer-events-none absolute top-3 left-3 z-[39] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 border border-emerald-400/45 text-emerald-200 text-[10px] font-black shadow-lg backdrop-blur-md">
+                <span>🔒 Saved with Hindi Fan-Dub Audio · In-App Only</span>
+              </div>
+            )}
+
           {/* Screen-Recording Detected Prompt Modal (6-Min Daily Support Quota) */}
           {drmShield.isRecordingPromptOpen && !drmShield.isQuotaExhausted && (
             <div
@@ -10027,6 +10065,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     crossOrigin="anonymous"
                     muted
                     playsInline
+                    controlsList="nodownload noplaybackrate noremoteplayback"
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    onContextMenu={(e) => e.preventDefault()}
+                    onDragStart={(e) => e.preventDefault()}
                     onSeeked={handlePreviewSeeked}
                     className="hidden"
                   />
@@ -10316,6 +10359,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               src={resolvedExternalAudioSrc.isHls ? undefined : activeExternalAudioUrl}
               playsInline
               preload="auto"
+              controlsList="nodownload noplaybackrate noremoteplayback"
+              disablePictureInPicture
+              disableRemotePlayback
+              onContextMenu={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
               style={{ display: 'none' }}
               onLoadedMetadata={(e) => {
                 const aud = e.currentTarget;
@@ -10548,6 +10596,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   autoPlay
                   playsInline
                   muted={isMidRollMuted}
+                  controlsList="nodownload noplaybackrate noremoteplayback"
+                  disablePictureInPicture
+                  disableRemotePlayback
+                  onContextMenu={(e) => e.preventDefault()}
+                  onDragStart={(e) => e.preventDefault()}
                   onLoadedMetadata={(e) => {
                     const dur = e.currentTarget.duration;
                     if (Number.isFinite(dur) && dur >= 2) {
@@ -11230,7 +11283,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <span>{activeAiDubMeta ? activeAiDubMeta.shortLabel : 'Audio'}</span>
           </button>
 
-          {!isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) && !isFanDubActiveTrack && (
+          {!isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) && (
             <button
               type="button"
               onClick={() =>
@@ -14177,7 +14230,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                                   </div>
                                 </div>
                               )}
-                              <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-white text-[9px] font-black leading-none">
+                              <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded bg-black/85 border border-white/15 text-white text-[9px] font-black leading-none shadow">
                                 EP {numericEp}
                               </span>
                             </div>
@@ -14226,13 +14279,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         <button
                           type="button"
                           onClick={(e) => handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e)}
-                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 min-h-[40px] rounded-lg bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow active:scale-[0.98]"
+                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 min-h-[40px] rounded-lg bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:from-[#ff1e56] hover:to-[#e50914] text-white border border-red-400/35 shadow-[0_6px_18px_rgba(229,9,20,0.45)] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer active:scale-[0.98]"
                         >
                           <Play className="w-3.5 h-3.5 fill-white" />
                           <span>Stream HD</span>
                         </button>
                       )}
-                      {hasStreamLink && streamUrl && !hideSaveForHost && !pxUrl && !isFanDubActiveTrack && (
+                      {hasStreamLink && streamUrl && !hideSaveForHost && !pxUrl && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -14317,24 +14370,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           )}
         </section>
 
-        {/* STANDALONE LUXURY "DOWNLOAD" SHOWCASE ROW (External HD Fast Vaults) */}
+        {/* STANDALONE "DOWNLOAD" ROW (Exact Stream HD Horizontal Layout • 1080p Only • Pure AsiaFlix Red + TeraBox Logo) */}
         {(() => {
           const externalDownloadVaults =
             activeAudio !== 'Hindi Dubbed'
               ? []
               : isMovie
               ? (() => {
-                  const moviePxUrl = sanitizeHttpUrl(
-                    drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl
-                  );
-                  if (!moviePxUrl) return [];
+                  const movieDlUrl =
+                    sanitizeHttpUrl(drama.movieDownloadLinks?.q1080) ||
+                    sanitizeHttpUrl(drama.completeZipDownloads?.q1080) ||
+                    sanitizeHttpUrl(drama.moviePixelDrainUrl) ||
+                    sanitizeHttpUrl(episodesForActiveAudio[0]?.downloadLinks?.q1080) ||
+                    sanitizeHttpUrl(episodesForActiveAudio[0]?.pixelDrainUrl);
+                  if (!movieDlUrl) return [];
                   return [
                     {
                       id: `vault-movie-${drama.id}`,
                       epNum: 1,
                       badge: 'FULL MOVIE',
                       title: drama.title,
-                      summary: effectiveSynopsis || drama.synopsis || 'Full-length high-speed Hindi dubbed HD vault.',
+                      summary: effectiveSynopsis || drama.synopsis || 'Full-length high-speed Hindi dubbed 1080p FHD download.',
                       quality: '1080p FHD',
                       runtimeMin: episodeMetaMap[1]?.runtimeMin,
                       thumbUrls: [
@@ -14343,32 +14399,52 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         drama.backdrop,
                         drama.poster,
                       ],
-                      url: moviePxUrl,
+                      url: movieDlUrl,
                       labelForVerify: 'Full Movie',
+                      isTeraBox: isTeraBoxHostUrl(movieDlUrl),
                     },
                   ];
                 })()
-              : episodesForActiveAudio
-                  .map((ep) => {
-                    const pxUrl = sanitizeHttpUrl(ep.pixelDrainUrl);
-                    if (!pxUrl) return null;
+              : (() => {
+                  const seenEp = new Set<string>();
+                  const rows: Array<{
+                    id: string;
+                    epNum: number;
+                    badge: string;
+                    title: string;
+                    summary: string;
+                    quality: string;
+                    runtimeMin?: number;
+                    thumbUrls: Array<string | undefined>;
+                    url: string;
+                    labelForVerify: string;
+                    isTeraBox: boolean;
+                  }> = [];
+                  for (const ep of episodesForActiveAudio) {
+                    const dlUrl =
+                      sanitizeHttpUrl(ep.downloadLinks?.q1080) ||
+                      sanitizeHttpUrl(ep.pixelDrainUrl);
+                    if (!dlUrl) continue;
                     const numericEp = extractNumericEp(ep.episodeNumber);
+                    const epKey = `${ep.seasonNumber || 1}:${numericEp}`;
+                    if (seenEp.has(epKey)) continue;
+                    seenEp.add(epKey);
                     const epMeta = episodeMetaMap[numericEp];
                     const cleanTitle =
                       ep.title && !/^ep(isode)?\s*\d+$/i.test(ep.title.trim())
                         ? ep.title
-                        : epMeta?.title || `${drama.title} — Episode ${numericEp}`;
-                    return {
+                        : epMeta?.title || drama.title;
+                    rows.push({
                       id: `vault-${ep.id}`,
                       epNum: numericEp,
-                      badge: `EP ${String(numericEp).padStart(2, '0')}`,
+                      badge: `EP ${numericEp}`,
                       title: cleanTitle,
                       summary:
                         epMeta?.summary ||
                         effectiveSynopsis ||
                         drama.synopsis ||
-                        'Fast external HD server ready for instant streaming or download.',
-                      quality: ep.quality || '1080p FHD',
+                        '',
+                      quality: '1080p FHD',
                       runtimeMin: epMeta?.runtimeMin,
                       thumbUrls: [
                         ep.thumbnailUrl,
@@ -14379,109 +14455,114 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         drama.backdrop,
                         drama.poster,
                       ],
-                      url: pxUrl,
+                      url: dlUrl,
                       labelForVerify: ep.title,
-                    };
-                  })
-                  .filter((x): x is NonNullable<typeof x> => Boolean(x));
+                      isTeraBox: isTeraBoxHostUrl(dlUrl),
+                    });
+                  }
+                  return rows;
+                })();
 
           if (externalDownloadVaults.length === 0) return null;
 
           return (
-            <section id="detail-sec-download" className="scroll-mt-28 space-y-3.5">
+            <section id="detail-sec-download" className="scroll-mt-28 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
-                    <DownloadCloud className="w-4 h-4 text-[#ff1e56]" />
+                    <DownloadCloud className="w-4 h-4 text-[#e50914]" />
                     <span>Download</span>
                   </h3>
-                  <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#ff1e56]/25 to-fuchsia-500/20 border border-[#ff1e56]/45 text-[10.5px] font-black text-rose-100 tabular-nums">
-                    {externalDownloadVaults.length} {externalDownloadVaults.length === 1 ? 'HD Vault' : 'HD Vaults'}
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#e50914]/20 border border-red-400/40 text-[10.5px] font-black text-rose-100 tabular-nums">
+                    {externalDownloadVaults.length} {externalDownloadVaults.length === 1 ? '1080p File' : '1080p Files'}
                   </span>
-                </div>
-                <div className="flex items-center gap-1 p-0.5 rounded-xl bg-white/[0.05] border border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => setDownloadViewMode('rail')}
-                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
-                      downloadViewMode === 'rail'
-                        ? 'bg-[#e50914] text-white shadow'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Rail
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDownloadViewMode('grid')}
-                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black transition-all cursor-pointer ${
-                      downloadViewMode === 'grid'
-                        ? 'bg-[#e50914] text-white shadow'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Grid
-                  </button>
                 </div>
               </div>
 
-              <div
-                className={
-                  downloadViewMode === 'rail'
-                    ? 'flex flex-nowrap gap-3 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory w-full'
-                    : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3'
-                }
-              >
-                {externalDownloadVaults.map((vault) => (
-                  <article
-                    key={vault.id}
-                    className={`group relative rounded-2xl bg-[#0b0e18] border border-white/12 hover:border-[#ff1e56]/55 overflow-hidden shadow-[0_12px_30px_rgba(0,0,0,0.65)] transition-all duration-300 flex flex-col ${
-                      downloadViewMode === 'rail' ? 'min-w-[235px] w-[235px] max-w-[235px] flex-none shrink-0 snap-start' : 'w-full'
-                    }`}
-                  >
-                    {/* Crimson-to-orange top accent glow */}
-                    <div className="h-[2.5px] w-full bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35]" />
-
+              <div className="space-y-2.5">
+                {externalDownloadVaults.map((vault) => {
+                  const isWatched = watchedEpisodes.includes(vault.epNum) || watchedEpisodes.includes('all');
+                  return (
                     <div
-                      onClick={() => startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify)}
-                      className="relative aspect-video max-h-[138px] w-full overflow-hidden bg-black cursor-pointer"
+                      key={vault.id}
+                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.05] backdrop-blur-xl hover:bg-[#141724] border border-white/[0.08] transition-all"
                     >
-                      <SmartImage
-                        urls={vault.thumbUrls}
-                        alt={vault.title}
-                        wsrvSuffix="&w=480&output=webp&n=-1"
-                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#0b0e18] via-black/20 to-transparent" />
-                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#ff1e56] to-[#e50914] text-white text-[9.5px] font-black tracking-wide border border-white/25 shadow">
-                        {vault.badge}
-                      </span>
-                    </div>
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="shrink-0 p-0.5">
+                          {isWatched ? (
+                            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                          ) : (
+                            <DownloadCloud className="w-5 h-5 text-zinc-400" />
+                          )}
+                        </div>
 
-                    <div className="p-2.5 flex flex-col flex-1 gap-2">
-                      <h4 className="text-xs font-black text-white leading-snug truncate">
-                        {vault.title}
-                      </h4>
+                        <div
+                          onClick={() => startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify, '1080p FHD')}
+                          className="w-24 sm:w-32 aspect-video rounded-lg shrink-0 relative overflow-hidden bg-zinc-900 border border-white/10 cursor-pointer"
+                        >
+                          <SmartImage
+                            urls={vault.thumbUrls}
+                            alt={vault.title}
+                            wsrvSuffix="&w=480&output=webp&n=-1"
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                            <div className="w-7 h-7 rounded-full flex items-center justify-center shadow bg-[#e50914]/90">
+                              {vault.isTeraBox ? (
+                                <TeraBoxLogo className="w-4 h-4" />
+                              ) : (
+                                <DownloadCloud className="w-3.5 h-3.5 text-white" />
+                              )}
+                            </div>
+                          </div>
+                          <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded bg-black/85 border border-white/15 text-white text-[9px] font-black leading-none shadow">
+                            {vault.badge}
+                          </span>
+                        </div>
 
-                      <div className="text-[10px] font-bold text-zinc-400 truncate">
-                        {vault.quality} • Hindi Dubbed{vault.runtimeMin ? ` • ${vault.runtimeMin}m` : ''}
+                        <div className="flex-1 min-w-0 pr-2 sm:pr-4">
+                          <h4
+                            onClick={() => startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify, '1080p FHD')}
+                            className="text-xs sm:text-sm font-black text-white line-clamp-1 cursor-pointer"
+                          >
+                            {isMovie
+                              ? vault.title
+                              : vault.title !== drama.title
+                              ? `Episode ${vault.epNum} • ${vault.title}`
+                              : `Episode ${vault.epNum} — ${drama.title}`}
+                          </h4>
+                          <p className="text-[11px] text-emerald-400 font-semibold mt-0.5 truncate">
+                            Hindi Dubbed • {vault.quality}
+                            {vault.runtimeMin ? ` • ${vault.runtimeMin}m` : ''}
+                          </p>
+                          {vault.summary && (
+                            <p className="hidden sm:block max-w-full sm:max-w-[420px] md:max-w-[460px] lg:max-w-[500px] text-[11px] sm:text-xs text-zinc-400/95 leading-relaxed mt-1 whitespace-normal break-words line-clamp-2">
+                              {vault.summary}
+                            </p>
+                          )}
+                        </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify);
-                        }}
-                        className="relative overflow-hidden w-full h-10 px-3 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] border border-white/20 text-white shadow-[0_4px_16px_rgba(229,9,20,0.4)] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-white shrink-0" />
-                        <DownloadCloud className="w-3.5 h-3.5 shrink-0" />
-                        <span className="text-xs font-black tracking-wide whitespace-nowrap">Watch / Download</span>
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify, '1080p FHD');
+                          }}
+                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 h-10 sm:min-h-[40px] rounded-lg bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:from-[#ff1e56] hover:to-[#e50914] text-white border border-red-400/35 shadow-[0_6px_18px_rgba(229,9,20,0.45)] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
+                        >
+                          {vault.isTeraBox ? (
+                            <TeraBoxLogo className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <DownloadCloud className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>Download</span>
+                        </button>
+                      </div>
                     </div>
-                  </article>
-                ))}
+                  );
+                })}
               </div>
             </section>
           );
@@ -15447,16 +15528,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => startPixelDrainVerification(moviePxHero, 1, 'Full Movie')}
-                        className="group relative overflow-hidden w-full min-h-[46px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white border border-white/20 shadow-[0_6px_24px_rgba(229,9,20,0.5)] flex items-center justify-center gap-2.5 cursor-pointer transition-all active:scale-[0.98]"
+                        className="group relative overflow-hidden w-full min-h-[46px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:from-[#ff1e56] hover:to-[#e50914] text-white border border-red-400/35 shadow-[0_6px_18px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2.5 cursor-pointer transition-all active:scale-[0.98]"
                       >
                         <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-white/25 to-transparent" />
                         <span className="flex items-center gap-1 shrink-0 relative">
-                          <Play className="w-4 h-4 fill-white" />
-                          <DownloadCloud className="w-4 h-4" />
+                          {isTeraBoxHostUrl(moviePxHero) ? (
+                            <TeraBoxLogo className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <DownloadCloud className="w-4 h-4" />
+                          )}
                         </span>
                         <span className="flex flex-col items-start leading-tight text-left relative">
-                          <span className="text-sm font-black tracking-wide">Watch / Download</span>
-                          <span className="text-[10px] font-bold text-white/85">HD Fast Server · Tap to Open</span>
+                          <span className="text-sm font-black tracking-wide">Download</span>
+                          <span className="text-[10px] font-bold text-white/85">1080p FHD Server · Tap to Open</span>
                         </span>
                       </button>
                     );
@@ -15707,7 +15791,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                   onShare={handleShare}
                   onDownload={
-                    isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) || isFanDubActiveTrack
+                    isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
                       ? undefined
                       : () =>
                           currentPlayingStream &&
@@ -16080,16 +16164,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => startPixelDrainVerification(moviePxDesktop, 1, 'Full Movie')}
-                        className="group relative overflow-hidden flex items-center gap-2.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-[#ff6b35] hover:brightness-110 text-white border border-white/20 shadow-[0_6px_24px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
+                        className="group relative overflow-hidden flex items-center gap-2.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:from-[#ff1e56] hover:to-[#e50914] text-white border border-red-400/35 shadow-[0_6px_18px_rgba(229,9,20,0.45)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
                       >
                         <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-white/25 to-transparent" />
                         <span className="flex items-center gap-1 shrink-0 relative">
-                          <Play className="w-4 h-4 fill-white" />
-                          <DownloadCloud className="w-4 h-4" />
+                          {isTeraBoxHostUrl(moviePxDesktop) ? (
+                            <TeraBoxLogo className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <DownloadCloud className="w-4 h-4" />
+                          )}
                         </span>
                         <span className="flex flex-col items-start leading-tight text-left relative">
-                          <span className="text-xs font-black tracking-wide">Watch / Download</span>
-                          <span className="text-[10px] font-bold text-white/85">HD Fast Server · Tap to Open</span>
+                          <span className="text-xs font-black tracking-wide">Download</span>
+                          <span className="text-[10px] font-bold text-white/85">1080p FHD Server · Tap to Open</span>
                         </span>
                       </button>
                     );
@@ -16550,7 +16637,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                       onShare={handleShare}
                       onDownload={
-                        isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) || isFanDubActiveTrack
+                        isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
                           ? undefined
                           : () =>
                               currentPlayingStream &&

@@ -1,4 +1,4 @@
-import { supabase, ADMIN_EMAIL, ADMIN_EMAILS } from '../lib/supabase';
+import { supabase, ADMIN_EMAIL, ADMIN_EMAILS, isOwnerAdminEmail } from '../lib/supabase';
 import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, EpisodeItem, WatchlistEntry, SubtitleTrackItem, AsiaFlixUseVideoItem } from '../types/drama';
 import { formatPermanentTimestamp } from './scheduleHelper';
 import { parseSheetSubtitleCell, parseSheetAudioCell, normalizeUniversalAssetUrl } from './vipPlayerHelper';
@@ -1462,20 +1462,254 @@ export async function saveUserOttSyncToSupabase(
   }
 }
 
-// Supabase Email & Password Login for Admin or User
-export async function loginWithSupabaseAuth(email: string, password: string) {
+export interface CoAdminPermissions {
+  canManageCatalog: boolean;
+  canManageDownloads: boolean;
+  canManageBanners: boolean;
+  canManageAds: boolean;
+}
+
+export type CoAdminRoleLabel = 'Co-Admin' | 'Moderator' | 'Content Manager';
+
+export interface CoAdminAccount {
+  id: string;
+  name: string;
+  username: string;
+  email: string;
+  roleLabel: CoAdminRoleLabel;
+  sheetUrl?: string;
+  permissions: CoAdminPermissions;
+  active: boolean;
+  createdAt: number;
+}
+
+export const CO_ADMINS_CONFIG_KEY = '__CO_ADMINS_CONFIG__';
+export const CO_ADMINS_STORAGE_KEY = 'asiaflix_co_admins_v1';
+export const CO_ADMINS_UPDATED_EVENT = 'asiaflix_co_admins_updated';
+
+function normalizeCoAdminPermissions(raw: unknown): CoAdminPermissions {
+  const rec = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    canManageCatalog: Boolean(rec.canManageCatalog),
+    canManageDownloads: Boolean(rec.canManageDownloads),
+    canManageBanners: Boolean(rec.canManageBanners),
+    canManageAds: Boolean(rec.canManageAds),
+  };
+}
+
+function normalizeCoAdminSheetUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    const h = parsed.hostname.toLowerCase();
+    const isGoogleSheet = h === 'docs.google.com' && /\/spreadsheets\/d\/[A-Za-z0-9_-]{20,80}/.test(parsed.pathname);
+    const isAppsScript = h === 'script.google.com' && /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(parsed.pathname);
+    if (!isGoogleSheet && !isAppsScript) return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function normalizeCoAdminsList(rawList: unknown): CoAdminAccount[] {
+  if (!Array.isArray(rawList)) return [];
+  const seenEmails = new Set<string>();
+  const seenUsernames = new Set<string>();
+  const out: CoAdminAccount[] = [];
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const email = typeof rec.email === 'string' ? rec.email.trim().toLowerCase() : '';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+    if (isOwnerAdminEmail(email)) continue;
+    if (seenEmails.has(email)) continue;
+
+    const rawUsername = typeof rec.username === 'string' ? rec.username.trim().replace(/^@+/, '').toLowerCase() : '';
+    const safeUsername = rawUsername.replace(/[^a-z0-9._-]/g, '').slice(0, 32) || email.split('@')[0];
+    if (safeUsername === 'asiaflixprimeofficial' || seenUsernames.has(safeUsername)) continue;
+
+    const rawName = typeof rec.name === 'string' ? rec.name.trim().slice(0, 60) : '';
+    const name = rawName || safeUsername;
+    const rawRole = typeof rec.roleLabel === 'string' ? rec.roleLabel.trim() : '';
+    const roleLabel: CoAdminRoleLabel =
+      rawRole === 'Moderator' || rawRole === 'Content Manager' ? rawRole : 'Co-Admin';
+    const id =
+      typeof rec.id === 'string' && rec.id.trim()
+        ? rec.id.trim().slice(0, 80)
+        : `coadmin_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    seenEmails.add(email);
+    seenUsernames.add(safeUsername);
+    out.push({
+      id,
+      name,
+      username: safeUsername,
+      email,
+      roleLabel,
+      sheetUrl: normalizeCoAdminSheetUrl(rec.sheetUrl),
+      permissions: normalizeCoAdminPermissions(rec.permissions),
+      active: rec.active !== undefined ? Boolean(rec.active) : true,
+      createdAt: typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) ? rec.createdAt : Date.now(),
+    });
+  }
+  return out.slice(0, 30);
+}
+
+export function getLocalCoAdmins(): CoAdminAccount[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const saved = localStorage.getItem(CO_ADMINS_STORAGE_KEY);
+    if (!saved) return [];
+    return normalizeCoAdminsList(JSON.parse(saved));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCoAdminsFromSupabase(): Promise<CoAdminAccount[]> {
+  try {
+    const { data, error } = await supabase
+      .from('release_notifications')
+      .select('id, heading, message')
+      .eq('heading', CO_ADMINS_CONFIG_KEY)
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    if (!error && data && data.length > 0 && data[0].message) {
+      const parsed = normalizeCoAdminsList(JSON.parse(data[0].message));
+      try {
+        localStorage.setItem(CO_ADMINS_STORAGE_KEY, JSON.stringify(parsed));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event(CO_ADMINS_UPDATED_EVENT));
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return parsed;
+    }
+  } catch {
+    // Fallback to local cache
+  }
+  return getLocalCoAdmins();
+}
+
+export async function saveCoAdminsToSupabase(
+  list: CoAdminAccount[]
+): Promise<{ success: boolean; error?: string; list: CoAdminAccount[] }> {
+  const normalized = normalizeCoAdminsList(list);
+  try {
+    localStorage.setItem(CO_ADMINS_STORAGE_KEY, JSON.stringify(normalized));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(CO_ADMINS_UPDATED_EVENT));
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  try {
+    const messageJson = JSON.stringify(normalized);
+    const { data: existing } = await supabase
+      .from('release_notifications')
+      .select('id')
+      .eq('heading', CO_ADMINS_CONFIG_KEY)
+      .limit(1);
+
+    if (existing && existing.length > 0) {
+      const { error } = await supabase
+        .from('release_notifications')
+        .update({
+          message: messageJson,
+          is_published: true,
+          published_at: new Date().toISOString(),
+        })
+        .eq('id', existing[0].id);
+      if (error) return { success: false, error: error.message, list: normalized };
+      return { success: true, list: normalized };
+    }
+
+    const { error } = await supabase.from('release_notifications').insert({
+      heading: CO_ADMINS_CONFIG_KEY,
+      message: messageJson,
+      is_published: true,
+      published_at: new Date().toISOString(),
+    });
+    if (error) return { success: false, error: error.message, list: normalized };
+    return { success: true, list: normalized };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to save co-admins', list: normalized };
+  }
+}
+
+export async function resolveAdminAccessByEmail(email?: string | null): Promise<{
+  isAdmin: boolean;
+  adminRole: 'owner' | 'co_admin' | null;
+  coAdminProfile: CoAdminAccount | null;
+}> {
+  const clean = (email || '').trim().toLowerCase();
+  if (!clean) {
+    return { isAdmin: false, adminRole: null, coAdminProfile: null };
+  }
+  if (isOwnerAdminEmail(clean)) {
+    return { isAdmin: true, adminRole: 'owner', coAdminProfile: null };
+  }
+  const coAdmins = await fetchCoAdminsFromSupabase();
+  const matched = coAdmins.find((a) => a.active && a.email.toLowerCase() === clean) || null;
+  if (matched) {
+    return { isAdmin: true, adminRole: 'co_admin', coAdminProfile: matched };
+  }
+  return { isAdmin: false, adminRole: null, coAdminProfile: null };
+}
+
+export function findCoAdminByIdentifier(identifier?: string | null): CoAdminAccount | null {
+  const clean = (identifier || '').trim().toLowerCase().replace(/^@+/, '');
+  if (!clean) return null;
+  const list = getLocalCoAdmins();
+  return (
+    list.find(
+      (a) =>
+        a.active &&
+        (a.email.toLowerCase() === clean || a.username.toLowerCase() === clean)
+    ) || null
+  );
+}
+
+// Supabase Email & Password Login for Admin, Co-Admin or User
+export async function loginWithSupabaseAuth(email: string, password: string): Promise<{
+  user: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>['data']['user'] | null;
+  isAdmin: boolean;
+  adminRole: 'owner' | 'co_admin' | null;
+  coAdminProfile: CoAdminAccount | null;
+  error: string | null;
+}> {
   try {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
-    if (error) return { user: null, isAdmin: false, error: error.message };
+    if (error) {
+      return { user: null, isAdmin: false, adminRole: null, coAdminProfile: null, error: error.message };
+    }
 
     const userEmail = data.user?.email?.toLowerCase();
-    const isAdmin = Boolean(userEmail && ADMIN_EMAILS.some((e) => e.toLowerCase() === userEmail));
-    return { user: data.user, isAdmin, error: null };
+    const access = await resolveAdminAccessByEmail(userEmail);
+    return {
+      user: data.user,
+      isAdmin: access.isAdmin,
+      adminRole: access.adminRole,
+      coAdminProfile: access.coAdminProfile,
+      error: null,
+    };
   } catch (err: any) {
-    return { user: null, isAdmin: false, error: err?.message || 'Authentication failed' };
+    return {
+      user: null,
+      isAdmin: false,
+      adminRole: null,
+      coAdminProfile: null,
+      error: err?.message || 'Authentication failed',
+    };
   }
 }
 

@@ -140,8 +140,10 @@ import {
   DEFAULT_PRIMARY_SHEET_URL,
   sanitizeHttpUrl,
   loadUserOttSyncFromSupabase,
+  CoAdminAccount,
+  resolveAdminAccessByEmail,
 } from './services/supabaseService';
-import { ADMIN_EMAILS } from './lib/supabase';
+import { ADMIN_EMAILS, isOwnerAdminEmail } from './lib/supabase';
 import {
   isAppInstallEnabled,
   useAppInstallEnabled,
@@ -2083,6 +2085,18 @@ function AppContent() {
     safeStorageRemove('asiaflix_admin_unlocked');
     return safeSessionGet('asiaflix_admin_session') === 'true';
   });
+  const [adminRole, setAdminRole] = useState<'owner' | 'co_admin' | null>(() => {
+    const saved = safeSessionGet('asiaflix_admin_role');
+    return saved === 'owner' || saved === 'co_admin' ? saved : null;
+  });
+  const [activeCoAdmin, setActiveCoAdmin] = useState<CoAdminAccount | null>(() => {
+    try {
+      const raw = safeSessionGet('asiaflix_coadmin_profile');
+      return raw ? (JSON.parse(raw) as CoAdminAccount) : null;
+    } catch {
+      return null;
+    }
+  });
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
     if (typeof window === 'undefined') return 'admin';
     return safeSessionGet('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
@@ -2259,18 +2273,30 @@ function AppContent() {
     rotatingDirectAdUrls,
   ]);
 
-  const handleAdminAuthSuccess = () => {
+  const handleAdminAuthSuccess = (role: 'owner' | 'co_admin' = 'owner', coAdmin?: CoAdminAccount | null) => {
     setIsAdminAuthenticated(true);
+    setAdminRole(role);
+    setActiveCoAdmin(role === 'co_admin' ? (coAdmin || null) : null);
     setAdminViewMode('admin');
     safeSessionSet('asiaflix_admin_session', 'true');
+    safeSessionSet('asiaflix_admin_role', role);
+    if (role === 'co_admin' && coAdmin) {
+      safeSessionSet('asiaflix_coadmin_profile', JSON.stringify(coAdmin));
+    } else {
+      safeSessionRemove('asiaflix_coadmin_profile');
+    }
     safeSessionSet('asiaflix_admin_view_mode', 'admin');
   };
 
   const handleAdminAuthLogout = () => {
     setIsAdminAuthenticated(false);
+    setAdminRole(null);
+    setActiveCoAdmin(null);
     setAdminViewMode('admin');
     setIsAdminModeSwitcherOpen(false);
     safeSessionRemove('asiaflix_admin_session');
+    safeSessionRemove('asiaflix_admin_role');
+    safeSessionRemove('asiaflix_coadmin_profile');
     safeSessionRemove('asiaflix_admin_unlocked');
     safeSessionRemove('asiaflix_admin_view_mode');
     safeStorageRemove('asiaflix_admin_unlocked');
@@ -3033,9 +3059,11 @@ function AppContent() {
           setSupabaseUser(userObj);
           supabaseUserRef.current = userObj;
           safeStorageSet('asiaflix_logged_in_user_v1', JSON.stringify(userObj));
-          if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
-            handleAdminAuthSuccess();
-          }
+          void resolveAdminAccessByEmail(u.email).then((access) => {
+            if (access.isAdmin && access.adminRole) {
+              handleAdminAuthSuccess(access.adminRole, access.coAdminProfile);
+            }
+          });
           syncUserAccountWithSupabase(u.email, undefined, 'fetch').then((res) => {
             if (res.success && res.readNotifIds && res.readNotifIds.length > 0) {
               const mergedReadIds = Array.from(new Set([...readNotifIdsRef.current, ...res.readNotifIds]));
@@ -3050,12 +3078,18 @@ function AppContent() {
       });
     }
 
-    // Sync Admin auth session unconditionally if an active Supabase session exists
+    // Sync Admin / Co-Admin auth session unconditionally if an active Supabase session exists
     getActiveSupabaseUser().then((u) => {
       if (!u?.email) return;
-      if (ADMIN_EMAILS.some((adm) => adm.toLowerCase() === u.email!.toLowerCase())) {
-        handleAdminAuthSuccess();
+      if (isOwnerAdminEmail(u.email)) {
+        handleAdminAuthSuccess('owner', null);
+        return;
       }
+      void resolveAdminAccessByEmail(u.email).then((access) => {
+        if (access.isAdmin && access.adminRole) {
+          handleAdminAuthSuccess(access.adminRole, access.coAdminProfile);
+        }
+      });
     });
 
     // Log session app_open once per tab/app launch
@@ -3264,7 +3298,7 @@ function AppContent() {
     const nextSig = result
       .map(
         (d) =>
-          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.moviePixelDrainUrl || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}:${e.pixelDrainUrl || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
+          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.moviePixelDrainUrl || ''}:${d.movieDownloadLinks?.q1080 || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}:${e.pixelDrainUrl || ''}:${e.downloadLinks?.q1080 || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
       )
       .join('|');
     if (nextSig === lastCatalogSignatureRef.current) {
@@ -4532,7 +4566,7 @@ function AppContent() {
           sortTrackEpisodes(hindiEpisodes);
         }
 
-        // Parse Multi-Quality Download column (Dy=480p, Dp=720p, Di=1080p; numbered per-episode or unnumbered ZIP/Movie) strictly under Hindi Dubbed
+        // Parse Download column (d1=, d2=, S2 d1=, bare d= -> ALWAYS 1080p q1080; legacy dy=480p, dp=720p, di=1080p kept silently)
         const downloadByEpKey = new Map<
           string,
           { seasonNumber: number; epNum: number; links: DownloadQualityLinks }
@@ -4540,7 +4574,7 @@ function AppContent() {
         const parsedCompleteZipDownloads: DownloadQualityLinks = {};
         if (rawDownloadCell) {
           const numberedDlRegex =
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di|d)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
           let dm: RegExpExecArray | null;
           while ((dm = numberedDlRegex.exec(rawDownloadCell)) !== null) {
             const sNum = dm[1] ? Math.max(1, parseInt(dm[1], 10)) : rowSeasonNumber;
@@ -4552,18 +4586,18 @@ function AppContent() {
               const entry = downloadByEpKey.get(k) || { seasonNumber: sNum, epNum, links: {} };
               if (prefix === 'dy' && !entry.links.q480) entry.links.q480 = safeDlUrl;
               else if (prefix === 'dp' && !entry.links.q720) entry.links.q720 = safeDlUrl;
-              else if (prefix === 'di' && !entry.links.q1080) entry.links.q1080 = safeDlUrl;
+              else if ((prefix === 'di' || prefix === 'd') && !entry.links.q1080) entry.links.q1080 = safeDlUrl;
               downloadByEpKey.set(k, entry);
             }
           }
 
           let strippedDl = rawDownloadCell.replace(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di|d)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
             ' '
           );
 
           const unnumberedDlRegex =
-            /\b(dy|dp|di)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+            /\b(dy|dp|di|d)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
           let udm: RegExpExecArray | null;
           while ((udm = unnumberedDlRegex.exec(strippedDl)) !== null) {
             const prefix = udm[1].toLowerCase();
@@ -4571,19 +4605,19 @@ function AppContent() {
             if (safeDlUrl) {
               if (prefix === 'dy' && !parsedCompleteZipDownloads.q480) parsedCompleteZipDownloads.q480 = safeDlUrl;
               else if (prefix === 'dp' && !parsedCompleteZipDownloads.q720) parsedCompleteZipDownloads.q720 = safeDlUrl;
-              else if (prefix === 'di' && !parsedCompleteZipDownloads.q1080) parsedCompleteZipDownloads.q1080 = safeDlUrl;
+              else if ((prefix === 'di' || prefix === 'd') && !parsedCompleteZipDownloads.q1080) parsedCompleteZipDownloads.q1080 = safeDlUrl;
             }
           }
 
           strippedDl = strippedDl.replace(
-            /\b(dy|dp|di)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            /\b(dy|dp|di|d)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
             ' '
           );
           const rawFallbackDlMatch = strippedDl.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
           if (rawFallbackDlMatch) {
             const safeRawDl = sanitizeHttpUrl(rawFallbackDlMatch[1]);
-            if (safeRawDl && !parsedCompleteZipDownloads.q720) {
-              parsedCompleteZipDownloads.q720 = safeRawDl;
+            if (safeRawDl && !parsedCompleteZipDownloads.q1080) {
+              parsedCompleteZipDownloads.q1080 = safeRawDl;
             }
           }
 
@@ -5590,8 +5624,226 @@ function AppContent() {
           error: 'Partial sheet response ignored to keep cached episodes & streams intact.',
         };
       }
-      if (uniqueParsed.length > 0) {
-        mergePreservingCuratedAndCustom(uniqueParsed);
+      // Strict Owner-Wins Co-Admin Sheet Sync (server-env ASIAFLIX_COADMIN_SHEET_URLS only — zero SSRF)
+      let mergedWithCoAdmins = [...uniqueParsed];
+      try {
+        const coCtrl = new AbortController();
+        const coTimer = window.setTimeout(() => coCtrl.abort(), 7000);
+        const coResp = await fetch(`/api/catalog-sheet?slot=coadmin&t=${Date.now()}`, {
+          cache: 'no-store',
+          signal: coCtrl.signal,
+        });
+        window.clearTimeout(coTimer);
+        if (coResp.ok) {
+          const coPayload = (await coResp.json()) as {
+            ok?: boolean;
+            sheets?: Array<{ slot: number; kind: 'csv' | 'json'; data: string | unknown }>;
+          };
+          const sheetsList = Array.isArray(coPayload?.sheets) ? coPayload.sheets : [];
+          if (sheetsList.length > 0) {
+            const normalizeTitleKey = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '').trim();
+            const ownerByKey = new Map<string, DramaItem>();
+            mergedWithCoAdmins.forEach((d) => {
+              const k = normalizeTitleKey(d.title);
+              if (k && !ownerByKey.has(k)) ownerByKey.set(k, d);
+            });
+
+            const sanitizeCoAdminDrama = (d: DramaItem): DramaItem => {
+              // Strip ALL stream/audio/subtitle/telegram fields — import ONLY safe metadata + Download q1080 links
+              const safeEpisodes = (d.episodes || [])
+                .filter((ep) => Boolean(sanitizeHttpUrl(ep.downloadLinks?.q1080) || sanitizeHttpUrl(ep.pixelDrainUrl)))
+                .map((ep) => {
+                  const q1080 = sanitizeHttpUrl(ep.downloadLinks?.q1080) || sanitizeHttpUrl(ep.pixelDrainUrl) || '';
+                  return {
+                    id: ep.id,
+                    episodeNumber: ep.episodeNumber,
+                    title: ep.title,
+                    audio: 'Hindi Dubbed' as AudioType,
+                    telegramUrl: '',
+                    downloadLinks: q1080 ? { q1080 } : undefined,
+                    pixelDrainUrl: q1080 || undefined,
+                    thumbnailUrl: ep.thumbnailUrl,
+                    seasonNumber: ep.seasonNumber,
+                    quality: '1080p FHD',
+                  };
+                });
+              const safeMovieQ1080 =
+                sanitizeHttpUrl(d.movieDownloadLinks?.q1080) ||
+                sanitizeHttpUrl(d.moviePixelDrainUrl) ||
+                sanitizeHttpUrl(d.completeZipDownloads?.q1080) ||
+                '';
+              return {
+                id: d.id,
+                title: d.title,
+                category: d.category,
+                releaseYear: d.releaseYear,
+                status: d.status,
+                rating: d.rating,
+                poster: d.poster,
+                backdrop: d.backdrop || d.poster,
+                thumbnailUrl: d.thumbnailUrl,
+                synopsis: d.synopsis,
+                cast: d.leadCast || d.cast || [],
+                leadCast: d.leadCast || [],
+                tags: d.hashtags || d.tags || [],
+                hashtags: d.hashtags || [],
+                scheduleInfo: '',
+                ageRating: d.ageRating,
+                subCategory: d.subCategory,
+                details: d.details,
+                isMovie: d.isMovie,
+                availableAudios: safeEpisodes.length > 0 || safeMovieQ1080 ? ['Hindi Dubbed'] : [],
+                defaultAudio: 'Hindi Dubbed',
+                episodes: safeEpisodes,
+                telegramUrl: '',
+                movieDownloadLinks: safeMovieQ1080 ? { q1080: safeMovieQ1080 } : undefined,
+                moviePixelDrainUrl: safeMovieQ1080 || undefined,
+                qualityBadge: '1080p FHD',
+              };
+            };
+
+            const extractCoAdminDramas = (entry: { kind: 'csv' | 'json'; data: string | unknown }): DramaItem[] => {
+              if (entry.kind === 'csv' && typeof entry.data === 'string') {
+                return parseSheetCsvToDramas(entry.data).dramas.map(sanitizeCoAdminDrama);
+              }
+              if (entry.kind === 'json' && entry.data) {
+                const rawRows = Array.isArray(entry.data)
+                  ? entry.data
+                  : Array.isArray((entry.data as Record<string, unknown>).rows)
+                  ? ((entry.data as Record<string, unknown>).rows as unknown[])
+                  : [];
+                const jsonDramas: DramaItem[] = [];
+                for (const rawRow of rawRows) {
+                  if (!rawRow || typeof rawRow !== 'object') continue;
+                  const r = rawRow as Record<string, unknown>;
+                  const title = String(r.Title || r.title || '').trim();
+                  if (!title) continue;
+                  const rawDl = String(r.Download || r.download || r.d1 || '').trim();
+                  const dlMatch = rawDl.match(/https?:\/\/[^\s,\n|"'<>]+/i);
+                  const safeQ1080 = dlMatch ? sanitizeHttpUrl(dlMatch[0]) : '';
+                  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'coadmin';
+                  jsonDramas.push(
+                    sanitizeCoAdminDrama({
+                      id: `coadmin-${slug}`,
+                      title,
+                      category: (String(r.Category || r.category || 'K-Drama').trim() as DramaCategory) || 'K-Drama',
+                      releaseYear: Number(r.Year || r.releaseYear) || new Date().getFullYear(),
+                      status: 'Now Streaming (Ongoing)',
+                      rating: Number(r.Rating || r.rating) || 8.0,
+                      poster: String(r.Poster || r.poster || '').trim(),
+                      backdrop: String(r.Thumbnail || r.thumbnail || r.Poster || r.poster || '').trim(),
+                      thumbnailUrl: String(r.Thumbnail || r.thumbnail || '').trim() || undefined,
+                      synopsis: String(r.Synopsis || r.synopsis || '').trim(),
+                      cast: String(r['Lead Cast'] || r.leadCast || '').split(',').map((s) => s.trim()).filter(Boolean),
+                      leadCast: String(r['Lead Cast'] || r.leadCast || '').split(',').map((s) => s.trim()).filter(Boolean),
+                      tags: String(r.Hashtags || r.hashtags || '').split(/[,\s]+/).filter(Boolean),
+                      hashtags: String(r.Hashtags || r.hashtags || '').split(/[,\s]+/).filter(Boolean),
+                      scheduleInfo: '',
+                      ageRating: String(r['Age Rating'] || r.ageRating || '').trim() || undefined,
+                      subCategory: String(r['Sub-Genre'] || r.subCategory || '').trim() || undefined,
+                      details: String(r.Details || r.details || '').trim() || undefined,
+                      availableAudios: safeQ1080 ? ['Hindi Dubbed'] : [],
+                      defaultAudio: 'Hindi Dubbed',
+                      episodes: safeQ1080
+                        ? [
+                            {
+                              id: `ep-coadmin-${slug}-1`,
+                              episodeNumber: 1,
+                              title: `${title} Episode 1`,
+                              audio: 'Hindi Dubbed',
+                              telegramUrl: '',
+                              downloadLinks: { q1080: safeQ1080 },
+                              pixelDrainUrl: safeQ1080,
+                              quality: '1080p FHD',
+                            },
+                          ]
+                        : [],
+                      telegramUrl: '',
+                      movieDownloadLinks: safeQ1080 ? { q1080: safeQ1080 } : undefined,
+                      qualityBadge: '1080p FHD',
+                    })
+                  );
+                }
+                return jsonDramas;
+              }
+              return [];
+            };
+
+            const addedFromCoAdmins: DramaItem[] = [];
+            for (const sheetEntry of sheetsList) {
+              const coDramas = extractCoAdminDramas(sheetEntry);
+              for (const coItem of coDramas) {
+                const k = normalizeTitleKey(coItem.title);
+                if (!k) continue;
+                const existing = ownerByKey.get(k);
+                if (!existing) {
+                  if (coItem.title) {
+                    ownerByKey.set(k, coItem);
+                    addedFromCoAdmins.push(coItem);
+                  }
+                  continue;
+                }
+                // STRICT OWNER-WINS MERGE: fill missing metadata + safe q1080 download links only
+                if (!existing.poster && coItem.poster) existing.poster = coItem.poster;
+                if (!existing.thumbnailUrl && coItem.thumbnailUrl) existing.thumbnailUrl = coItem.thumbnailUrl;
+                if (!existing.synopsis && coItem.synopsis) existing.synopsis = coItem.synopsis;
+                if (!existing.ageRating && coItem.ageRating) existing.ageRating = coItem.ageRating;
+                if (!existing.subCategory && coItem.subCategory) existing.subCategory = coItem.subCategory;
+                if (!existing.details && coItem.details) existing.details = coItem.details;
+                if ((!existing.leadCast || existing.leadCast.length === 0) && coItem.leadCast && coItem.leadCast.length > 0) {
+                  existing.leadCast = coItem.leadCast;
+                }
+                if ((!existing.hashtags || existing.hashtags.length === 0) && coItem.hashtags && coItem.hashtags.length > 0) {
+                  existing.hashtags = coItem.hashtags;
+                }
+                if (!existing.movieDownloadLinks?.q1080 && coItem.movieDownloadLinks?.q1080) {
+                  existing.movieDownloadLinks = {
+                    ...(existing.movieDownloadLinks || {}),
+                    q1080: coItem.movieDownloadLinks.q1080,
+                  };
+                }
+                if (!existing.moviePixelDrainUrl && coItem.moviePixelDrainUrl) {
+                  existing.moviePixelDrainUrl = coItem.moviePixelDrainUrl;
+                }
+                for (const coEp of coItem.episodes) {
+                  const q1080 = sanitizeHttpUrl(coEp.downloadLinks?.q1080);
+                  if (!q1080) continue;
+                  const matchEp = existing.episodes.find(
+                    (e) =>
+                      e.audio === 'Hindi Dubbed' &&
+                      String(e.episodeNumber) === String(coEp.episodeNumber) &&
+                      (e.seasonNumber || 1) === (coEp.seasonNumber || 1)
+                  );
+                  if (matchEp) {
+                    if (!matchEp.downloadLinks?.q1080) {
+                      matchEp.downloadLinks = { ...(matchEp.downloadLinks || {}), q1080 };
+                    }
+                  } else {
+                    existing.episodes.push({
+                      id: `ep-${existing.id}-co-${coEp.seasonNumber || 1}-${coEp.episodeNumber}`,
+                      episodeNumber: coEp.episodeNumber,
+                      title: coEp.title || `${existing.title} Ep ${coEp.episodeNumber}`,
+                      audio: 'Hindi Dubbed',
+                      telegramUrl: '',
+                      downloadLinks: { q1080 },
+                      seasonNumber: coEp.seasonNumber,
+                      quality: '1080p FHD',
+                    });
+                  }
+                }
+              }
+            }
+            if (addedFromCoAdmins.length > 0) {
+              mergedWithCoAdmins = [...mergedWithCoAdmins, ...addedFromCoAdmins];
+            }
+          }
+        }
+      } catch {
+        // Silent — co-admin sync never blocks Owner catalog
+      }
+
+      if (mergedWithCoAdmins.length > 0) {
+        mergePreservingCuratedAndCustom(mergedWithCoAdmins);
 
         // --- GLOBAL SUPABASE AUTO-NOTIFICATIONS FOR GOOGLE SHEET UPDATES ---
         try {
@@ -8416,6 +8668,8 @@ function AppContent() {
           onUpdateHeroBanners={setHeroBanners}
           initialTab={adminInitialTab}
           isAuthenticatedParent={isAdminAuthenticated}
+          adminRole={adminRole}
+          coAdminProfile={activeCoAdmin}
           onAuthSuccess={handleAdminAuthSuccess}
           onAuthLogout={handleAdminAuthLogout}
           googleSheetUrl={googleSheetUrl}
@@ -9101,6 +9355,8 @@ function AppContent() {
         }}
         onAdminAuthSuccess={handleAdminAuthSuccess}
         isAdminAuthenticated={isAdminAuthenticated}
+        adminRole={adminRole}
+        coAdminProfile={activeCoAdmin}
         customLogoUrl={customLogoUrl}
         unreadNotifsCount={unreadCount}
         onOpenNotifications={() => setIsNotificationsOpen(true)}

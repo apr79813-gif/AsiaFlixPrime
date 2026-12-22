@@ -21,9 +21,13 @@ export const AudienceNotificationBanner: React.FC<AudienceNotificationBannerProp
     const current = getWebPushPermission();
     setPermission(current);
 
-    const savedDismissed = localStorage.getItem('asiaflix_notif_banner_dismissed');
-    if (savedDismissed === 'true') {
-      setIsDismissed(true);
+    try {
+      const savedDismissed = localStorage.getItem('asiaflix_notif_banner_dismissed');
+      if (savedDismissed === 'true') {
+        setIsDismissed(true);
+      }
+    } catch {
+      // ignore storage restrictions
     }
   }, []);
 
@@ -42,7 +46,11 @@ export const AudienceNotificationBanner: React.FC<AudienceNotificationBannerProp
 
   const handleDismiss = () => {
     setIsDismissed(true);
-    localStorage.setItem('asiaflix_notif_banner_dismissed', 'true');
+    try {
+      localStorage.setItem('asiaflix_notif_banner_dismissed', 'true');
+    } catch {
+      // ignore storage restrictions
+    }
   };
 
   // If already granted and not just clicked, or dismissed, hide banner

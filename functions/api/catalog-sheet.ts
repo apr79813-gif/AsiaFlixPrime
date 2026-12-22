@@ -2,6 +2,7 @@
 
 interface CatalogEnv {
   ASIAFLIX_SHEET_URL?: string;
+  ASIAFLIX_COADMIN_SHEET_URLS?: string;
 }
 
 interface PagesContext {
@@ -112,6 +113,61 @@ function parseSheetCoords(rawUrl: string): { sheetId: string; gid: string } | nu
   return { sheetId: idMatch[1], gid: gidMatch?.[1] || DEFAULT_SHEET_GID };
 }
 
+function parseCoAdminSource(rawUrl: string): { kind: 'sheet'; sheetId: string; gid: string } | { kind: 'script'; url: string } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const h = parsed.hostname.toLowerCase();
+    if (h === 'docs.google.com') {
+      const coords = parseSheetCoords(trimmed);
+      if (coords) return { kind: 'sheet', ...coords };
+      return null;
+    }
+    if (h === 'script.google.com' && /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(parsed.pathname)) {
+      return { kind: 'script', url: parsed.toString() };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGoogleSheetCsv(sheetId: string, gid: string): Promise<string | null> {
+  const ts = Date.now();
+  const candidateUrls = [
+    `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}&t=${ts}`,
+    `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}&t=${ts}`,
+  ];
+  for (const upstreamUrl of candidateUrls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const resp = await fetch(upstreamUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Accept: 'text/csv,text/plain,*/*',
+        },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!resp.ok) continue;
+      const body = await resp.text();
+      if (!body || body.length < 50) continue;
+      const trimmed = body.trim();
+      if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) continue;
+      return body.replace(/^\uFEFF/, '');
+    } catch {
+      // Try next upstream CSV endpoint
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
 export async function onRequestOptions(context: PagesContext): Promise<Response> {
   const reqUrl = new URL(context.request.url);
   return new Response(null, {
@@ -135,52 +191,92 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     });
   }
 
+  // Safe Co-Admin Sheet Sync — strictly limited to server-env ASIAFLIX_COADMIN_SHEET_URLS (zero client ?url= SSRF)
+  const slot = (reqUrl.searchParams.get('slot') || '').trim().toLowerCase();
+  if (slot === 'coadmin') {
+    const rawEnvList = (context.env?.ASIAFLIX_COADMIN_SHEET_URLS || '').trim();
+    const entries = rawEnvList
+      .split(',')
+      .map((s) => parseCoAdminSource(s))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .slice(0, 12);
+
+    const requestedIdxRaw = (reqUrl.searchParams.get('id') || '').trim();
+    const requestedIdx = /^\d+$/.test(requestedIdxRaw) ? parseInt(requestedIdxRaw, 10) : -1;
+    const targets = requestedIdx >= 0 && requestedIdx < entries.length ? [entries[requestedIdx]] : entries;
+
+    const results: Array<{ slot: number; kind: 'csv' | 'json'; data: string | unknown }> = [];
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      const slotIndex = requestedIdx >= 0 ? requestedIdx : i;
+      if (target.kind === 'sheet') {
+        const csv = await fetchGoogleSheetCsv(target.sheetId, target.gid);
+        if (csv) {
+          results.push({ slot: slotIndex, kind: 'csv', data: csv });
+        }
+      } else {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 9000);
+        try {
+          const resp = await fetch(target.url, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+              Accept: 'application/json,text/csv,text/plain,*/*',
+            },
+            redirect: 'follow',
+            signal: controller.signal,
+          });
+          if (!resp.ok) continue;
+          const text = await resp.text();
+          if (!text || text.length < 2) continue;
+          const trimmed = text.trim();
+          if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) continue;
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            try {
+              results.push({ slot: slotIndex, kind: 'json', data: JSON.parse(trimmed) });
+              continue;
+            } catch {
+              // fall back to CSV text if malformed JSON
+            }
+          }
+          if (trimmed.length >= 20) {
+            results.push({ slot: slotIndex, kind: 'csv', data: trimmed.replace(/^\uFEFF/, '') });
+          }
+        } catch {
+          // Skip unavailable co-admin endpoint
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    return new Response(JSON.stringify({ ok: true, sheets: results }), {
+      status: 200,
+      headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, private',
+      }),
+    });
+  }
+
   const envSheetRaw = (context.env?.ASIAFLIX_SHEET_URL || '').trim();
   const envCoords = envSheetRaw ? parseSheetCoords(envSheetRaw) : null;
 
   // Permanently locked strictly to server environment ASIAFLIX_SHEET_URL (zero client query overrides)
   const sheetId = envCoords?.sheetId || DEFAULT_SHEET_ID;
   const gid = envCoords?.gid || DEFAULT_SHEET_GID;
-  const ts = Date.now();
+  const cleaned = await fetchGoogleSheetCsv(sheetId, gid);
 
-  const candidateUrls = [
-    `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}&t=${ts}`,
-    `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}&t=${ts}`,
-  ];
-
-  for (const upstreamUrl of candidateUrls) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const resp = await fetch(upstreamUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          Accept: 'text/csv,text/plain,*/*',
-        },
-        redirect: 'follow',
-        signal: controller.signal,
-      });
-      if (!resp.ok) continue;
-      const body = await resp.text();
-      if (!body || body.length < 50) continue;
-      const trimmed = body.trim();
-      if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) continue;
-
-      const cleaned = body.replace(/^\uFEFF/, '');
-      return new Response(cleaned, {
-        status: 200,
-        headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
-          'Content-Type': 'text/csv; charset=utf-8',
-          'Cache-Control': 'no-store, private',
-          'Content-Disposition': 'inline',
-        }),
-      });
-    } catch {
-      // Try next upstream CSV endpoint
-    } finally {
-      clearTimeout(timer);
-    }
+  if (cleaned) {
+    return new Response(cleaned, {
+      status: 200,
+      headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Cache-Control': 'no-store, private',
+        'Content-Disposition': 'inline',
+      }),
+    });
   }
 
   return new Response('Catalog temporarily unavailable', {

@@ -24,12 +24,20 @@ export interface TelegramBroadcastResult {
  */
 export function isNotificationSoundMuted(): boolean {
   if (typeof window === 'undefined') return false;
-  return localStorage.getItem(SOUND_MUTE_STORAGE_KEY) === 'true';
+  try {
+    return localStorage.getItem(SOUND_MUTE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 export function setNotificationSoundMuted(muted: boolean): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(SOUND_MUTE_STORAGE_KEY, muted ? 'true' : 'false');
+  try {
+    localStorage.setItem(SOUND_MUTE_STORAGE_KEY, muted ? 'true' : 'false');
+  } catch {
+    // ignore storage restrictions
+  }
 }
 
 /**

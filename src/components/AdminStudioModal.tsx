@@ -76,8 +76,15 @@ import {
   AdConfig,
   DEFAULT_AD_CONFIG,
   sanitizeHttpUrl,
-  saveAdConfigToSupabase
+  saveAdConfigToSupabase,
+  CoAdminAccount,
+  CoAdminRoleLabel,
+  CoAdminPermissions,
+  fetchCoAdminsFromSupabase,
+  saveCoAdminsToSupabase,
+  getLocalCoAdmins,
 } from '../services/supabaseService';
+import { OWNER_ADMIN_EMAIL } from '../lib/supabase';
 import {
   sendTelegramBroadcast,
   sendBrandedTelegramEpisodePost,
@@ -174,9 +181,11 @@ interface AdminStudioModalProps {
     | 'supabase'
     | 'ads'
     | 'security';
-  onAuthSuccess?: () => void;
+  onAuthSuccess?: (role?: 'owner' | 'co_admin', coAdmin?: CoAdminAccount | null) => void;
   onAuthLogout?: () => void;
   isAuthenticatedParent?: boolean;
+  adminRole?: 'owner' | 'co_admin' | null;
+  coAdminProfile?: CoAdminAccount | null;
   googleSheetUrl?: string;
   onUpdateGoogleSheetUrl?: (url: string) => Promise<{ success: boolean; count?: number; error?: string }>;
   telegramBotSettings?: TelegramBotSettings;
@@ -207,6 +216,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   onAuthSuccess,
   onAuthLogout,
   isAuthenticatedParent = false,
+  adminRole = null,
+  coAdminProfile = null,
   googleSheetUrl = '',
   onUpdateGoogleSheetUrl,
   telegramBotSettings,
@@ -221,6 +232,34 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [isAuthenticated, setIsAuthenticated] = useState(
     Boolean(isAuthenticatedParent)
   );
+  const [sessionAdminRole, setSessionAdminRole] = useState<'owner' | 'co_admin' | null>(adminRole);
+  const [sessionCoAdmin, setSessionCoAdmin] = useState<CoAdminAccount | null>(coAdminProfile);
+  useEffect(() => {
+    setSessionAdminRole(adminRole);
+    setSessionCoAdmin(coAdminProfile);
+  }, [adminRole, coAdminProfile]);
+  const effectiveAdminRole: 'owner' | 'co_admin' =
+    sessionAdminRole === 'co_admin' ? 'co_admin' : 'owner';
+  const isOwnerRole = effectiveAdminRole === 'owner';
+  const coPerms: CoAdminPermissions = sessionCoAdmin?.permissions || {
+    canManageCatalog: false,
+    canManageDownloads: false,
+    canManageBanners: false,
+    canManageAds: false,
+  };
+  const canAccessTab = (tabId: string): boolean => {
+    if (isOwnerRole) return true;
+    if (tabId === 'menu') return true;
+    if (tabId === 'install_controller' || tabId === 'app_lock' || tabId === 'security' || tabId === 'supabase' || tabId === 'sheets' || tabId === 'migrator') {
+      return false;
+    }
+    if (tabId === 'ads') return coPerms.canManageAds;
+    if (tabId === 'banners' || tabId === 'trending' || tabId === 'weekend') return coPerms.canManageBanners;
+    if (tabId === 'new_drama') return coPerms.canManageCatalog;
+    if (tabId === 'subtitles' || tabId === 'edits') return coPerms.canManageCatalog || coPerms.canManageDownloads;
+    if (tabId === 'broadcast' || tabId === 'users') return false;
+    return false;
+  };
   const [authMethod, setAuthMethod] = useState<'pin' | 'password'>('password');
   const [pinInput, setPinInput] = useState('');
   const [showPinInput, setShowPinInput] = useState(false);
@@ -261,6 +300,113 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [selectedUserActivityLogs, setSelectedUserActivityLogs] = useState<UserActivityLogRow[]>([]);
   const [isLoadingUserActivity, setIsLoadingUserActivity] = useState(false);
   const [activityFilter, setActivityFilter] = useState<'all' | 'watched' | 'watchlist' | 'opens'>('all');
+
+  // Owner-only Co-Admin Team Manager state
+  const [coAdminsList, setCoAdminsList] = useState<CoAdminAccount[]>(() => getLocalCoAdmins());
+  const [coAdminFeedback, setCoAdminFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [coAdminSaving, setCoAdminSaving] = useState(false);
+  const [editingCoAdminId, setEditingCoAdminId] = useState<string | null>(null);
+  const [coNameInput, setCoNameInput] = useState('');
+  const [coUsernameInput, setCoUsernameInput] = useState('');
+  const [coEmailInput, setCoEmailInput] = useState('');
+  const [coRoleInput, setCoRoleInput] = useState<CoAdminRoleLabel>('Co-Admin');
+  const [coSheetUrlInput, setCoSheetUrlInput] = useState('');
+  const [coPermCatalog, setCoPermCatalog] = useState(true);
+  const [coPermDownloads, setCoPermDownloads] = useState(true);
+  const [coPermBanners, setCoPermBanners] = useState(false);
+  const [coPermAds, setCoPermAds] = useState(false);
+  const [coActiveInput, setCoActiveInput] = useState(true);
+
+  useEffect(() => {
+    if (isOpen && isOwnerRole) {
+      void fetchCoAdminsFromSupabase().then((list) => setCoAdminsList(list));
+    }
+  }, [isOpen, isOwnerRole]);
+
+  const resetCoAdminForm = () => {
+    setEditingCoAdminId(null);
+    setCoNameInput('');
+    setCoUsernameInput('');
+    setCoEmailInput('');
+    setCoRoleInput('Co-Admin');
+    setCoSheetUrlInput('');
+    setCoPermCatalog(true);
+    setCoPermDownloads(true);
+    setCoPermBanners(false);
+    setCoPermAds(false);
+    setCoActiveInput(true);
+  };
+
+  const handleSaveCoAdminForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwnerRole) return;
+    setCoAdminFeedback(null);
+    const cleanName = coNameInput.trim();
+    const cleanEmail = coEmailInput.trim().toLowerCase();
+    const cleanUser = coUsernameInput.trim().replace(/^@+/, '').toLowerCase();
+    if (!cleanName || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setCoAdminFeedback({ ok: false, msg: 'Enter a valid Display Name and Gmail email.' });
+      return;
+    }
+    if (cleanEmail === OWNER_ADMIN_EMAIL.toLowerCase()) {
+      setCoAdminFeedback({ ok: false, msg: 'Owner email is permanently reserved and cannot be added as Co-Admin.' });
+      return;
+    }
+    const nextItem: CoAdminAccount = {
+      id: editingCoAdminId || `coadmin_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      name: cleanName,
+      username: cleanUser || cleanEmail.split('@')[0],
+      email: cleanEmail,
+      roleLabel: coRoleInput,
+      sheetUrl: coSheetUrlInput.trim() || undefined,
+      permissions: {
+        canManageCatalog: coPermCatalog,
+        canManageDownloads: coPermDownloads,
+        canManageBanners: coPermBanners,
+        canManageAds: coPermAds,
+      },
+      active: coActiveInput,
+      createdAt: editingCoAdminId
+        ? coAdminsList.find((c) => c.id === editingCoAdminId)?.createdAt || Date.now()
+        : Date.now(),
+    };
+    const nextList = editingCoAdminId
+      ? coAdminsList.map((c) => (c.id === editingCoAdminId ? nextItem : c))
+      : [nextItem, ...coAdminsList.filter((c) => c.email.toLowerCase() !== cleanEmail)];
+    setCoAdminSaving(true);
+    const res = await saveCoAdminsToSupabase(nextList);
+    setCoAdminSaving(false);
+    setCoAdminsList(res.list);
+    if (res.success) {
+      setCoAdminFeedback({ ok: true, msg: editingCoAdminId ? 'Co-Admin profile updated in cloud!' : 'Co-Admin added & synced to cloud!' });
+      resetCoAdminForm();
+    } else {
+      setCoAdminFeedback({ ok: false, msg: `Saved locally; cloud sync error: ${res.error || 'unknown'}` });
+    }
+  };
+
+  const handleToggleCoAdminActive = async (id: string) => {
+    if (!isOwnerRole) return;
+    const nextList = coAdminsList.map((c) => (c.id === id ? { ...c, active: !c.active } : c));
+    const res = await saveCoAdminsToSupabase(nextList);
+    setCoAdminsList(res.list);
+    setCoAdminFeedback({ ok: res.success, msg: res.success ? 'Co-Admin status updated.' : res.error || 'Sync failed' });
+  };
+
+  const handleDeleteCoAdmin = async (id: string) => {
+    if (!isOwnerRole) return;
+    const nextList = coAdminsList.filter((c) => c.id !== id);
+    const res = await saveCoAdminsToSupabase(nextList);
+    setCoAdminsList(res.list);
+    if (editingCoAdminId === id) resetCoAdminForm();
+    setCoAdminFeedback({ ok: res.success, msg: res.success ? 'Co-Admin removed.' : res.error || 'Sync failed' });
+  };
+
+  useEffect(() => {
+    if (isAuthenticated && !isOwnerRole && activeTab !== 'menu' && !canAccessTab(activeTab)) {
+      setActiveTab('menu');
+    }
+  }, [isAuthenticated, isOwnerRole, activeTab, sessionCoAdmin]);
 
   const refreshAppUsersDirectory = async () => {
     setIsLoadingAppUsers(true);
@@ -398,7 +544,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [isSyncingSheet, setIsSyncingSheet] = useState(false);
   const [sheetSyncFeedback, setSheetSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [appsScriptUrlDraft, setAppsScriptUrlDraft] = useState<string>(() => {
-    return localStorage.getItem('asiaflix_google_apps_script_url') || '';
+    try {
+      return localStorage.getItem('asiaflix_google_apps_script_url') || '';
+    } catch {
+      return '';
+    }
   });
   const [appsScriptFeedback, setAppsScriptFeedback] = useState<string | null>(null);
   const [apkUrlDraft, setApkUrlDraft] = useState<string>(customApkUrl);
@@ -784,10 +934,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         }
       }
 
-      if (maxUpdateId > lastOffset) {
-        localStorage.setItem('asiaflix_tg_vault_last_update_id', String(maxUpdateId));
-      }
-      localStorage.setItem('asiaflix_tg_vault_replied_updates_v1', JSON.stringify(Array.from(repliedSet).slice(-120)));
+      try {
+        if (maxUpdateId > lastOffset) {
+          localStorage.setItem('asiaflix_tg_vault_last_update_id', String(maxUpdateId));
+        }
+        localStorage.setItem('asiaflix_tg_vault_replied_updates_v1', JSON.stringify(Array.from(repliedSet).slice(-120)));
+      } catch {}
 
       if (newlyAdded.length > 0) {
         setVaultInboxItems((prev) => {
@@ -1842,10 +1994,18 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
   // Brute-force protection & Lockout state
   const [failedAttempts, setFailedAttempts] = useState<number>(() => {
-    return parseInt(localStorage.getItem('asiaflix_failed_attempts') || '0', 10);
+    try {
+      return parseInt(localStorage.getItem('asiaflix_failed_attempts') || '0', 10) || 0;
+    } catch {
+      return 0;
+    }
   });
   const [lockoutUntil, setLockoutUntil] = useState<number>(() => {
-    return parseInt(localStorage.getItem('asiaflix_lockout_until') || '0', 10);
+    try {
+      return parseInt(localStorage.getItem('asiaflix_lockout_until') || '0', 10) || 0;
+    } catch {
+      return 0;
+    }
   });
   const [cooldownRemaining, setCooldownRemaining] = useState<number>(0);
 
@@ -1866,7 +2026,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       const left = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
       setCooldownRemaining(left);
       if (left <= 0) {
-        localStorage.removeItem('asiaflix_lockout_until');
+        try {
+          localStorage.removeItem('asiaflix_lockout_until');
+        } catch {}
       }
     };
     updateCountdown();
@@ -1877,12 +2039,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const recordFailedAttempt = (customMsg?: string) => {
     const nextFailed = failedAttempts + 1;
     setFailedAttempts(nextFailed);
-    localStorage.setItem('asiaflix_failed_attempts', String(nextFailed));
+    try {
+      localStorage.setItem('asiaflix_failed_attempts', String(nextFailed));
+    } catch {}
 
     if (nextFailed >= 5) {
       const lockTime = Date.now() + 60000; // 60s lockdown
       setLockoutUntil(lockTime);
-      localStorage.setItem('asiaflix_lockout_until', String(lockTime));
+      try {
+        localStorage.setItem('asiaflix_lockout_until', String(lockTime));
+      } catch {}
       setAuthError('🚨 Security Alert: 5 incorrect attempts detected! System is locked down for 60 seconds to protect from unauthorized brute-force hacking.');
     } else {
       setAuthError(customMsg || `Access denied! Incorrect password / PIN. (${5 - nextFailed} attempts remaining before security lockdown)`);
@@ -1893,8 +2059,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setFailedAttempts(0);
     setLockoutUntil(0);
     setCooldownRemaining(0);
-    localStorage.removeItem('asiaflix_failed_attempts');
-    localStorage.removeItem('asiaflix_lockout_until');
+    try {
+      localStorage.removeItem('asiaflix_failed_attempts');
+      localStorage.removeItem('asiaflix_lockout_until');
+    } catch {}
   };
 
   const handlePinAuth = async (e: React.FormEvent) => {
@@ -1911,8 +2079,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     }
 
     const inputHash = await sha256Hex(inputTrimmed);
-    const storedHash = localStorage.getItem('asiaflix_master_hash');
-    const customAdminPin = localStorage.getItem('asiaflix_admin_master_pin');
+    let storedHash: string | null = null;
+    let customAdminPin: string | null = null;
+    try {
+      storedHash = localStorage.getItem('asiaflix_master_hash');
+      customAdminPin = localStorage.getItem('asiaflix_admin_master_pin');
+    } catch {}
 
     let isValid = false;
     if (customAdminPin) {
@@ -1929,7 +2101,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     if (isValid) {
       resetFailedAttempts();
       setIsAuthenticated(true);
-      localStorage.removeItem('asiaflix_admin_unlocked');
+      try {
+        localStorage.removeItem('asiaflix_admin_unlocked');
+      } catch {}
       setAuthError(null);
       onAuthSuccess?.();
     } else {
@@ -1949,23 +2123,27 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       return;
     }
 
-    const { user, isAdmin, error } = await loginWithSupabaseAuth(emailInput, passwordInput);
+    const { user, isAdmin, adminRole: nextRole, coAdminProfile: nextCoAdmin, error } = await loginWithSupabaseAuth(emailInput, passwordInput);
     if (error) {
       recordFailedAttempt(`Authentication failed: ${error}`);
       return;
     }
 
-    // STRICT CHECK: Only verified Admin accounts are granted Studio access!
-    if (!user || !isAdmin) {
-      recordFailedAttempt('⛔ Access Denied: This account is NOT an authorized Admin.');
+    // STRICT CHECK: Only verified Owner or Active Co-Admin accounts are granted Studio access!
+    if (!user || !isAdmin || !nextRole) {
+      recordFailedAttempt('⛔ Access Denied: This account is NOT an authorized Admin or active Co-Admin.');
       return;
     }
 
     resetFailedAttempts();
     setIsAuthenticated(true);
-    localStorage.removeItem('asiaflix_admin_unlocked');
+    setSessionAdminRole(nextRole);
+    setSessionCoAdmin(nextCoAdmin);
+    try {
+      localStorage.removeItem('asiaflix_admin_unlocked');
+    } catch {}
     setAuthError(null);
-    onAuthSuccess?.();
+    onAuthSuccess?.(nextRole, nextCoAdmin);
   };
 
   const handleChangeMasterPassword = async (e: React.FormEvent) => {
@@ -1984,7 +2162,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     }
 
     // Verify current master hash if one was previously configured
-    const storedHash = localStorage.getItem('asiaflix_master_hash');
+    let storedHash: string | null = null;
+    try {
+      storedHash = localStorage.getItem('asiaflix_master_hash');
+    } catch {}
     if (storedHash) {
       const currentHash = await sha256Hex(currentPassInput.trim());
       if (currentHash !== storedHash) {
@@ -1995,7 +2176,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
 
     // Hash and store the new master password
     const newHash = await sha256Hex(newPassInput.trim());
-    localStorage.setItem('asiaflix_master_hash', newHash);
+    try {
+      localStorage.setItem('asiaflix_master_hash', newHash);
+    } catch {}
     setPassChangeSuccess('Master Password successfully updated and encrypted with SHA-256! 🛡️');
     setCurrentPassInput('');
     setNewPassInput('');
@@ -2463,7 +2646,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setIsSavingSupabase(false);
 
     // Auto-Save to Google Sheet via Google Apps Script Webhook
-    const webhookUrl = (appsScriptUrlDraft || localStorage.getItem('asiaflix_google_apps_script_url') || '').trim();
+    let storedWebhookUrl = '';
+    try {
+      storedWebhookUrl = localStorage.getItem('asiaflix_google_apps_script_url') || '';
+    } catch {}
+    const webhookUrl = (appsScriptUrlDraft || storedWebhookUrl).trim();
     let sheetAppended = false;
     if (webhookUrl && webhookUrl.startsWith('http')) {
       const payload = {
@@ -2677,7 +2864,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   };
 
   const handleSendTestRowToSheet = async () => {
-    const url = (appsScriptUrlDraft || localStorage.getItem('asiaflix_google_apps_script_url') || '').trim();
+    let storedScriptUrl = '';
+    try {
+      storedScriptUrl = localStorage.getItem('asiaflix_google_apps_script_url') || '';
+    } catch {}
+    const url = (appsScriptUrlDraft || storedScriptUrl).trim();
     if (!url || !url.startsWith('http')) {
       setAppsScriptFeedback('❌ Pehle upar apna Google Apps Script Web App URL daalein aur Save karein.');
       return;
@@ -3002,8 +3193,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 <button
                   onClick={() => {
                     setIsAuthenticated(false);
-                    localStorage.removeItem('asiaflix_admin_unlocked');
-                    sessionStorage.removeItem('asiaflix_admin_unlocked');
+                    try {
+                      localStorage.removeItem('asiaflix_admin_unlocked');
+                      sessionStorage.removeItem('asiaflix_admin_unlocked');
+                    } catch {}
                     onAuthLogout?.();
                   }}
                   className="text-zinc-400 hover:text-white underline text-[11px] shrink-0"
@@ -3025,10 +3218,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 pr-10 pb-1">
                   <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
-                    Admin Studio Control Menu (8 Modules)
+                    {isOwnerRole ? 'Admin Studio Control Menu (8 Modules)' : `${sessionCoAdmin?.roleLabel || 'Co-Admin'} Permitted Modules`}
                   </span>
                   <span className="text-[10px] font-bold text-amber-300">
-                    Supabase Profile Admin Access
+                    {isOwnerRole ? 'Owner Full Access' : `@${sessionCoAdmin?.username || 'coadmin'} • Scoped Access`}
                   </span>
                 </div>
                 {(
@@ -3105,8 +3298,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       badge: 'MEMBERS',
                       badgeColor: 'bg-white/10 text-zinc-200 border-white/15',
                     },
+                    ...(coPerms.canManageAds && !isOwnerRole
+                      ? [
+                          {
+                            id: 'ads' as const,
+                            icon: '💰',
+                            title: 'Ads Manager',
+                            desc: 'Manage ad slots and monetization settings',
+                            badge: 'ADS',
+                            badgeColor: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
+                          },
+                        ]
+                      : []),
                   ] as const
-                ).map((row) => (
+                ).filter((row) => canAccessTab(row.id) || (row.id === 'banners' && !isOwnerRole && (coPerms.canManageBanners || coPerms.canManageCatalog))).map((row) => (
                   <button
                     key={row.id}
                     type="button"
@@ -3211,7 +3416,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         { id: 'ads', label: '💰 Ads Manager' },
                         { id: 'security', label: '🔐 Admin Password' },
                       ] as const
-                    ).map((sub) => (
+                    ).filter((sub) => canAccessTab(sub.id)).map((sub) => (
                       <button
                         key={sub.id}
                         type="button"
@@ -6755,7 +6960,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           type="button"
                           onClick={() => {
                             setVaultInboxItems([]);
-                            localStorage.removeItem('asiaflix_tg_vault_inbox_v1');
+                            try {
+                              localStorage.removeItem('asiaflix_tg_vault_inbox_v1');
+                            } catch {}
                           }}
                           className="text-[10px] font-bold text-zinc-400 hover:text-red-300 cursor-pointer"
                         >
@@ -7422,7 +7629,9 @@ function handleRequest(e) {
                         onChange={(e) => {
                           const val = e.target.value;
                           setAppsScriptUrlDraft(val);
-                          localStorage.setItem('asiaflix_google_apps_script_url', val.trim());
+                          try {
+                            localStorage.setItem('asiaflix_google_apps_script_url', val.trim());
+                          } catch {}
                         }}
                         placeholder="https://script.google.com/macros/s/.../exec"
                         className="flex-1 min-w-[240px] px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-white text-xs outline-none focus:border-sky-400 font-mono"
@@ -7430,7 +7639,9 @@ function handleRequest(e) {
                       <button
                         type="button"
                         onClick={() => {
-                          localStorage.setItem('asiaflix_google_apps_script_url', appsScriptUrlDraft.trim());
+                          try {
+                            localStorage.setItem('asiaflix_google_apps_script_url', appsScriptUrlDraft.trim());
+                          } catch {}
                           setAppsScriptFeedback('Google Apps Script URL saved! ⚡');
                           setTimeout(() => setAppsScriptFeedback(null), 3000);
                         }}
@@ -8656,9 +8867,202 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
               </div>
             )}
 
-            {/* TAB: SECURITY & MASTER PASSWORD */}
-            {activeTab === 'security' && (
+            {/* TAB: SECURITY & MASTER PASSWORD (OWNER ONLY) */}
+            {activeTab === 'security' && isOwnerRole && (
               <div className="space-y-4">
+                {/* Admin Team & Profiles Manager (Cloud-Synced __CO_ADMINS_CONFIG__) */}
+                <div className="p-4 rounded-2xl bg-[#0e1018]/95 border border-red-400/25 space-y-3.5 shadow-lg">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-black text-white flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-[#ff1e56]" />
+                        <span>Admin Team &amp; Profiles</span>
+                      </h4>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Create the matching email + password once inside <strong>Supabase → Authentication → Users</strong> so they can sign in securely.
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#e50914]/20 border border-red-400/35 text-red-200 text-[10px] font-black">
+                      Owner Only
+                    </span>
+                  </div>
+
+                  {/* Permanent Owner Card */}
+                  <div className="p-3 rounded-xl bg-gradient-to-r from-[#e50914]/20 via-[#dc2626]/10 to-transparent border border-red-400/40 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-black text-white">AsiaFlix Prime Official (Owner)</div>
+                      <div className="text-[11px] text-zinc-300">@asiaflixprimeofficial • {OWNER_ADMIN_EMAIL}</div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-300/45 text-amber-200 text-[10px] font-black">
+                      Full Access • Permanent
+                    </span>
+                  </div>
+
+                  {/* Existing Co-Admins List */}
+                  {coAdminsList.length > 0 && (
+                    <div className="space-y-2">
+                      {coAdminsList.map((ca) => (
+                        <div
+                          key={ca.id}
+                          className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-black text-white">{ca.name}</span>
+                              <span className="px-2 py-0.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 text-[9.5px] font-black">
+                                {ca.roleLabel}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[9.5px] font-black border ${
+                                  ca.active
+                                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                                    : 'bg-zinc-700/40 border-zinc-500/40 text-zinc-300'
+                                }`}
+                              >
+                                {ca.active ? 'Active' : 'Paused'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                              @{ca.username} • {ca.email}
+                            </div>
+                            <div className="flex flex-wrap gap-1 mt-1 text-[9.5px] font-bold text-zinc-300">
+                              {ca.permissions.canManageCatalog && <span className="px-1.5 py-0.5 rounded bg-white/10">Catalog</span>}
+                              {ca.permissions.canManageDownloads && <span className="px-1.5 py-0.5 rounded bg-white/10">Downloads</span>}
+                              {ca.permissions.canManageBanners && <span className="px-1.5 py-0.5 rounded bg-white/10">Banners</span>}
+                              {ca.permissions.canManageAds && <span className="px-1.5 py-0.5 rounded bg-white/10">Ads</span>}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCoAdminId(ca.id);
+                                setCoNameInput(ca.name);
+                                setCoUsernameInput(ca.username);
+                                setCoEmailInput(ca.email);
+                                setCoRoleInput(ca.roleLabel);
+                                setCoSheetUrlInput(ca.sheetUrl || '');
+                                setCoPermCatalog(ca.permissions.canManageCatalog);
+                                setCoPermDownloads(ca.permissions.canManageDownloads);
+                                setCoPermBanners(ca.permissions.canManageBanners);
+                                setCoPermAds(ca.permissions.canManageAds);
+                                setCoActiveInput(ca.active);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[10.5px] font-bold cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleCoAdminActive(ca.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 text-[10.5px] font-bold cursor-pointer"
+                            >
+                              {ca.active ? 'Pause' : 'Resume'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteCoAdmin(ca.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/35 border border-red-400/40 text-red-200 text-[10.5px] font-bold cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Add / Edit Co-Admin Form */}
+                  <form onSubmit={handleSaveCoAdminForm} className="space-y-2.5 pt-2 border-t border-white/10">
+                    <div className="text-xs font-black text-zinc-200">
+                      {editingCoAdminId ? 'Edit Co-Admin Profile' : '+ Add New Co-Admin'}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Display Name"
+                        value={coNameInput}
+                        onChange={(e) => setCoNameInput(e.target.value)}
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder-zinc-500"
+                      />
+                      <input
+                        type="text"
+                        placeholder="@username"
+                        value={coUsernameInput}
+                        onChange={(e) => setCoUsernameInput(e.target.value)}
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder-zinc-500"
+                      />
+                      <input
+                        type="email"
+                        placeholder="Gmail Email (must match Supabase Auth)"
+                        value={coEmailInput}
+                        onChange={(e) => setCoEmailInput(e.target.value)}
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder-zinc-500"
+                      />
+                      <select
+                        value={coRoleInput}
+                        onChange={(e) => setCoRoleInput(e.target.value as CoAdminRoleLabel)}
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                      >
+                        <option value="Co-Admin">Co-Admin</option>
+                        <option value="Moderator">Moderator</option>
+                        <option value="Content Manager">Content Manager</option>
+                      </select>
+                    </div>
+                    <input
+                      type="url"
+                      placeholder="Optional Co-Admin Google Sheet or Apps Script /exec URL"
+                      value={coSheetUrlInput}
+                      onChange={(e) => setCoSheetUrlInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder-zinc-500"
+                    />
+                    <div className="flex flex-wrap gap-3 text-[11px] font-bold text-zinc-200 pt-1">
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" checked={coPermCatalog} onChange={(e) => setCoPermCatalog(e.target.checked)} />
+                        <span>Manage Catalog</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" checked={coPermDownloads} onChange={(e) => setCoPermDownloads(e.target.checked)} />
+                        <span>Manage Downloads</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" checked={coPermBanners} onChange={(e) => setCoPermBanners(e.target.checked)} />
+                        <span>Manage Banners</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" checked={coPermAds} onChange={(e) => setCoPermAds(e.target.checked)} />
+                        <span>Manage Ads</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" checked={coActiveInput} onChange={(e) => setCoActiveInput(e.target.checked)} />
+                        <span>Active</span>
+                      </label>
+                    </div>
+                    {coAdminFeedback && (
+                      <p className={`text-[11px] font-bold ${coAdminFeedback.ok ? 'text-emerald-300' : 'text-red-300'}`}>
+                        {coAdminFeedback.msg}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={coAdminSaving}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:from-[#ff1e56] hover:to-[#e50914] text-white text-xs font-black border border-red-400/35 shadow-[0_6px_18px_rgba(229,9,20,0.45)] cursor-pointer disabled:opacity-60"
+                      >
+                        {coAdminSaving ? 'Saving...' : editingCoAdminId ? 'Update Co-Admin' : 'Save Co-Admin'}
+                      </button>
+                      {editingCoAdminId && (
+                        <button
+                          type="button"
+                          onClick={resetCoAdminForm}
+                          className="px-3 py-2 rounded-xl bg-white/10 text-zinc-200 text-xs font-bold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                </div>
                 {/* Security Overview Banner */}
                 <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-500/10 via-amber-500/10 to-transparent border border-emerald-500/20 space-y-2">
                   <div className="flex items-center gap-2">
@@ -8744,7 +9148,10 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                   <button
                     type="button"
                     onClick={() => {
-                      const expected = localStorage.getItem('asiaflix_admin_master_pin');
+                      let expected: string | null = null;
+                      try {
+                        expected = localStorage.getItem('asiaflix_admin_master_pin');
+                      } catch {}
                       if (expected && currentAdminPinInput !== expected) {
                         setAdminPinFeedback({ type: 'error', message: 'Current Admin PIN does not match.' });
                         return;
@@ -8757,7 +9164,9 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                         setAdminPinFeedback({ type: 'error', message: 'PIN confirmation does not match.' });
                         return;
                       }
-                      localStorage.setItem('asiaflix_admin_master_pin', newAdminPinInput);
+                      try {
+                        localStorage.setItem('asiaflix_admin_master_pin', newAdminPinInput);
+                      } catch {}
                       setCurrentAdminPinInput('');
                       setNewAdminPinInput('');
                       setConfirmAdminPinInput('');
@@ -8876,8 +9285,10 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                   <button
                     onClick={() => {
                       setIsAuthenticated(false);
-                      localStorage.removeItem('asiaflix_admin_unlocked');
-                      sessionStorage.removeItem('asiaflix_admin_unlocked');
+                      try {
+                        localStorage.removeItem('asiaflix_admin_unlocked');
+                        sessionStorage.removeItem('asiaflix_admin_unlocked');
+                      } catch {}
                       onAuthLogout?.();
                       onClose();
                     }}

@@ -48,6 +48,8 @@ export interface EpisodeItem {
   telegramUrl: string;
   streamLink?: string;
   pixelDrainUrl?: string;
+  teraBoxUrl?: string;
+  fileNextUrl?: string;
   hindiFanDubStreamLink?: string;
   engSubStreamLink?: string;
   hindiCustomAudioLink?: string;
@@ -190,6 +192,8 @@ export interface DramaItem {
   telegramUrl: string; // Direct Telegram post URL (primary)
   movieStreamLink?: string;
   moviePixelDrainUrl?: string;
+  movieTeraBoxUrl?: string;
+  movieFileNextUrl?: string;
   movieFanDubStreamLink?: string;
   movieEngSubStreamLink?: string;
   movieDownloadLinks?: DownloadQualityLinks;

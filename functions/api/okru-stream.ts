@@ -8,7 +8,7 @@ interface PagesContext {
 }
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
-const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
+const STREAM_TOKEN_TTL_MS = 45 * 60 * 1000;
 
 function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
   const configured = (envSecret || '').trim();
@@ -20,7 +20,7 @@ function resolveSigningSecret(envSecret: string | undefined, hostname: string): 
   return DEV_LOCAL_SIGNING_SECRET;
 }
 const SCRAPER_UA_RE =
-  /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
+  /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack|shortcuts|backgroundshortcutrunner|apple-shortcuts|scriptable)\b/i;
 
 const ALLOWED_SIGN_HOST_SUFFIXES = [
   'ok.ru',

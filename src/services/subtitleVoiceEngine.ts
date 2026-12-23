@@ -96,32 +96,32 @@ export const STUDIO_15_PERSONAS: ProfileId[] = [
 
 export const CHARACTER_PROFILES: Record<ProfileId, CharacterVoiceProfile> = {
   LEAD_MALE: { id: 'LEAD_MALE', label: 'Hero / Male Lead', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 1.00, detuneCents: -10, gender: 'M' },
-  LEAD_FEMALE: { id: 'LEAD_FEMALE', label: 'Heroine / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  LEAD_FEMALE: { id: 'LEAD_FEMALE', label: 'Heroine / Female Lead', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
   SUPPORT_MALE_AUTHORITY: { id: 'SUPPORT_MALE_AUTHORITY', label: 'Senior Authority / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -25, gender: 'M' },
-  SUPPORT_FEMALE_YOUTH: { id: 'SUPPORT_FEMALE_YOUTH', label: 'Supporting Youth / Friend', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
-  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  SUPPORT_FEMALE_YOUTH: { id: 'SUPPORT_FEMALE_YOUTH', label: 'Supporting Youth / Friend', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
+  Empress: { id: 'Empress', label: 'Empress / Female Lead', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
   Emperor: { id: 'Emperor', label: 'Emperor / Sovereign', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -25, gender: 'M' },
   Romantic_Prince: { id: 'Romantic_Prince', label: 'Romantic Prince / Hero', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 1.00, detuneCents: -10, gender: 'M' },
-  Young_Concubine: { id: 'Young_Concubine', label: 'Young Female Lead', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 20, gender: 'F' },
+  Young_Concubine: { id: 'Young_Concubine', label: 'Young Female Lead', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 20, gender: 'F' },
   Chief_Justice: { id: 'Chief_Justice', label: 'Chief Justice / Elder', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -22, gender: 'M' },
   Noble_Duke: { id: 'Noble_Duke', label: 'Noble Duke / Commander', voice: 'en-IN-PrabhatNeural', baseRate: 0.97, basePitch: 0.98, detuneCents: -14, gender: 'M' },
   Lady_In_Waiting: { id: 'Lady_In_Waiting', label: 'Lady-in-Waiting / Friend', voice: 'en-IN-NeerjaNeural', baseRate: 1.02, basePitch: 1.03, detuneCents: 16, gender: 'F' },
   Young_Lord: { id: 'Young_Lord', label: 'Young Lord / Scholar', voice: 'en-IN-PrabhatNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'M' },
   Queen_Dowager: { id: 'Queen_Dowager', label: 'Queen Dowager / Matriarch', voice: 'en-IN-NeerjaNeural', baseRate: 0.95, basePitch: 0.98, detuneCents: -12, gender: 'F' },
   Cunning_Minister: { id: 'Cunning_Minister', label: 'Cunning Minister / Advisor', voice: 'en-IN-PrabhatNeural', baseRate: 0.97, basePitch: 0.98, detuneCents: -12, gender: 'M' },
-  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.01, detuneCents: 4, gender: 'F' },
+  Noble_Lady: { id: 'Noble_Lady', label: 'Noble Lady / Rival', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.00, basePitch: 1.01, detuneCents: 4, gender: 'F' },
   Royal_Herald: { id: 'Royal_Herald', label: 'Royal Herald / Announcer', voice: 'hi-IN-MadhurNeural', baseRate: 0.99, basePitch: 1.00, detuneCents: 0, gender: 'M' },
   Palace_Guard: { id: 'Palace_Guard', label: 'Palace Guard / Captain', voice: 'hi-IN-MadhurNeural', baseRate: 0.96, basePitch: 0.96, detuneCents: -22, gender: 'M' },
   Maid_Attendant: { id: 'Maid_Attendant', label: 'Maid / Attendant (Adult F)', voice: 'en-IN-NeerjaNeural', baseRate: 1.03, basePitch: 1.03, detuneCents: 18, gender: 'F' },
-  Child_Char: { id: 'Child_Char', label: 'Young Character', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
+  Child_Char: { id: 'Child_Char', label: 'Young Character', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
   Male_Lead_1: { id: 'Male_Lead_1', label: 'Romantic Lead (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.98, basePitch: 1.00, detuneCents: -10, gender: 'M' },
   Male_Char_2: { id: 'Male_Char_2', label: 'Supporting Actor (M)', voice: 'en-IN-PrabhatNeural', baseRate: 1.01, basePitch: 1.01, detuneCents: 8, gender: 'M' },
   Male_Char_3: { id: 'Male_Char_3', label: 'Commander (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -24, gender: 'M' },
-  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
+  Female_Lead_1: { id: 'Female_Lead_1', label: 'Female Lead (F)', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.00, basePitch: 1.02, detuneCents: 10, gender: 'F' },
   Female_Char_2: { id: 'Female_Char_2', label: 'Noble Woman (F)', voice: 'en-IN-NeerjaNeural', baseRate: 0.99, basePitch: 1.00, detuneCents: -6, gender: 'F' },
-  Female_Char_3: { id: 'Female_Char_3', label: 'Young Woman (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
+  Female_Char_3: { id: 'Female_Char_3', label: 'Young Woman (F)', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
   Deep_Male_Char: { id: 'Deep_Male_Char', label: 'Deep Emperor (M)', voice: 'hi-IN-MadhurNeural', baseRate: 0.94, basePitch: 0.96, detuneCents: -25, gender: 'M' },
-  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'hi-IN-SwaraNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
+  Young_Female_Char: { id: 'Young_Female_Char', label: 'Young Female (F)', voice: 'en-US-AvaMultilingualNeural', baseRate: 1.04, basePitch: 1.04, detuneCents: 22, gender: 'F' },
 };
 
 const PROFILE_ROTATION: ProfileId[] = [
@@ -157,14 +157,18 @@ const mkVoiceBank = (
   langTag,
 });
 
-const HI_BANK = mkVoiceBank('hi-IN-MadhurNeural', 'hi-IN-SwaraNeural', 'hi-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural');
-const EN_IN_BANK = mkVoiceBank('en-IN-PrabhatNeural', 'en-IN-NeerjaNeural', 'en-IN', 'en-US-AndrewNeural', 'en-US-AriaNeural');
+const HI_BANK = {
+  male: ['hi-IN-MadhurNeural', 'en-US-AndrewMultilingualNeural', 'en-US-BrianMultilingualNeural'] as [string, string, string],
+  female: ['en-US-AvaMultilingualNeural', 'en-US-EmmaMultilingualNeural', 'en-IN-NeerjaExpressiveNeural'] as [string, string, string],
+  langTag: 'hi-IN',
+};
+const EN_IN_BANK = mkVoiceBank('en-IN-PrabhatNeural', 'en-IN-NeerjaExpressiveNeural', 'en-IN', 'en-US-AndrewMultilingualNeural', 'en-US-AvaMultilingualNeural');
 const BN_BANK = mkVoiceBank('bn-IN-BashkarNeural', 'bn-IN-TanishaaNeural', 'bn-IN', 'bn-BD-PradeepNeural', 'bn-BD-NabanitaNeural');
 const AS_BANK = mkVoiceBank('as-IN-PriyomNeural', 'as-IN-YashicaNeural', 'as-IN', 'bn-IN-BashkarNeural', 'bn-IN-TanishaaNeural');
 const UR_BANK = mkVoiceBank('ur-PK-AsadNeural', 'ur-PK-UzmaNeural', 'ur-PK', 'ur-IN-SalmanNeural', 'ur-IN-GulNeural');
-const MR_BANK = mkVoiceBank('mr-IN-ManoharNeural', 'mr-IN-AarohiNeural', 'mr-IN', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural');
-const KN_BANK = mkVoiceBank('kn-IN-GaganNeural', 'kn-IN-SapnaNeural', 'kn-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaNeural');
-const NE_BANK = mkVoiceBank('ne-NP-SagarNeural', 'ne-NP-HemkalaNeural', 'ne-NP', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural');
+const MR_BANK = mkVoiceBank('mr-IN-ManoharNeural', 'mr-IN-AarohiNeural', 'mr-IN', 'hi-IN-MadhurNeural', 'en-US-AvaMultilingualNeural');
+const KN_BANK = mkVoiceBank('kn-IN-GaganNeural', 'kn-IN-SapnaNeural', 'kn-IN', 'en-IN-PrabhatNeural', 'en-IN-NeerjaExpressiveNeural');
+const NE_BANK = mkVoiceBank('ne-NP-SagarNeural', 'ne-NP-HemkalaNeural', 'ne-NP', 'hi-IN-MadhurNeural', 'en-US-AvaMultilingualNeural');
 const RU_BANK = mkVoiceBank('ru-RU-DmitryNeural', 'ru-RU-SvetlanaNeural', 'ru-RU');
 const TR_BANK = mkVoiceBank('tr-TR-AhmetNeural', 'tr-TR-EmelNeural', 'tr-TR');
 const NG_BANK = mkVoiceBank('en-NG-AbeoNeural', 'en-NG-EzinneNeural', 'en-NG');
@@ -191,12 +195,12 @@ const LANGUAGE_VOICE_BANKS: Record<
   'en-in': EN_IN_BANK,
   gbm: HI_BANK,
   gon: HI_BANK,
-  gu: mkVoiceBank('gu-IN-NiranjanNeural', 'gu-IN-DhwaniNeural', 'gu-IN', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural'),
+  gu: mkVoiceBank('gu-IN-NiranjanNeural', 'gu-IN-DhwaniNeural', 'gu-IN', 'hi-IN-MadhurNeural', 'en-US-AvaMultilingualNeural'),
   bgc: HI_BANK,
   hoc: HI_BANK,
   xnr: HI_BANK,
   kn: KN_BANK,
-  ks: mkVoiceBank('ur-IN-SalmanNeural', 'ur-IN-GulNeural', 'ur-IN', 'hi-IN-MadhurNeural', 'hi-IN-SwaraNeural'),
+  ks: mkVoiceBank('ur-IN-SalmanNeural', 'ur-IN-GulNeural', 'ur-IN', 'hi-IN-MadhurNeural', 'en-US-AvaMultilingualNeural'),
   kha: EN_IN_BANK,
   trp: BN_BANK,
   gom: MR_BANK,
@@ -1576,27 +1580,31 @@ export class SubtitleVoiceEngine {
   }
 
   private getVoiceForProfile(profileId: ProfileId): string {
-    const isHindiMode = this.activeRawLangCode === 'hinglish' || this.activeRawLangCode === 'hi';
     const bank =
       LANGUAGE_VOICE_BANKS[this.activeRawLangCode] ||
       LANGUAGE_VOICE_BANKS[this.activeLangCode] ||
       LANGUAGE_VOICE_BANKS[this.activeLangCode.split('-')[0]] ||
       LANGUAGE_VOICE_BANKS.hi;
-    const pickMale = (idx: number) =>
-      isHindiMode ? 'hi-IN-MadhurNeural' : bank.male[idx] || bank.male[0];
-    const pickFemale = (idx: number) =>
-      isHindiMode ? 'hi-IN-SwaraNeural' : bank.female[idx] || bank.female[0];
-    if (this.voicePersona === 'male' || this.voicePersona === 'deep_male') return pickMale(0);
-    if (this.voicePersona === 'female' || this.voicePersona === 'young_female' || this.voicePersona === 'child') {
-      return pickFemale(0);
-    }
+    const hashIdx = (id: string) => {
+      let h = 0;
+      for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+      return Math.abs(h) % 3;
+    };
+    const pickMale = (idx: number) => bank.male[idx] || bank.male[0];
+    const pickFemale = (idx: number) => bank.female[idx] || bank.female[0];
+    if (this.voicePersona === 'male') return pickMale(0);
+    if (this.voicePersona === 'deep_male') return pickMale(2);
+    if (this.voicePersona === 'female') return pickFemale(0);
+    if (this.voicePersona === 'young_female' || this.voicePersona === 'child') return pickFemale(1);
     if (this.voicePersona !== 'auto' && CHARACTER_PROFILES[this.voicePersona as ProfileId]) {
       const p = CHARACTER_PROFILES[this.voicePersona as ProfileId];
-      return p.gender === 'M' ? pickMale(1) : pickFemale(1);
+      const slot = hashIdx(this.voicePersona);
+      return p.gender === 'M' ? pickMale(slot) : pickFemale(slot);
     }
 
     const prof = CHARACTER_PROFILES[profileId];
-    return prof.gender === 'M' ? pickMale(0) : pickFemale(0);
+    const slot = hashIdx(profileId);
+    return prof.gender === 'M' ? pickMale(slot) : pickFemale(slot);
   }
 
   public setExternalAudioMode(active: boolean): void {
@@ -2778,7 +2786,15 @@ export class SubtitleVoiceEngine {
       return;
     }
 
-    if (cacheEntry.bytes && cacheEntry.bytes.byteLength > 0) {
+    if (cacheEntry.usedGtxFallback && cacheEntry.buffer && this.audioCtx && this.ttsGainNode) {
+      await this.playDecodedBuffer(
+        cacheEntry.buffer,
+        nextItem.cueDuration,
+        nextItem.turn,
+        gen,
+        true
+      );
+    } else if (cacheEntry.bytes && cacheEntry.bytes.byteLength > 0) {
       await this.playPitchPreservedAudio(
         cacheEntry,
         nextItem.cueDuration,
@@ -2958,25 +2974,35 @@ export class SubtitleVoiceEngine {
 
         if (typeof source.detune !== 'undefined') {
           const emotionCents = Math.round((turn.pitchMult - 1) * 45);
-          const personaDetune = Math.max(-28, Math.min(28, profile.detuneCents));
-          source.detune.value = personaDetune + emotionCents;
+          if (usedGtxFallback) {
+            const genderShift = profile.gender === 'M' ? -240 : 65;
+            const personaDetune = Math.max(-45, Math.min(45, profile.detuneCents));
+            source.detune.value = genderShift + personaDetune + emotionCents;
+          } else {
+            const personaDetune = Math.max(-28, Math.min(28, profile.detuneCents));
+            source.detune.value = personaDetune + emotionCents;
+          }
         }
 
         const itemGain = ctx.createGain();
         itemGain.gain.value = Math.min(1.28, turn.volumeMult);
 
-        // Universal Medium Vocal Polish (clean, crisp, non-muddy broadcast chain):
-        // High-pass 105 Hz -> Subtle presence peak 2800 Hz (+1.8 dB, Q=1.0) -> Gentle DynamicsCompressor
+        // Universal Medium Vocal Polish + distinct Male/Female formant EQ on GTX fallback
         const highPass = ctx.createBiquadFilter();
         highPass.type = 'highpass';
-        highPass.frequency.value = 105;
+        highPass.frequency.value = usedGtxFallback ? (profile.gender === 'M' ? 75 : 135) : 105;
         highPass.Q.value = 0.7;
+
+        const formantTilt = ctx.createBiquadFilter();
+        formantTilt.type = 'lowshelf';
+        formantTilt.frequency.value = usedGtxFallback && profile.gender === 'M' ? 220 : 190;
+        formantTilt.gain.value = usedGtxFallback ? (profile.gender === 'M' ? 5.5 : -2.5) : 0;
 
         const presencePeak = ctx.createBiquadFilter();
         presencePeak.type = 'peaking';
-        presencePeak.frequency.value = 2800;
+        presencePeak.frequency.value = usedGtxFallback && profile.gender === 'M' ? 1900 : 2800;
         presencePeak.Q.value = 1.0;
-        presencePeak.gain.value = 1.8;
+        presencePeak.gain.value = usedGtxFallback ? (profile.gender === 'M' ? -1.5 : 3.0) : 1.8;
 
         const compressor = ctx.createDynamicsCompressor();
         compressor.threshold.value = -20;
@@ -2986,7 +3012,8 @@ export class SubtitleVoiceEngine {
         compressor.release.value = 0.14;
 
         source.connect(highPass);
-        highPass.connect(presencePeak);
+        highPass.connect(formantTilt);
+        formantTilt.connect(presencePeak);
         presencePeak.connect(compressor);
         compressor.connect(itemGain);
         itemGain.connect(gain);
@@ -3626,7 +3653,7 @@ export async function speakDubberCuePreview(params: {
         ? 'en-IN-NeerjaNeural'
         : 'en-IN-PrabhatNeural'
       : profile.gender === 'F'
-      ? 'hi-IN-SwaraNeural'
+      ? 'en-US-AvaMultilingualNeural'
       : 'hi-IN-MadhurNeural';
 
   const AudioCtx =
@@ -3772,7 +3799,7 @@ export async function generateFullEpisodeDubbedAudioWav(params: {
                 ? 'en-IN-NeerjaNeural'
                 : 'en-IN-PrabhatNeural'
               : profile.gender === 'F'
-              ? 'hi-IN-SwaraNeural'
+              ? 'en-US-AvaMultilingualNeural'
               : 'hi-IN-MadhurNeural';
 
           const bytes = await synthesizeCueBytesForWav(lineText, voice, langTag, decodeCtx);

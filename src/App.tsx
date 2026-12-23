@@ -142,8 +142,11 @@ import {
   loadUserOttSyncFromSupabase,
   CoAdminAccount,
   resolveAdminAccessByEmail,
+  claimOrCheckUserDeviceSlot,
+  releaseUserDeviceSlot,
+  DeviceSlotInfo,
 } from './services/supabaseService';
-import { ADMIN_EMAILS, isOwnerAdminEmail } from './lib/supabase';
+import { supabase, ADMIN_EMAILS, isOwnerAdminEmail } from './lib/supabase';
 import {
   isAppInstallEnabled,
   useAppInstallEnabled,
@@ -479,13 +482,57 @@ const buildAndroidInstalledAppIntentUrl = (
   return `intent://${host}${targetPath}#Intent;scheme=${scheme};action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;launchFlags=0x10000000;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
 };
 
-const detectInstalledAppMode = (): boolean => {
+const detectInstalledAppMode = (overrideAdCfg?: Pick<AdConfig, 'allowIosWebApp' | 'allowDesktopApp'>): boolean => {
   if (typeof window === 'undefined') return false;
   try {
-    return Boolean(
+    // 1. Native Android APK wrapper -> ALWAYS unlocked
+    if (Boolean((window as unknown as { AsiaFlixNative?: unknown }).AsiaFlixNative)) {
+      return true;
+    }
+
+    const ua = navigator.userAgent || '';
+    const isAndroid = /Android/i.test(ua);
+    const isIos =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (/Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1);
+    const isStandaloneDisplay = Boolean(
       window.matchMedia?.('(display-mode: standalone)').matches ||
         window.matchMedia?.('(display-mode: fullscreen)').matches ||
         (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+        document.referrer.startsWith('android-app://')
+    );
+
+    const cfg = overrideAdCfg || getLocalAdConfig();
+    const allowIos = cfg.allowIosWebApp !== false;
+    const allowDesktop = cfg.allowDesktopApp !== false;
+
+    // 2. iOS standalone Home Screen Web App (when Owner allows iOS Web App)
+    if (isIos) {
+      return isStandaloneDisplay && allowIos;
+    }
+
+    // 3. Desktop standalone PWA window (when Owner allows Desktop App)
+    if (!isAndroid) {
+      return isStandaloneDisplay && allowDesktop;
+    }
+
+    // 4. Android browser or old Android PWA WITHOUT AsiaFlixNative -> locked to APK install/upgrade page
+    return false;
+  } catch {
+    return false;
+  }
+};
+
+const detectIsOldAndroidPwaUpgrade = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hasNativeApk = Boolean((window as unknown as { AsiaFlixNative?: unknown }).AsiaFlixNative);
+    if (hasNativeApk) return false;
+    const ua = navigator.userAgent || '';
+    if (!/Android/i.test(ua)) return false;
+    return Boolean(
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+        window.matchMedia?.('(display-mode: fullscreen)').matches ||
         document.referrer.startsWith('android-app://')
     );
   } catch {
@@ -2064,6 +2111,161 @@ function AppContent() {
     return await saveAdConfigToSupabase(nextConfig);
   };
 
+  // Re-evaluate platform-smart install mode whenever Owner toggles allowIosWebApp / allowDesktopApp
+  useEffect(() => {
+    setIsInstalledApp(detectInstalledAppMode(adConfig));
+  }, [adConfig.allowIosWebApp, adConfig.allowDesktopApp]);
+
+  // --- OFFLINE / ?offline_vault=1 SCREEN STATE ---
+  const [isOfflineMode, setIsOfflineMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      return sp.get('offline_vault') === '1' || navigator.onLine === false;
+    } catch {
+      return typeof navigator !== 'undefined' ? navigator.onLine === false : false;
+    }
+  });
+  const [offlineVaultForced, setOfflineVaultForced] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('offline_vault') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const handleOnline = () => {
+      if (!offlineVaultForced) setIsOfflineMode(false);
+    };
+    const handleOffline = () => setIsOfflineMode(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [offlineVaultForced]);
+
+  // --- 2-DEVICE SESSION LOCK STATE (MAX 1 PHONE + 1 LAPTOP) ---
+  const [deviceLockConflict, setDeviceLockConflict] = useState<{
+    email: string;
+    slot: 'mobile' | 'desktop';
+    conflict?: DeviceSlotInfo | null;
+  } | null>(null);
+  const [deviceLockBusy, setDeviceLockBusy] = useState<boolean>(false);
+  const [deviceLockToast, setDeviceLockToast] = useState<string | null>(null);
+
+  const showDeviceLockToast = useCallback((msg: string) => {
+    setDeviceLockToast(msg);
+    window.setTimeout(() => {
+      setDeviceLockToast((cur) => (cur === msg ? null : cur));
+    }, 5000);
+  }, []);
+
+  // --- REAL GOOGLE OAUTH SYNC INTO VIP PROFILE ---
+  useEffect(() => {
+    const applySupabaseAuthUser = (authUser: {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, unknown>;
+      app_metadata?: Record<string, unknown>;
+    } | null) => {
+      if (!authUser?.email) return;
+      const meta = authUser.user_metadata || {};
+      const realName = String(
+        meta.full_name || meta.name || authUser.email.split('@')[0] || 'AsiaFlix Member'
+      ).trim();
+      const realAvatar = String(meta.avatar_url || meta.picture || '').trim();
+      const normalizedEmail = authUser.email.trim().toLowerCase();
+      const existing = loadVipProfile();
+      const nextProfile: VipProfile = {
+        id: existing?.id || authUser.id,
+        name: realName || existing?.name || 'AsiaFlix Member',
+        username: existing?.username || normalizedEmail.split('@')[0] || 'member',
+        contact: normalizedEmail,
+        pinOrPassword: existing?.pinOrPassword,
+        avatar: realAvatar || existing?.avatar || 'crown',
+        dob: existing?.dob,
+        coverBannerUrl: existing?.coverBannerUrl,
+        defaultAudio: existing?.defaultAudio || 'Hindi Dubbed',
+        preferredSubLang: existing?.preferredSubLang,
+        autoPlayNext: existing?.autoPlayNext,
+        autoSkipIntro: existing?.autoSkipIntro,
+        dataSaverDefault: existing?.dataSaverDefault,
+        createdAt: existing?.createdAt || Date.now(),
+        updatedAt: Date.now(),
+      };
+      saveVipProfile(nextProfile);
+      setVipProfile(nextProfile);
+      setIsFirstTimeProfileGateOpen(false);
+    };
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
+        const provider = String(session.user.app_metadata?.provider || '');
+        if (provider === 'google' || event === 'SIGNED_IN') {
+          applySupabaseAuthUser(session.user);
+        }
+      }
+    });
+    return () => {
+      authSub?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  // --- ENFORCE 2-DEVICE LOCK ON BOOT, SIGN-IN, 60s HEARTBEAT & VISIBILITYCHANGE ---
+  const activeLockEmail = useMemo(() => {
+    const raw = (supabaseUser?.email || vipProfile?.contact || '').trim().toLowerCase();
+    return raw.includes('@') ? raw : '';
+  }, [supabaseUser?.email, vipProfile?.contact]);
+
+  useEffect(() => {
+    if (!activeLockEmail || isOwnerAdminEmail(activeLockEmail)) {
+      setDeviceLockConflict(null);
+      return;
+    }
+    let cancelled = false;
+    const runCheck = async (checkOnly: boolean) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const res = await claimOrCheckUserDeviceSlot(activeLockEmail, { checkOnly });
+      if (cancelled || res.exempt) return;
+      if (!res.allowed) {
+        if (checkOnly && res.reason === 'evicted') {
+          // Evicted by a newer login on the same slot type
+          void signOutFromSupabase();
+          clearVipProfile();
+          setVipProfile(null);
+          setDeviceLockConflict(null);
+          showDeviceLockToast(
+            `Signed out because your account was opened on another ${res.slot === 'mobile' ? 'Phone' : 'Laptop'}.`
+          );
+        } else {
+          setDeviceLockConflict({
+            email: activeLockEmail,
+            slot: res.slot,
+            conflict: res.conflict,
+          });
+        }
+      } else {
+        setDeviceLockConflict(null);
+      }
+    };
+
+    void runCheck(false);
+    const heartbeat = window.setInterval(() => void runCheck(true), 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void runCheck(true);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [activeLockEmail, showDeviceLockToast]);
+
   // --- HOMEPAGE HERO BANNERS / BACKGROUND POSTERS STATE ---
   const [heroBanners, setHeroBanners] = useState<HeroBannerSlide[]>(() => {
     const saved = safeStorageGet('asiaflix_hero_banners_v5');
@@ -3298,7 +3500,7 @@ function AppContent() {
     const nextSig = result
       .map(
         (d) =>
-          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.moviePixelDrainUrl || ''}:${d.movieDownloadLinks?.q1080 || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}:${e.pixelDrainUrl || ''}:${e.downloadLinks?.q1080 || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
+          `${d.id}:${d.episodes.length}:${d.movieStreamLink || ''}:${d.movieFanDubStreamLink || ''}:${d.movieEngSubStreamLink || ''}:${d.moviePixelDrainUrl || ''}:${d.movieTeraBoxUrl || ''}:${d.movieFileNextUrl || ''}:${d.movieDownloadLinks?.q1080 || ''}:${d.episodes.map((e) => `${e.id}=${e.streamLink || e.hindiFanDubStreamLink || e.engSubStreamLink || ''}:${e.pixelDrainUrl || ''}:${e.teraBoxUrl || ''}:${e.fileNextUrl || ''}:${e.downloadLinks?.q1080 || ''}`).join(',')}:${d.poster}:${d.backdrop || ''}:${d.statusText || ''}:${d.details || ''}:${d.telegramHindi || ''}:${d.telegramFanDub || ''}:${d.telegramOrig || ''}`
       )
       .join('|');
     if (nextSig === lastCatalogSignatureRef.current) {
@@ -3846,21 +4048,23 @@ function AppContent() {
         (h) => h.includes('release year') || h.includes('air year') || /\byear\b/.test(h),
       ]);
 
-      // Telegram / Stream 1, 2, 3 indices (header-aware so shifted columns never collide with T1 Ep / T2 Ep / T3 Ep)
+      // Telegram / Stream 1, 2, 3 indices (exclude terabox & filenext so T1 in TeraBox never collides with Telegram 1)
+      const isNotExternalHostCol = (h: string) =>
+        !h.includes('terabox') && !h.includes('tera box') && !h.includes('filenext') && !h.includes('file next');
       const telegramHindiIdx = findHeaderCol([
-        (h) => h === 't1' || h === 'telegram 1' || h === 'telegram1',
-        (h) => isNotEpCol(h) && (h.includes('telegram 1') || h.includes('telegram1') || h.startsWith('t1 ')),
-        (h) => isNotEpCol(h) && h.includes('hindi') && !h.includes('fan'),
+        (h) => isNotExternalHostCol(h) && (h === 't1' || h === 'telegram 1' || h === 'telegram1'),
+        (h) => isNotEpCol(h) && isNotExternalHostCol(h) && (h.includes('telegram 1') || h.includes('telegram1') || h.startsWith('t1 ')),
+        (h) => isNotEpCol(h) && isNotExternalHostCol(h) && h.includes('hindi') && !h.includes('fan'),
       ]);
       const telegramFanDubIdx = findHeaderCol([
-        (h) => h === 't2' || h === 'telegram 2' || h === 'telegram2',
-        (h) => isNotEpCol(h) && (h.includes('telegram 2') || h.includes('telegram2') || h.startsWith('t2 ')),
-        (h) => isNotEpCol(h) && h.includes('fan'),
+        (h) => isNotExternalHostCol(h) && (h === 't2' || h === 'telegram 2' || h === 'telegram2'),
+        (h) => isNotEpCol(h) && isNotExternalHostCol(h) && (h.includes('telegram 2') || h.includes('telegram2') || h.startsWith('t2 ')),
+        (h) => isNotEpCol(h) && isNotExternalHostCol(h) && h.includes('fan'),
       ]);
       const telegramOrigIdx = findHeaderCol([
-        (h) => h === 't3' || h === 'telegram 3' || h === 'telegram3',
-        (h) => isNotEpCol(h) && (h.includes('telegram 3') || h.includes('telegram3') || h.startsWith('t3 ')),
-        (h) => isNotEpCol(h) && (h.includes('orig') || h.includes('eng sub')),
+        (h) => isNotExternalHostCol(h) && (h === 't3' || h === 'telegram 3' || h === 'telegram3'),
+        (h) => isNotEpCol(h) && isNotExternalHostCol(h) && (h.includes('telegram 3') || h.includes('telegram3') || h.startsWith('t3 ')),
+        (h) => isNotEpCol(h) && isNotExternalHostCol(h) && (h.includes('orig') || h.includes('eng sub')),
       ]);
       const pixelDrainIdx = findHeaderCol([
         (h) =>
@@ -3871,13 +4075,37 @@ function AppContent() {
           h === 'pixel drain link',
         (h) => h.includes('pixeldrain') || h.includes('pixel drain'),
       ]);
+      const teraBoxIdx = findHeaderCol([
+        (h) =>
+          h === 'terabox' ||
+          h === 'tera box' ||
+          h === 'terabox link' ||
+          h === 'terabox links' ||
+          h === 'tb',
+        (h) => h.includes('terabox') || h.includes('tera box'),
+      ]);
+      const fileNextIdx = findHeaderCol([
+        (h) =>
+          h === 'filenext' ||
+          h === 'file next' ||
+          h === 'filenext link' ||
+          h === 'filenext links' ||
+          h === 'openfile',
+        (h) => h.includes('filenext') || h.includes('file next') || h.includes('openfile'),
+      ]);
       const downloadIdx = findHeaderCol([
         (h) =>
           h === 'download' ||
           h === 'downloads' ||
           h === 'download link' ||
           h === 'download links',
-        (h) => h.includes('download') && !h.includes('pixel'),
+        (h) =>
+          h.includes('download') &&
+          !h.includes('pixel') &&
+          !h.includes('terabox') &&
+          !h.includes('tera box') &&
+          !h.includes('filenext') &&
+          !h.includes('file next'),
       ]);
 
       const scheduleIdx = findHeaderCol([(h) => h.includes('schedule') || h.includes('shedule')]);
@@ -4107,10 +4335,14 @@ function AppContent() {
         const rawAudioCell = audioIdx >= 0 ? row[audioIdx]?.trim() || '' : '';
         const rawClipsCell = clipsIdx >= 0 ? row[clipsIdx]?.trim() || '' : '';
         const rawPixelDrainCell = pixelDrainIdx >= 0 ? row[pixelDrainIdx]?.trim() || '' : '';
+        const rawTeraBoxCell = teraBoxIdx >= 0 ? row[teraBoxIdx]?.trim() || '' : '';
+        const rawFileNextCell = fileNextIdx >= 0 ? row[fileNextIdx]?.trim() || '' : '';
         const rawDownloadCell = downloadIdx >= 0 ? row[downloadIdx]?.trim() || '' : '';
         const hasAudioCellHttp = Boolean(rawAudioCell && rawAudioCell.toLowerCase().includes('http'));
         const hasClipsCellHttp = Boolean(rawClipsCell && rawClipsCell.toLowerCase().includes('http'));
         const hasPixelDrainHttp = Boolean(rawPixelDrainCell && rawPixelDrainCell.toLowerCase().includes('http'));
+        const hasTeraBoxHttp = Boolean(rawTeraBoxCell && rawTeraBoxCell.toLowerCase().includes('http'));
+        const hasFileNextHttp = Boolean(rawFileNextCell && rawFileNextCell.toLowerCase().includes('http'));
         const hasDownloadHttp = Boolean(rawDownloadCell && rawDownloadCell.toLowerCase().includes('http'));
         const hasAnyHttp =
           hasHindiHttp ||
@@ -4119,6 +4351,8 @@ function AppContent() {
           hasAudioCellHttp ||
           hasClipsCellHttp ||
           hasPixelDrainHttp ||
+          hasTeraBoxHttp ||
+          hasFileNextHttp ||
           hasDownloadHttp;
         const hasAnyComingSoon = isHindiComingSoon || isFanDubComingSoon || isOrigComingSoon;
 
@@ -4566,6 +4800,143 @@ function AppContent() {
           sortTrackEpisodes(hindiEpisodes);
         }
 
+        // Parse TeraBox column (T1=, S2 T1=, TB1=) strictly under Hindi Dubbed (NEVER under Hindi Fan Dubbed)
+        const teraBoxByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+        let parsedMovieTeraBox: string | undefined;
+        if (rawTeraBoxCell) {
+          const numberedTbRegex =
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:tb|t|terabox|tera\s*box|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+          let tbm: RegExpExecArray | null;
+          while ((tbm = numberedTbRegex.exec(rawTeraBoxCell)) !== null) {
+            const sNum = tbm[1] ? Math.max(1, parseInt(tbm[1], 10)) : rowSeasonNumber;
+            const epNum = parseInt(tbm[2], 10);
+            const safeTbUrl = sanitizeHttpUrl(tbm[3]);
+            if (!Number.isNaN(epNum) && safeTbUrl) {
+              const k = `${sNum}:${epNum}`;
+              if (!teraBoxByEpKey.has(k)) {
+                teraBoxByEpKey.set(k, { seasonNumber: sNum, epNum, url: safeTbUrl });
+              }
+            }
+          }
+          const strippedTb = rawTeraBoxCell.replace(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:tb|t|terabox|tera\s*box|ep|episode)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            ' '
+          );
+          const unnumberedTbMatch = strippedTb.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (unnumberedTbMatch) {
+            parsedMovieTeraBox = sanitizeHttpUrl(unnumberedTbMatch[1]) || undefined;
+          }
+          if (!parsedMovieTeraBox && teraBoxByEpKey.has(`${rowSeasonNumber}:1`) && isFilm) {
+            parsedMovieTeraBox = teraBoxByEpKey.get(`${rowSeasonNumber}:1`)?.url;
+          } else if (!parsedMovieTeraBox && teraBoxByEpKey.size === 1 && isFilm) {
+            parsedMovieTeraBox = Array.from(teraBoxByEpKey.values())[0]?.url;
+          }
+          teraBoxByEpKey.forEach(({ seasonNumber: sNum, epNum, url: tbUrl }) => {
+            let hEp = hindiEpisodes.find(
+              (ep) => getEpNumValue(ep) === epNum && (ep.seasonNumber || rowSeasonNumber) === sNum
+            );
+            if (!hEp && isFilm && epNum === 1 && hindiEpisodes.length === 1) hEp = hindiEpisodes[0];
+            if (!hEp) {
+              hEp = createBorrowedEpisode('Hindi Dubbed', epNum);
+              hEp.seasonNumber = sNum;
+              if (sNum > 1) hEp.id = `ep-${dramaId}-s${sNum}-HindiDubbed-${isFilm ? 'movie' : epNum}`;
+              hindiEpisodes.push(hEp);
+            }
+            hEp.teraBoxUrl = tbUrl;
+          });
+          if (parsedMovieTeraBox && isFilm && hindiEpisodes.length === 0) {
+            const mEp = createBorrowedEpisode('Hindi Dubbed', 1);
+            mEp.teraBoxUrl = parsedMovieTeraBox;
+            hindiEpisodes.push(mEp);
+          } else if (parsedMovieTeraBox && isFilm && hindiEpisodes[0] && !hindiEpisodes[0].teraBoxUrl) {
+            hindiEpisodes[0].teraBoxUrl = parsedMovieTeraBox;
+          }
+          sortTrackEpisodes(hindiEpisodes);
+        }
+
+        // Parse FileNext column (F1=, S2 F1= -> Hindi Dubbed; FD1=, Fan F1= -> Hindi Fan Dubbed; recognizes filenext.in/.com/.net & openfile.one)
+        const fileNextHindiByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+        const fileNextFanByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+        let parsedMovieFileNext: string | undefined;
+        const rawFnCombined = rawFileNextCell || '';
+        const isFileNextHost = (u: string) => /(?:filenext\.(?:in|com|net)|openfile\.one)/i.test(u);
+        if (rawFnCombined) {
+          // 1. Fan Dubbed FileNext markers: FD1=, Fan F1=, Fan FileNext 1=
+          const fanFnRegex =
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*f|fan\s*filenext)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+          let ffm: RegExpExecArray | null;
+          while ((ffm = fanFnRegex.exec(rawFnCombined)) !== null) {
+            const sNum = ffm[1] ? Math.max(1, parseInt(ffm[1], 10)) : rowSeasonNumber;
+            const epNum = parseInt(ffm[2], 10);
+            const safeUrl = sanitizeHttpUrl(ffm[3]);
+            if (!Number.isNaN(epNum) && safeUrl) {
+              fileNextFanByEpKey.set(`${sNum}:${epNum}`, { seasonNumber: sNum, epNum, url: safeUrl });
+            }
+          }
+          const strippedAfterFanFn = rawFnCombined.replace(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*f|fan\s*filenext)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            ' '
+          );
+          // 2. Hindi Dubbed FileNext markers: F1=, S2 F1=, FileNext 1=, Ep 1=
+          const hindiFnRegex =
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:f|fn|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+          let hfm: RegExpExecArray | null;
+          while ((hfm = hindiFnRegex.exec(strippedAfterFanFn)) !== null) {
+            const sNum = hfm[1] ? Math.max(1, parseInt(hfm[1], 10)) : rowSeasonNumber;
+            const epNum = parseInt(hfm[2], 10);
+            const safeUrl = sanitizeHttpUrl(hfm[3]);
+            if (!Number.isNaN(epNum) && safeUrl) {
+              fileNextHindiByEpKey.set(`${sNum}:${epNum}`, { seasonNumber: sNum, epNum, url: safeUrl });
+            }
+          }
+          const strippedFn = strippedAfterFanFn.replace(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:f|fn|filenext|file\s*next|ep|episode)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            ' '
+          );
+          const bareFnMatch = strippedFn.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (bareFnMatch && (isFileNextHost(bareFnMatch[1]) || fileNextIdx >= 0)) {
+            parsedMovieFileNext = sanitizeHttpUrl(bareFnMatch[1]) || undefined;
+          }
+          if (!parsedMovieFileNext && fileNextHindiByEpKey.has(`${rowSeasonNumber}:1`) && isFilm) {
+            parsedMovieFileNext = fileNextHindiByEpKey.get(`${rowSeasonNumber}:1`)?.url;
+          }
+          fileNextHindiByEpKey.forEach(({ seasonNumber: sNum, epNum, url: fnUrl }) => {
+            let hEp = hindiEpisodes.find(
+              (ep) => getEpNumValue(ep) === epNum && (ep.seasonNumber || rowSeasonNumber) === sNum
+            );
+            if (!hEp && isFilm && epNum === 1 && hindiEpisodes.length === 1) hEp = hindiEpisodes[0];
+            if (!hEp) {
+              hEp = createBorrowedEpisode('Hindi Dubbed', epNum);
+              hEp.seasonNumber = sNum;
+              if (sNum > 1) hEp.id = `ep-${dramaId}-s${sNum}-HindiDubbed-${isFilm ? 'movie' : epNum}`;
+              hindiEpisodes.push(hEp);
+            }
+            hEp.fileNextUrl = fnUrl;
+          });
+          fileNextFanByEpKey.forEach(({ seasonNumber: sNum, epNum, url: fnUrl }) => {
+            let fEp = fanEpisodes.find(
+              (ep) => getEpNumValue(ep) === epNum && (ep.seasonNumber || rowSeasonNumber) === sNum
+            );
+            if (!fEp && isFilm && epNum === 1 && fanEpisodes.length === 1) fEp = fanEpisodes[0];
+            if (!fEp) {
+              fEp = createBorrowedEpisode('Hindi Fan Dubbed', epNum);
+              fEp.seasonNumber = sNum;
+              if (sNum > 1) fEp.id = `ep-${dramaId}-s${sNum}-HindiFanDubbed-${isFilm ? 'movie' : epNum}`;
+              fanEpisodes.push(fEp);
+            }
+            fEp.fileNextUrl = fnUrl;
+          });
+          if (parsedMovieFileNext && isFilm && hindiEpisodes.length === 0) {
+            const mEp = createBorrowedEpisode('Hindi Dubbed', 1);
+            mEp.fileNextUrl = parsedMovieFileNext;
+            hindiEpisodes.push(mEp);
+          } else if (parsedMovieFileNext && isFilm && hindiEpisodes[0] && !hindiEpisodes[0].fileNextUrl) {
+            hindiEpisodes[0].fileNextUrl = parsedMovieFileNext;
+          }
+          sortTrackEpisodes(hindiEpisodes);
+          sortTrackEpisodes(fanEpisodes);
+        }
+
         // Parse Download column (d1=, d2=, S2 d1=, bare d= -> ALWAYS 1080p q1080; legacy dy=480p, dp=720p, di=1080p kept silently)
         const downloadByEpKey = new Map<
           string,
@@ -4699,14 +5070,18 @@ function AppContent() {
             ? origEpisodes[0]?.engSubStreamLink || hindiParsed.movieStreamUrl || fanParsed.movieStreamUrl
             : undefined);
         const resolvedMoviePixelDrain = parsedMoviePixelDrain;
+        const resolvedMovieTeraBox = parsedMovieTeraBox;
+        const resolvedMovieFileNext = parsedMovieFileNext;
 
-        // Available audios strictly from T1/T2/T3 http links OR playable paired streams with Column N custom audio OR PixelDrain/Downloads under Hindi Dubbed
+        // Available audios strictly from T1/T2/T3 http links OR playable paired streams with Column N custom audio OR PixelDrain/TeraBox/FileNext/Downloads under Hindi Dubbed
         const hasHindiPlayable =
           hasHindiHttp ||
           hindiEpisodes.some((ep) =>
             Boolean(
               ep.streamLink ||
                 ep.pixelDrainUrl ||
+                ep.teraBoxUrl ||
+                ep.fileNextUrl ||
                 ep.downloadLinks?.q480 ||
                 ep.downloadLinks?.q720 ||
                 ep.downloadLinks?.q1080
@@ -4715,11 +5090,15 @@ function AppContent() {
           Boolean(
             resolvedMovieHindiStream ||
               resolvedMoviePixelDrain ||
+              resolvedMovieTeraBox ||
+              resolvedMovieFileNext ||
               resolvedMovieDownloadLinks ||
               resolvedCompleteZipDownloads
           );
         const hasFanDubPlayable =
-          hasFanDubHttp || fanEpisodes.some((ep) => Boolean(ep.hindiFanDubStreamLink)) || Boolean(resolvedMovieFanDubStream);
+          hasFanDubHttp ||
+          fanEpisodes.some((ep) => Boolean(ep.hindiFanDubStreamLink || ep.fileNextUrl)) ||
+          Boolean(resolvedMovieFanDubStream);
         const hasOrigPlayable =
           hasOrigHttp || origEpisodes.some((ep) => Boolean(ep.engSubStreamLink)) || Boolean(resolvedMovieOrigStream);
 
@@ -5111,6 +5490,8 @@ function AppContent() {
               if (ep.telegramUrl && !existing.telegramUrl) existing.telegramUrl = ep.telegramUrl;
               if (ep.streamLink && !existing.streamLink) existing.streamLink = ep.streamLink;
               if (ep.pixelDrainUrl && !existing.pixelDrainUrl) existing.pixelDrainUrl = ep.pixelDrainUrl;
+              if (ep.teraBoxUrl && !existing.teraBoxUrl) existing.teraBoxUrl = ep.teraBoxUrl;
+              if (ep.fileNextUrl && !existing.fileNextUrl) existing.fileNextUrl = ep.fileNextUrl;
               if (ep.downloadLinks) {
                 existing.downloadLinks = {
                   ...(ep.downloadLinks || {}),
@@ -5181,6 +5562,8 @@ function AppContent() {
           }
           if (resolvedMovieHindiStream && !prev.movieStreamLink) prev.movieStreamLink = resolvedMovieHindiStream;
           if (resolvedMoviePixelDrain && !prev.moviePixelDrainUrl) prev.moviePixelDrainUrl = resolvedMoviePixelDrain;
+          if (resolvedMovieTeraBox && !prev.movieTeraBoxUrl) prev.movieTeraBoxUrl = resolvedMovieTeraBox;
+          if (resolvedMovieFileNext && !prev.movieFileNextUrl) prev.movieFileNextUrl = resolvedMovieFileNext;
           if (resolvedMovieFanDubStream && !prev.movieFanDubStreamLink) prev.movieFanDubStreamLink = resolvedMovieFanDubStream;
           if (resolvedMovieOrigStream && !prev.movieEngSubStreamLink) prev.movieEngSubStreamLink = resolvedMovieOrigStream;
           if (resolvedMovieDownloadLinks) {
@@ -5401,6 +5784,8 @@ function AppContent() {
           telegramUrl: primaryLink,
           movieStreamLink: resolvedMovieHindiStream,
           moviePixelDrainUrl: resolvedMoviePixelDrain,
+          movieTeraBoxUrl: resolvedMovieTeraBox,
+          movieFileNextUrl: resolvedMovieFileNext,
           movieFanDubStreamLink: resolvedMovieFanDubStream,
           movieEngSubStreamLink: resolvedMovieOrigStream,
           movieDownloadLinks: resolvedMovieDownloadLinks,
@@ -5657,7 +6042,9 @@ function AppContent() {
                   const engSubStreamLink = sanitizeHttpUrl(ep.engSubStreamLink) || '';
                   const hindiFanDubStreamLink = sanitizeHttpUrl(ep.hindiFanDubStreamLink) || '';
                   const q1080 = sanitizeHttpUrl(ep.downloadLinks?.q1080) || sanitizeHttpUrl(ep.pixelDrainUrl) || '';
-                  if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080) {
+                  const teraBoxUrl = sanitizeHttpUrl(ep.teraBoxUrl) || '';
+                  const fileNextUrl = sanitizeHttpUrl(ep.fileNextUrl) || '';
+                  if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080 && !teraBoxUrl && !fileNextUrl) {
                     return null;
                   }
                   const normalizedAudio: AudioType =
@@ -5668,6 +6055,7 @@ function AppContent() {
                       : !streamLink && !q1080 && !hindiFanDubStreamLink && engSubStreamLink
                       ? 'Original / Eng Sub'
                       : 'Hindi Dubbed';
+                  const isFanTrack = normalizedAudio === 'Hindi Fan Dubbed' || normalizedAudio === 'Fan Dubbed';
                   const cleanEp: EpisodeItem = {
                     id: ep.id,
                     episodeNumber: ep.episodeNumber,
@@ -5678,6 +6066,8 @@ function AppContent() {
                     ...(engSubStreamLink ? { engSubStreamLink } : {}),
                     ...(hindiFanDubStreamLink ? { hindiFanDubStreamLink } : {}),
                     ...(q1080 ? { downloadLinks: { q1080 }, pixelDrainUrl: q1080 } : {}),
+                    ...(!isFanTrack && teraBoxUrl ? { teraBoxUrl } : {}),
+                    ...(fileNextUrl ? { fileNextUrl } : {}),
                     thumbnailUrl: ep.thumbnailUrl,
                     seasonNumber: ep.seasonNumber,
                     quality: '1080p FHD',
@@ -5693,6 +6083,8 @@ function AppContent() {
                 sanitizeHttpUrl(d.moviePixelDrainUrl) ||
                 sanitizeHttpUrl(d.completeZipDownloads?.q1080) ||
                 '';
+              const safeMovieTeraBoxUrl = sanitizeHttpUrl(d.movieTeraBoxUrl) || '';
+              const safeMovieFileNextUrl = sanitizeHttpUrl(d.movieFileNextUrl) || '';
 
               const audioSet = new Set<AudioType>();
               for (const ep of safeEpisodes) {
@@ -5744,6 +6136,8 @@ function AppContent() {
                 ...(safeMovieEngSubStreamLink ? { movieEngSubStreamLink: safeMovieEngSubStreamLink } : {}),
                 movieDownloadLinks: safeMovieQ1080 ? { q1080: safeMovieQ1080 } : undefined,
                 moviePixelDrainUrl: safeMovieQ1080 || undefined,
+                movieTeraBoxUrl: safeMovieTeraBoxUrl || undefined,
+                movieFileNextUrl: safeMovieFileNextUrl || undefined,
                 qualityBadge: '1080p FHD',
               };
             };
@@ -5857,13 +6251,24 @@ function AppContent() {
                 if (!existing.moviePixelDrainUrl && coItem.moviePixelDrainUrl) {
                   existing.moviePixelDrainUrl = coItem.moviePixelDrainUrl;
                 }
+                if (!existing.movieTeraBoxUrl && coItem.movieTeraBoxUrl) {
+                  existing.movieTeraBoxUrl = coItem.movieTeraBoxUrl;
+                }
+                if (!existing.movieFileNextUrl && coItem.movieFileNextUrl) {
+                  existing.movieFileNextUrl = coItem.movieFileNextUrl;
+                }
                 const existingAudioSet = new Set<AudioType>(existing.availableAudios || []);
                 for (const coEp of coItem.episodes) {
                   const streamLink = sanitizeHttpUrl(coEp.streamLink) || '';
                   const engSubStreamLink = sanitizeHttpUrl(coEp.engSubStreamLink) || '';
                   const hindiFanDubStreamLink = sanitizeHttpUrl(coEp.hindiFanDubStreamLink) || '';
                   const q1080 = sanitizeHttpUrl(coEp.downloadLinks?.q1080) || '';
-                  if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080) continue;
+                  const teraBoxUrl =
+                    coEp.audio !== 'Hindi Fan Dubbed' && coEp.audio !== 'Fan Dubbed'
+                      ? sanitizeHttpUrl(coEp.teraBoxUrl) || ''
+                      : '';
+                  const fileNextUrl = sanitizeHttpUrl(coEp.fileNextUrl) || '';
+                  if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080 && !teraBoxUrl && !fileNextUrl) continue;
                   const matchEp = existing.episodes.find(
                     (e) =>
                       e.audio === coEp.audio &&
@@ -5871,18 +6276,14 @@ function AppContent() {
                       (e.seasonNumber || 1) === (coEp.seasonNumber || 1)
                   );
                   if (matchEp) {
-                    if (!matchEp.streamLink && streamLink) {
-                      matchEp.streamLink = streamLink;
-                    }
-                    if (!matchEp.engSubStreamLink && engSubStreamLink) {
-                      matchEp.engSubStreamLink = engSubStreamLink;
-                    }
-                    if (!matchEp.hindiFanDubStreamLink && hindiFanDubStreamLink) {
-                      matchEp.hindiFanDubStreamLink = hindiFanDubStreamLink;
-                    }
+                    if (!matchEp.streamLink && streamLink) matchEp.streamLink = streamLink;
+                    if (!matchEp.engSubStreamLink && engSubStreamLink) matchEp.engSubStreamLink = engSubStreamLink;
+                    if (!matchEp.hindiFanDubStreamLink && hindiFanDubStreamLink) matchEp.hindiFanDubStreamLink = hindiFanDubStreamLink;
                     if (!matchEp.downloadLinks?.q1080 && q1080) {
                       matchEp.downloadLinks = { ...(matchEp.downloadLinks || {}), q1080 };
                     }
+                    if (!matchEp.teraBoxUrl && teraBoxUrl) matchEp.teraBoxUrl = teraBoxUrl;
+                    if (!matchEp.fileNextUrl && fileNextUrl) matchEp.fileNextUrl = fileNextUrl;
                   } else {
                     existing.episodes.push({
                       id: `ep-${existing.id}-co-${coEp.audio}-${coEp.seasonNumber || 1}-${coEp.episodeNumber}`,
@@ -5894,6 +6295,8 @@ function AppContent() {
                       ...(engSubStreamLink ? { engSubStreamLink } : {}),
                       ...(hindiFanDubStreamLink ? { hindiFanDubStreamLink } : {}),
                       ...(q1080 ? { downloadLinks: { q1080 } } : {}),
+                      ...(teraBoxUrl ? { teraBoxUrl } : {}),
+                      ...(fileNextUrl ? { fileNextUrl } : {}),
                       seasonNumber: coEp.seasonNumber,
                       quality: '1080p FHD',
                     });
@@ -7320,6 +7723,9 @@ function AppContent() {
             )}
             isInstallPage={isInstallRoute}
             isAlreadyInstalled={isAlreadyInstalledDevice}
+            isOldAndroidPwaUpgrade={detectIsOldAndroidPwaUpgrade()}
+            allowIosWebApp={adConfig.allowIosWebApp !== false}
+            allowDesktopApp={adConfig.allowDesktopApp !== false}
             installStatus={installStatusFeedback}
             onWatchHereNow={() => {
               const targetDrama =
@@ -9404,9 +9810,14 @@ function AppContent() {
           setIsFirstTimeProfileGateOpen(false);
         }}
         onSignOut={() => {
+          const emailToRelease = (supabaseUser?.email || vipProfile?.contact || '').trim().toLowerCase();
+          if (emailToRelease && emailToRelease.includes('@')) {
+            void releaseUserDeviceSlot(emailToRelease);
+          }
           void signOutFromSupabase();
           clearVipProfile();
           setVipProfile(null);
+          setDeviceLockConflict(null);
           handleAdminAuthLogout();
         }}
         dramas={dramas}
@@ -9673,9 +10084,37 @@ function AppContent() {
 
       {/* 19. MANDATORY "NEW UPDATE AVAILABLE!" POPUP CARD (NETWORK-ADAPTIVE MB + % UPDATER) */}
       {isAppUpdateModalOpen && typeof document !== 'undefined' && createPortal(
+        (() => {
+          let canSkipNow = false;
+          let hoursLeft = 24;
+          if (installedAppVersion !== '1.0.0') {
+            if (liveBuildHash) {
+              try {
+                const firstSeenKey = `asiaflix_update_first_seen_${liveBuildHash}`;
+                let firstSeenTs = Number(localStorage.getItem(firstSeenKey) || '0');
+                if (!firstSeenTs || !Number.isFinite(firstSeenTs)) {
+                  firstSeenTs = Date.now();
+                  localStorage.setItem(firstSeenKey, String(firstSeenTs));
+                }
+                const elapsedMs = Date.now() - firstSeenTs;
+                const graceMs = 24 * 60 * 60 * 1000;
+                if (elapsedMs < graceMs) {
+                  canSkipNow = true;
+                  hoursLeft = Math.max(1, Math.ceil((graceMs - elapsedMs) / (60 * 60 * 1000)));
+                }
+              } catch {
+                canSkipNow = true;
+              }
+            } else {
+              canSkipNow = true;
+            }
+          }
+          const isMandatoryUpdate = !canSkipNow;
+
+          return (
         <div
           onClick={() => {
-            if (!isAppUpdating) setIsAppUpdateModalOpen(false);
+            if (!isAppUpdating && !isMandatoryUpdate) setIsAppUpdateModalOpen(false);
           }}
           onWheel={(e) => e.stopPropagation()}
           className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain animate-fade-in"
@@ -9687,14 +10126,15 @@ function AppContent() {
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm rounded-3xl bg-[#11131e] border border-white/10 p-6 text-center shadow-2xl relative overflow-hidden space-y-4"
           >
-            {!isAppUpdating && (
+            {!isAppUpdating && canSkipNow && (
               <button
                 type="button"
                 onClick={() => setIsAppUpdateModalOpen(false)}
-                className="absolute top-3.5 right-3.5 w-8 h-8 rounded-xl bg-white/10 hover:bg-[#e50914] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                aria-label="Close Update Dialog"
+                className="absolute top-3.5 right-3.5 px-2.5 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold text-zinc-200 hover:text-white flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                aria-label="Skip Update Temporarily"
               >
-                <X className="w-4 h-4" />
+                <span>Skip ({hoursLeft}h)</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
 
@@ -9790,6 +10230,130 @@ function AppContent() {
               </>
             )}
           </div>
+        </div>
+          );
+        })(),
+        document.body
+      )}
+
+      {/* 19B. OFFLINE MODE DARK-GLASS SCREEN (When !navigator.onLine or ?offline_vault=1) */}
+      {isOfflineMode && isInstalledApp && !isProfileModalOpen && !selectedDrama && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[99980] bg-[#07070c]/98 backdrop-blur-2xl flex items-center justify-center p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="You're Offline"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-white/[0.04] border border-white/10 p-6 text-center shadow-2xl space-y-5">
+            <div className="w-16 h-16 mx-auto rounded-2xl bg-[#e50914]/15 border border-[#e50914]/40 flex items-center justify-center">
+              <Download className="w-7 h-7 text-rose-400" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-black text-white">You&apos;re Offline</h2>
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                No internet connection detected. Watch your saved episodes anytime inside Offline Downloads.
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOfflineMode(false);
+                  setProfileInitialSubView('downloads');
+                  setIsProfileModalOpen(true);
+                }}
+                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:brightness-110 text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.4)] cursor-pointer transition-all"
+              >
+                Go to Offline Downloads
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOfflineVaultForced(false);
+                  if (navigator.onLine) {
+                    setIsOfflineMode(false);
+                    void fetchGoogleSheetData();
+                  } else {
+                    window.location.reload();
+                  }
+                }}
+                className="w-full py-3 px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-xs sm:text-sm font-bold text-zinc-200 cursor-pointer transition-all"
+              >
+                Retry Connection
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 19C. STRICT 2-DEVICE SESSION LOCK BLOCKING MODAL */}
+      {deviceLockConflict && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[100020] bg-black/90 backdrop-blur-xl flex items-center justify-center p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Device Limit Reached"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-[#11131e] border border-[#e50914]/40 p-6 text-center shadow-2xl space-y-5">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#e50914]/15 border border-[#e50914]/40 flex items-center justify-center">
+              <Lock className="w-6 h-6 text-rose-400" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-black text-white">
+                Device Limit Reached
+              </h2>
+              <p className="text-[11px] font-bold text-rose-300 uppercase tracking-wider">
+                Max 1 Phone + 1 Laptop Allowed
+              </p>
+              <p className="text-xs text-zinc-300 leading-relaxed pt-1">
+                Your account is already active on another{' '}
+                <strong className="text-white">
+                  {deviceLockConflict.slot === 'mobile' ? 'Phone' : 'Laptop'}
+                </strong>
+                {deviceLockConflict.conflict?.label ? ` (${deviceLockConflict.conflict.label})` : ''}.
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={deviceLockBusy}
+                onClick={async () => {
+                  setDeviceLockBusy(true);
+                  const res = await claimOrCheckUserDeviceSlot(deviceLockConflict.email, { forceTakeover: true });
+                  setDeviceLockBusy(false);
+                  if (res.allowed) {
+                    setDeviceLockConflict(null);
+                  }
+                }}
+                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:brightness-110 disabled:opacity-60 text-white text-xs sm:text-sm font-black cursor-pointer transition-all"
+              >
+                {deviceLockBusy
+                  ? 'Switching Device...'
+                  : `Log Out Old ${deviceLockConflict.slot === 'mobile' ? 'Phone' : 'Laptop'} & Use Here`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void signOutFromSupabase();
+                  clearVipProfile();
+                  setVipProfile(null);
+                  setDeviceLockConflict(null);
+                }}
+                className="w-full py-3 px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-xs font-bold text-zinc-300 cursor-pointer transition-all"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 19D. EVICTION SIGN-OUT TOAST */}
+      {deviceLockToast && typeof document !== 'undefined' && createPortal(
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[100030] max-w-sm w-[calc(100%-2rem)] px-4 py-3 rounded-2xl bg-[#181016] border border-[#e50914]/60 text-xs font-bold text-rose-100 shadow-2xl text-center">
+          {deviceLockToast}
         </div>,
         document.body
       )}

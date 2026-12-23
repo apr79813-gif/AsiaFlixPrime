@@ -83,6 +83,7 @@ import {
   fetchCoAdminsFromSupabase,
   saveCoAdminsToSupabase,
   getLocalCoAdmins,
+  resetAllUserDeviceSlots,
 } from '../services/supabaseService';
 import { OWNER_ADMIN_EMAIL } from '../lib/supabase';
 import {
@@ -3552,6 +3553,121 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Platform Web-App Access Controls (Owner toggles: iOS & Desktop) */}
+                  <div className="mt-4 pt-4 border-t border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-black text-white">Platform App Access Toggles</p>
+                        <p className="text-[11px] text-zinc-400">
+                          Native Android APK is always allowed. Toggle iPhone/iPad Home Screen Web App and Laptop/Desktop PWA access below.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={isSavingAds}
+                        onClick={async () => {
+                          const nextVal = !(adDraft.allowIosWebApp !== false);
+                          const nextCfg: AdConfig = { ...adDraft, allowIosWebApp: nextVal };
+                          setAdDraft(nextCfg);
+                          setIsSavingAds(true);
+                          await saveAdConfigToSupabase(nextCfg);
+                          await onUpdateAdConfig?.(nextCfg);
+                          setIsSavingAds(false);
+                          setSuccessMessage(nextVal ? '✅ iOS Web App enabled' : '🔒 iOS Web App disabled');
+                          window.setTimeout(() => setSuccessMessage(null), 2200);
+                        }}
+                        className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                          adDraft.allowIosWebApp !== false
+                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100'
+                            : 'bg-white/[0.04] border-white/12 text-zinc-300'
+                        }`}
+                      >
+                        <span className="text-xs font-black">Allow iOS Web App</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          adDraft.allowIosWebApp !== false ? 'bg-emerald-500 text-black' : 'bg-zinc-700 text-zinc-200'
+                        }`}>
+                          {adDraft.allowIosWebApp !== false ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSavingAds}
+                        onClick={async () => {
+                          const nextVal = !(adDraft.allowDesktopApp !== false);
+                          const nextCfg: AdConfig = { ...adDraft, allowDesktopApp: nextVal };
+                          setAdDraft(nextCfg);
+                          setIsSavingAds(true);
+                          await saveAdConfigToSupabase(nextCfg);
+                          await onUpdateAdConfig?.(nextCfg);
+                          setIsSavingAds(false);
+                          setSuccessMessage(nextVal ? '✅ Desktop App enabled' : '🔒 Desktop App disabled');
+                          window.setTimeout(() => setSuccessMessage(null), 2200);
+                        }}
+                        className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                          adDraft.allowDesktopApp !== false
+                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100'
+                            : 'bg-white/[0.04] border-white/12 text-zinc-300'
+                        }`}
+                      >
+                        <span className="text-xs font-black">Allow Desktop App</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          adDraft.allowDesktopApp !== false ? 'bg-emerald-500 text-black' : 'bg-zinc-700 text-zinc-200'
+                        }`}>
+                          {adDraft.allowDesktopApp !== false ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* External Host Official App Store Links (TeraBox & FileNext App-Only Step 3) */}
+                  <div className="mt-4 pt-4 border-t border-white/10 space-y-2.5">
+                    <p className="text-xs font-black text-white">TeraBox &amp; FileNext Official Store Links</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {[
+                        { key: 'teraBoxStoreUrl' as const, label: 'TeraBox Android (Play Store)' },
+                        { key: 'teraBoxIosStoreUrl' as const, label: 'TeraBox iOS (App Store)' },
+                        { key: 'teraBoxPcStoreUrl' as const, label: 'TeraBox PC / Desktop' },
+                        { key: 'fileNextStoreUrl' as const, label: 'FileNext Android (Play Store)' },
+                        { key: 'fileNextMacStoreUrl' as const, label: 'FileNext PC / Mac' },
+                      ].map((field) => (
+                        <div key={field.key} className="space-y-1">
+                          <label className="text-[10.5px] font-bold text-zinc-400">{field.label}</label>
+                          <input
+                            type="url"
+                            value={adDraft[field.key] ?? DEFAULT_AD_CONFIG[field.key] ?? ''}
+                            onChange={(e) =>
+                              setAdDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
+                            }
+                            placeholder="https://..."
+                            className="w-full px-3 py-2 rounded-xl bg-white/[0.05] border border-white/12 text-xs text-white outline-none focus:border-[#e50914]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSavingAds}
+                      onClick={async () => {
+                        setIsSavingAds(true);
+                        const res = await saveAdConfigToSupabase(adDraft);
+                        if (res.success) await onUpdateAdConfig?.(adDraft);
+                        setIsSavingAds(false);
+                        setSuccessMessage(
+                          res.success
+                            ? '✅ TeraBox & FileNext store links synced!'
+                            : `⚠️ ${res.error || 'Saved locally'}`
+                        );
+                        window.setTimeout(() => setSuccessMessage(null), 2600);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#be123c] hover:brightness-110 disabled:opacity-50 text-xs font-black text-white cursor-pointer"
+                    >
+                      {isSavingAds ? 'Saving...' : 'Save Store Links'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* App Install Analytics Card */}
@@ -4209,13 +4325,15 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       ) : (
                         <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                           {filteredDirectoryUsers.map((u) => (
-                            <button
+                            <div
                               key={u.user_id}
-                              type="button"
-                              onClick={() => void handleInspectDirectoryUser(u)}
-                              className="w-full text-left p-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 hover:border-[#ff1e56]/50 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                              className="w-full p-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 hover:border-[#ff1e56]/50 flex items-center justify-between gap-2.5 transition-all"
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => void handleInspectDirectoryUser(u)}
+                                className="flex-1 text-left flex items-center gap-2.5 min-w-0 cursor-pointer"
+                              >
                                 <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-xs font-black text-white overflow-hidden shrink-0">
                                   {u.avatar &&
                                   (u.avatar.startsWith('data:image') || /^https?:\/\//i.test(u.avatar)) ? (
@@ -4252,8 +4370,27 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                     {` • ⏱ ${u.total_watch_minutes || 0}m`}
                                   </p>
                                 </div>
-                              </div>
+                              </button>
                               <div className="flex items-center gap-2 shrink-0">
+                                {isOwnerRole && u.email && u.email.includes('@') && (
+                                  <button
+                                    type="button"
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      const res = await resetAllUserDeviceSlots(u.email!);
+                                      setSuccessMessage(
+                                        res.success
+                                          ? `✅ Reset all device slots for ${u.email}`
+                                          : `⚠️ ${res.error || 'Could not reset device slots'}`
+                                      );
+                                      window.setTimeout(() => setSuccessMessage(null), 2800);
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#e50914]/20 hover:bg-[#e50914] border border-red-400/40 text-[10px] font-black text-rose-100 cursor-pointer whitespace-nowrap transition-colors"
+                                    title="Clear Phone & Laptop device lock slots for this user"
+                                  >
+                                    Reset Devices
+                                  </button>
+                                )}
                                 <span className="text-[10px] font-mono text-zinc-400 hidden sm:inline">
                                   {u.last_active_at
                                     ? new Date(u.last_active_at).toLocaleDateString()
@@ -4261,7 +4398,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                 </span>
                                 <ChevronRight className="w-4 h-4 text-zinc-500" />
                               </div>
-                            </button>
+                            </div>
                           ))}
                         </div>
                       )}

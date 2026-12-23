@@ -128,7 +128,7 @@ import {
   getScreenTimeChartData,
   getScreenTimeStatus,
 } from '../services/screenTimeService';
-import { ADMIN_EMAIL, ADMIN_EMAILS, isOwnerAdminEmail } from '../lib/supabase';
+import { supabase, ADMIN_EMAIL, ADMIN_EMAILS, isOwnerAdminEmail } from '../lib/supabase';
 import {
   loginWithSupabaseAuth,
   signOutFromSupabase,
@@ -691,6 +691,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     audioUrl?: string;
     subUrl?: string;
     cues?: SubtitleCue[];
+    subTracks?: Array<{ code: string; label: string; cues: SubtitleCue[] }>;
   } | null>(null);
   const offlineStageRef = useRef<HTMLDivElement | null>(null);
   const offlineVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -703,6 +704,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [offlineSpeed, setOfflineSpeed] = useState(1);
   const [offlineShowControls, setOfflineShowControls] = useState(true);
   const [offlineCcEnabled, setOfflineCcEnabled] = useState(true);
+  const [offlineSelectedSubCode, setOfflineSelectedSubCode] = useState<string>('off');
+  const [offlineSubMenuOpen, setOfflineSubMenuOpen] = useState(false);
   const [offlineIsFullscreen, setOfflineIsFullscreen] = useState(false);
   const [offlineSpeedMenuOpen, setOfflineSpeedMenuOpen] = useState(false);
   const [cropEditor, setCropEditor] = useState<{
@@ -1723,19 +1726,38 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     if (forceGate) onClose();
   };
 
-  const handleOpenGoogleAuthFlow = () => {
+  const handleOpenGoogleAuthFlow = async () => {
     setGoogleSheetError(null);
-    const gis = (window as unknown as { google?: { accounts?: { id?: { prompt?: () => void } } } }).google;
-    if (gis?.accounts?.id?.prompt) {
-      try {
-        gis.accounts.id.prompt();
-      } catch {
-        // continue to Google Account Chooser sheet
+    const nativeBridge = (window as unknown as {
+      AsiaFlixNative?: { openGoogleAuth?: (url: string) => void };
+    }).AsiaFlixNative;
+    const isNativeApk = Boolean(nativeBridge && typeof nativeBridge.openGoogleAuth === 'function');
+    const redirectTo = isNativeApk
+      ? 'asiaflixprime://auth-callback'
+      : typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://asiaflixprime.pages.dev';
+
+    try {
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          skipBrowserRedirect: isNativeApk,
+        },
+      });
+      if (error) {
+        setGoogleSheetError(error.message || 'Google Sign-In failed. Please try again.');
+        setIsGoogleSheetOpen(true);
+        return;
       }
+      if (isNativeApk && data?.url) {
+        nativeBridge!.openGoogleAuth!(data.url);
+      }
+    } catch (err: any) {
+      setGoogleSheetError(err?.message || 'Unable to start Google Sign-In.');
+      setIsGoogleSheetOpen(true);
     }
-    setGoogleNameInput(nameInput.trim() || '');
-    setGoogleEmailInput(contactInput.trim().includes('@') ? contactInput.trim() : '');
-    setIsGoogleSheetOpen(true);
   };
 
   const handleGoogleSheetSubmit = (e: React.FormEvent) => {
@@ -1896,6 +1918,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   useEffect(() => {
     const onFsChange = () => {
       setOfflineIsFullscreen(Boolean(document.fullscreenElement && offlineStageRef.current && document.fullscreenElement === offlineStageRef.current));
+      if (!document.fullscreenElement) {
+        try { (window as any).AsiaFlixNative?.exitLandscape?.(); } catch {}
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => {
@@ -1914,27 +1939,63 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     const subUrl = item.cachedSubUrl
       ? (await resolveOfflineCachedStream(item.cachedSubUrl)) || undefined
       : undefined;
-    let cues: SubtitleCue[] = [];
-    if (subUrl) {
+
+    const loadedTracks: Array<{ code: string; label: string; cues: SubtitleCue[] }> = [];
+    const seenCodes = new Set<string>();
+
+    const fetchAndParseTrack = async (rawCachedUrl: string): Promise<SubtitleCue[]> => {
       try {
-        const subResp = await fetch(subUrl);
-        if (subResp.ok) {
-          const rawText = await subResp.text();
-          cues = parseSrtOrVttContent(rawText);
-        }
+        const resolved = await resolveOfflineCachedStream(rawCachedUrl);
+        if (!resolved) return [];
+        const subResp = await fetch(resolved);
+        if (!subResp.ok) return [];
+        const rawText = await subResp.text();
+        return parseSrtOrVttContent(rawText);
       } catch {
-        cues = [];
+        return [];
+      }
+    };
+
+    if (Array.isArray(item.cachedSubTracks) && item.cachedSubTracks.length > 0) {
+      for (const tr of item.cachedSubTracks) {
+        if (!tr?.url || seenCodes.has(tr.code)) continue;
+        const parsed = await fetchAndParseTrack(tr.url);
+        if (parsed.length > 0) {
+          seenCodes.add(tr.code);
+          loadedTracks.push({ code: tr.code, label: tr.label || tr.code.toUpperCase(), cues: parsed });
+        }
       }
     }
+
+    let cues: SubtitleCue[] = [];
+    if (subUrl) {
+      cues = await fetchAndParseTrack(subUrl);
+      if (cues.length > 0 && !seenCodes.has('default')) {
+        const guessedCode = /hi|hindi/i.test(item.track) ? 'hi' : 'en';
+        if (!seenCodes.has(guessedCode)) {
+          loadedTracks.unshift({
+            code: guessedCode,
+            label: guessedCode === 'hi' ? 'Hindi' : 'English',
+            cues,
+          });
+        }
+      }
+    }
+    if (cues.length === 0 && loadedTracks.length > 0) {
+      cues = loadedTracks[0].cues;
+    }
+
     if (videoUrl) {
       setOfflineCurrentTime(0);
       setOfflineDuration(0);
       setOfflineSpeed(1);
       setOfflineMuted(false);
-      setOfflineCcEnabled(cues.length > 0);
+      setOfflineSelectedSubCode(loadedTracks[0]?.code || 'off');
+      setOfflineCcEnabled(loadedTracks.length > 0);
+      setOfflineSubMenuOpen(false);
       setOfflineShowControls(true);
       setOfflineSpeedMenuOpen(false);
-      setOfflinePlayerState({ item, videoUrl, audioUrl, subUrl, cues });
+      setOfflinePlayerState({ item, videoUrl, audioUrl, subUrl, cues, subTracks: loadedTracks });
       return;
     }
     const drama = dramaById.get(item.dramaId);
@@ -2092,7 +2153,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           className="hidden"
         />
 
-        {/* Real Google Account Chooser & Gmail Verification Sheet */}
+        {/* Real Google OAuth Status / Retry Sheet (no fake manual Gmail form) */}
         {isGoogleSheetOpen && (
           <div
             onClick={() => setIsGoogleSheetOpen(false)}
@@ -2100,16 +2161,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-3xl bg-[#0b0c14] border border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.95)] p-6 space-y-4"
+              className="w-full max-w-sm rounded-3xl bg-[#0b0c14] border border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.95)] p-6 space-y-4 text-center"
             >
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2.5 text-left">
                   <span className="w-8 h-8 rounded-full bg-white text-black font-black text-base flex items-center justify-center shadow">
                     G
                   </span>
                   <div>
                     <h3 className="text-base font-black text-white">Sign in with Google</h3>
-                    <p className="text-[11px] text-zinc-400">Continue to AsiaFlix Prime</p>
+                    <p className="text-[11px] text-zinc-400">Official OAuth Verification</p>
                   </div>
                 </div>
                 <button
@@ -2120,76 +2181,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-
-              {savedGoogleAccounts.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
-                    Choose an account
-                  </p>
-                  <div className="space-y-1.5">
-                    {savedGoogleAccounts.map((acc) => (
-                      <button
-                        key={acc.email}
-                        type="button"
-                        onClick={() => completeGoogleSignIn(acc.name, acc.email, acc.avatar)}
-                        className="w-full p-2.5 rounded-2xl bg-[#050509] hover:border-[#ff1e56]/60 border border-white/12 flex items-center gap-3 text-left transition-all cursor-pointer"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-white font-black text-sm overflow-hidden shrink-0">
-                          {isValidPhoto(acc.avatar) ? (
-                            <img src={acc.avatar} alt={acc.name} className="w-full h-full object-cover" />
-                          ) : (
-                            getInitialMonogram(acc.name)
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-black text-white truncate">{acc.name}</p>
-                          <p className="text-[11px] text-zinc-400 truncate">{acc.email}</p>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <form onSubmit={handleGoogleSheetSubmit} className="space-y-3 pt-1">
-                <p className="text-[11px] font-bold text-zinc-400">
-                  {savedGoogleAccounts.length > 0 ? 'Or verify your Google account:' : 'Verify your Google account:'}
+              {googleSheetError && (
+                <p className="text-xs font-bold text-[#ff4d6d] bg-red-500/10 border border-red-400/30 rounded-xl p-3">
+                  {googleSheetError}
                 </p>
-                <div className="relative">
-                  <User className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    maxLength={40}
-                    value={googleNameInput}
-                    onChange={(e) => setGoogleNameInput(e.target.value)}
-                    placeholder="Your Full Name (e.g. Ananya Sharma)"
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
-                  />
-                </div>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    maxLength={64}
-                    value={googleEmailInput}
-                    onChange={(e) => setGoogleEmailInput(e.target.value)}
-                    placeholder="yourname@gmail.com"
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#050509] border border-white/12 focus:border-[#ff1e56] outline-none text-sm font-semibold text-white placeholder:text-zinc-500"
-                  />
-                </div>
-                {googleSheetError && (
-                  <p className="text-xs font-bold text-[#ff4d6d]">{googleSheetError}</p>
-                )}
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] cursor-pointer"
-                >
-                  Continue with Google Account
-                </button>
-              </form>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleOpenGoogleAuthFlow()}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] text-white text-sm font-black shadow-[0_0_24px_rgba(229,9,20,0.45)] cursor-pointer"
+              >
+                Retry Google Sign-In
+              </button>
             </div>
           </div>
         )}
@@ -5394,13 +5397,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       {/* Offline Vault In-Profile Custom DRM Cinema Player Modal */}
       {offlinePlayerState && (() => {
         const hasAudioTrack = Boolean(offlinePlayerState.audioUrl);
-        const hasCues = Boolean(offlinePlayerState.cues && offlinePlayerState.cues.length > 0);
-        const activeOfflineCue =
-          hasCues && offlineCcEnabled
-            ? offlinePlayerState.cues?.find(
+        const subTracks = offlinePlayerState.subTracks || [];
+        const activeTrackObj =
+          offlineSelectedSubCode !== 'off'
+            ? subTracks.find((t) => t.code === offlineSelectedSubCode) ||
+              (offlinePlayerState.cues?.length ? { code: 'default', label: 'Subtitles', cues: offlinePlayerState.cues } : undefined)
+            : undefined;
+        const hasCues = subTracks.length > 0 || Boolean(offlinePlayerState.cues && offlinePlayerState.cues.length > 0);
+        const rawOfflineCueText =
+          activeTrackObj && offlineCcEnabled
+            ? activeTrackObj.cues.find(
                 (c) => offlineCurrentTime >= c.start && offlineCurrentTime <= c.end
               )?.text || ''
             : '';
+        // Strip SDH noise tags cleanly
+        const activeOfflineCue = rawOfflineCueText
+          .replace(/\[\s*(?:कोरियाई में|संगीत|हँसी|in korean|in hindi|music|applause|laughter|sighs?)\s*\]/gi, '')
+          .replace(/\(\s*(?:कोरियाई में|संगीत|in korean|music|applause|laughter)\s*\)/gi, '')
+          .replace(/\n{2,}/g, '\n')
+          .trim();
 
         const syncOfflineAudio = (forceSeek = false) => {
           const vid = offlineVideoRef.current;
@@ -5470,12 +5485,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         };
 
         const handleOfflineToggleFullscreen = () => {
+          const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+          const isIos =
+            /iPad|iPhone|iPod/i.test(ua) ||
+            (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1);
           const stage = offlineStageRef.current;
           if (!stage) return;
+          if (isIos) {
+            setOfflineIsFullscreen((v) => !v);
+            setOfflineShowControls(true);
+            scheduleOfflineControlsHide(offlineIsPlaying);
+            return;
+          }
           if (document.fullscreenElement) {
+            try { (screen.orientation as { unlock?: () => void })?.unlock?.(); } catch {}
+            try { (window as any).AsiaFlixNative?.exitLandscape?.(); } catch {}
             document.exitFullscreen?.().catch(() => {});
           } else {
-            stage.requestFullscreen?.().catch(() => {});
+            try { (window as any).AsiaFlixNative?.enterLandscape?.(); } catch {}
+            stage
+              .requestFullscreen?.()
+              .then(() => {
+                try {
+                  (screen.orientation as { lock?: (m: string) => Promise<void> })
+                    ?.lock?.('landscape')
+                    .catch(() => {});
+                } catch {}
+              })
+              .catch(() => setOfflineIsFullscreen((v) => !v));
           }
           setOfflineShowControls(true);
           scheduleOfflineControlsHide(offlineIsPlaying);
@@ -5486,10 +5523,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         return (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="fixed inset-0 z-[135] bg-black/95 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
+            className="fixed inset-0 z-[260] bg-[#07070c] flex flex-col"
           >
-            <div className="w-full max-w-4xl rounded-3xl bg-[#0b0c14] border border-white/15 overflow-hidden shadow-2xl">
-              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3">
+            <div className="w-full h-full flex flex-col overflow-hidden">
+              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 bg-[#07070c]/95">
                 <div className="min-w-0">
                   <p className="text-sm font-black text-white truncate">
                     {offlinePlayerState.item.dramaTitle} · Ep {offlinePlayerState.item.epNum}
@@ -5501,7 +5538,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <button
                   type="button"
                   onClick={closeOfflinePlayer}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer shrink-0"
                   aria-label="Close offline player"
                 >
                   <X className="w-4 h-4" />
@@ -5512,9 +5549,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 ref={offlineStageRef}
                 onContextMenu={(e) => e.preventDefault()}
                 onDragStart={(e) => e.preventDefault()}
-                className={`drm-protected-stage relative w-full bg-black select-none overflow-hidden ${
-                  offlineIsFullscreen ? 'h-screen w-screen' : 'aspect-video'
-                }`}
+                style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
+                className="drm-protected-stage relative flex-1 w-full bg-black select-none overflow-hidden flex items-center justify-center"
               >
                 <video
                   ref={offlineVideoRef}
@@ -5528,6 +5564,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   muted={hasAudioTrack ? true : offlineMuted}
                   onContextMenu={(e) => e.preventDefault()}
                   onDragStart={(e) => e.preventDefault()}
+                  style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
                   onLoadedMetadata={(e) => {
                     const dur = e.currentTarget.duration;
                     if (Number.isFinite(dur) && dur > 0) setOfflineDuration(dur);
@@ -5587,11 +5624,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   className="absolute inset-0 z-10 cursor-pointer touch-manipulation"
                 />
 
-                {/* Cached Offline Subtitles Overlay */}
+                {/* Cached Offline Subtitles Overlay (bottom-3 hidden / bottom-16 visible) */}
                 {activeOfflineCue && (
                   <div
                     className={`pointer-events-none absolute left-3 right-3 z-20 flex justify-center transition-all duration-200 ${
-                      offlineShowControls ? 'bottom-20 sm:bottom-24' : 'bottom-5 sm:bottom-8'
+                      offlineShowControls ? 'bottom-16 sm:bottom-20' : 'bottom-3 sm:bottom-6'
                     }`}
                   >
                     <div className="max-w-[92%] rounded-xl bg-black/75 px-3 py-1.5 text-center text-xs sm:text-base font-bold text-white shadow-lg leading-snug whitespace-pre-line">
@@ -5707,18 +5744,64 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                     <div className="flex items-center gap-1.5 sm:gap-2 relative">
                       {hasCues && (
-                        <button
-                          type="button"
-                          onClick={() => setOfflineCcEnabled((prev) => !prev)}
-                          className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1 cursor-pointer ${
-                            offlineCcEnabled
-                              ? 'bg-[#e50914]/90 border-red-300/60 text-white'
-                              : 'bg-white/10 border-white/15 text-zinc-300 hover:text-white'
-                          }`}
-                        >
-                          <Captions className="w-3.5 h-3.5" />
-                          <span>CC</span>
-                        </button>
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOfflineSubMenuOpen((prev) => !prev);
+                              setOfflineSpeedMenuOpen(false);
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1 cursor-pointer ${
+                              offlineCcEnabled && offlineSelectedSubCode !== 'off'
+                                ? 'bg-[#e50914]/90 border-red-300/60 text-white'
+                                : 'bg-white/10 border-white/15 text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            <Captions className="w-3.5 h-3.5" />
+                            <span>
+                              {offlineSelectedSubCode === 'off'
+                                ? 'CC Off'
+                                : (subTracks.find((t) => t.code === offlineSelectedSubCode)?.label || 'CC').slice(0, 10)}
+                            </span>
+                          </button>
+                          {offlineSubMenuOpen && (
+                            <div className="absolute right-0 bottom-10 rounded-xl bg-[#0b0d16] border border-white/20 shadow-2xl p-1 flex flex-col min-w-[130px] z-40">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOfflineSelectedSubCode('off');
+                                  setOfflineCcEnabled(false);
+                                  setOfflineSubMenuOpen(false);
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold text-left cursor-pointer ${
+                                  offlineSelectedSubCode === 'off' || !offlineCcEnabled
+                                    ? 'bg-[#e50914] text-white'
+                                    : 'text-zinc-200 hover:bg-white/10'
+                                }`}
+                              >
+                                Off
+                              </button>
+                              {subTracks.map((tr) => (
+                                <button
+                                  key={tr.code}
+                                  type="button"
+                                  onClick={() => {
+                                    setOfflineSelectedSubCode(tr.code);
+                                    setOfflineCcEnabled(true);
+                                    setOfflineSubMenuOpen(false);
+                                  }}
+                                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold text-left cursor-pointer ${
+                                    offlineCcEnabled && offlineSelectedSubCode === tr.code
+                                      ? 'bg-[#e50914] text-white'
+                                      : 'text-zinc-200 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {tr.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
 
                       <div className="relative">

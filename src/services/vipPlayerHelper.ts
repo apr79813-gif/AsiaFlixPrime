@@ -3102,6 +3102,7 @@ export interface OfflineVaultItem {
   cachedVideoUrl: string;
   cachedAudioUrl?: string;
   cachedSubUrl?: string;
+  cachedSubTracks?: Array<{ code: string; label: string; url: string }>;
   sizeBytes: number;
   downloadedAt: number;
   expiresAt?: number;
@@ -3181,12 +3182,35 @@ function openOfflineIdb(): Promise<IDBDatabase | null> {
 async function saveBlobToOfflineIdb(blobKey: string, blob: Blob): Promise<void> {
   const db = await openOfflineIdb();
   if (!db || !blob || blob.size === 0) return;
-  try {
-    const tx = db.transaction('video_blobs', 'readwrite');
-    tx.objectStore('video_blobs').put(blob, blobKey);
-  } catch {
-    // fallback remains in CacheStorage
-  }
+  return new Promise<void>((resolve, reject) => {
+    try {
+      const tx = db.transaction('video_blobs', 'readwrite');
+      const store = tx.objectStore('video_blobs');
+      const req = store.put(blob, blobKey);
+
+      const handleErr = (err: unknown) => {
+        const name = (err as { name?: string } | null)?.name || '';
+        const msg = String((err as { message?: string } | null)?.message || err || '');
+        if (/QuotaExceededError/i.test(name) || /quota|storage.*full|disk/i.test(msg)) {
+          reject(new Error('Phone storage full — clear space & retry'));
+        } else {
+          resolve();
+        }
+      };
+
+      req.onerror = () => handleErr(req.error);
+      tx.onabort = () => handleErr(tx.error);
+      tx.onerror = () => handleErr(tx.error);
+      tx.oncomplete = () => resolve();
+    } catch (err) {
+      const name = (err as { name?: string } | null)?.name || '';
+      if (/QuotaExceededError/i.test(name)) {
+        reject(new Error('Phone storage full — clear space & retry'));
+      } else {
+        resolve();
+      }
+    }
+  });
 }
 
 async function readBlobFromOfflineIdb(blobKey: string): Promise<Blob | null> {
@@ -3573,11 +3597,12 @@ export async function downloadEpisodeToOfflineVault(params: {
   rawVideoUrl: string;
   rawAudioUrl?: string;
   rawSubUrl?: string;
+  extraSubTracks?: Array<{ code: string; label: string; url: string }>;
   onProgress?: (pct: number) => void;
   onByteProgress?: (info: OfflineDownloadProgressState) => void;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; item?: OfflineVaultItem; error?: string }> {
-  const { dramaId, dramaTitle, poster, epNum, track, quality, rawVideoUrl, rawAudioUrl, rawSubUrl, onProgress, onByteProgress, signal } = params;
+  const { dramaId, dramaTitle, poster, epNum, track, quality, rawVideoUrl, rawAudioUrl, rawSubUrl, extraSubTracks, onProgress, onByteProgress, signal } = params;
   const key = makeOfflineVaultKey(dramaId, epNum, track);
   const controller = new AbortController();
   if (signal) {
@@ -3915,14 +3940,37 @@ export async function downloadEpisodeToOfflineVault(params: {
 
     pushState({ pct: 97, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
 
+    const fetchOptionalWithTimeout = async (url: string, timeoutMs = 8000): Promise<Blob | null> => {
+      const ac = new AbortController();
+      const timer = window.setTimeout(() => {
+        try {
+          ac.abort();
+        } catch {}
+      }, timeoutMs);
+      try {
+        const resp = await fetch(url, { signal: ac.signal });
+        if (!resp.ok) return null;
+        const b = await resp.blob();
+        return b && b.size > 0 ? b : null;
+      } catch {
+        return null;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
+
     let cachedAudioUrl: string | undefined;
     if (rawAudioUrl && /^https?:\/\//i.test(rawAudioUrl)) {
       try {
-        const audioRes = await resolveExternalAudioStream(rawAudioUrl);
+        const audioRes = await Promise.race([
+          resolveExternalAudioStream(rawAudioUrl),
+          new Promise<{ ok: false; src: '' }>((r) =>
+            window.setTimeout(() => r({ ok: false, src: '' }), 8000)
+          ),
+        ]);
         if (audioRes.ok && audioRes.src) {
-          const audResp = await fetchWithFallback(audioRes.src);
-          const audBlob = await audResp.blob();
-          if (audBlob.size > 0) {
+          const audBlob = await fetchOptionalWithTimeout(audioRes.src, 8000);
+          if (audBlob && audBlob.size > 0) {
             finalSizeBytes += audBlob.size;
             cachedAudioUrl = audioRes.src;
             await saveBlobToOfflineIdb(cachedAudioUrl, audBlob);
@@ -3936,18 +3984,38 @@ export async function downloadEpisodeToOfflineVault(params: {
     pushState({ pct: 98, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
 
     let cachedSubUrl: string | undefined;
+    const cachedSubTracks: Array<{ code: string; label: string; url: string }> = [];
+    const seenSubUrls = new Set<string>();
+    const candidateSubTracks: Array<{ code: string; label: string; url: string }> = [];
     if (rawSubUrl && /^https?:\/\//i.test(rawSubUrl)) {
+      candidateSubTracks.push({ code: 'default', label: 'Default', url: rawSubUrl });
+    }
+    if (Array.isArray(extraSubTracks)) {
+      for (const st of extraSubTracks) {
+        if (st && st.url && /^https?:\/\//i.test(st.url) && !candidateSubTracks.some((c) => c.url === st.url)) {
+          candidateSubTracks.push(st);
+        }
+      }
+    }
+
+    for (const subTrack of candidateSubTracks.slice(0, 8)) {
+      if (seenSubUrls.has(subTrack.url)) continue;
+      seenSubUrls.add(subTrack.url);
       try {
-        const subFetchUrl = normalizeSubtitleUrl(rawSubUrl);
-        const subResp = await fetchWithFallback(subFetchUrl);
-        const subBlob = await subResp.blob();
-        if (subBlob.size > 0) {
+        const subFetchUrl = normalizeSubtitleUrl(subTrack.url);
+        const subBlob = await fetchOptionalWithTimeout(subFetchUrl, 8000);
+        if (subBlob && subBlob.size > 0) {
           finalSizeBytes += subBlob.size;
-          cachedSubUrl = rawSubUrl;
-          await saveBlobToOfflineIdb(cachedSubUrl, subBlob);
+          await saveBlobToOfflineIdb(subTrack.url, subBlob);
+          if (!cachedSubUrl) cachedSubUrl = subTrack.url;
+          cachedSubTracks.push({
+            code: subTrack.code || 'sub',
+            label: subTrack.label || subTrack.code || 'Subtitles',
+            url: subTrack.url,
+          });
         }
       } catch {
-        // optional sub cache failure is non-fatal
+        // optional subtitle cache failure is non-fatal
       }
     }
 
@@ -3963,6 +4031,7 @@ export async function downloadEpisodeToOfflineVault(params: {
       cachedVideoUrl: cacheSafeVideoUrl,
       cachedAudioUrl,
       cachedSubUrl,
+      ...(cachedSubTracks.length > 0 ? { cachedSubTracks } : {}),
       sizeBytes: Math.max(finalSizeBytes, 1024),
       downloadedAt: Date.now(),
       expiresAt: Date.now() + OFFLINE_EXPIRY_MS,
@@ -5096,6 +5165,7 @@ export interface VideoEngagementMetrics {
 }
 
 const ENGAGEMENT_EPOCH_KEY = 'asiaflix_link_added_epoch_v2';
+export const EXISTING_CATALOG_DEFAULT_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export function getOrInitLinkAddedTimestamp(
   itemId: string,
@@ -5107,6 +5177,7 @@ export function getOrInitLinkAddedTimestamp(
   if (explicitAddedAtMs && Number.isFinite(explicitAddedAtMs) && explicitAddedAtMs > 0) {
     return Math.min(now, explicitAddedAtMs);
   }
+  const defaultOldTs = now - EXISTING_CATALOG_DEFAULT_AGE_MS;
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem(ENGAGEMENT_EPOCH_KEY);
@@ -5115,14 +5186,14 @@ export function getOrInitLinkAddedTimestamp(
       if (Number.isFinite(existing) && existing > 0 && existing <= now) {
         return existing;
       }
-      map[itemId] = now;
+      map[itemId] = defaultOldTs;
       localStorage.setItem(ENGAGEMENT_EPOCH_KEY, JSON.stringify(map));
-      return now;
+      return defaultOldTs;
     } catch {
       // ignore storage quota errors
     }
   }
-  return now;
+  return defaultOldTs;
 }
 
 function resolveReleaseAgeHours(
@@ -5427,8 +5498,7 @@ export function getSeededCommentsTotalPool(itemId: string): number {
 }
 
 function getAvailableSeededCommentCount(ageMinutes: number, hasStreamLink = true): number {
-  if (!hasStreamLink || ageMinutes < 2) return 0;
-  if (ageMinutes < 5) return 1;
+  if (!hasStreamLink || ageMinutes < 5) return 0;
   if (ageMinutes < 15) return 2;
   if (ageMinutes < 30) return 4;
   if (ageMinutes < 60) return 8;

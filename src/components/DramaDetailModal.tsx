@@ -1290,6 +1290,35 @@ const TeraBoxLogo: React.FC<{ className?: string }> = ({ className = 'w-4 h-4 sh
   </svg>
 );
 
+const FILENEXT_HOST_RE = /(?:^|\.)(?:filenext\.(?:in|com|net)|openfile\.one)$/i;
+
+function isFileNextHostUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return FILENEXT_HOST_RE.test(parsed.hostname.toLowerCase());
+  } catch {
+    return /filenext\.(?:in|com|net)|openfile\.one/i.test(rawUrl);
+  }
+}
+
+const FileNextLogo: React.FC<{ className?: string }> = ({ className = 'w-4 h-4 shrink-0' }) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="#0F766E" />
+    <path
+      d="M7.5 6.5h6l3 3v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
+      fill="#FFFFFF"
+    />
+    <path
+      d="M12 10.5v5m0 0l-2-2m2 2l2-2"
+      stroke="#0F766E"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 const PrimeEmbedFrame = React.memo<PrimeEmbedFrameProps>(
   ({ src, title, episodeKey, reloadNonce, errorMessage, onRetry }) => {
     const [isLoading, setIsLoading] = useState<boolean>(!errorMessage && Boolean(src));
@@ -2576,6 +2605,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const appInstallEnabled = useAppInstallEnabled();
   const effectivePlaybackRate = Number((playbackSpeed * (activeEditProfile?.speedRate || 1)).toFixed(2));
   const [isFullscreenActive, setIsFullscreenActive] = useState<boolean>(false);
+  const [isIosCssFullscreen, setIsIosCssFullscreen] = useState<boolean>(false);
+  const [isDevToolsShieldOpen, setIsDevToolsShieldOpen] = useState<boolean>(false);
+  const [isScreenCaptureBlurred, setIsScreenCaptureBlurred] = useState<boolean>(false);
+  const [watermarkPosIdx, setWatermarkPosIdx] = useState<number>(0);
+  const lastPlaybackTimeRef = useRef<number>(0);
+  const stallRetryTimerRef = useRef<number | null>(null);
+  const stallRetryCountRef = useRef<number>(0);
 
   // Danmaku Live Hype & Watch Party
   const [isDanmakuOn, setIsDanmakuOn] = useState<boolean>(true);
@@ -3664,7 +3700,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     try {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
-          title: `${drama.title} — Ep ${activeStreamEp}`,
+          title: `Ep ${activeStreamEp} · ${drama.title}`,
           artist: 'AsiaFlix Prime',
           album: activeAudio,
           artwork: [
@@ -3728,6 +3764,130 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     };
   }, [drama?.id, drama?.title, drama?.poster, drama?.backdrop, drama?.thumbnailUrl, activeStreamEp, activeAudio, isStreamUnlocked, streamablesByTrack]);
+
+  // Anti-leak moving watermark (rotates position every 15s)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setWatermarkPosIdx((idx) => (idx + 1) % 6);
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Desktop Anti-Theft: block DevTools shortcuts, PrintScreen blur, and 1.5s DevTools detector overlay
+  useEffect(() => {
+    if (effectiveCaptureBypass) {
+      setIsDevToolsShieldOpen(false);
+      return;
+    }
+    const isDesktopUa =
+      typeof navigator !== 'undefined' &&
+      !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = (e.key || '').toLowerCase();
+      if (key === 'printscreen') {
+        e.preventDefault();
+        setIsScreenCaptureBlurred(true);
+        window.setTimeout(() => setIsScreenCaptureBlurred(false), 1800);
+        try {
+          navigator.clipboard?.writeText('').catch(() => {});
+        } catch {}
+        return;
+      }
+      if (!isDesktopUa) return;
+      const isDevShortcut =
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+        ((e.ctrlKey || e.metaKey) && (key === 'u' || key === 's' || key === 'p'));
+      if (isDevShortcut) {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDevToolsShieldOpen(true);
+        videoRef.current?.pause();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    let devTimer: number | null = null;
+    if (isDesktopUa) {
+      devTimer = window.setInterval(() => {
+        const wDiff = Math.abs(window.outerWidth - window.innerWidth);
+        const hDiff = Math.abs(window.outerHeight - window.innerHeight);
+        const likelyOpen = wDiff > 170 || hDiff > 210;
+        if (likelyOpen) {
+          setIsDevToolsShieldOpen(true);
+          if (videoRef.current && !videoRef.current.paused) {
+            videoRef.current.pause();
+            videoRef.current.muted = true;
+          }
+        } else {
+          setIsDevToolsShieldOpen(false);
+        }
+      }, 1500);
+    }
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (devTimer !== null) window.clearInterval(devTimer);
+    };
+  }, [effectiveCaptureBypass]);
+
+  // Screen off/on & network resume recovery + 9s "Loading 1%" stall auto-retry watchdog
+  useEffect(() => {
+    const recoverPlayback = () => {
+      const vid = videoRef.current;
+      if (!vid || userPausedRef.current || isOffline) return;
+      if (lastPlaybackTimeRef.current > 1 && Math.abs(vid.currentTime - lastPlaybackTimeRef.current) > 2) {
+        try {
+          vid.currentTime = lastPlaybackTimeRef.current;
+        } catch {}
+      }
+      if (vid.readyState < 2 && isVideoLoading) {
+        setStreamReloadNonce((n) => n + 1);
+      } else if (vid.paused && !isCinematicIntroPlayingRef.current) {
+        vid.play().catch(() => {});
+      }
+    };
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') recoverPlayback();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pageshow', recoverPlayback);
+    window.addEventListener('online', recoverPlayback);
+    window.addEventListener('asiaflix:native-resume', recoverPlayback as EventListener);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', recoverPlayback);
+      window.removeEventListener('online', recoverPlayback);
+      window.removeEventListener('asiaflix:native-resume', recoverPlayback as EventListener);
+    };
+  }, [isOffline, isVideoLoading]);
+
+  useEffect(() => {
+    if (stallRetryTimerRef.current !== null) {
+      window.clearTimeout(stallRetryTimerRef.current);
+      stallRetryTimerRef.current = null;
+    }
+    if (!isVideoLoading || loadPercent > 5 || isOffline || !isStreamUnlocked) {
+      if (!isVideoLoading) stallRetryCountRef.current = 0;
+      return;
+    }
+    if (stallRetryCountRef.current >= 2) return;
+    stallRetryTimerRef.current = window.setTimeout(() => {
+      const vid = videoRef.current;
+      if (vid && vid.readyState < 2 && !userPausedRef.current) {
+        stallRetryCountRef.current += 1;
+        setStreamReloadNonce((n) => n + 1);
+      }
+    }, 9000);
+    return () => {
+      if (stallRetryTimerRef.current !== null) {
+        window.clearTimeout(stallRetryTimerRef.current);
+        stallRetryTimerRef.current = null;
+      }
+    };
+  }, [isVideoLoading, loadPercent, isOffline, isStreamUnlocked]);
 
   if (!drama) return null;
 
@@ -6814,6 +6974,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleFullscreen = () => {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const isIosDevice =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1);
+
+    // iOS: STRICT CSS Cinema Fullscreen (NEVER call webkitEnterFullscreen which exposes native download/AirPlay)
+    if (isIosDevice) {
+      setIsIosCssFullscreen((prev) => {
+        const next = !prev;
+        setIsFullscreenActive(next);
+        return next;
+      });
+      return;
+    }
+
     const target = playerContainerRef.current as (HTMLDivElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
     }) | null;
@@ -6846,7 +7021,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             .catch(() => {});
         } catch {}
       })
-      .catch(() => {});
+      .catch(() => {
+        // Fallback to CSS cinema fullscreen if browser blocks native FS
+        setIsIosCssFullscreen((prev) => {
+          const next = !prev;
+          setIsFullscreenActive(next);
+          return next;
+        });
+      });
   };
 
   const handleReloadStream = () => {
@@ -6925,6 +7107,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     downloadAbortMapRef.current[key] = controller;
     setDownloadProgressMap((prev) => ({ ...prev, [key]: 1 }));
     showHudFeedback(`📥 Saving Ep ${epNum} (${chosenQuality}) to Offline Vault...`);
+    const matchedEpForSubs = drama.episodes.find(
+      (ep) => extractNumericEp(ep.episodeNumber) === epNum && ep.audio === activeAudio
+    ) || drama.episodes.find((ep) => extractNumericEp(ep.episodeNumber) === epNum);
+    const extraSubTracks = Object.values(matchedEpForSubs?.subtitles || drama.subtitles || {})
+      .filter((t) => t && t.url && /^https?:\/\//i.test(t.url))
+      .slice(0, 8)
+      .map((t) => ({ code: t.code, label: t.label, url: t.url }));
+
     const res = await downloadEpisodeToOfflineVault({
       dramaId: drama.id,
       dramaTitle: drama.title,
@@ -6935,6 +7125,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       rawVideoUrl,
       rawAudioUrl,
       rawSubUrl,
+      extraSubTracks,
       signal: controller.signal,
       onProgress: (pct) => {
         setDownloadProgressMap((prev) => ({ ...prev, [key]: pct }));
@@ -7500,17 +7691,27 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         sanitizeHttpUrl(drama.movieDownloadLinks.q720) ||
         sanitizeHttpUrl(drama.movieDownloadLinks.q1080))
   );
+  const isFanTrackActive = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
   const hasEpisodeDownloadLinks = episodesForActiveAudio.some((ep) =>
     Boolean(
-      ep.downloadLinks &&
+      (ep.downloadLinks &&
         (sanitizeHttpUrl(ep.downloadLinks.q480) ||
           sanitizeHttpUrl(ep.downloadLinks.q720) ||
-          sanitizeHttpUrl(ep.downloadLinks.q1080))
+          sanitizeHttpUrl(ep.downloadLinks.q1080))) ||
+        (!isFanTrackActive && (sanitizeHttpUrl(ep.pixelDrainUrl) || sanitizeHttpUrl(ep.teraBoxUrl))) ||
+        sanitizeHttpUrl(ep.fileNextUrl)
     )
   );
-  const hasAnyHindiDownloadCenterData =
+  const hasMovieHostDownloads = Boolean(
     activeAudio === 'Hindi Dubbed' &&
-    (hasCompleteZipDownloads || hasEpisodeDownloadLinks || (isMovie && hasMovieDownloadLinks));
+      (sanitizeHttpUrl(drama.moviePixelDrainUrl) ||
+        sanitizeHttpUrl(drama.movieTeraBoxUrl) ||
+        sanitizeHttpUrl(drama.movieFileNextUrl))
+  );
+  const hasAnyHindiDownloadCenterData =
+    (activeAudio === 'Hindi Dubbed' &&
+      (hasCompleteZipDownloads || hasEpisodeDownloadLinks || (isMovie && (hasMovieDownloadLinks || hasMovieHostDownloads)))) ||
+    (isFanTrackActive && episodesForActiveAudio.some((ep) => Boolean(sanitizeHttpUrl(ep.fileNextUrl))));
 
   const hasHindiWatchableStreams = episodesForActiveAudio.some(
     (ep) =>
@@ -8038,12 +8239,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           if (!effectiveCaptureBypass) e.preventDefault();
         }}
         className={`drm-protected-stage afp-keep-dark bg-black relative overflow-hidden flex items-center justify-center select-none ${
-          isCinemaFocusMode
+          isIosCssFullscreen
+            ? 'fixed inset-0 z-[260] w-screen h-[100dvh] bg-black'
+            : isCinemaFocusMode
             ? 'w-full h-full bg-[#000000]'
             : isFullscreenActive
             ? 'w-full h-full aspect-video'
             : 'w-full aspect-video'
         }`}
+        style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
       >
         {/* Strict 16:9 / 21:9 Inner Stage Wrapper — locks subtitles & watermark strictly inside the active cinema frame */}
         <div
@@ -8992,6 +9196,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 controlsList="nodownload noplaybackrate noremoteplayback"
                 disablePictureInPicture
                 disableRemotePlayback
+                x-webkit-airplay="deny"
                 onContextMenu={(e) => e.preventDefault()}
                 onDragStart={(e) => e.preventDefault()}
                 preload={selectedQuality.includes('360') || selectedQuality.includes('480') ? 'metadata' : 'auto'}
@@ -9680,7 +9885,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     setIsVideoPlaying((prev) => (prev ? prev : true));
                   }
 
-                  // 1. A-B Scene Looper
+                  // 1. Track latest time for screen off/on recovery + A-B Scene Looper
+                  if (Number.isFinite(vid.currentTime) && vid.currentTime > 0) {
+                    lastPlaybackTimeRef.current = vid.currentTime;
+                  }
                   if (loopPointA !== null && loopPointB !== null && vid.currentTime >= loopPointB) {
                     vid.currentTime = loopPointA;
                     syncAudioToVideo(!vid.paused, true);
@@ -9858,6 +10066,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   backfaceVisibility: 'hidden',
                   willChange: 'transform',
                   clipPath: editTransformStyle.clipPath,
+                  WebkitTouchCallout: 'none',
+                  userSelect: 'none',
                 }}
                 className={`w-full h-full pointer-events-none select-none ${
                   isCinemaFocusMode && cinemaAspectFraming === '21:9' ? 'object-cover' : videoFitClass
@@ -9935,6 +10145,38 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   <span className="px-2.5 py-0.5 rounded-full bg-black/75 border border-white/15 text-[11px] font-black text-white tabular-nums tracking-wide shadow">
                     Loading {Math.min(100, Math.max(1, loadPercent))}%
                   </span>
+                </div>
+              )}
+
+              {/* Moving 15s Anti-Leak Watermark (locked inside active frame) */}
+              {!effectiveCaptureBypass && isStreamUnlocked && !isOffline && (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none select-none absolute z-[24] text-[10px] sm:text-[11px] font-mono font-bold text-white/25 tracking-wider px-2 py-0.5 transition-all duration-700 ${
+                    [
+                      'top-5 left-5',
+                      'top-5 right-5',
+                      'bottom-14 left-6',
+                      'bottom-14 right-6',
+                      'top-1/2 left-6',
+                      'top-1/3 right-6',
+                    ][watermarkPosIdx % 6]
+                  }`}
+                >
+                  {(activeUserEmail || 'asiaflix-member').split('@')[0]} · {(vipProfileId || 'device').slice(-6)}
+                </div>
+              )}
+
+              {/* Desktop PrintScreen Blur Shield & DevTools Detector Overlay */}
+              {(isScreenCaptureBlurred || isDevToolsShieldOpen) && !effectiveCaptureBypass && (
+                <div className="absolute inset-0 z-[45] bg-black/95 backdrop-blur-2xl flex flex-col items-center justify-center p-6 text-center gap-2">
+                  <ShieldCheck className="w-8 h-8 text-rose-500" />
+                  <p className="text-sm font-black text-white">Protected Stream</p>
+                  <p className="text-xs text-zinc-400 max-w-xs">
+                    {isDevToolsShieldOpen
+                      ? 'Close Developer Tools to resume protected playback.'
+                      : 'Screen capture protection active.'}
+                  </p>
                 </div>
               )}
 
@@ -13913,224 +14155,191 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           </div>
 
           {hasAnyHindiDownloadCenterData && (
-            <div className="flex items-center gap-2 p-1 rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl w-full sm:w-fit">
+            <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl w-full sm:w-fit">
               <button
                 type="button"
                 onClick={() => setEpisodeSectionMode('watch')}
-                className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`flex-1 sm:flex-none px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   episodeSectionMode === 'watch'
-                    ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+                    ? 'bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] text-white shadow-[0_0_16px_rgba(229,9,20,0.45)]'
                     : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
                 }`}
               >
-                <span>▶ Watch Online</span>
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Stream</span>
               </button>
               <button
                 type="button"
                 onClick={() => setEpisodeSectionMode('download')}
-                className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                className={`flex-1 sm:flex-none px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   episodeSectionMode === 'download'
-                    ? 'bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white shadow-[0_0_18px_rgba(6,182,212,0.45)]'
+                    ? 'bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] text-white shadow-[0_0_16px_rgba(229,9,20,0.45)]'
                     : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
                 }`}
               >
-                <span>📥 Download Center</span>
-                <span className="px-1.5 py-0.5 rounded-md bg-black/30 text-[9.5px] font-bold text-cyan-100">
-                  480p • 720p • 1080p
-                </span>
+                <DownloadCloud className="w-3.5 h-3.5" />
+                <span>Download</span>
               </button>
             </div>
           )}
 
-          {/* DOWNLOAD CENTER (Strictly separated from Watch Online, only under Hindi Dubbed) */}
+          {/* UNIFIED HORIZONTAL SINGLE-ROW DOWNLOAD TAB (PixelDrain, TeraBox, FileNext — NEVER TeraBox under Fan Dubbed) */}
           {episodeSectionMode === 'download' && hasAnyHindiDownloadCenterData ? (
-            <div className="space-y-3.5">
-              {/* (A) Complete Series ZIP Vault Card (Obsidian Glass) */}
-              {hasCompleteZipDownloads && drama.completeZipDownloads && (
-                <div className="rounded-2xl bg-[#090b12]/88 backdrop-blur-2xl border border-white/12 p-4 sm:p-5 space-y-3.5 shadow-[0_16px_45px_rgba(0,0,0,0.65)] transition-transform duration-200 hover:-translate-y-0.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/15 flex items-center justify-center shrink-0">
-                        <HardDrive className="w-4 h-4 text-cyan-300" />
+            <div className="space-y-2.5">
+              {(() => {
+                type DlBtn = { key: string; label: string; url: string; host: 'pixeldrain' | 'terabox' | 'filenext' | 'generic' };
+                const makeBtns = (
+                  px?: string,
+                  tb?: string,
+                  fn?: string,
+                  q1080?: string,
+                  q720?: string,
+                  q480?: string
+                ): DlBtn[] => {
+                  const list: DlBtn[] = [];
+                  const seen = new Set<string>();
+                  const pushUrl = (raw: string | undefined, forcedHost?: DlBtn['host'], customLabel?: string) => {
+                    const clean = sanitizeHttpUrl(raw);
+                    if (!clean || seen.has(clean)) return;
+                    const isTb = forcedHost === 'terabox' || isTeraBoxHostUrl(clean);
+                    // STRICT RULE: NEVER expose TeraBox under Hindi Fan Dubbed
+                    if (isTb && isFanTrackActive) return;
+                    const isFn = forcedHost === 'filenext' || isFileNextHostUrl(clean);
+                    const isPx = forcedHost === 'pixeldrain' || /pixeldrain\.|pd\./i.test(clean);
+                    const host: DlBtn['host'] = isTb ? 'terabox' : isFn ? 'filenext' : isPx ? 'pixeldrain' : 'generic';
+                    seen.add(clean);
+                    list.push({
+                      key: `${host}-${clean.slice(-12)}`,
+                      label:
+                        customLabel ||
+                        (host === 'pixeldrain'
+                          ? 'Watch / Download'
+                          : 'Download'),
+                      url: clean,
+                      host,
+                    });
+                  };
+                  pushUrl(px, 'pixeldrain', 'Watch / Download');
+                  pushUrl(q1080);
+                  pushUrl(q720);
+                  pushUrl(q480);
+                  if (!isFanTrackActive) pushUrl(tb, 'terabox', 'Download');
+                  pushUrl(fn, 'filenext', 'Download');
+                  return list;
+                };
+
+                const rows: Array<{
+                  id: string;
+                  epNum: number;
+                  badge: string;
+                  title: string;
+                  thumbUrls: Array<string | undefined>;
+                  buttons: DlBtn[];
+                }> = isMovie
+                  ? [
+                      {
+                        id: `unified-mv-${drama.id}`,
+                        epNum: 1,
+                        badge: 'FULL MOVIE',
+                        title: drama.title,
+                        thumbUrls: [drama.thumbnailUrl, drama.heroBanner2, drama.backdrop, drama.poster],
+                        buttons: makeBtns(
+                          drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl,
+                          drama.movieTeraBoxUrl || episodesForActiveAudio[0]?.teraBoxUrl,
+                          drama.movieFileNextUrl || episodesForActiveAudio[0]?.fileNextUrl,
+                          drama.movieDownloadLinks?.q1080 || drama.completeZipDownloads?.q1080,
+                          drama.movieDownloadLinks?.q720 || drama.completeZipDownloads?.q720,
+                          drama.movieDownloadLinks?.q480 || drama.completeZipDownloads?.q480
+                        ),
+                      },
+                    ].filter((r) => r.buttons.length > 0)
+                  : episodesForActiveAudio
+                      .map((ep) => {
+                        const numericEp = extractNumericEp(ep.episodeNumber);
+                        const epMeta = episodeMetaMap[numericEp];
+                        const cleanTitle =
+                          ep.title && !/^ep(isode)?\s*\d+$/i.test(ep.title.trim())
+                            ? ep.title
+                            : epMeta?.title || drama.title;
+                        const btns = makeBtns(
+                          ep.pixelDrainUrl,
+                          ep.teraBoxUrl,
+                          ep.fileNextUrl,
+                          ep.downloadLinks?.q1080,
+                          ep.downloadLinks?.q720,
+                          ep.downloadLinks?.q480
+                        );
+                        return {
+                          id: `unified-ep-${ep.id}`,
+                          epNum: numericEp,
+                          badge: `EP ${String(numericEp).padStart(2, '0')}`,
+                          title:
+                            cleanTitle !== drama.title
+                              ? `Episode ${numericEp} · ${cleanTitle}`
+                              : `Episode ${numericEp} — ${drama.title}`,
+                          thumbUrls: [
+                            ep.thumbnailUrl,
+                            epMeta?.stillUrl,
+                            drama.episodeThumbnails?.[numericEp],
+                            drama.thumbnailUrl,
+                            drama.backdrop,
+                            drama.poster,
+                          ],
+                          buttons: btns,
+                        };
+                      })
+                      .filter((r) => r.buttons.length > 0);
+
+                return rows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.08] transition-all"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-24 sm:w-28 aspect-video rounded-lg overflow-hidden bg-zinc-900 border border-white/10 shrink-0 relative">
+                        <SmartImage
+                          urls={row.thumbUrls}
+                          alt={row.title}
+                          wsrvSuffix="&w=480&output=webp&n=-1"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/85 border border-white/15 text-white text-[9px] font-black leading-none">
+                          {row.badge}
+                        </span>
                       </div>
-                      <div>
-                        <h4 className="text-sm sm:text-base font-black text-white tracking-tight">
-                          Complete Series ZIP Vault
-                        </h4>
-                        <p className="text-[11px] text-zinc-400 font-medium">
-                          All Hindi Dubbed Episodes Bundled · Direct Archive Tiers
+                      <div className="min-w-0 flex-1">
+                        <h4 className="text-xs sm:text-sm font-black text-white truncate">{row.title}</h4>
+                        <p className="text-[11px] text-emerald-400 font-semibold mt-0.5 truncate">
+                          {activeAudio} · 1080p FHD
                         </p>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-white/[0.05] border border-white/15 text-[10px] font-black text-zinc-300 uppercase tracking-wider">
-                      ZIP Bundle
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      { badge: '480p', full: '480p SD ZIP', url: drama.completeZipDownloads.q480 },
-                      { badge: '720p', full: '720p HD ZIP', url: drama.completeZipDownloads.q720 },
-                      { badge: '1080p', full: '1080p FHD ZIP', url: drama.completeZipDownloads.q1080 },
-                    ]
-                      .filter((z) => Boolean(sanitizeHttpUrl(z.url)))
-                      .map((z) => (
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                      {row.buttons.map((btn) => (
                         <button
-                          key={`zip-${z.badge}`}
+                          key={`${row.id}-${btn.key}`}
                           type="button"
-                          onClick={() => z.url && startPixelDrainVerification(z.url, 1, 'Complete Series ZIP', z.full)}
-                          className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-[#e50914] border border-white/15 hover:border-red-400/60 text-white text-xs font-black flex items-center gap-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startPixelDrainVerification(btn.url, row.epNum, row.title, '1080p FHD');
+                          }}
+                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 h-9 sm:min-h-[38px] rounded-xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:brightness-110 text-white border border-red-400/35 shadow-[0_6px_16px_rgba(229,9,20,0.4)] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all active:scale-[0.98]"
                         >
-                          <Download className="w-3.5 h-3.5 text-zinc-200" />
-                          <span className="tabular-nums">{z.badge}</span>
-                          <span className="text-[10px] font-bold text-zinc-400">ZIP</span>
+                          {btn.host === 'terabox' ? (
+                            <TeraBoxLogo className="w-4 h-4 shrink-0" />
+                          ) : btn.host === 'filenext' ? (
+                            <FileNextLogo className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <DownloadCloud className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{btn.label}</span>
                         </button>
                       ))}
+                    </div>
                   </div>
-                </div>
-              )}
-
-              {/* (B) Episode-Wise Download Cards */}
-              {!isMovie && hasEpisodeDownloadLinks && (
-                <div className="space-y-2.5">
-                  {episodesForActiveAudio
-                    .filter((ep) =>
-                      Boolean(
-                        ep.downloadLinks &&
-                          (sanitizeHttpUrl(ep.downloadLinks.q480) ||
-                            sanitizeHttpUrl(ep.downloadLinks.q720) ||
-                            sanitizeHttpUrl(ep.downloadLinks.q1080))
-                      )
-                    )
-                    .map((ep) => {
-                      const numericEp = extractNumericEp(ep.episodeNumber);
-                      const epMeta = episodeMetaMap[numericEp];
-                      const displayEpTitle =
-                        ep.title && !/^ep(isode)?\s*\d+$/i.test(ep.title.trim())
-                          ? ep.title
-                          : epMeta?.title || drama.title;
-                      const dlThumbUrl =
-                        epMeta?.stillUrl ||
-                        drama.episodeThumbnails?.[numericEp] ||
-                        ep.thumbnailUrl ||
-                        drama.backdrop ||
-                        drama.poster ||
-                        '';
-                      const dlLinks = ep.downloadLinks!;
-                      const tiers = [
-                        { label: '480p', full: '480p SD', url: sanitizeHttpUrl(dlLinks.q480) },
-                        { label: '720p', full: '720p HD', url: sanitizeHttpUrl(dlLinks.q720) },
-                        { label: '1080p', full: '1080p FHD', url: sanitizeHttpUrl(dlLinks.q1080) },
-                      ].filter((t): t is { label: string; full: string; url: string } => Boolean(t.url));
-                      const hasTeraBoxTier = tiers.some((t) =>
-                        /terabox|1024tera|teraboxapp|teraboxlink|freeterabox/i.test(t.url)
-                      );
-
-                      return (
-                        <div
-                          key={`dl-ep-${ep.id}`}
-                          className="p-3 sm:p-3.5 rounded-xl bg-[#090b12]/88 backdrop-blur-2xl border border-white/12 hover:border-white/25 flex flex-wrap items-center justify-between gap-3 transition-all duration-200 hover:-translate-y-0.5"
-                        >
-                          <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
-                            {dlThumbUrl ? (
-                              <div className="relative w-24 sm:w-28 aspect-video rounded-lg overflow-hidden bg-zinc-950 border border-white/15 shrink-0">
-                                <SmartImage
-                                  urls={[dlThumbUrl, drama.backdrop, drama.poster]}
-                                  alt={`Episode ${numericEp}`}
-                                  className="w-full h-full object-cover"
-                                />
-                                <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-zinc-100 text-[9px] font-black tabular-nums">
-                                  EP {String(numericEp).padStart(2, '0')}
-                                </span>
-                              </div>
-                            ) : null}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="px-2 py-0.5 rounded bg-white/[0.06] border border-white/15 text-zinc-200 text-[10px] font-black tabular-nums">
-                                  EP {String(numericEp).padStart(2, '0')}
-                                </span>
-                                <h4 className="text-xs sm:text-sm font-black text-white truncate">
-                                  {displayEpTitle !== drama.title
-                                    ? `Episode ${numericEp} · ${displayEpTitle}`
-                                    : `Episode ${numericEp} — ${drama.title}`}
-                                </h4>
-                                {hasTeraBoxTier && (
-                                  <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/15 text-zinc-300 text-[9px] font-bold">
-                                    Cloud Mirror
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-zinc-400 mt-0.5">
-                                Hindi Dubbed · Direct Download Tiers
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            {tiers.map((tier) => (
-                              <button
-                                key={`dl-btn-${ep.id}-${tier.label}`}
-                                type="button"
-                                onClick={() =>
-                                  startPixelDrainVerification(tier.url, numericEp, ep.title, tier.full)
-                                }
-                                className="min-w-[68px] justify-center px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-[#e50914] border border-white/15 hover:border-red-400/60 text-white text-xs font-black flex items-center gap-1.5 transition-all duration-150 cursor-pointer tabular-nums"
-                              >
-                                <Download className="w-3 h-3 text-zinc-300" />
-                                <span>{tier.label}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              )}
-
-              {/* (C) Movie Direct Download Card */}
-              {isMovie && (hasMovieDownloadLinks || hasCompleteZipDownloads) && (
-                <div className="p-4 sm:p-5 rounded-2xl bg-[#090b12]/88 backdrop-blur-2xl border border-white/12 flex flex-wrap items-center justify-between gap-3 transition-transform duration-200 hover:-translate-y-0.5">
-                  <div>
-                    <h4 className="text-sm sm:text-base font-black text-white">
-                      {drama.title} · Direct Movie Download
-                    </h4>
-                    <p className="text-xs text-zinc-400 font-medium mt-0.5">
-                      Hindi Dubbed · High-Speed Quality Tiers
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(() => {
-                      const dlObj = drama.movieDownloadLinks || drama.completeZipDownloads;
-                      if (!dlObj) return null;
-                      return [
-                        { badge: '480p', full: '480p SD', url: sanitizeHttpUrl(dlObj.q480) },
-                        { badge: '720p', full: '720p HD', url: sanitizeHttpUrl(dlObj.q720) },
-                        { badge: '1080p', full: '1080p FHD', url: sanitizeHttpUrl(dlObj.q1080) },
-                      ]
-                        .filter((t): t is { badge: string; full: string; url: string } => Boolean(t.url))
-                        .map((tier) => (
-                          <button
-                            key={`mv-dl-${tier.badge}`}
-                            type="button"
-                            onClick={() =>
-                              startPixelDrainVerification(tier.url, 1, 'Full Movie', tier.full)
-                            }
-                            className="min-w-[74px] justify-center px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-[#e50914] border border-white/15 hover:border-red-400/60 text-white text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer tabular-nums"
-                          >
-                            <Download className="w-3.5 h-3.5 text-zinc-300" />
-                            <span>{tier.badge}</span>
-                          </button>
-                        ));
-                    })()}
-                    <button
-                      type="button"
-                      onClick={() => setPendingMovieDirectDownload(true)}
-                      className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-black text-zinc-100 cursor-pointer"
-                    >
-                      Quality Picker
-                    </button>
-                  </div>
-                </div>
-              )}
+                ));
+              })()}
             </div>
           ) : !isMovie && showIndividualEpisodeCards ? (
             <div className="space-y-2.5">
@@ -14370,203 +14579,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           )}
         </section>
 
-        {/* STANDALONE "DOWNLOAD" ROW (Exact Stream HD Horizontal Layout • 1080p Only • Pure AsiaFlix Red + TeraBox Logo) */}
-        {(() => {
-          const externalDownloadVaults =
-            activeAudio !== 'Hindi Dubbed'
-              ? []
-              : isMovie
-              ? (() => {
-                  const movieDlUrl =
-                    sanitizeHttpUrl(drama.movieDownloadLinks?.q1080) ||
-                    sanitizeHttpUrl(drama.completeZipDownloads?.q1080) ||
-                    sanitizeHttpUrl(drama.moviePixelDrainUrl) ||
-                    sanitizeHttpUrl(episodesForActiveAudio[0]?.downloadLinks?.q1080) ||
-                    sanitizeHttpUrl(episodesForActiveAudio[0]?.pixelDrainUrl);
-                  if (!movieDlUrl) return [];
-                  return [
-                    {
-                      id: `vault-movie-${drama.id}`,
-                      epNum: 1,
-                      badge: 'FULL MOVIE',
-                      title: drama.title,
-                      summary: effectiveSynopsis || drama.synopsis || 'Full-length high-speed Hindi dubbed 1080p FHD download.',
-                      quality: '1080p FHD',
-                      runtimeMin: episodeMetaMap[1]?.runtimeMin,
-                      thumbUrls: [
-                        drama.thumbnailUrl,
-                        drama.heroBanner2,
-                        drama.backdrop,
-                        drama.poster,
-                      ],
-                      url: movieDlUrl,
-                      labelForVerify: 'Full Movie',
-                      isTeraBox: isTeraBoxHostUrl(movieDlUrl),
-                    },
-                  ];
-                })()
-              : (() => {
-                  const seenEp = new Set<string>();
-                  const rows: Array<{
-                    id: string;
-                    epNum: number;
-                    badge: string;
-                    title: string;
-                    summary: string;
-                    quality: string;
-                    runtimeMin?: number;
-                    thumbUrls: Array<string | undefined>;
-                    url: string;
-                    labelForVerify: string;
-                    isTeraBox: boolean;
-                  }> = [];
-                  for (const ep of episodesForActiveAudio) {
-                    const dlUrl =
-                      sanitizeHttpUrl(ep.downloadLinks?.q1080) ||
-                      sanitizeHttpUrl(ep.pixelDrainUrl);
-                    if (!dlUrl) continue;
-                    const numericEp = extractNumericEp(ep.episodeNumber);
-                    const epKey = `${ep.seasonNumber || 1}:${numericEp}`;
-                    if (seenEp.has(epKey)) continue;
-                    seenEp.add(epKey);
-                    const epMeta = episodeMetaMap[numericEp];
-                    const cleanTitle =
-                      ep.title && !/^ep(isode)?\s*\d+$/i.test(ep.title.trim())
-                        ? ep.title
-                        : epMeta?.title || drama.title;
-                    rows.push({
-                      id: `vault-${ep.id}`,
-                      epNum: numericEp,
-                      badge: `EP ${numericEp}`,
-                      title: cleanTitle,
-                      summary:
-                        epMeta?.summary ||
-                        effectiveSynopsis ||
-                        drama.synopsis ||
-                        '',
-                      quality: '1080p FHD',
-                      runtimeMin: epMeta?.runtimeMin,
-                      thumbUrls: [
-                        ep.thumbnailUrl,
-                        epMeta?.stillUrl,
-                        drama.episodeThumbnails?.[numericEp],
-                        drama.thumbnailUrl,
-                        drama.heroBanner2,
-                        drama.backdrop,
-                        drama.poster,
-                      ],
-                      url: dlUrl,
-                      labelForVerify: ep.title,
-                      isTeraBox: isTeraBoxHostUrl(dlUrl),
-                    });
-                  }
-                  return rows;
-                })();
-
-          if (externalDownloadVaults.length === 0) return null;
-
-          return (
-            <section id="detail-sec-download" className="scroll-mt-28 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
-                    <DownloadCloud className="w-4 h-4 text-[#e50914]" />
-                    <span>Download</span>
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#e50914]/20 border border-red-400/40 text-[10.5px] font-black text-rose-100 tabular-nums">
-                    {externalDownloadVaults.length} {externalDownloadVaults.length === 1 ? '1080p File' : '1080p Files'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                {externalDownloadVaults.map((vault) => {
-                  const isWatched = watchedEpisodes.includes(vault.epNum) || watchedEpisodes.includes('all');
-                  return (
-                    <div
-                      key={vault.id}
-                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.05] backdrop-blur-xl hover:bg-[#141724] border border-white/[0.08] transition-all"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <div className="shrink-0 p-0.5">
-                          {isWatched ? (
-                            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                          ) : (
-                            <DownloadCloud className="w-5 h-5 text-zinc-400" />
-                          )}
-                        </div>
-
-                        <div
-                          onClick={() => startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify, '1080p FHD')}
-                          className="w-24 sm:w-32 aspect-video rounded-lg shrink-0 relative overflow-hidden bg-zinc-900 border border-white/10 cursor-pointer"
-                        >
-                          <SmartImage
-                            urls={vault.thumbUrls}
-                            alt={vault.title}
-                            wsrvSuffix="&w=480&output=webp&n=-1"
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                            <div className="w-7 h-7 rounded-full flex items-center justify-center shadow bg-[#e50914]/90">
-                              {vault.isTeraBox ? (
-                                <TeraBoxLogo className="w-4 h-4" />
-                              ) : (
-                                <DownloadCloud className="w-3.5 h-3.5 text-white" />
-                              )}
-                            </div>
-                          </div>
-                          <span className="absolute top-1 left-1 z-10 px-1.5 py-0.5 rounded bg-black/85 border border-white/15 text-white text-[9px] font-black leading-none shadow">
-                            {vault.badge}
-                          </span>
-                        </div>
-
-                        <div className="flex-1 min-w-0 pr-2 sm:pr-4">
-                          <h4
-                            onClick={() => startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify, '1080p FHD')}
-                            className="text-xs sm:text-sm font-black text-white line-clamp-1 cursor-pointer"
-                          >
-                            {isMovie
-                              ? vault.title
-                              : vault.title !== drama.title
-                              ? `Episode ${vault.epNum} • ${vault.title}`
-                              : `Episode ${vault.epNum} — ${drama.title}`}
-                          </h4>
-                          <p className="text-[11px] text-emerald-400 font-semibold mt-0.5 truncate">
-                            Hindi Dubbed • {vault.quality}
-                            {vault.runtimeMin ? ` • ${vault.runtimeMin}m` : ''}
-                          </p>
-                          {vault.summary && (
-                            <p className="hidden sm:block max-w-full sm:max-w-[420px] md:max-w-[460px] lg:max-w-[500px] text-[11px] sm:text-xs text-zinc-400/95 leading-relaxed mt-1 whitespace-normal break-words line-clamp-2">
-                              {vault.summary}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            startPixelDrainVerification(vault.url, vault.epNum, vault.labelForVerify, '1080p FHD');
-                          }}
-                          className="flex-1 sm:flex-none justify-center px-3.5 py-2 h-10 sm:min-h-[40px] rounded-lg bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:from-[#ff1e56] hover:to-[#e50914] text-white border border-red-400/35 shadow-[0_6px_18px_rgba(229,9,20,0.45)] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
-                        >
-                          {vault.isTeraBox ? (
-                            <TeraBoxLogo className="w-4 h-4 shrink-0" />
-                          ) : (
-                            <DownloadCloud className="w-3.5 h-3.5 shrink-0" />
-                          )}
-                          <span>Download</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })()}
+        {/* Duplicated bottom #detail-sec-download removed — all downloads now live cleanly inside #detail-sec-episodes Download tab */}
 
         {/* Official OST & Music Videos (AFM) */}
         {drama.musicVideos && drama.musicVideos.length > 0 && (
@@ -14721,11 +14734,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       : pdFileIdMatch?.[1]
       ? `https://pixeldrain.net/api/file/${pdFileIdMatch[1]}`
       : verifyFlowState.targetUrl;
-    const isTeraBoxTarget = /terabox|1024tera|teraboxapp|teraboxlink|freeterabox/i.test(
-      verifyFlowState.targetUrl
-    );
+    const isTeraBoxTarget = isTeraBoxHostUrl(verifyFlowState.targetUrl);
+    const isFileNextTarget = !isTeraBoxTarget && isFileNextHostUrl(verifyFlowState.targetUrl);
     const isPixelDrainTarget =
       !isTeraBoxTarget &&
+      !isFileNextTarget &&
       (/pixeldrain\.|pd\./i.test(verifyFlowState.targetUrl) || Boolean(pdFileIdMatch?.[1]));
 
     const posterThumbUrl = activeHeroArtworkSrc || drama.poster || drama.backdrop || '';
@@ -15050,47 +15063,75 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         </p>
                       </div>
                     </div>
-                  ) : isTeraBoxTarget ? (
-                    <>
-                      <a
-                        href={verifyFlowState.targetUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:brightness-110 text-white font-black text-sm border border-cyan-300/60 shadow-[0_0_24px_rgba(6,182,212,0.45)] flex items-center justify-center gap-2"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                        <span>Open TeraBox Link →</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigator.clipboard?.writeText(verifyFlowState.targetUrl).catch(() => {});
-                          showHudFeedback('Link copied — paste on LinkPlay to watch online');
-                          try {
-                            window.open('https://linkplay.in', '_blank', 'noopener,noreferrer');
-                          } catch {}
-                        }}
-                        className="w-full py-3 px-4 rounded-xl bg-[#090b12]/88 hover:bg-emerald-500/15 border border-emerald-400/45 text-emerald-200 font-black text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-emerald-200" />
-                        <span>Watch Online (Copy &amp; Open LinkPlay)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigator.clipboard?.writeText(verifyFlowState.targetUrl).catch(() => {});
-                          setVerifyLinkCopied(true);
-                          window.setTimeout(() => setVerifyLinkCopied(false), 2500);
-                        }}
-                        className="w-full py-3 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-zinc-100 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                      >
-                        {verifyLinkCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                        <span>{verifyLinkCopied ? 'Link Copied to Clipboard' : 'Copy Link'}</span>
-                      </button>
-                    </>
+                  ) : isTeraBoxTarget || isFileNextTarget ? (
+                    (() => {
+                      const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+                      const isIos = /iPad|iPhone|iPod/i.test(ua);
+                      const isAndroid = /Android/i.test(ua);
+                      const hostName = isTeraBoxTarget ? 'TeraBox' : 'FileNext';
+                      const storeUrl = isTeraBoxTarget
+                        ? isIos
+                          ? sanitizeHttpUrl(adConfig?.teraBoxIosStoreUrl) || 'https://apps.apple.com/app/terabox-cloud-storage-space/id1509453185'
+                          : isAndroid
+                          ? sanitizeHttpUrl(adConfig?.teraBoxStoreUrl) || 'https://play.google.com/store/apps/details?id=com.dubox.drive'
+                          : sanitizeHttpUrl(adConfig?.teraBoxPcStoreUrl) || 'https://apps.microsoft.com/detail/xp8bz39v4j50xj'
+                        : isAndroid
+                        ? sanitizeHttpUrl(adConfig?.fileNextStoreUrl) || 'https://play.google.com/store/apps/details?id=in.filenext.app'
+                        : sanitizeHttpUrl(adConfig?.fileNextMacStoreUrl) || 'https://apps.apple.com/us/app/filenext-cloud-drive-player/id6819375603?mt=12';
+                      const openInExternalApp = () => {
+                        const nativeBridge = (window as unknown as { AsiaFlixNative?: { openExternalApp?: (u: string) => void } }).AsiaFlixNative;
+                        if (nativeBridge && typeof nativeBridge.openExternalApp === 'function') {
+                          nativeBridge.openExternalApp(verifyFlowState.targetUrl);
+                          return;
+                        }
+                        try {
+                          window.open(verifyFlowState.targetUrl, '_blank', 'noopener,noreferrer');
+                        } catch {}
+                      };
+                      // STRICT APP-ONLY GATEWAY: NEVER display raw URL text or Copy Link button for TeraBox/FileNext
+                      return (
+                        <div className="space-y-2.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openInExternalApp();
+                            }}
+                            className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] hover:brightness-110 text-white font-black text-sm border border-red-300/45 shadow-[0_12px_28px_rgba(229,9,20,0.45)] flex items-center justify-center gap-2 cursor-pointer transition-all"
+                          >
+                            {isTeraBoxTarget ? (
+                              <TeraBoxLogo className="w-4 h-4 shrink-0" />
+                            ) : (
+                              <FileNextLogo className="w-4 h-4 shrink-0" />
+                            )}
+                            <span>Open in {hostName} App</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const nativeBridge = (window as unknown as { AsiaFlixNative?: { openExternalApp?: (u: string) => void } }).AsiaFlixNative;
+                              if (nativeBridge && typeof nativeBridge.openExternalApp === 'function') {
+                                nativeBridge.openExternalApp(storeUrl);
+                                return;
+                              }
+                              try {
+                                window.open(storeUrl, '_blank', 'noopener,noreferrer');
+                              } catch {}
+                            }}
+                            className="w-full py-3 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-zinc-100 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                          >
+                            <Download className="w-4 h-4 text-zinc-300 shrink-0" />
+                            <span>Get {hostName} App ({isIos ? 'App Store' : isAndroid ? 'Play Store' : 'PC / Mac'})</span>
+                          </button>
+
+                          <p className="text-[11px] text-zinc-400 leading-relaxed pt-1">
+                            App-only protected transfer — opens directly inside the official {hostName} app.
+                          </p>
+                        </div>
+                      );
+                    })()
                   ) : (
                     <>
                       <a

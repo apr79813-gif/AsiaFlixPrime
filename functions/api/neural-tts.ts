@@ -82,35 +82,35 @@ async function generateSecMsGecWeb(): Promise<string> {
 
 const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
   // Indian & South Asian (native + script-matched Indian Neural voices)
-  hi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  hinglish: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  anp: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  awa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bjk: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bho: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  brx: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bns: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  hne: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  doi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  gbm: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  gon: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bgc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  hoc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  xnr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  kfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  kru: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  mag: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  mai: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  mwr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  unr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  sck: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  pah: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  pa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  raj: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  sa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  sat: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  wbr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hi: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  hinglish: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  anp: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  awa: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bfy: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bjk: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bho: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  brx: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bns: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  hne: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  doi: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  gbm: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  gon: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bgc: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  hoc: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  xnr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  kfy: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  kru: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  mag: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  mai: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  mwr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  unr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  sck: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  pah: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  pa: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  raj: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  sa: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  sat: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  wbr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
   'en-in': { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
   kha: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
   lus: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
@@ -126,7 +126,7 @@ const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
   gom: { male: 'mr-IN-ManoharNeural', female: 'mr-IN-AarohiNeural' },
   ne: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
   new: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
-  or: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  or: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
   si: { male: 'si-LK-SameeraNeural', female: 'si-LK-ThiliniNeural' },
   ta: { male: 'ta-IN-ValluvarNeural', female: 'ta-IN-PallaviNeural' },
   te: { male: 'te-IN-MohanNeural', female: 'te-IN-ShrutiNeural' },
@@ -224,6 +224,12 @@ const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
 
 const ALLOWED_NEURAL_VOICES = new Set<string>([
   ...Object.values(NEURAL_VOICE_BY_LANG).flatMap((v) => [v.male, v.female]),
+  'en-US-AvaMultilingualNeural',
+  'en-US-EmmaMultilingualNeural',
+  'en-IN-NeerjaExpressiveNeural',
+  'en-US-AndrewMultilingualNeural',
+  'en-US-BrianMultilingualNeural',
+  'mr-IN-AarohiNeural',
   'as-IN-PriyomNeural',
   'as-IN-YashicaNeural',
   'en-US-GuyNeural',
@@ -242,7 +248,7 @@ function resolveNeuralVoice(lang: string, gender: 'male' | 'female', requestedVo
   const baseLang = fullLower.split('-')[0];
   const hit = NEURAL_VOICE_BY_LANG[fullLower] || NEURAL_VOICE_BY_LANG[baseLang];
   if (hit) return gender === 'male' ? hit.male : hit.female;
-  return gender === 'male' ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
+  return gender === 'male' ? 'hi-IN-MadhurNeural' : 'en-US-AvaMultilingualNeural';
 }
 
 let edge403CooldownUntilMs = 0;
@@ -504,14 +510,25 @@ async function handleTtsRequest(request: Request): Promise<Response> {
       const edgeRes = await synthesizeEdgeCfWorker(cleanText, voice, ratePct, pitchHz);
       audioBytes = edgeRes.bytes;
       edgeStatus = edgeRes.status;
-      if ((!audioBytes || audioBytes.byteLength === 0) && edgeStatus !== 403 && voice.startsWith('as-IN-')) {
-        const backupVoice = resolvedGender === 'male' ? 'bn-IN-BashkarNeural' : 'bn-IN-TanishaaNeural';
-        const backupRes = await synthesizeEdgeCfWorker(cleanText, backupVoice, ratePct, pitchHz);
-        if (backupRes.bytes && backupRes.bytes.byteLength > 0) {
-          audioBytes = backupRes.bytes;
-          usedVoice = backupVoice;
+      if ((!audioBytes || audioBytes.byteLength === 0) && edgeStatus !== 403) {
+        const backupVoice =
+          voice.startsWith('as-IN-')
+            ? resolvedGender === 'male'
+              ? 'bn-IN-BashkarNeural'
+              : 'bn-IN-TanishaaNeural'
+            : resolvedGender === 'female' && voice === 'en-US-AvaMultilingualNeural'
+            ? 'mr-IN-AarohiNeural'
+            : resolvedGender === 'male' && voice === 'hi-IN-MadhurNeural'
+            ? 'en-US-AndrewMultilingualNeural'
+            : '';
+        if (backupVoice) {
+          const backupRes = await synthesizeEdgeCfWorker(cleanText, backupVoice, ratePct, pitchHz);
+          if (backupRes.bytes && backupRes.bytes.byteLength > 0) {
+            audioBytes = backupRes.bytes;
+            usedVoice = backupVoice;
+          }
+          edgeStatus = backupRes.status;
         }
-        edgeStatus = backupRes.status;
       }
     }
 

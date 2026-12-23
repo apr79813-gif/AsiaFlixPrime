@@ -14,7 +14,7 @@ interface ProxyEnv {
 }
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
-const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
+const STREAM_TOKEN_TTL_MS = 45 * 60 * 1000;
 const VIDEO_AUDIO_BYPASS_RE = /\.(mp4|m4v|m3u8|m3u|ts|m4s|mpd|webm|mkv|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
 const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa|sub|txt)(?:$|[?#&])/i;
 
@@ -28,7 +28,7 @@ function resolveSigningSecret(envSecret: string | undefined, hostname: string): 
   return DEV_LOCAL_SIGNING_SECRET;
 }
 const SCRAPER_UA_RE =
-  /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
+  /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack|shortcuts|backgroundshortcutrunner|apple-shortcuts|scriptable)\b/i;
 
 function getAllowedHosts(request: Request, reqUrl: URL): Set<string> {
   const hosts = new Set<string>([reqUrl.host.toLowerCase()]);
@@ -1851,28 +1851,19 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     respHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, Content-Type');
     respHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
 
+    respHeaders.set('Content-Disposition', 'inline');
+    respHeaders.set('X-Content-Type-Options', 'nosniff');
+
     if (isHlsPlaylist && context.request.method !== 'HEAD') {
       const text = await upstream.text();
       const rewritten = await rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef, secret);
       respHeaders.set('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
-      respHeaders.set('Cache-Control', 'no-store');
+      respHeaders.set('Cache-Control', 'no-store, private');
       return new Response(rewritten, { status: 200, headers: respHeaders });
     }
 
-    const isRangeOrMp4Response =
-      Boolean(rangeHeader) ||
-      upstream.status === 206 ||
-      ct.toLowerCase().includes('mp4') ||
-      parsedTarget.pathname.toLowerCase().endsWith('.mp4');
     respHeaders.set('Content-Type', ct);
-    respHeaders.set(
-      'Cache-Control',
-      isCacheableHlsChunk
-        ? 'private, max-age=3600'
-        : isRangeOrMp4Response
-          ? 'private, no-transform'
-          : 'private, max-age=300'
-    );
+    respHeaders.set('Cache-Control', 'no-store, private');
     const contentRange = upstream.headers.get('content-range');
     if (contentRange) respHeaders.set('Content-Range', contentRange);
     const contentLength = upstream.headers.get('content-length');

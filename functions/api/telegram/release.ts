@@ -72,14 +72,14 @@ interface StructuredReleaseFields {
   isPixelDrainPost?: boolean;
 }
 
-const buildSpacedSeasonEpisodeLine = (payload: StructuredReleaseFields): string => {
+const buildCompactSeasonEpisodeLine = (payload: StructuredReleaseFields): string => {
   const seasonPrefix = `S${String(payload.seasonNumber || 1).padStart(2, '0')}`;
   const rawRange = (payload.episodeRangeLabel || '').trim();
   const rawEp = String(payload.episodeNumber ?? '').trim();
   const combined = `${rawRange} ${rawEp}`.toLowerCase();
 
   if (payload.isMovie || combined.includes('movie')) {
-    return 'F u l l   M o v i e  ·  1 0 8 0 p';
+    return 'Full Movie · 1080p HD';
   }
   const isComplete =
     Boolean(payload.isCompleteSeries) ||
@@ -89,23 +89,23 @@ const buildSpacedSeasonEpisodeLine = (payload: StructuredReleaseFields): string 
       Number(payload.episodeNumber) >= Number(payload.totalEpisodesCount) &&
       Number(payload.totalEpisodesCount) > 1);
   if (isComplete) {
-    return `${seasonPrefix} · C o m p l e t e   S e r i e s`;
+    return `${seasonPrefix} · Complete Series`;
   }
 
   const rangeMatch = (rawRange || rawEp).match(/(\d+)\s*[-–to]+\s*(\d+)/i);
   if (rangeMatch) {
     const startPad = String(parseInt(rangeMatch[1], 10)).padStart(2, '0');
     const endPad = String(parseInt(rangeMatch[2], 10)).padStart(2, '0');
-    return `${seasonPrefix} · E p i s o d e  ${startPad} - ${endPad}`;
+    return `${seasonPrefix} · Episodes ${startPad}–${endPad}`;
   }
 
   const singleMatch = (rawRange || rawEp).match(/(\d+)/);
   if (singleMatch) {
     const pad = String(parseInt(singleMatch[1], 10)).padStart(2, '0');
-    return `${seasonPrefix} · E p i s o d e  ${pad}`;
+    return `${seasonPrefix} · Episode ${pad}`;
   }
 
-  return `${seasonPrefix} · N o w   S t r e a m i n g`;
+  return `${seasonPrefix} · Now Streaming`;
 };
 
 const INVALID_CAST_PLACEHOLDERS = new Set([
@@ -270,9 +270,8 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
   caption: string;
   replyMarkup: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
 } => {
-
-  const spacedTitleWithYear = buildSpacedTelegramTitle(payload.title || 'AsiaFlix Prime', payload.releaseYear);
-  const spacedSeasonEpisodeLine = buildSpacedSeasonEpisodeLine(payload);
+  const titleWithYear = formatTitleWithUniqueYear(payload.title || 'AsiaFlix Prime', payload.releaseYear);
+  const seasonEpisodeLine = buildCompactSeasonEpisodeLine(payload);
   const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
   const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
 
@@ -284,75 +283,40 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
   const watchInAppUrl = buildCanonicalWatchInAppUrl(payload);
   const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
   const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
-  const vipGroupUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
-  const bottomCredit = stripRawMediaUrls(payload.bottomCredit) || 'AsiaFlix Prime ✦';
+  const bottomCredit = stripRawMediaUrls(payload.bottomCredit) || 'AsiaFlix Prime';
 
   const isPixelDrainPost = Boolean(payload.isPixelDrainPost);
 
-  const caption = isPixelDrainPost
-    ? [
-        `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
-        `\u2003\u2003${escapeTelegramHtml(spacedSeasonEpisodeLine)}`,
-        '',
-        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
-        '',
-        `🔊 ${escapeTelegramHtml(audioLabel)} • 720p / 1080p HD`,
-        ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
-        `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
-        `👥 ${escapeTelegramHtml(top2CastNames)}`,
-        `🔥 Direct Chrome Watch &amp; High-Speed Download`,
-        `🛡️ 3-Step Quick Verify Access → Instant Chrome Link`,
-        '',
-        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
-        '',
-        `🔥 <a href="${escapeTelegramHtml(watchInAppUrl)}">WATCH / DOWNLOAD IN CHROME (${isMoviePost ? 'FULL MOVIE' : 'HD LINK'})</a>`,
-        '',
-        `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
-        '',
-        `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Public Channel (${OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</a> • 🛡️ <a href="${escapeTelegramHtml(vipGroupUrl)}">Backup Channel</a>`,
-        '',
-        escapeTelegramHtml(bottomCredit),
-      ].join('\n')
-    : [
-        `🎬 ${escapeTelegramHtml(spacedTitleWithYear)}`,
-        `\u2003\u2003${escapeTelegramHtml(spacedSeasonEpisodeLine)}`,
-        '',
-        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
-        '',
-        `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
-        ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
-        `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
-        `👥 ${escapeTelegramHtml(top2CastNames)}`,
-        '',
-        '-_--_--_--_--_--_--_--_--_--_--_--_--_-',
-        '',
-        `▶️ <a href="${escapeTelegramHtml(watchInAppUrl)}">${isMoviePost ? 'WATCH FULL MOVIE IN APP' : 'WATCH EPISODE IN APP'}</a>`,
-        '',
-        `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
-        '',
-        `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Public Channel (${OFFICIAL_TELEGRAM_CHANNEL_HANDLE})</a> • 🛡️ <a href="${escapeTelegramHtml(vipGroupUrl)}">Backup Channel</a>`,
-        '',
-        escapeTelegramHtml(bottomCredit),
-      ].join('\n');
+  const caption = [
+    `<b>🎬 ${escapeTelegramHtml(titleWithYear)}</b>`,
+    `<b>${escapeTelegramHtml(seasonEpisodeLine)}</b>`,
+    '',
+    `🔊 <b>${escapeTelegramHtml(audioLabel)}</b> • 1080p HD`,
+    ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
+    `⭐ ${escapeTelegramHtml(rawRatingStr)}/10 • ${escapeTelegramHtml(ageRating)} • ${escapeTelegramHtml(top2CastNames)}`,
+    isPixelDrainPost ? `⚡ High-Speed Download &amp; In-App Stream Ready` : `✨ Now Streaming in AsiaFlix Prime App`,
+    '',
+    `<i>${escapeTelegramHtml(bottomCredit)}</i>`,
+  ].join('\n');
 
-  const replyMarkup = isPixelDrainPost
-    ? {
-        inline_keyboard: [
-          [{ text: '🔥 Watch / Download HD', url: watchInAppUrl }],
-          [
-            { text: '📲 Install App', url: installUrl },
-            { text: '📢 Official Channel', url: channelUrl },
-          ],
-        ],
-      }
-    : {
-        inline_keyboard: [
-          [
-            { text: '📲 Install App', url: installUrl },
-            { text: '📢 Official Channel', url: channelUrl },
-          ],
-        ],
-      };
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        {
+          text: isPixelDrainPost
+            ? '🔥 Watch / Download HD'
+            : isMoviePost
+            ? '▶️ Watch Full Movie in App'
+            : '▶️ Watch Episodes in App',
+          url: watchInAppUrl,
+        },
+      ],
+      [
+        { text: '📲 Install App', url: installUrl },
+        { text: '📢 Official Channel', url: channelUrl },
+      ],
+    ],
+  };
 
   return { caption, replyMarkup };
 };

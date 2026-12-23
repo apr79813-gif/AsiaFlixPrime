@@ -587,6 +587,13 @@ export interface AdConfig {
   smartClickAdCooldownSec?: number;
   smartClickAdMaxPerSession?: number;
   popunderGlobalMode?: boolean;
+  teraBoxStoreUrl?: string;
+  teraBoxIosStoreUrl?: string;
+  teraBoxPcStoreUrl?: string;
+  fileNextStoreUrl?: string;
+  fileNextMacStoreUrl?: string;
+  allowIosWebApp?: boolean;
+  allowDesktopApp?: boolean;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -630,6 +637,13 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   smartClickAdCooldownSec: 120,
   smartClickAdMaxPerSession: 8,
   popunderGlobalMode: false,
+  teraBoxStoreUrl: 'https://play.google.com/store/apps/details?id=com.dubox.drive',
+  teraBoxIosStoreUrl: 'https://apps.apple.com/app/terabox-cloud-storage-space/id1509453185',
+  teraBoxPcStoreUrl: 'https://apps.microsoft.com/detail/xp8bz39v4j50xj',
+  fileNextStoreUrl: 'https://play.google.com/store/apps/details?id=in.filenext.app',
+  fileNextMacStoreUrl: 'https://apps.apple.com/us/app/filenext-cloud-drive-player/id6819375603?mt=12',
+  allowIosWebApp: true,
+  allowDesktopApp: true,
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -816,6 +830,18 @@ function normalizeAdConfig(raw: any): AdConfig {
     smartClickAdMaxPerSession: safeSmartClickAdMaxPerSession,
     popunderGlobalMode:
       raw.popunderGlobalMode !== undefined ? Boolean(raw.popunderGlobalMode) : false,
+    teraBoxStoreUrl:
+      sanitizeHttpUrl(raw.teraBoxStoreUrl) || DEFAULT_AD_CONFIG.teraBoxStoreUrl,
+    teraBoxIosStoreUrl:
+      sanitizeHttpUrl(raw.teraBoxIosStoreUrl) || DEFAULT_AD_CONFIG.teraBoxIosStoreUrl,
+    teraBoxPcStoreUrl:
+      sanitizeHttpUrl(raw.teraBoxPcStoreUrl) || DEFAULT_AD_CONFIG.teraBoxPcStoreUrl,
+    fileNextStoreUrl:
+      sanitizeHttpUrl(raw.fileNextStoreUrl) || DEFAULT_AD_CONFIG.fileNextStoreUrl,
+    fileNextMacStoreUrl:
+      sanitizeHttpUrl(raw.fileNextMacStoreUrl) || DEFAULT_AD_CONFIG.fileNextMacStoreUrl,
+    allowIosWebApp: raw.allowIosWebApp !== undefined ? Boolean(raw.allowIosWebApp) : true,
+    allowDesktopApp: raw.allowDesktopApp !== undefined ? Boolean(raw.allowDesktopApp) : true,
   };
 }
 
@@ -2523,5 +2549,301 @@ export async function fetchUserActivityHistoryFromSupabase(
     };
   }
 }
+
+// ============================================================================
+// STRICT 2-DEVICE SESSION LOCK (MAX 1 PHONE + 1 LAPTOP)
+// Stored inside existing `release_notifications` table via __USER_DEVICE_LOCK__:<email>
+// ============================================================================
+export const DEVICE_LOCK_HEADING_PREFIX = '__USER_DEVICE_LOCK__:';
+export const DEVICE_UID_STORAGE_KEY = 'asiaflix_device_uid_v1';
+
+let memoryDeviceUidFallback = '';
+
+export interface DeviceSlotInfo {
+  deviceUid: string;
+  label: string;
+  updatedAt: string;
+}
+
+export interface UserDeviceLockPayload {
+  mobile?: DeviceSlotInfo | null;
+  desktop?: DeviceSlotInfo | null;
+}
+
+function normalizeLockEmail(email?: string | null): string {
+  return (email || '').trim().toLowerCase();
+}
+
+export function getOrCreateDeviceUid(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_UID_STORAGE_KEY);
+    if (existing && existing.trim().length >= 8) {
+      return existing.trim();
+    }
+  } catch {
+    // Restricted WebView fallback
+  }
+  if (memoryDeviceUidFallback) return memoryDeviceUidFallback;
+
+  let generated = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      generated = `af_${crypto.randomUUID().replace(/-/g, '')}`;
+    }
+  } catch {
+    // ignore
+  }
+  if (!generated) {
+    generated = `af_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+  }
+  memoryDeviceUidFallback = generated;
+  try {
+    localStorage.setItem(DEVICE_UID_STORAGE_KEY, generated);
+  } catch {
+    // keep memory fallback
+  }
+  return generated;
+}
+
+export function getCurrentDeviceSlotType(): 'mobile' | 'desktop' {
+  if (typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent || '';
+  const hasNativeApk = typeof window !== 'undefined' && Boolean((window as any).AsiaFlixNative);
+  if (hasNativeApk) return 'mobile';
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua)) {
+    return 'mobile';
+  }
+  const isTouchMac =
+    /Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1;
+  if (isTouchMac) return 'mobile';
+  return 'desktop';
+}
+
+export function getCurrentDeviceLabel(): string {
+  if (typeof navigator === 'undefined') return 'Device';
+  const ua = navigator.userAgent || '';
+  const hasNativeApk = typeof window !== 'undefined' && Boolean((window as any).AsiaFlixNative);
+  if (hasNativeApk) return 'AsiaFlix Android App';
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/iPad/i.test(ua)) return 'iPad';
+  if (/Android/i.test(ua)) return 'Android Phone';
+  if (/Windows/i.test(ua)) return 'Windows Laptop/PC';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac';
+  if (/Linux/i.test(ua)) return 'Linux PC';
+  if (/CrOS/i.test(ua)) return 'Chromebook';
+  return getCurrentDeviceSlotType() === 'mobile' ? 'Mobile Device' : 'Desktop Browser';
+}
+
+function getDeviceLockHeading(email: string): string {
+  return `${DEVICE_LOCK_HEADING_PREFIX}${normalizeLockEmail(email)}`;
+}
+
+function parseDeviceLockJson(raw?: string | null): UserDeviceLockPayload {
+  if (!raw || typeof raw !== 'string') return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: UserDeviceLockPayload = {};
+    if (parsed.mobile && typeof parsed.mobile === 'object' && typeof parsed.mobile.deviceUid === 'string') {
+      out.mobile = {
+        deviceUid: String(parsed.mobile.deviceUid).trim(),
+        label: String(parsed.mobile.label || 'Phone').slice(0, 80),
+        updatedAt: String(parsed.mobile.updatedAt || new Date().toISOString()),
+      };
+    }
+    if (parsed.desktop && typeof parsed.desktop === 'object' && typeof parsed.desktop.deviceUid === 'string') {
+      out.desktop = {
+        deviceUid: String(parsed.desktop.deviceUid).trim(),
+        label: String(parsed.desktop.label || 'Laptop').slice(0, 80),
+        updatedAt: String(parsed.desktop.updatedAt || new Date().toISOString()),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function fetchUserDeviceLock(email: string): Promise<{
+  id: string | null;
+  lock: UserDeviceLockPayload;
+  error?: string;
+}> {
+  const cleanEmail = normalizeLockEmail(email);
+  if (!cleanEmail) return { id: null, lock: {} };
+  try {
+    const { data, error } = await supabase
+      .from('release_notifications')
+      .select('id, heading, message')
+      .eq('heading', getDeviceLockHeading(cleanEmail))
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    if (error) {
+      return { id: null, lock: {}, error: error.message };
+    }
+    if (data && data.length > 0) {
+      return {
+        id: String(data[0].id || '') || null,
+        lock: parseDeviceLockJson(data[0].message),
+      };
+    }
+    return { id: null, lock: {} };
+  } catch (err: any) {
+    return { id: null, lock: {}, error: err?.message || 'Device lock check failed' };
+  }
+}
+
+async function writeUserDeviceLock(
+  email: string,
+  existingRowId: string | null,
+  payload: UserDeviceLockPayload
+): Promise<{ success: boolean; error?: string }> {
+  const cleanEmail = normalizeLockEmail(email);
+  if (!cleanEmail) return { success: false, error: 'Missing email' };
+  const heading = getDeviceLockHeading(cleanEmail);
+  const message = JSON.stringify(payload);
+  const nowIso = new Date().toISOString();
+  try {
+    if (existingRowId) {
+      const { error } = await supabase
+        .from('release_notifications')
+        .update({
+          message,
+          is_published: false,
+          published_at: nowIso,
+        })
+        .eq('id', existingRowId);
+      if (error) return { success: false, error: error.message };
+      return { success: true };
+    }
+    const { error } = await supabase.from('release_notifications').insert({
+      heading,
+      message,
+      is_published: false,
+      published_at: nowIso,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to save device lock' };
+  }
+}
+
+export async function claimOrCheckUserDeviceSlot(
+  email: string,
+  options?: { forceTakeover?: boolean; checkOnly?: boolean }
+): Promise<{
+  allowed: boolean;
+  exempt?: boolean;
+  slot: 'mobile' | 'desktop';
+  currentDeviceUid: string;
+  conflict?: DeviceSlotInfo | null;
+  lock: UserDeviceLockPayload;
+  reason?: 'limit' | 'evicted';
+}> {
+  const cleanEmail = normalizeLockEmail(email);
+  const slot = getCurrentDeviceSlotType();
+  const currentDeviceUid = getOrCreateDeviceUid();
+
+  // Verified Owner account is always exempt from the 2-device lock
+  if (!cleanEmail || isOwnerAdminEmail(cleanEmail)) {
+    return { allowed: true, exempt: true, slot, currentDeviceUid, lock: {} };
+  }
+
+  const { id: rowId, lock, error } = await fetchUserDeviceLock(cleanEmail);
+  // Fail-open gracefully on transient network outages so users aren't falsely locked out offline
+  if (error) {
+    return { allowed: true, slot, currentDeviceUid, lock };
+  }
+
+  const slotHolder = lock[slot] || null;
+  const nowIso = new Date().toISOString();
+  const thisDeviceInfo: DeviceSlotInfo = {
+    deviceUid: currentDeviceUid,
+    label: getCurrentDeviceLabel(),
+    updatedAt: nowIso,
+  };
+
+  if (options?.checkOnly) {
+    if (slotHolder && slotHolder.deviceUid && slotHolder.deviceUid !== currentDeviceUid) {
+      return {
+        allowed: false,
+        slot,
+        currentDeviceUid,
+        conflict: slotHolder,
+        lock,
+        reason: 'evicted',
+      };
+    }
+    return { allowed: true, slot, currentDeviceUid, lock };
+  }
+
+  // Slot is occupied by another device
+  if (slotHolder && slotHolder.deviceUid && slotHolder.deviceUid !== currentDeviceUid) {
+    if (!options?.forceTakeover) {
+      return {
+        allowed: false,
+        slot,
+        currentDeviceUid,
+        conflict: slotHolder,
+        lock,
+        reason: 'limit',
+      };
+    }
+    // Force takeover: replace old device in this slot
+    const nextLock: UserDeviceLockPayload = {
+      ...lock,
+      [slot]: thisDeviceInfo,
+    };
+    await writeUserDeviceLock(cleanEmail, rowId, nextLock);
+    return { allowed: true, slot, currentDeviceUid, lock: nextLock };
+  }
+
+  // Slot is empty or already belongs to this device -> claim / heartbeat refresh
+  const nextLock: UserDeviceLockPayload = {
+    ...lock,
+    [slot]: thisDeviceInfo,
+  };
+  await writeUserDeviceLock(cleanEmail, rowId, nextLock);
+  return { allowed: true, slot, currentDeviceUid, lock: nextLock };
+}
+
+export async function releaseUserDeviceSlot(email: string): Promise<boolean> {
+  const cleanEmail = normalizeLockEmail(email);
+  if (!cleanEmail || isOwnerAdminEmail(cleanEmail)) return true;
+  const slot = getCurrentDeviceSlotType();
+  const currentDeviceUid = getOrCreateDeviceUid();
+  try {
+    const { id: rowId, lock, error } = await fetchUserDeviceLock(cleanEmail);
+    if (error || !rowId) return true;
+    const holder = lock[slot];
+    if (!holder || holder.deviceUid !== currentDeviceUid) {
+      return true;
+    }
+    const nextLock: UserDeviceLockPayload = { ...lock, [slot]: null };
+    const saved = await writeUserDeviceLock(cleanEmail, rowId, nextLock);
+    return saved.success;
+  } catch {
+    return false;
+  }
+}
+
+export async function resetAllUserDeviceSlots(
+  email: string
+): Promise<{ success: boolean; error?: string }> {
+  const cleanEmail = normalizeLockEmail(email);
+  if (!cleanEmail) return { success: false, error: 'Missing user email' };
+  try {
+    const { id: rowId, error } = await fetchUserDeviceLock(cleanEmail);
+    if (error) return { success: false, error };
+    if (!rowId) return { success: true };
+    const emptyLock: UserDeviceLockPayload = { mobile: null, desktop: null };
+    return await writeUserDeviceLock(cleanEmail, rowId, emptyLock);
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to reset device slots' };
+  }
+}
+
 
 

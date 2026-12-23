@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Headphones, Send } from 'lucide-react';
+import { X, Headphones, Send, Shield, Video } from 'lucide-react';
 import { SupportTicket, TelegramBotSettings } from '../types/drama';
 import {
   CHAT_SUPPORT_BOT_NAME,
@@ -30,6 +30,78 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
   const [submitted, setSubmitted] = useState(false);
   const [sentDirectlyToApi, setSentDirectlyToApi] = useState(false);
   const [fallbackTelegramUrl, setFallbackTelegramUrl] = useState('');
+  const [captureQuota, setCaptureQuota] = useState<{
+    screenshotsUsed: number;
+    recordingSecondsUsed: number;
+    bugReportActive: boolean;
+  } | null>(null);
+
+  const hasNativeQuotaBridge =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).AsiaFlixNative?.getCaptureQuotaJson);
+
+  useEffect(() => {
+    if (!isOpen || !hasNativeQuotaBridge) return;
+    const readQuota = () => {
+      try {
+        const raw = (window as any).AsiaFlixNative?.getCaptureQuotaJson?.();
+        if (!raw) return;
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === 'object') {
+          setCaptureQuota({
+            screenshotsUsed: Math.max(0, Math.min(10, Math.floor(Number(parsed.screenshotsUsed) || 0))),
+            recordingSecondsUsed: Math.max(
+              0,
+              Math.min(600, Math.floor(Number(parsed.recordingSecondsUsed) || 0))
+            ),
+            bugReportActive: Boolean(parsed.bugReportActive ?? parsed.isBugReportMode),
+          });
+        }
+      } catch {}
+    };
+    readQuota();
+    const onQuotaEvt = (evt: Event) => {
+      try {
+        const d = (evt as CustomEvent<any>)?.detail;
+        if (d && typeof d === 'object') {
+          setCaptureQuota((prev) => ({
+            screenshotsUsed: Math.max(
+              0,
+              Math.min(10, Math.floor(Number(d.screenshotsUsed ?? prev?.screenshotsUsed) || 0))
+            ),
+            recordingSecondsUsed: Math.max(
+              0,
+              Math.min(
+                600,
+                Math.floor(Number(d.recordingSecondsUsed ?? prev?.recordingSecondsUsed) || 0)
+              )
+            ),
+            bugReportActive: Boolean(d.bugReportActive ?? d.isBugReportMode ?? prev?.bugReportActive),
+          }));
+        } else {
+          readQuota();
+        }
+      } catch {}
+    };
+    window.addEventListener('asiaflix:capture-quota', onQuotaEvt);
+    return () => {
+      window.removeEventListener('asiaflix:capture-quota', onQuotaEvt);
+    };
+  }, [isOpen, hasNativeQuotaBridge]);
+
+  const handleToggleBugReportMode = () => {
+    try {
+      const bridge = (window as any).AsiaFlixNative;
+      if (!bridge) return;
+      if (captureQuota?.bugReportActive) {
+        bridge.stopBugReportMode?.();
+        setCaptureQuota((prev) => (prev ? { ...prev, bugReportActive: false } : prev));
+      } else {
+        bridge.startBugReportMode?.();
+        setCaptureQuota((prev) => (prev ? { ...prev, bugReportActive: true } : prev));
+      }
+    } catch {}
+  };
 
   if (!isOpen) return null;
 
@@ -124,6 +196,57 @@ export const SupportDeskModal: React.FC<SupportDeskModalProps> = ({
             </p>
           </div>
         </div>
+
+        {hasNativeQuotaBridge && captureQuota && (() => {
+          const screenshotsLeft = Math.max(0, 10 - captureQuota.screenshotsUsed);
+          const recLeftSec = Math.max(0, 600 - captureQuota.recordingSecondsUsed);
+          const recLeftMin = Math.floor(recLeftSec / 60);
+          const recLeftRem = recLeftSec % 60;
+          return (
+            <div className="mb-4 rounded-xl bg-white/[0.04] border border-white/10 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-black text-zinc-200">
+                  <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Device Quota</span>
+                </div>
+                {captureQuota.bugReportActive && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-[9px] font-black text-rose-200">
+                    Recording Mode ON
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded-lg bg-black/30 border border-white/5 px-2.5 py-1.5">
+                  <p className="text-[10px] text-zinc-400">Screenshots Left</p>
+                  <p className="font-black text-white">{screenshotsLeft}/10</p>
+                </div>
+                <div className="rounded-lg bg-black/30 border border-white/5 px-2.5 py-1.5">
+                  <p className="text-[10px] text-zinc-400">Screen Recording Left</p>
+                  <p className="font-black text-white">
+                    {recLeftMin}m {recLeftRem}s / 10m
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleBugReportMode}
+                disabled={recLeftSec <= 0 && !captureQuota.bugReportActive}
+                className={`w-full py-2 px-3 rounded-xl text-[11px] font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 ${
+                  captureQuota.bugReportActive
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200'
+                }`}
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>
+                  {captureQuota.bugReportActive
+                    ? 'Stop Bug Report Recording'
+                    : 'Enable Bug Report Recording (Max 10 min)'}
+                </span>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Tab switch */}
         <div className="flex border-b border-white/10 mb-5">

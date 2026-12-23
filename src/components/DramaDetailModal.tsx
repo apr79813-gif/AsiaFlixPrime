@@ -3252,6 +3252,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   }, []);
 
   useEffect(() => {
+    try {
+      (window as any).AsiaFlixNative?.setVideoPlaying?.(Boolean(isVideoPlaying));
+    } catch {}
+    return () => {
+      try {
+        (window as any).AsiaFlixNative?.setVideoPlaying?.(false);
+      } catch {}
+    };
+  }, [isVideoPlaying]);
+
+  useEffect(() => {
     const masks = activeEditProfile?.watermarkRemovalMasks;
     if (!masks || masks.length === 0 || !isStreamUnlocked) {
       if (delogoCanvasRef.current) {

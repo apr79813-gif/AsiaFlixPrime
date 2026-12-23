@@ -806,9 +806,8 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
           100% { transform: rotate(0deg) scale(0.96); }
         }
         @keyframes afpAppSplashLogoPop {
-          0% { opacity: 0; transform: perspective(900px) scale(0.68) rotateY(-14deg); }
-          55% { opacity: 1; transform: perspective(900px) scale(1.06) rotateY(4deg); }
-          100% { opacity: 1; transform: perspective(900px) scale(1) rotateY(0deg); }
+          0% { opacity: 0; transform: scale(0.95); }
+          100% { opacity: 1; transform: scale(1); }
         }
         @keyframes afpAppSplashLightSweep {
           0% { transform: translateX(-160%) skewX(-24deg); opacity: 0; }
@@ -869,7 +868,7 @@ export const AppLaunchSplash: React.FC<AppLaunchSplashProps> = ({
 
       {/* Multi-Stage Transparent Logo & Concentric Spinning Orbital Rings */}
       <div
-        style={{ animation: 'afpAppSplashLogoPop 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
+        style={{ animation: 'afpAppSplashLogoPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
         className="relative flex flex-col items-center justify-center gap-4"
       >
         <div className="relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center bg-transparent border-0 shadow-none">

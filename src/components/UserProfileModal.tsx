@@ -137,6 +137,7 @@ import {
   CoAdminAccount,
   getLocalCoAdmins,
   fetchCoAdminsFromSupabase,
+  checkAndRecordDailyDeviceSignup,
 } from '../services/supabaseService';
 
 export const VIP_PROFILE_STORAGE_KEY = 'asiaflix_vip_profile';
@@ -1573,6 +1574,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       return;
     }
 
+    try {
+      const signupQuota = await checkAndRecordDailyDeviceSignup(cleanEmail);
+      if (!signupQuota.allowed) {
+        setAuthError(
+          signupQuota.error ||
+            'Daily device account limit (2/2) reached. Please sign in to an existing account or try tomorrow.'
+        );
+        return;
+      }
+    } catch {
+      // Fail-safe so restricted browsers never crash
+    }
+
     const fullName = `${cleanFirst} ${cleanLast}`.trim();
     const salt = generateSaltHex();
     const passwordHash = await hashPasswordSalted(cleanPassword, salt);
@@ -1930,6 +1944,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    const active = Boolean(offlinePlayerState && offlineIsPlaying);
+    try {
+      (window as any).AsiaFlixNative?.setVideoPlaying?.(active);
+    } catch {}
+    return () => {
+      try {
+        (window as any).AsiaFlixNative?.setVideoPlaying?.(false);
+      } catch {}
+    };
+  }, [offlinePlayerState, offlineIsPlaying]);
 
   const handlePlayOfflineVaultItem = async (item: OfflineVaultItem) => {
     const videoUrl = await resolveOfflineCachedStream(item.cachedVideoUrl);
@@ -2412,6 +2438,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-3">
                     {authMode === 'signup' && (
                       <>
+                        <div className="flex justify-center">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/25 text-[10px] font-bold text-amber-200">
+                            Device Daily Limit: Max 2 new accounts / day
+                          </span>
+                        </div>
                         <div className="flex items-center gap-3 py-0.5">
                           <button
                             type="button"
@@ -2733,6 +2764,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-3">
               {authMode === 'signup' && (
                 <>
+                  <div className="flex justify-center">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/25 text-[10px] font-bold text-amber-200">
+                      Device Daily Limit: Max 2 new accounts / day
+                    </span>
+                  </div>
                   <div className="flex flex-col items-center gap-1.5 py-1">
                     <button
                       type="button"

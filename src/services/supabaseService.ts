@@ -2576,6 +2576,18 @@ function normalizeLockEmail(email?: string | null): string {
 
 export function getOrCreateDeviceUid(): string {
   try {
+    if (typeof window !== 'undefined') {
+      const nativeHwId =
+        (window as any).AsiaFlixNative?.getHardwareDeviceId?.() ||
+        (window as any).__ASIAFLIX_DEVICE_ID__;
+      if (typeof nativeHwId === 'string' && nativeHwId.trim().length >= 8) {
+        return nativeHwId.trim();
+      }
+    }
+  } catch {
+    // Native bridge unavailable
+  }
+  try {
     const existing = localStorage.getItem(DEVICE_UID_STORAGE_KEY);
     if (existing && existing.trim().length >= 8) {
       return existing.trim();
@@ -2845,5 +2857,344 @@ export async function resetAllUserDeviceSlots(
   }
 }
 
+// ============================================================================
+// CLOUD DEVICE QUOTA & DAILY 2-ACCOUNT SIGNUP LIMIT
+// Stored inside existing `release_notifications` table via __DEVICE_QUOTA__:<deviceId>
+// ============================================================================
+export const DEVICE_QUOTA_HEADING_PREFIX = '__DEVICE_QUOTA__:';
+export const DEVICE_QUOTA_CACHE_KEY = 'asiaflix_device_quota_cache_v1';
+export const MAX_DAILY_SIGNUPS_PER_DEVICE = 2;
 
+export interface DeviceQuotaRecord {
+  deviceId: string;
+  screenshotsUsed: number;
+  recordingSecondsUsed: number;
+  signupDateIst: string;
+  signupEmailsToday: string[];
+  updatedAt: number;
+}
 
+export function getTodayIstDateKey(): string {
+  try {
+    const istMs = Date.now() + 5.5 * 3600 * 1000;
+    return new Date(istMs).toISOString().slice(0, 10);
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function clampInt(val: unknown, min: number, max: number): number {
+  const n = Math.floor(Number(val));
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeEmailList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const e = typeof item === 'string' ? item.trim().toLowerCase() : '';
+    if (e && e.includes('@') && !seen.has(e)) {
+      seen.add(e);
+      out.push(e);
+    }
+  }
+  return out;
+}
+
+function readLocalDeviceQuotaCache(deviceId: string): DeviceQuotaRecord | null {
+  try {
+    const raw = localStorage.getItem(DEVICE_QUOTA_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.deviceId && String(parsed.deviceId).trim() !== deviceId) {
+      return null;
+    }
+    const todayIst = getTodayIstDateKey();
+    const signupDateIst = typeof parsed.signupDateIst === 'string' ? parsed.signupDateIst.trim() : todayIst;
+    return {
+      deviceId,
+      screenshotsUsed: clampInt(parsed.screenshotsUsed, 0, 10),
+      recordingSecondsUsed: clampInt(parsed.recordingSecondsUsed, 0, 600),
+      signupDateIst: todayIst,
+      signupEmailsToday: signupDateIst === todayIst ? sanitizeEmailList(parsed.signupEmailsToday) : [],
+      updatedAt: Number(parsed.updatedAt) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalDeviceQuotaCache(rec: DeviceQuotaRecord): void {
+  try {
+    localStorage.setItem(DEVICE_QUOTA_CACHE_KEY, JSON.stringify(rec));
+  } catch {
+    // Restricted storage fallback
+  }
+}
+
+function parseCloudDeviceQuotaJson(raw: string | null | undefined, deviceId: string): DeviceQuotaRecord | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const todayIst = getTodayIstDateKey();
+    const signupDateIst = typeof parsed.signupDateIst === 'string' ? parsed.signupDateIst.trim() : '';
+    return {
+      deviceId,
+      screenshotsUsed: clampInt(parsed.screenshotsUsed, 0, 10),
+      recordingSecondsUsed: clampInt(parsed.recordingSecondsUsed, 0, 600),
+      signupDateIst: todayIst,
+      signupEmailsToday: signupDateIst === todayIst ? sanitizeEmailList(parsed.signupEmailsToday) : [],
+      updatedAt: Number(parsed.updatedAt) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function mergeQuotaRecords(
+  deviceId: string,
+  localRec: DeviceQuotaRecord | null,
+  cloudRec: DeviceQuotaRecord | null
+): DeviceQuotaRecord {
+  const todayIst = getTodayIstDateKey();
+  const emails = sanitizeEmailList([
+    ...(localRec && localRec.signupDateIst === todayIst ? localRec.signupEmailsToday : []),
+    ...(cloudRec && cloudRec.signupDateIst === todayIst ? cloudRec.signupEmailsToday : []),
+  ]);
+  return {
+    deviceId,
+    screenshotsUsed: clampInt(
+      Math.max(localRec?.screenshotsUsed || 0, cloudRec?.screenshotsUsed || 0),
+      0,
+      10
+    ),
+    recordingSecondsUsed: clampInt(
+      Math.max(localRec?.recordingSecondsUsed || 0, cloudRec?.recordingSecondsUsed || 0),
+      0,
+      600
+    ),
+    signupDateIst: todayIst,
+    signupEmailsToday: emails,
+    updatedAt: Math.max(localRec?.updatedAt || 0, cloudRec?.updatedAt || 0, Date.now()),
+  };
+}
+
+async function fetchDeviceQuotaRow(deviceId: string): Promise<{
+  rowId: string | null;
+  cloudRec: DeviceQuotaRecord | null;
+}> {
+  try {
+    const { data, error } = await supabase
+      .from('release_notifications')
+      .select('id, message')
+      .eq('heading', `${DEVICE_QUOTA_HEADING_PREFIX}${deviceId}`)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (error || !data || data.length === 0) {
+      return { rowId: null, cloudRec: null };
+    }
+    return {
+      rowId: String(data[0].id || '') || null,
+      cloudRec: parseCloudDeviceQuotaJson(data[0].message, deviceId),
+    };
+  } catch {
+    return { rowId: null, cloudRec: null };
+  }
+}
+
+async function upsertDeviceQuotaRow(rowId: string | null, rec: DeviceQuotaRecord): Promise<boolean> {
+  const heading = `${DEVICE_QUOTA_HEADING_PREFIX}${rec.deviceId}`;
+  const message = JSON.stringify(rec);
+  const nowIso = new Date().toISOString();
+  try {
+    if (rowId) {
+      const { error } = await supabase
+        .from('release_notifications')
+        .update({
+          message,
+          is_published: false,
+          published_at: nowIso,
+        })
+        .eq('id', rowId);
+      return !error;
+    }
+    const { error } = await supabase.from('release_notifications').insert({
+      heading,
+      message,
+      is_published: false,
+      published_at: nowIso,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchDeviceQuotaRecord(deviceId?: string): Promise<DeviceQuotaRecord> {
+  const id = (deviceId && deviceId.trim()) || getOrCreateDeviceUid();
+  const localRec = readLocalDeviceQuotaCache(id);
+  try {
+    const { cloudRec } = await fetchDeviceQuotaRow(id);
+    const merged = mergeQuotaRecords(id, localRec, cloudRec);
+    writeLocalDeviceQuotaCache(merged);
+    return merged;
+  } catch {
+    const fallback = mergeQuotaRecords(id, localRec, null);
+    writeLocalDeviceQuotaCache(fallback);
+    return fallback;
+  }
+}
+
+export async function syncDeviceCaptureQuotaToCloud(
+  screenshotsUsed: number,
+  recordingSecondsUsed: number
+): Promise<DeviceQuotaRecord> {
+  const id = getOrCreateDeviceUid();
+  const localRec = readLocalDeviceQuotaCache(id);
+  const incoming: DeviceQuotaRecord = {
+    deviceId: id,
+    screenshotsUsed: clampInt(screenshotsUsed, 0, 10),
+    recordingSecondsUsed: clampInt(recordingSecondsUsed, 0, 600),
+    signupDateIst: getTodayIstDateKey(),
+    signupEmailsToday: localRec?.signupEmailsToday || [],
+    updatedAt: Date.now(),
+  };
+  try {
+    const { rowId, cloudRec } = await fetchDeviceQuotaRow(id);
+    const merged = mergeQuotaRecords(id, mergeQuotaRecords(id, localRec, incoming), cloudRec);
+    merged.updatedAt = Date.now();
+    writeLocalDeviceQuotaCache(merged);
+    await upsertDeviceQuotaRow(rowId, merged);
+    return merged;
+  } catch {
+    const fallback = mergeQuotaRecords(id, localRec, incoming);
+    writeLocalDeviceQuotaCache(fallback);
+    return fallback;
+  }
+}
+
+export async function checkAndRecordDailyDeviceSignup(
+  email: string,
+  options?: { dryRun?: boolean }
+): Promise<{ allowed: boolean; usedToday: number; limit: number; remaining: number; error?: string }> {
+  const limit = MAX_DAILY_SIGNUPS_PER_DEVICE;
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { allowed: true, usedToday: 0, limit, remaining: limit };
+  }
+
+  // Exempt Owner & active Co-Admin emails
+  try {
+    if (isOwnerAdminEmail(cleanEmail)) {
+      return { allowed: true, usedToday: 0, limit, remaining: limit };
+    }
+    const localCoAdmins = getLocalCoAdmins();
+    if (localCoAdmins.some((c) => c.active !== false && (c.email || '').trim().toLowerCase() === cleanEmail)) {
+      return { allowed: true, usedToday: 0, limit, remaining: limit };
+    }
+  } catch {
+    // continue gracefully
+  }
+
+  const id = getOrCreateDeviceUid();
+  try {
+    const localRec = readLocalDeviceQuotaCache(id);
+    const { rowId, cloudRec } = await fetchDeviceQuotaRow(id);
+    const merged = mergeQuotaRecords(id, localRec, cloudRec);
+    const usedToday = merged.signupEmailsToday.length;
+
+    // Existing signup on this device today -> allowed without consuming a new slot
+    if (merged.signupEmailsToday.includes(cleanEmail)) {
+      return {
+        allowed: true,
+        usedToday,
+        limit,
+        remaining: Math.max(0, limit - usedToday),
+      };
+    }
+
+    // Existing user already registered in Supabase app_users -> Sign In, not a brand-new signup
+    try {
+      const { data: existingUserRows } = await supabase
+        .from('app_users')
+        .select('email')
+        .ilike('email', cleanEmail)
+        .limit(1);
+      if (Array.isArray(existingUserRows) && existingUserRows.length > 0) {
+        return {
+          allowed: true,
+          usedToday,
+          limit,
+          remaining: Math.max(0, limit - usedToday),
+        };
+      }
+    } catch {
+      // Fail-open on user lookup failure only if quota itself isn't exceeded
+    }
+
+    if (usedToday >= limit) {
+      return {
+        allowed: false,
+        usedToday,
+        limit,
+        remaining: 0,
+        error:
+          'Is device par aaj ki account create limit (2/2) poori ho gayi hai. Kal phir try karein ya apna purana account Sign In karein.',
+      };
+    }
+
+    if (!options?.dryRun) {
+      const nextRec: DeviceQuotaRecord = {
+        ...merged,
+        signupDateIst: getTodayIstDateKey(),
+        signupEmailsToday: sanitizeEmailList([...merged.signupEmailsToday, cleanEmail]),
+        updatedAt: Date.now(),
+      };
+      writeLocalDeviceQuotaCache(nextRec);
+      await upsertDeviceQuotaRow(rowId, nextRec);
+      const nextUsed = nextRec.signupEmailsToday.length;
+      return {
+        allowed: true,
+        usedToday: nextUsed,
+        limit,
+        remaining: Math.max(0, limit - nextUsed),
+      };
+    }
+
+    return {
+      allowed: true,
+      usedToday,
+      limit,
+      remaining: Math.max(0, limit - usedToday),
+    };
+  } catch {
+    // Fail-safe: never crash signup flow on unexpected runtime/network issue
+    return { allowed: true, usedToday: 0, limit, remaining: limit };
+  }
+}
+
+export async function resetDeviceQuotaByDeviceId(deviceId: string): Promise<boolean> {
+  const id = (deviceId || '').trim();
+  if (!id) return false;
+  try {
+    const { rowId } = await fetchDeviceQuotaRow(id);
+    const emptyRec: DeviceQuotaRecord = {
+      deviceId: id,
+      screenshotsUsed: 0,
+      recordingSecondsUsed: 0,
+      signupDateIst: getTodayIstDateKey(),
+      signupEmailsToday: [],
+      updatedAt: Date.now(),
+    };
+    if (getOrCreateDeviceUid() === id) {
+      writeLocalDeviceQuotaCache(emptyRec);
+    }
+    return await upsertDeviceQuotaRow(rowId, emptyRec);
+  } catch {
+    return false;
+  }
+}

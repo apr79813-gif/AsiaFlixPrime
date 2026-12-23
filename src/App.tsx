@@ -145,6 +145,9 @@ import {
   claimOrCheckUserDeviceSlot,
   releaseUserDeviceSlot,
   DeviceSlotInfo,
+  fetchDeviceQuotaRecord,
+  syncDeviceCaptureQuotaToCloud,
+  checkAndRecordDailyDeviceSignup,
 } from './services/supabaseService';
 import { supabase, ADMIN_EMAILS, isOwnerAdminEmail } from './lib/supabase';
 import {
@@ -2164,9 +2167,10 @@ function AppContent() {
     }, 5000);
   }, []);
 
-  // --- REAL GOOGLE OAUTH SYNC INTO VIP PROFILE ---
+  // --- REAL GOOGLE OAUTH SYNC INTO VIP PROFILE + DAILY 2-ACCOUNT DEVICE LIMIT ---
   useEffect(() => {
-    const applySupabaseAuthUser = (authUser: {
+    let cancelled = false;
+    const applySupabaseAuthUser = async (authUser: {
       id: string;
       email?: string | null;
       user_metadata?: Record<string, unknown>;
@@ -2179,6 +2183,26 @@ function AppContent() {
       ).trim();
       const realAvatar = String(meta.avatar_url || meta.picture || '').trim();
       const normalizedEmail = authUser.email.trim().toLowerCase();
+
+      if (!isOwnerAdminEmail(normalizedEmail)) {
+        try {
+          const quotaRes = await checkAndRecordDailyDeviceSignup(normalizedEmail);
+          if (cancelled) return;
+          if (!quotaRes.allowed) {
+            try { await signOutFromSupabase(); } catch {}
+            try { clearVipProfile(); } catch {}
+            setVipProfile(null);
+            showDeviceLockToast(
+              quotaRes.error || 'Is device par aaj ki account create limit (2/2) poori ho gayi hai.'
+            );
+            return;
+          }
+        } catch {
+          // Fail-safe: do not crash auth listener
+        }
+      }
+
+      if (cancelled) return;
       const existing = loadVipProfile();
       const nextProfile: VipProfile = {
         id: existing?.id || authUser.id,
@@ -2206,12 +2230,80 @@ function AppContent() {
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
         const provider = String(session.user.app_metadata?.provider || '');
         if (provider === 'google' || event === 'SIGNED_IN') {
-          applySupabaseAuthUser(session.user);
+          void applySupabaseAuthUser(session.user);
         }
       }
     });
     return () => {
+      cancelled = true;
       authSub?.subscription?.unsubscribe();
+    };
+  }, [showDeviceLockToast]);
+
+  // --- CLOUD-SYNC NATIVE CAPTURE QUOTA (SCREENSHOTS & SCREEN RECORDING) ---
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let lastSyncedScreenshots = -1;
+    let lastSyncedRecSec = -1;
+    let recDebounceTimer: number | null = null;
+    let pendingScreenshots = 0;
+    let pendingRecSec = 0;
+
+    const nativeBridge = (window as any).AsiaFlixNative;
+    if (typeof nativeBridge?.syncCaptureQuotaFromCloud === 'function') {
+      void fetchDeviceQuotaRecord()
+        .then((rec) => {
+          lastSyncedScreenshots = rec.screenshotsUsed;
+          lastSyncedRecSec = rec.recordingSecondsUsed;
+          pendingScreenshots = rec.screenshotsUsed;
+          pendingRecSec = rec.recordingSecondsUsed;
+          try {
+            nativeBridge.syncCaptureQuotaFromCloud(rec.screenshotsUsed, rec.recordingSecondsUsed);
+          } catch {}
+        })
+        .catch(() => {});
+    }
+
+    const flushQuotaSync = (ss: number, recSec: number) => {
+      if (recDebounceTimer !== null) {
+        window.clearTimeout(recDebounceTimer);
+        recDebounceTimer = null;
+      }
+      lastSyncedScreenshots = Math.max(lastSyncedScreenshots, ss);
+      lastSyncedRecSec = Math.max(lastSyncedRecSec, recSec);
+      void syncDeviceCaptureQuotaToCloud(ss, recSec).catch(() => {});
+    };
+
+    const onQuotaEvent = (evt: Event) => {
+      try {
+        const detail = (evt as CustomEvent<any>)?.detail || {};
+        const ss = Math.max(0, Math.min(10, Math.floor(Number(detail.screenshotsUsed) || 0)));
+        const recSec = Math.max(0, Math.min(600, Math.floor(Number(detail.recordingSecondsUsed) || 0)));
+        pendingScreenshots = Math.max(pendingScreenshots, ss);
+        pendingRecSec = Math.max(pendingRecSec, recSec);
+
+        // Immediately sync screenshot changes or recording hitting cap (600s)
+        if (pendingScreenshots > lastSyncedScreenshots || pendingRecSec >= 600) {
+          flushQuotaSync(pendingScreenshots, pendingRecSec);
+          return;
+        }
+        // Debounce recordingSecondsUsed writes to once every 15s
+        if (pendingRecSec > lastSyncedRecSec && recDebounceTimer === null) {
+          recDebounceTimer = window.setTimeout(() => {
+            recDebounceTimer = null;
+            flushQuotaSync(pendingScreenshots, pendingRecSec);
+          }, 15000);
+        }
+      } catch {}
+    };
+
+    window.addEventListener('asiaflix:capture-quota', onQuotaEvent);
+    return () => {
+      window.removeEventListener('asiaflix:capture-quota', onQuotaEvent);
+      if (recDebounceTimer !== null) {
+        window.clearTimeout(recDebounceTimer);
+        recDebounceTimer = null;
+      }
     };
   }, []);
 

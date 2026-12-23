@@ -29,35 +29,35 @@ const EDGE_WS_BASE =
   'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
 
 const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
-  hi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  hinglish: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  anp: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  awa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bjk: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bho: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  brx: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bns: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  hne: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  doi: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  gbm: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  gon: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  bgc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  hoc: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  xnr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  kfy: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  kru: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  mag: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  mai: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  mwr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  unr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  sck: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  pah: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  pa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  raj: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  sa: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  sat: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
-  wbr: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  hi: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  hinglish: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  anp: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  awa: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bfy: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bjk: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bho: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  brx: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bns: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  hne: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  doi: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  gbm: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  gon: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  bgc: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  hoc: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  xnr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  kfy: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  kru: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  mag: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  mai: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  mwr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  unr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  sck: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  pah: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  pa: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  raj: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  sa: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  sat: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
+  wbr: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
   'en-in': { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
   kha: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
   lus: { male: 'en-IN-PrabhatNeural', female: 'en-IN-NeerjaNeural' },
@@ -73,7 +73,7 @@ const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
   gom: { male: 'mr-IN-ManoharNeural', female: 'mr-IN-AarohiNeural' },
   ne: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
   new: { male: 'ne-NP-SagarNeural', female: 'ne-NP-HemkalaNeural' },
-  or: { male: 'hi-IN-MadhurNeural', female: 'hi-IN-SwaraNeural' },
+  or: { male: 'hi-IN-MadhurNeural', female: 'en-US-AvaMultilingualNeural' },
   si: { male: 'si-LK-SameeraNeural', female: 'si-LK-ThiliniNeural' },
   ta: { male: 'ta-IN-ValluvarNeural', female: 'ta-IN-PallaviNeural' },
   te: { male: 'te-IN-MohanNeural', female: 'te-IN-ShrutiNeural' },
@@ -170,7 +170,12 @@ const NEURAL_VOICE_BY_LANG: Record<string, { male: string; female: string }> = {
 const ALLOWED_VOICES = new Set<string>([
   ...Object.values(NEURAL_VOICE_BY_LANG).flatMap((v) => [v.male, v.female]),
   'hi-IN-MadhurNeural',
-  'hi-IN-SwaraNeural',
+  'en-US-AvaMultilingualNeural',
+  'en-US-EmmaMultilingualNeural',
+  'en-IN-NeerjaExpressiveNeural',
+  'en-US-AndrewMultilingualNeural',
+  'en-US-BrianMultilingualNeural',
+  'mr-IN-AarohiNeural',
   'en-IN-PrabhatNeural',
   'en-IN-NeerjaNeural',
   'en-US-AndrewNeural',
@@ -1860,7 +1865,7 @@ async function startServer(): Promise<void> {
       const requestedVoice =
         typeof body.voice === 'string' && ALLOWED_VOICES.has(body.voice)
           ? body.voice
-          : 'hi-IN-SwaraNeural';
+          : 'en-US-AvaMultilingualNeural';
       const requestedLang =
         typeof body.lang === 'string' && body.lang.trim()
           ? body.lang.trim()
@@ -1931,7 +1936,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // 1B. Direct GET & POST Neural TTS Endpoint (hi-IN-MadhurNeural / hi-IN-SwaraNeural + X-TTS-Provider header)
+  // 1B. Direct GET & POST Neural TTS Endpoint (hi-IN-MadhurNeural / en-US-AvaMultilingualNeural + X-TTS-Provider header)
   const handleNeuralTts = async (params: Record<string, unknown>, res: Response) => {
     try {
       const rawText = typeof params.text === 'string' ? params.text.trim() : '';
@@ -1956,7 +1961,7 @@ async function startServer(): Promise<void> {
           ? requestedVoice
           : gender === 'male'
             ? 'hi-IN-MadhurNeural'
-            : 'hi-IN-SwaraNeural';
+            : 'en-US-AvaMultilingualNeural';
       if (!requestedVoice || !ALLOWED_VOICES.has(requestedVoice)) {
         const fullLower = lang.toLowerCase();
         const hit = NEURAL_VOICE_BY_LANG[fullLower] || NEURAL_VOICE_BY_LANG[baseLang];
@@ -2115,9 +2120,9 @@ async function startServer(): Promise<void> {
   const STREAM_SIGNING_SECRET = rawSigningSecret || 'afp-local-dev-only-key';
   const VIDEO_AUDIO_BYPASS_RE = /\.(mp4|m4v|m3u8|m3u|ts|m4s|mpd|webm|mkv|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
   const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa|sub|txt)(?:$|[?#&])/i;
-  const STREAM_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
+  const STREAM_TOKEN_TTL_MS = 45 * 60 * 1000;
   const SCRAPER_UA_RE =
-    /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
+    /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack|shortcuts|backgroundshortcutrunner|apple-shortcuts|scriptable)\b/i;
 
   const getAllowedRequestHosts = (req: Request): Set<string> => {
     const hosts = new Set<string>();
@@ -2263,6 +2268,22 @@ async function startServer(): Promise<void> {
       return null;
     }
   };
+
+  app.get('/download-apk', (_req: Request, res: Response) => {
+    const raw = (process.env.ASIAFLIX_APK_DOWNLOAD_URL || '').trim();
+    let target = 'https://github.com/apr79813-gif/asiaflix-bot/releases/latest/download/AsiaFlixPrime.apk';
+    if (raw) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          target = parsed.toString();
+        }
+      } catch {}
+    }
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.redirect(302, target);
+  });
 
   // Server-side Google Sheet CSV proxy (keeps raw sheet URL out of browser network requests)
   app.options('/api/catalog-sheet', (req: Request, res: Response) => {

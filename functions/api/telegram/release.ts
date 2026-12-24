@@ -44,11 +44,23 @@ const formatTitleWithUniqueYear = (rawTitle: string, releaseYear?: number | stri
   return `${cleanTitle} (${yr})`;
 };
 
-const buildSpacedTelegramTitle = (rawTitle: string, releaseYear?: number | string): string => {
+const formatSpacedTitle = (rawTitle: string, releaseYear?: number | string): string => {
   const titled = formatTitleWithUniqueYear(rawTitle, releaseYear).toUpperCase();
   const words = titled.split(/\s+/).filter(Boolean);
   return words.map((w) => w.split('').join(' ')).join('   ');
 };
+
+const formatSpacedLabel = (text: string): string => {
+  const clean = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return '';
+  return clean
+    .split(' ')
+    .map((word) => (/^\d+(?:[-–]\d+)?$/.test(word) ? word : word.split('').join(' ')))
+    .join('  ');
+};
+
+const buildSpacedTelegramTitle = (rawTitle: string, releaseYear?: number | string): string =>
+  formatSpacedTitle(rawTitle, releaseYear);
 
 interface StructuredReleaseFields {
   title?: string;
@@ -120,7 +132,7 @@ const INVALID_CAST_PLACEHOLDERS = new Set([
   'tbd',
 ]);
 
-const formatTopTwoCastNames = (cast?: string[]): string => {
+const formatTopCastNames = (cast?: string[], maxCount = 2): string => {
   if (!Array.isArray(cast) || cast.length === 0) return 'Top Asian Cast';
   const expanded = cast.flatMap((entry) =>
     String(entry || '')
@@ -139,11 +151,14 @@ const formatTopTwoCastNames = (cast?: string[]): string => {
     if (!seen.has(key)) {
       seen.add(key);
       cleaned.push(clean);
-      if (cleaned.length >= 2) break;
+      if (cleaned.length >= maxCount) break;
     }
   }
   return cleaned.length > 0 ? cleaned.join(', ') : 'Top Asian Cast';
 };
+
+const formatTopTwoCastNames = (cast?: string[]): string => formatTopCastNames(cast, 2);
+const formatTopThreeCastNames = (cast?: string[]): string => formatTopCastNames(cast, 3);
 
 const buildCanonicalWatchInAppUrl = (payload: StructuredReleaseFields): string => {
   const origin = 'https://asiaflixprime.pages.dev';
@@ -270,33 +285,82 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
   caption: string;
   replyMarkup: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
 } => {
-  const titleWithYear = formatTitleWithUniqueYear(payload.title || 'AsiaFlix Prime', payload.releaseYear);
-  const seasonEpisodeLine = buildCompactSeasonEpisodeLine(payload);
+  const spacedTitleAndYear = formatSpacedTitle(payload.title || 'AsiaFlix Prime', payload.releaseYear);
+  const seasonCode = `S${String(payload.seasonNumber || 1).padStart(2, '0')}`;
   const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
   const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
+  const rangeMatch = rawEpText.match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+  const singleMatch = rawEpText.match(/(\d+)/);
+  const totalEps =
+    typeof payload.totalEpisodesCount === 'number' && payload.totalEpisodesCount > 0
+      ? Math.floor(payload.totalEpisodesCount)
+      : 0;
+  const uploadedEpNum = rangeMatch
+    ? Math.max(parseInt(rangeMatch[1], 10), parseInt(rangeMatch[2], 10))
+    : singleMatch
+    ? parseInt(singleMatch[1], 10)
+    : 0;
+  const ep2Digit = singleMatch
+    ? String(parseInt(singleMatch[1], 10)).padStart(2, '0')
+    : '01';
+  const isComplete =
+    Boolean(payload.isCompleteSeries) ||
+    rawEpText.toLowerCase().includes('complete') ||
+    (!rangeMatch && totalEps > 1 && uploadedEpNum >= totalEps);
+
+  const dividerLabel = isMoviePost
+    ? formatSpacedLabel('Full Movie')
+    : isComplete
+    ? `${seasonCode} • ${formatSpacedLabel('Complete')}`
+    : rangeMatch
+    ? `${seasonCode} • ${formatSpacedLabel(
+        `Episode ${String(parseInt(rangeMatch[1], 10)).padStart(2, '0')}-${String(
+          parseInt(rangeMatch[2], 10)
+        ).padStart(2, '0')}`
+      )}`
+    : `${seasonCode} • ${formatSpacedLabel(`Episode ${ep2Digit}`)}`;
+
+  const totalEpisodesLine = isMoviePost
+    ? `📺 Format: Full Movie`
+    : isComplete
+    ? totalEps > 0
+      ? `📺 Total Episodes: ${totalEps}/${totalEps}`
+      : `📺 Total Episodes: Complete`
+    : totalEps > 0
+    ? `📺 Total Episodes: ${uploadedEpNum || 1}/${totalEps}`
+    : uploadedEpNum > 0
+    ? `📺 Total Episodes: ${uploadedEpNum}`
+    : null;
 
   const audioLabel = stripRawMediaUrls(payload.audioLabel) || 'Hindi Dubbed';
-  const episodeProgressLine = isMoviePost ? null : buildSeriesEpisodeProgressLine(payload);
   const rawRatingStr = String(payload.rating ?? '8.5').replace(/\/10/g, '').trim() || '8.5';
   const ageRating = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
-  const top2CastNames = formatTopTwoCastNames(payload.cast);
+  const leadCastMax3 = formatTopThreeCastNames(payload.cast);
   const watchInAppUrl = buildCanonicalWatchInAppUrl(payload);
   const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
   const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
-  const bottomCredit = stripRawMediaUrls(payload.bottomCredit) || 'AsiaFlix Prime';
+  const backupChannelUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
 
   const isPixelDrainPost = Boolean(payload.isPixelDrainPost);
 
   const caption = [
-    `<b>🎬 ${escapeTelegramHtml(titleWithYear)}</b>`,
-    `<b>${escapeTelegramHtml(seasonEpisodeLine)}</b>`,
+    `🎬 ${escapeTelegramHtml(spacedTitleAndYear)}`,
+    `   ———-✨ ${escapeTelegramHtml(dividerLabel)} ✨———-`,
     '',
-    `🔊 <b>${escapeTelegramHtml(audioLabel)}</b> • 1080p HD`,
-    ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
-    `⭐ ${escapeTelegramHtml(rawRatingStr)}/10 • ${escapeTelegramHtml(ageRating)} • ${escapeTelegramHtml(top2CastNames)}`,
-    isPixelDrainPost ? `⚡ High-Speed Download &amp; In-App Stream Ready` : `✨ Now Streaming in AsiaFlix Prime App`,
+    `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
+    ...(totalEpisodesLine ? [escapeTelegramHtml(totalEpisodesLine)] : []),
+    `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
+    `👥 ${escapeTelegramHtml(leadCastMax3)}`,
+    ...(isPixelDrainPost ? [`⚡ High-Speed Download &amp; In-App Stream Ready`] : []),
     '',
-    `<i>${escapeTelegramHtml(bottomCredit)}</i>`,
+    ` 📌W A T C H  N O W !`,
+    `  👉 <a href="${escapeTelegramHtml(watchInAppUrl)}">Click here...</a>`,
+    '         ',
+    `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
+    '',
+    `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Channel</a> • 🛡 <a href="${escapeTelegramHtml(backupChannelUrl)}">Backup Channel</a>`,
+    '',
+    `— Team AsiaFlix Prime ✦`,
   ].join('\n');
 
   const replyMarkup = {

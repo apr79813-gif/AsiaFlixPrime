@@ -42,14 +42,29 @@ async function translateDialectWithGemini(
   const expectedParts = text.includes('@@AFP@@')
     ? text.split(/\s*@@\s*AFP\s*@@\s*/i).length
     : 1;
+  const isHinglish = safeDialect.toLowerCase() === 'hinglish';
   const dialectModels = ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
-  const prompt =
-    `Translate the following drama subtitle text into natural, authentic, conversational ${safeDialect} ` +
-    `(using genuine ${safeDialect} vocabulary, grammar, and idiomatic expressions rather than generic standard language).\n` +
-    `CRITICAL RULES:\n` +
-    `1. Preserve every "@@AFP@@" separator verbatim in the exact same positions so the output has exactly ${expectedParts} segment(s).\n` +
-    `2. Return ONLY the translated subtitle text with no notes, labels, quotes, or markdown.\n\n` +
-    text.slice(0, 4500);
+  const prompt = isHinglish
+    ? `You are a professional Netflix / Bollywood drama dubbing translator.\n` +
+      `Translate the following drama subtitle text into natural, idiomatic, bol-chal spoken Hinglish (natural spoken Hindi written in Devanagari script with everyday English words kept in English script — NEVER stiff, robotic, word-for-word machine translation).\n` +
+      `QUALITY EXAMPLES:\n` +
+      `- "I will bring you more meat." -> "मैं और मांस लाऊंगा।"\n` +
+      `- "I told you to reach out to me if anything were to happen to him." -> "मैंने कहा था कुछ भी गड़बड़ लगे तो मुझे बताना।"\n` +
+      `- "and Chairman Gu Bon-pyeong of Guseo Foundation," -> "और गुसियो Foundation के Chairman गू बोन-प्योंग,"\n` +
+      `CRITICAL RULES:\n` +
+      `1. Keep common English titles, offices, royal/modern nouns (such as Chairman, Foundation, Imperial palace, Eastern Empire, Emperor, Empress, armor, hospital, office, boss, police, manager, deal, plan) cleanly in English script inside natural Devanagari sentences.\n` +
+      `2. Preserve ASS alignment tags like {\\an8} and [Narration] cleanly at the start if present.\n` +
+      `3. Leave pure music/SFX cues like [♪ Mysterious music] or [♪ Grand music] completely UNCHANGED.\n` +
+      `4. Preserve every "@@AFP@@" separator verbatim in the exact same positions so the output has exactly ${expectedParts} segment(s).\n` +
+      `5. Return ONLY the translated subtitle text with no notes, labels, quotes, or markdown.\n\n` +
+      text.slice(0, 4500)
+    : `Translate the following drama subtitle text into natural, authentic, conversational ${safeDialect} ` +
+      `(using genuine ${safeDialect} vocabulary, grammar, and idiomatic expressions rather than generic standard language).\n` +
+      `CRITICAL RULES:\n` +
+      `1. Preserve ASS alignment tags like {\\an8} and [Narration] at the start if present, and leave pure music/SFX cues unchanged.\n` +
+      `2. Preserve every "@@AFP@@" separator verbatim in the exact same positions so the output has exactly ${expectedParts} segment(s).\n` +
+      `3. Return ONLY the translated subtitle text with no notes, labels, quotes, or markdown.\n\n` +
+      text.slice(0, 4500);
 
   for (const model of dialectModels) {
     const controller = new AbortController();
@@ -66,7 +81,7 @@ async function translateDialectWithGemini(
         },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.3, maxOutputTokens: 4096 },
+          generationConfig: { temperature: isHinglish ? 0.25 : 0.3, maxOutputTokens: 4096 },
         }),
         signal: controller.signal,
       });
@@ -103,20 +118,26 @@ async function handleTranslate(
       return jsonResponse({ error: 'Missing text or targetLang' }, 400);
     }
 
-    if (dialectName) {
-      const geminiOut = await translateDialectWithGemini(text, dialectName, apiKey);
+    const lowTarget = targetLang.trim().toLowerCase();
+    const lowDialect = dialectName.trim().toLowerCase();
+    const wantsHinglish = lowDialect === 'hinglish' || lowTarget === 'hinglish';
+    const effectiveDialect = wantsHinglish ? 'Hinglish' : dialectName;
+    const gtxTargetLang = lowTarget === 'hinglish' ? 'hi' : targetLang;
+
+    if (effectiveDialect) {
+      const geminiOut = await translateDialectWithGemini(text, effectiveDialect, apiKey);
       if (geminiOut) {
         return jsonResponse({
           ok: true,
           translatedText: geminiOut,
           provider: 'gemini',
-          dialect: dialectName,
+          dialect: effectiveDialect,
         });
       }
     }
 
     const endpoint = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
-      targetLang
+      gtxTargetLang
     )}&dt=t&q=${encodeURIComponent(text.slice(0, 4500))}`;
     const resp = await fetch(endpoint, {
       headers: {

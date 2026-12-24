@@ -15,7 +15,7 @@ interface PagesContext {
 
 const DEFAULT_SUPABASE_URL = 'https://wzkipjjgbszldkvwkydv.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_JndNcOb-db3xo84Me6FEXA_QqUn2ocY';
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',

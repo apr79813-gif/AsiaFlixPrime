@@ -1,8 +1,10 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from '../lib/supabase';
 
 const MIRROR_STORAGE_KEY = 'asiaflix_poster_mirror_map_v1';
+const MIRROR_HYDRATED_AT_KEY = 'asiaflix_mirror_hydrated_at_v1';
 const FAILED_VAULT_STORAGE_KEY = 'asiaflix_failed_vault_urls_v2';
 export const POSTER_MIRROR_UPDATED_EVENT = 'asiaflix:poster-mirror-updated';
+const MIRROR_HYDRATE_TTL_MS = 24 * 60 * 60 * 1000;
 
 const MEMORY_MAP = new Map<string, string>();
 const FAILED_VAULT_URLS = new Set<string>();
@@ -13,6 +15,8 @@ let activeWorkers = 0;
 let hydratedFromStorage = false;
 let hydratedFromSupabase = false;
 let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingNotifySourceUrl: string | undefined;
+let pendingNotifyMultiple = false;
 
 function ensureLocalStorageHydrated(): void {
   if (hydratedFromStorage || typeof window === 'undefined') return;
@@ -69,12 +73,26 @@ function persistFailedVaultUrls(): void {
   }
 }
 
-function scheduleUpdatedDispatch(): void {
+function scheduleUpdatedDispatch(sourceUrl?: string): void {
   if (typeof window === 'undefined') return;
+  if (!sourceUrl) {
+    pendingNotifyMultiple = true;
+    pendingNotifySourceUrl = undefined;
+  } else if (!pendingNotifyMultiple) {
+    if (!pendingNotifySourceUrl) {
+      pendingNotifySourceUrl = sourceUrl;
+    } else if (pendingNotifySourceUrl !== sourceUrl) {
+      pendingNotifyMultiple = true;
+      pendingNotifySourceUrl = undefined;
+    }
+  }
   if (notifyTimer) return;
   notifyTimer = setTimeout(() => {
     notifyTimer = null;
-    window.dispatchEvent(new CustomEvent(POSTER_MIRROR_UPDATED_EVENT));
+    const detail = pendingNotifySourceUrl ? { sourceUrl: pendingNotifySourceUrl } : undefined;
+    pendingNotifySourceUrl = undefined;
+    pendingNotifyMultiple = false;
+    window.dispatchEvent(new CustomEvent(POSTER_MIRROR_UPDATED_EVENT, { detail }));
   }, 220);
 }
 
@@ -225,6 +243,9 @@ export function buildImageFallbackCandidates(
       !FAILED_VAULT_URLS.has(vaulted);
 
     if (hasHealthyVault) {
+      if (!vaulted.includes('wsrv.nl')) {
+        push(`https://wsrv.nl/?url=${encodeURIComponent(vaulted)}&output=webp&q=76&w=640`);
+      }
       push(vaulted);
     }
 
@@ -235,6 +256,10 @@ export function buildImageFallbackCandidates(
       : '';
 
     if (isPermanentVaultUrl(raw)) {
+      const compressedVaultWsrv = !raw.includes('wsrv.nl')
+        ? `https://wsrv.nl/?url=${encodeURIComponent(raw)}&output=webp&q=76&w=640`
+        : '';
+      if (compressedVaultWsrv) push(compressedVaultWsrv);
       if (!FAILED_VAULT_URLS.has(raw)) {
         push(raw);
       }
@@ -264,6 +289,18 @@ export async function hydratePosterMirrorCache(force = false): Promise<number> {
   ensureLocalStorageHydrated();
   if (hydratedFromSupabase && !force) return MEMORY_MAP.size;
 
+  if (!force && typeof window !== 'undefined') {
+    try {
+      const lastHydrated = Number(window.localStorage.getItem(MIRROR_HYDRATED_AT_KEY) || '0');
+      if (lastHydrated > 0 && Date.now() - lastHydrated < MIRROR_HYDRATE_TTL_MS && MEMORY_MAP.size > 0) {
+        hydratedFromSupabase = true;
+        return MEMORY_MAP.size;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+
   try {
     const { data, error } = await supabase
       .from('poster_mirror_cache')
@@ -283,6 +320,11 @@ export async function hydratePosterMirrorCache(force = false): Promise<number> {
         }
       }
       hydratedFromSupabase = true;
+      try {
+        window.localStorage.setItem(MIRROR_HYDRATED_AT_KEY, String(Date.now()));
+      } catch {
+        // Ignore storage write errors
+      }
       if (added > 0) {
         persistLocalStorageMap();
         scheduleUpdatedDispatch();
@@ -312,7 +354,7 @@ async function mirrorSingleUrlRequest(sourceUrl: string): Promise<string> {
     if (data.ok && perm && !data.fallback && isPermanentVaultUrl(perm)) {
       MEMORY_MAP.set(sourceUrl, perm);
       persistLocalStorageMap();
-      scheduleUpdatedDispatch();
+      scheduleUpdatedDispatch(sourceUrl);
       return perm;
     }
     return sourceUrl;
@@ -437,7 +479,9 @@ export async function uploadDirectImageToVault(
     return { ok: false, error: 'Image must be 8 MB or smaller.' };
   }
 
-  const ext =
+  let uploadBody: Blob | File = file;
+  let uploadMime = file.type || 'image/jpeg';
+  let ext =
     file.type.includes('png')
       ? 'png'
       : file.type.includes('webp')
@@ -447,6 +491,44 @@ export async function uploadDirectImageToVault(
           : file.type.includes('avif')
             ? 'avif'
             : 'jpg';
+
+  // Resize non-GIF images > 250 KB client-side to WebP (maxWidth 1080, quality 0.82)
+  if (!file.type.includes('gif') && file.size > 250 * 1024 && typeof document !== 'undefined') {
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('decode failed'));
+          el.src = objectUrl;
+        });
+        const maxWidth = 1080;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const webpBlob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob((b) => resolve(b), 'image/webp', 0.82)
+          );
+          if (webpBlob && webpBlob.size > 0 && webpBlob.size < file.size) {
+            uploadBody = webpBlob;
+            uploadMime = 'image/webp';
+            ext = 'webp';
+          }
+        }
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    } catch {
+      // Fallback to original file cleanly
+    }
+  }
 
   const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(12)))
     .map((b) => b.toString(16).padStart(2, '0'))
@@ -461,11 +543,11 @@ export async function uploadDirectImageToVault(
       headers: {
         apikey: SUPABASE_ANON_KEY,
         Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        'Content-Type': file.type || 'image/jpeg',
+        'Content-Type': uploadMime,
         'x-upsert': 'true',
         'Cache-Control': '31536000',
       },
-      body: file,
+      body: uploadBody,
     });
 
     if (!resp.ok) {

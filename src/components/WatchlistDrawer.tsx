@@ -114,7 +114,7 @@ export const WatchlistDrawer: React.FC<WatchlistDrawerProps> = ({
             </div>
             <div>
               <h3 className="text-base font-black text-white">My Watchlist</h3>
-              <p className="text-xs text-zinc-400">Track your favorite K-Dramas & Movies</p>
+              <p className="text-xs text-zinc-400">Track your favorite K-Dramas, C-Dramas, Anime &amp; Movies</p>
             </div>
           </div>
 

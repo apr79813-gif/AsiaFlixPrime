@@ -27,6 +27,7 @@ export type TranslationKey =
   | 'home'
   | 'kdramas'
   | 'cdramas'
+  | 'anime'
   | 'movies'
   | 'hindiDubbed'
   | 'asiaflixMusic'
@@ -92,6 +93,7 @@ const EN_DICT: Record<TranslationKey, string> = {
   home: 'Home',
   kdramas: 'K-Dramas',
   cdramas: 'C-Dramas',
+  anime: 'Anime',
   movies: 'Asian Movies',
   hindiDubbed: 'Hindi Dubbed',
   asiaflixMusic: 'Music',
@@ -160,6 +162,7 @@ const TRANSLATIONS: Record<AppLanguageCode, Partial<Record<TranslationKey, strin
     home: 'होम',
     kdramas: 'के-ड्रामा',
     cdramas: 'सी-ड्रामा',
+    anime: 'एनीमे',
     movies: 'एशियन मूवीज़',
     hindiDubbed: 'हिंदी डब',
     asiaflixMusic: 'म्यूज़िक',
@@ -225,6 +228,7 @@ const TRANSLATIONS: Record<AppLanguageCode, Partial<Record<TranslationKey, strin
     home: 'হোম',
     kdramas: 'কে-ড্রামা',
     cdramas: 'সি-ড্রামা',
+    anime: 'অ্যানিমে',
     movies: 'সিনেমা',
     hindiDubbed: 'হিন্দি ডাব',
     myList: 'আমার তালিকা',

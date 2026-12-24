@@ -300,6 +300,16 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           🇨🇳 C-Drama
         </button>
         <button
+          onClick={() => onSelectCategory('Anime')}
+          className={`${catBtnPad} transition-all cursor-pointer ${
+            selectedCategory === 'Anime'
+              ? 'bg-gradient-to-r from-violet-600/80 to-cyan-500/80 text-white border border-violet-300/60 shadow-[0_0_14px_rgba(139,92,246,0.45)]'
+              : 'bg-violet-500/10 hover:bg-violet-500/20 text-violet-200 border border-violet-400/25'
+          }`}
+        >
+          ⚡ Anime
+        </button>
+        <button
           onClick={() => onSelectCategory('Asian Movies')}
           className={`${catBtnPad} transition-all cursor-pointer ${
             selectedCategory === 'Asian Movies'

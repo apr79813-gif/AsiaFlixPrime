@@ -26,6 +26,7 @@ export interface SubtitleTrackItem {
 export type DramaCategory = 
   | 'K-Drama' 
   | 'C-Drama' 
+  | 'Anime'
   | 'Asian Movies' 
   | 'Hollywood / Bollywood' 
   | 'Other Series'

@@ -46,6 +46,14 @@ export function setNotificationSoundMuted(muted: boolean): void {
  */
 export function playNotificationSound(): void {
   if (typeof window === 'undefined') return;
+  try {
+    const nativeBridge = (window as any).AsiaFlixNative;
+    if (typeof nativeBridge?.playNativeNotificationChime === 'function') {
+      nativeBridge.playNativeNotificationChime();
+      return;
+    }
+  } catch {}
+
   if (isNotificationSoundMuted()) return;
   if (!canStartAudioContext()) return;
 
@@ -66,24 +74,49 @@ export function playNotificationSound(): void {
     }
 
     const startTime = ctx.currentTime;
-    const notes: Array<{ freq: number; offset: number; dur: number; peak: number }> = [
-      { freq: 523.25, offset: 0, dur: 0.24, peak: 0.14 },     // C5
-      { freq: 783.99, offset: 0.09, dur: 0.28, peak: 0.16 },  // G5
-      { freq: 1318.51, offset: 0.18, dur: 0.42, peak: 0.18 }, // E6
+    // Warm C4 pad foundation + crystalline G5 -> B5 -> D6 -> G6 bell arpeggio
+    const padOsc = ctx.createOscillator();
+    const padGain = ctx.createGain();
+    padOsc.type = 'triangle';
+    padOsc.frequency.setValueAtTime(261.63, startTime); // C4 warm pad
+    padGain.gain.setValueAtTime(0.0008, startTime);
+    padGain.gain.exponentialRampToValueAtTime(0.055, startTime + 0.08);
+    padGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.95);
+    padOsc.connect(padGain);
+    padGain.connect(ctx.destination);
+    padOsc.start(startTime);
+    padOsc.stop(startTime + 1.0);
+
+    const bellNotes: Array<{ freq: number; offset: number; dur: number; peak: number }> = [
+      { freq: 783.99, offset: 0.0, dur: 0.42, peak: 0.11 },   // G5
+      { freq: 987.77, offset: 0.09, dur: 0.45, peak: 0.12 },  // B5
+      { freq: 1174.66, offset: 0.18, dur: 0.48, peak: 0.12 }, // D6
+      { freq: 1567.98, offset: 0.28, dur: 0.68, peak: 0.14 }, // G6
     ];
 
-    notes.forEach(({ freq, offset, dur, peak }) => {
+    bellNotes.forEach(({ freq, offset, dur, peak }) => {
       const osc = ctx.createOscillator();
+      const harmonic = ctx.createOscillator();
       const gain = ctx.createGain();
+      const hGain = ctx.createGain();
       osc.type = 'sine';
+      harmonic.type = 'sine';
       osc.frequency.setValueAtTime(freq, startTime + offset);
-      gain.gain.setValueAtTime(0.001, startTime + offset);
-      gain.gain.exponentialRampToValueAtTime(peak, startTime + offset + 0.02);
+      harmonic.frequency.setValueAtTime(freq * 2, startTime + offset);
+      gain.gain.setValueAtTime(0.0008, startTime + offset);
+      gain.gain.exponentialRampToValueAtTime(peak, startTime + offset + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + offset + dur);
+      hGain.gain.setValueAtTime(0.0004, startTime + offset);
+      hGain.gain.exponentialRampToValueAtTime(peak * 0.22, startTime + offset + 0.012);
+      hGain.gain.exponentialRampToValueAtTime(0.0001, startTime + offset + dur * 0.55);
       osc.connect(gain);
+      harmonic.connect(hGain);
       gain.connect(ctx.destination);
+      hGain.connect(ctx.destination);
       osc.start(startTime + offset);
-      osc.stop(startTime + offset + dur + 0.02);
+      harmonic.start(startTime + offset);
+      osc.stop(startTime + offset + dur + 0.03);
+      harmonic.stop(startTime + offset + dur + 0.03);
     });
   } catch {
     // Ignore autoplay restriction or Web Audio unavailability gracefully
@@ -1098,10 +1131,77 @@ function buildTopGenresLine(payload: BrandedEpisodePostPayload): string {
   return cleaned.length > 0 ? cleaned.join(', ') : 'Asian Drama';
 }
 
-function buildSpacedTelegramTitle(rawTitle: string, releaseYear?: number | string): string {
+export function formatSpacedTitle(rawTitle: string, releaseYear?: number | string): string {
   const titled = formatTitleWithUniqueYear(rawTitle, releaseYear).toUpperCase();
   const words = titled.split(/\s+/).filter(Boolean);
   return words.map((w) => w.split('').join(' ')).join('   ');
+}
+
+export function formatSpacedLabel(text: string): string {
+  const clean = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return '';
+  return clean
+    .split(' ')
+    .map((word) => (/^\d+(?:[-–]\d+)?$/.test(word) ? word : word.split('').join(' ')))
+    .join('  ');
+}
+
+function buildSpacedTelegramTitle(rawTitle: string, releaseYear?: number | string): string {
+  return formatSpacedTitle(rawTitle, releaseYear);
+}
+
+function buildShortBannerSynopsis(rawSynopsis?: string, maxChars = 52): string {
+  const clean = stripRawMediaUrls(rawSynopsis || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars - 3);
+  const lastSpace = slice.lastIndexOf(' ');
+  const trimmed = lastSpace >= Math.floor(maxChars * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return `${trimmed.replace(/[,;:.\-–—]+$/, '').trim()}...`;
+}
+
+function buildBannerHeadlineParts(payload: BrandedEpisodePostPayload): {
+  leadWhite: string;
+  accentRed: string;
+} {
+  const rawRange = (payload.episodeRangeLabel || '').trim();
+  const rawEp = String(payload.episodeNumber ?? '').trim();
+  const combined = `${rawRange} ${rawEp}`.toLowerCase();
+  const seasonCode = `S${String(payload.seasonNumber || 1).padStart(2, '0')}`;
+
+  if (payload.isMovie || combined.includes('movie')) {
+    return { leadWhite: 'FULL ', accentRed: 'MOVIE' };
+  }
+  if (payload.isCompleteSeries || combined.includes('complete')) {
+    return { leadWhite: `${seasonCode} `, accentRed: 'COMPLETE' };
+  }
+  const rangeMatch = (rawRange || rawEp).match(/(\d+)\s*[-–to]+\s*(\d+)/i);
+  if (rangeMatch) {
+    const startPadded = String(parseInt(rangeMatch[1], 10)).padStart(2, '0');
+    const endPadded = String(parseInt(rangeMatch[2], 10)).padStart(2, '0');
+    return { leadWhite: 'EPISODE ', accentRed: `${startPadded}-${endPadded}` };
+  }
+  const singleMatch = (rawRange || rawEp).match(/(\d+)/);
+  if (singleMatch) {
+    const epNum = parseInt(singleMatch[1], 10);
+    const isFinal =
+      Boolean(payload.isFinalEpisode) ||
+      (Boolean(payload.totalEpisodesCount) &&
+        epNum >= Number(payload.totalEpisodesCount) &&
+        Number(payload.totalEpisodesCount) > 1);
+    if (isFinal) {
+      return { leadWhite: 'FINAL ', accentRed: `EP ${String(epNum).padStart(2, '0')}` };
+    }
+    return { leadWhite: 'EPISODE ', accentRed: String(epNum).padStart(2, '0') };
+  }
+  if (payload.isFinalEpisode) {
+    return { leadWhite: 'FINAL ', accentRed: 'EPISODE' };
+  }
+  return { leadWhite: 'NOW ', accentRed: 'STREAMING' };
 }
 
 function buildSpacedSeasonEpisodeLine(payload: BrandedEpisodePostPayload): string {
@@ -1152,7 +1252,7 @@ const INVALID_CAST_PLACEHOLDERS = new Set([
   'tbd',
 ]);
 
-function formatTopTwoCastNames(cast?: string[]): string {
+function formatTopCastNames(cast?: string[], maxCount = 2): string {
   if (!Array.isArray(cast) || cast.length === 0) return 'Top Asian Cast';
   const expanded = cast.flatMap((entry) =>
     String(entry || '')
@@ -1171,10 +1271,18 @@ function formatTopTwoCastNames(cast?: string[]): string {
     if (!seen.has(key)) {
       seen.add(key);
       cleaned.push(clean);
-      if (cleaned.length >= 2) break;
+      if (cleaned.length >= maxCount) break;
     }
   }
   return cleaned.length > 0 ? cleaned.join(', ') : 'Top Asian Cast';
+}
+
+function formatTopTwoCastNames(cast?: string[]): string {
+  return formatTopCastNames(cast, 2);
+}
+
+function formatTopThreeCastNames(cast?: string[]): string {
+  return formatTopCastNames(cast, 3);
 }
 
 function buildCanonicalWatchInAppUrl(payload: BrandedEpisodePostPayload): string {
@@ -1310,44 +1418,88 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
   isMoviePost: boolean;
 } {
 
-  const titleWithYear = formatTitleWithUniqueYear(payload.title, payload.releaseYear);
-  const seasonPrefix = `S${String(payload.seasonNumber || 1).padStart(2, '0')}`;
+  const spacedTitleAndYear = formatSpacedTitle(payload.title, payload.releaseYear);
+  const seasonCode = `S${String(payload.seasonNumber || 1).padStart(2, '0')}`;
   const rawEpText = (payload.episodeRangeLabel || (payload.episodeNumber ? String(payload.episodeNumber) : '')).trim();
   const isMoviePost = Boolean(payload.isMovie) || rawEpText.toLowerCase().includes('movie');
   const rangeMatch = rawEpText.match(/(\d+)\s*[-–to]+\s*(\d+)/i);
   const singleMatch = rawEpText.match(/(\d+)/);
-  const seasonEpisodeLine = isMoviePost
-    ? 'Full Movie · 1080p HD'
-    : payload.isCompleteSeries || rawEpText.toLowerCase().includes('complete')
-    ? `${seasonPrefix} · Complete Series`
-    : rangeMatch
-    ? `${seasonPrefix} · Episodes ${String(parseInt(rangeMatch[1], 10)).padStart(2, '0')}–${String(parseInt(rangeMatch[2], 10)).padStart(2, '0')}`
+
+  const totalFromField =
+    typeof payload.totalEpisodesCount === 'number' && payload.totalEpisodesCount > 0
+      ? Math.floor(payload.totalEpisodesCount)
+      : 0;
+  const totalFromText = (() => {
+    const m = String(payload.totalEpisodesText || '').match(/(\d+)/);
+    return m ? parseInt(m[1], 10) : 0;
+  })();
+  const totalEps = totalFromField || totalFromText;
+  const uploadedEpNum = rangeMatch
+    ? Math.max(parseInt(rangeMatch[1], 10), parseInt(rangeMatch[2], 10))
     : singleMatch
-    ? `${seasonPrefix} · Episode ${String(parseInt(singleMatch[1], 10)).padStart(2, '0')}`
-    : `${seasonPrefix} · Now Streaming`;
+    ? parseInt(singleMatch[1], 10)
+    : 0;
+  const ep2Digit = singleMatch
+    ? String(parseInt(singleMatch[1], 10)).padStart(2, '0')
+    : '01';
+  const isComplete =
+    Boolean(payload.isCompleteSeries) ||
+    rawEpText.toLowerCase().includes('complete') ||
+    (!rangeMatch && totalEps > 1 && uploadedEpNum >= totalEps);
+
+  const dividerLabel = isMoviePost
+    ? formatSpacedLabel('Full Movie')
+    : isComplete
+    ? `${seasonCode} • ${formatSpacedLabel('Complete')}`
+    : rangeMatch
+    ? `${seasonCode} • ${formatSpacedLabel(
+        `Episode ${String(parseInt(rangeMatch[1], 10)).padStart(2, '0')}-${String(
+          parseInt(rangeMatch[2], 10)
+        ).padStart(2, '0')}`
+      )}`
+    : `${seasonCode} • ${formatSpacedLabel(`Episode ${ep2Digit}`)}`;
+
+  const totalEpisodesLine = isMoviePost
+    ? `📺 Format: Full Movie`
+    : isComplete
+    ? totalEps > 0
+      ? `📺 Total Episodes: ${totalEps}/${totalEps}`
+      : `📺 Total Episodes: Complete`
+    : totalEps > 0
+    ? `📺 Total Episodes: ${uploadedEpNum || 1}/${totalEps}`
+    : uploadedEpNum > 0
+    ? `📺 Total Episodes: ${uploadedEpNum}`
+    : null;
 
   const audioLabel = stripRawMediaUrls(payload.audioLabel) || 'Hindi Dubbed';
-  const episodeProgressLine = isMoviePost ? null : buildSeriesEpisodeProgressLine(payload);
   const rawRatingStr = String(payload.rating ?? '8.5').replace(/\/10/g, '').trim() || '8.5';
   const ageRating = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
-  const top2CastNames = formatTopTwoCastNames(payload.cast);
+  const leadCastMax3 = formatTopThreeCastNames(payload.cast);
   const watchInAppUrl = buildCanonicalWatchInAppUrl(payload);
   const installUrl = payload.installUrl || 'https://asiaflixprime.pages.dev/install';
   const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
-  const bottomCredit = stripRawMediaUrls(payload.bottomCredit) || 'AsiaFlix Prime';
+  const backupChannelUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
 
   const isPixelDrainPost = Boolean(payload.isPixelDrainPost);
 
   const caption = [
-    `<b>🎬 ${escapeTelegramHtml(titleWithYear)}</b>`,
-    `<b>${escapeTelegramHtml(seasonEpisodeLine)}</b>`,
+    `🎬 ${escapeTelegramHtml(spacedTitleAndYear)}`,
+    `   ———-✨ ${escapeTelegramHtml(dividerLabel)} ✨———-`,
     '',
-    `🔊 <b>${escapeTelegramHtml(audioLabel)}</b> • 1080p HD`,
-    ...(episodeProgressLine ? [escapeTelegramHtml(episodeProgressLine)] : []),
-    `⭐ ${escapeTelegramHtml(rawRatingStr)}/10 • ${escapeTelegramHtml(ageRating)} • ${escapeTelegramHtml(top2CastNames)}`,
-    isPixelDrainPost ? `⚡ High-Speed Download &amp; In-App Stream Ready` : `✨ Now Streaming in AsiaFlix Prime App`,
+    `🔊 ${escapeTelegramHtml(audioLabel)} • 1080p FHD`,
+    ...(totalEpisodesLine ? [escapeTelegramHtml(totalEpisodesLine)] : []),
+    `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
+    `👥 ${escapeTelegramHtml(leadCastMax3)}`,
+    ...(isPixelDrainPost ? [`⚡ High-Speed Download &amp; In-App Stream Ready`] : []),
     '',
-    `<i>${escapeTelegramHtml(bottomCredit)}</i>`,
+    ` 📌W A T C H  N O W !`,
+    `  👉 <a href="${escapeTelegramHtml(watchInAppUrl)}">Click here...</a>`,
+    '         ',
+    `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
+    '',
+    `📢 <a href="${escapeTelegramHtml(channelUrl)}">Official Channel</a> • 🛡 <a href="${escapeTelegramHtml(backupChannelUrl)}">Backup Channel</a>`,
+    '',
+    `— Team AsiaFlix Prime ✦`,
   ].join('\n');
 
   const replyMarkupObj = {
@@ -1551,147 +1703,235 @@ export async function renderBrandedEpisodeBannerBlob(
   ctx.fillText('+', ageBoxX + ageBoxSize + 3, ageBoxY + 4);
   ctx.restore();
 
-  // 6. Bottom-Left Stack (constrained maxWidth = 885px so it never collides with bottom-right WATCH NOW button)
-  const leftMargin = 46;
-  const maxLeftContentWidth = 885;
-  const epPillLabel = '🎬 NEW RELEASE';
-  const bannerHeadline = buildBannerHeadlineText(payload);
-  const hashtagToken = buildSeriesHashtagToken(payload.title);
-  const top2Cast = formatTopTwoCastNames(payload.cast);
+  // 6. Bottom-Left Stack (strictly bounded to max 52% of canvas width = 665px so zero overlap with WATCH NOW)
+  const leftMargin = 48;
+  const maxLeftContentWidth = Math.round(1280 * 0.52); // 665px max width
+  const headlineParts = buildBannerHeadlineParts(payload);
+  const fullHeadlineText = `${headlineParts.leadWhite}${headlineParts.accentRed}`;
   const cleanAgeRating = stripRawMediaUrls(payload.ageRating) || 'UA 16+';
-  const metaLine = `${hashtagToken}, ${top2Cast} • ${cleanAgeRating} • ${
-    payload.releaseYear || '2026'
-  } • asiaflixprime.pages.dev`;
+  const shortSynopsisRaw =
+    buildShortBannerSynopsis(payload.synopsis, 52) ||
+    buildShortBannerSynopsis(
+      `${formatTopTwoCastNames(payload.cast)} • ${cleanAgeRating} • ${payload.releaseYear || '2026'}`,
+      52
+    );
 
-  // 6c. Bottom Metadata Line (#hashtag, cast, age rating, year, domain — NO duplicate series title)
+  // 6c. Very Short 1-Line Clean Synopsis (max 52 chars & strictly <= 52% canvas width)
   ctx.save();
-  let metaSize = 20;
-  ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-  while (ctx.measureText(metaLine).width > maxLeftContentWidth && metaSize > 14) {
-    metaSize -= 1;
-    ctx.font = `600 ${metaSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  const synFontSize = 21;
+  ctx.font = `600 ${synFontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  let synLine = shortSynopsisRaw;
+  if (synLine && ctx.measureText(synLine).width > maxLeftContentWidth) {
+    let trimmed = synLine.replace(/\.{3}$/, '').trim();
+    while (trimmed.length > 10 && ctx.measureText(`${trimmed}...`).width > maxLeftContentWidth) {
+      const lastSp = trimmed.lastIndexOf(' ');
+      trimmed = lastSp > 6 ? trimmed.slice(0, lastSp) : trimmed.slice(0, -1);
+    }
+    synLine = `${trimmed.replace(/[,;:.\-–—]+$/, '').trim()}...`;
   }
-  ctx.fillStyle = 'rgba(236, 236, 240, 0.94)';
+  ctx.fillStyle = 'rgba(242, 242, 248, 0.92)';
   ctx.textBaseline = 'alphabetic';
-  ctx.shadowColor = 'rgba(0,0,0,0.9)';
-  ctx.shadowBlur = 10;
-  ctx.fillText(metaLine, leftMargin, 682);
+  ctx.textAlign = 'left';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 2;
+  if (synLine) {
+    ctx.fillText(synLine, leftMargin, 678, maxLeftContentWidth);
+  }
   ctx.restore();
 
-  // 6b. Bold Pure White Headline (FULL MOVIE / EPISODE 01 / COMPLETE SERIES / FINAL EPISODE) with crisp drop shadow and zero box background
+  // 6b. Bold Italic Uppercase Split Headline (White "EPISODE " / "S01 " + Glowing Crimson "09" / "COMPLETE")
+  const headlineY = 636;
   ctx.save();
-  let titleSize = 54;
-  ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
-  while (ctx.measureText(bannerHeadline).width > maxLeftContentWidth && titleSize > 28) {
+  let titleSize = 62;
+  ctx.font = `italic 900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
+  while (ctx.measureText(fullHeadlineText).width > maxLeftContentWidth && titleSize > 34) {
     titleSize -= 2;
-    ctx.font = `900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
+    ctx.font = `italic 900 ${titleSize}px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif`;
   }
-  ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'alphabetic';
-  ctx.shadowColor = 'rgba(0,0,0,0.95)';
+  ctx.textAlign = 'left';
+
+  // White lead word
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
   ctx.shadowBlur = 18;
   ctx.shadowOffsetY = 3;
-  ctx.fillText(bannerHeadline, leftMargin, 642);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(headlineParts.leadWhite, leftMargin, headlineY);
+  const leadW = ctx.measureText(headlineParts.leadWhite).width;
+
+  // Bright glowing crimson accent word/number
+  ctx.shadowColor = 'rgba(255, 23, 38, 0.88)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = '#FF1726';
+  ctx.fillText(headlineParts.accentRed, leftMargin + leadW, headlineY);
   ctx.restore();
 
-  // 6a. Small Crimson Rounded Pill ("🎬 NEW RELEASE") above headline
+  // 6a. Glossy Dark-Red/Crimson "NEW RELEASE" Pill with Overlapping Glowing Red Circular Play Button on Left Edge
   ctx.save();
-  ctx.font = '800 16px "Plus Jakarta Sans", system-ui, sans-serif';
-  const epTextWidth = ctx.measureText(epPillLabel).width;
-  const epPillW = Math.min(340, epTextWidth + 32);
-  const epPillH = 34;
-  const epPillY = 642 - titleSize - 34;
+  const playCircleR = 24;
+  const playCircleCx = leftMargin + playCircleR;
+  const pillH = 38;
+  const badgeY = headlineY - titleSize - 42;
+  const playCircleCy = badgeY + pillH / 2;
 
-  ctx.fillStyle = 'rgba(136, 14, 34, 0.94)';
-  drawRoundedRectPath(ctx, leftMargin, epPillY, epPillW, epPillH, 10);
+  ctx.font = 'italic 900 18px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  const badgeText = 'NEW RELEASE';
+  const badgeTextW = ctx.measureText(badgeText).width;
+  const badgePillX = playCircleCx - 4;
+  const badgePillW = badgeTextW + 52;
+
+  // Pill outer crimson glow + glossy dark-red fill
+  ctx.shadowColor = 'rgba(255, 23, 38, 0.65)';
+  ctx.shadowBlur = 18;
+  const newPillGrad = ctx.createLinearGradient(badgePillX, badgeY, badgePillX + badgePillW, badgeY + pillH);
+  newPillGrad.addColorStop(0, '#4a0610');
+  newPillGrad.addColorStop(0.5, '#8f0a1d');
+  newPillGrad.addColorStop(1, '#3b050d');
+  ctx.fillStyle = newPillGrad;
+  drawRoundedRectPath(ctx, badgePillX, badgeY, badgePillW, pillH, pillH / 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 86, 117, 0.58)';
-  ctx.lineWidth = 1.2;
+
+  // Glossy top sheen inside pill
+  ctx.shadowBlur = 0;
+  const newPillGloss = ctx.createLinearGradient(badgePillX, badgeY, badgePillX, badgeY + pillH * 0.55);
+  newPillGloss.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+  newPillGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = newPillGloss;
+  drawRoundedRectPath(ctx, badgePillX + 1.5, badgeY + 1.5, badgePillW - 3, pillH * 0.5, pillH / 2);
+  ctx.fill();
+
+  // Bright crimson glowing rim
+  ctx.strokeStyle = 'rgba(255, 45, 65, 0.9)';
+  ctx.lineWidth = 1.8;
+  drawRoundedRectPath(ctx, badgePillX, badgeY, badgePillW, pillH, pillH / 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#ffffff';
+  // Bold italic white "NEW RELEASE"
+  ctx.fillStyle = '#FFFFFF';
   ctx.textBaseline = 'middle';
-  ctx.fillText(epPillLabel, leftMargin + 16, epPillY + epPillH / 2 + 1);
+  ctx.textAlign = 'left';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+  ctx.shadowBlur = 6;
+  ctx.fillText(badgeText, playCircleCx + playCircleR + 8, playCircleCy + 1);
+
+  // Overlapping bright glowing red circular Play button on left edge
+  ctx.shadowColor = 'rgba(255, 23, 38, 0.95)';
+  ctx.shadowBlur = 22;
+  const playCircleGrad = ctx.createRadialGradient(
+    playCircleCx - 5,
+    playCircleCy - 5,
+    2,
+    playCircleCx,
+    playCircleCy,
+    playCircleR
+  );
+  playCircleGrad.addColorStop(0, '#ff4d5a');
+  playCircleGrad.addColorStop(0.55, '#e50914');
+  playCircleGrad.addColorStop(1, '#99060d');
+  ctx.fillStyle = playCircleGrad;
+  ctx.beginPath();
+  ctx.arc(playCircleCx, playCircleCy, playCircleR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(255, 190, 196, 0.85)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Crisp white play triangle inside circle
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.moveTo(playCircleCx - 5, playCircleCy - 9);
+  ctx.lineTo(playCircleCx + 10, playCircleCy);
+  ctx.lineTo(playCircleCx - 5, playCircleCy + 9);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 
-  // 7. Bottom-Right: Frosted Glass-Flame "WATCH NOW" Graphic with ~270deg Open Play Arc
+  // 7. Bottom-Right: Glossy Crimson-Gradient "WATCH NOW" Pill with Neon Glow + Overlapping Right Ringed Play Icon
   ctx.save();
-  const watchBtnX = 950;
+  const watchBtnW = 264;
+  const watchBtnH = 58;
+  const watchBtnR = watchBtnH / 2;
+  const rightPlayR = 32;
+  const rightPlayCx = 1280 - 48 - rightPlayR;
+  const watchBtnX = rightPlayCx - watchBtnW + 18;
   const watchBtnY = 612;
-  const watchBtnW = 290;
-  const watchBtnH = 66;
-  const watchBtnR = 33;
+  const rightPlayCy = watchBtnY + watchBtnH / 2;
 
-  // Outer crimson-orange flame glow + frosted dark glass fill
-  ctx.shadowColor = 'rgba(255, 45, 32, 0.65)';
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 4;
-  ctx.fillStyle = 'rgba(14, 14, 22, 0.78)';
+  // Outer crimson neon glow + glossy crimson-gradient pill
+  ctx.shadowColor = 'rgba(255, 23, 38, 0.9)';
+  ctx.shadowBlur = 26;
+  ctx.shadowOffsetY = 3;
+  const watchFillGrad = ctx.createLinearGradient(watchBtnX, watchBtnY, watchBtnX, watchBtnY + watchBtnH);
+  watchFillGrad.addColorStop(0, '#ff1e35');
+  watchFillGrad.addColorStop(0.5, '#c80814');
+  watchFillGrad.addColorStop(1, '#7a040c');
+  ctx.fillStyle = watchFillGrad;
   drawRoundedRectPath(ctx, watchBtnX, watchBtnY, watchBtnW, watchBtnH, watchBtnR);
   ctx.fill();
 
-  // Warm flame rim stroke
-  ctx.shadowBlur = 12;
-  ctx.shadowOffsetY = 0;
-  ctx.shadowColor = 'rgba(255, 68, 34, 0.55)';
-  ctx.strokeStyle = 'rgba(255, 110, 64, 0.72)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Subtle top frosted glass sheen
+  // Top glossy reflection sheen
   ctx.shadowBlur = 0;
-  const watchGloss = ctx.createLinearGradient(watchBtnX, watchBtnY, watchBtnX, watchBtnY + watchBtnH * 0.55);
-  watchGloss.addColorStop(0, 'rgba(255, 255, 255, 0.20)');
+  ctx.shadowOffsetY = 0;
+  const watchGloss = ctx.createLinearGradient(watchBtnX, watchBtnY, watchBtnX, watchBtnY + watchBtnH * 0.52);
+  watchGloss.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
   watchGloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = watchGloss;
-  drawRoundedRectPath(ctx, watchBtnX + 2, watchBtnY + 2, watchBtnW - 4, watchBtnH * 0.52, watchBtnR - 2);
+  drawRoundedRectPath(ctx, watchBtnX + 2, watchBtnY + 2, watchBtnW - 4, watchBtnH * 0.48, watchBtnR - 2);
   ctx.fill();
 
-  const centerY = watchBtnY + watchBtnH / 2;
-  ctx.font = '900 22px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
-  const watchWord = 'WATCH';
-  const nowWord = ' NOW';
-  const watchW = ctx.measureText(watchWord).width;
-  const nowW = ctx.measureText(nowWord).width;
-  const ringRadius = 15;
-  const ringGap = 14;
-  const totalInnerW = watchW + nowW + ringGap + ringRadius * 2;
-  const innerStartX = watchBtnX + (watchBtnW - totalInnerW) / 2;
-
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-
-  // Bold crimson "WATCH"
-  ctx.shadowColor = 'rgba(255, 30, 60, 0.75)';
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = '#FF1E3C';
-  ctx.fillText(watchWord, innerStartX, centerY + 1);
-
-  // Crisp white "NOW"
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
-  ctx.shadowBlur = 6;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(nowWord, innerStartX + watchW, centerY + 1);
-
-  // Right-side ~270deg red open arc ring enclosing solid red play triangle
-  const ringCx = innerStartX + watchW + nowW + ringGap + ringRadius;
-  const ringCy = centerY;
-  ctx.shadowColor = 'rgba(255, 30, 60, 0.8)';
-  ctx.shadowBlur = 10;
-  ctx.strokeStyle = '#FF1E3C';
-  ctx.lineWidth = 3;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(ringCx, ringCy, ringRadius, -Math.PI * 0.35, Math.PI * 1.15);
+  // Bright red outer neon border
+  ctx.shadowColor = 'rgba(255, 45, 65, 0.95)';
+  ctx.shadowBlur = 12;
+  ctx.strokeStyle = '#ff5a69';
+  ctx.lineWidth = 2.2;
+  drawRoundedRectPath(ctx, watchBtnX, watchBtnY, watchBtnW, watchBtnH, watchBtnR);
   ctx.stroke();
 
-  // Solid red play triangle inside open ring
-  ctx.shadowBlur = 6;
-  ctx.fillStyle = '#FF1E3C';
+  // Bold italic white "WATCH NOW" text centered left of overlapping icon
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'italic 900 26px "Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillText('WATCH NOW', watchBtnX + (watchBtnW - rightPlayR + 4) / 2, rightPlayCy + 1);
+
+  // Overlapping bright red ringed circular Play icon on right edge
+  ctx.shadowColor = 'rgba(255, 23, 38, 0.95)';
+  ctx.shadowBlur = 24;
+  const rightRingGrad = ctx.createRadialGradient(
+    rightPlayCx - 6,
+    rightPlayCy - 6,
+    2,
+    rightPlayCx,
+    rightPlayCy,
+    rightPlayR
+  );
+  rightRingGrad.addColorStop(0, '#ff4d5a');
+  rightRingGrad.addColorStop(0.55, '#e50914');
+  rightRingGrad.addColorStop(1, '#8c050d');
+  ctx.fillStyle = rightRingGrad;
   ctx.beginPath();
-  ctx.moveTo(ringCx - 4, ringCy - 7);
-  ctx.lineTo(ringCx + 7, ringCy);
-  ctx.lineTo(ringCx - 4, ringCy + 7);
+  ctx.arc(rightPlayCx, rightPlayCy, rightPlayR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bright ring border
+  ctx.shadowBlur = 8;
+  ctx.strokeStyle = '#ff8a95';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // White play triangle inside right circle
+  ctx.shadowBlur = 4;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.moveTo(rightPlayCx - 6, rightPlayCy - 11);
+  ctx.lineTo(rightPlayCx + 12, rightPlayCy);
+  ctx.lineTo(rightPlayCx - 6, rightPlayCy + 11);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
@@ -2144,7 +2384,16 @@ export function getWebPushPermission(): NotificationPermission | 'unsupported' {
  * Request permission from audience to send native OS push alerts
  */
 export async function requestBrowserNotificationPermission(): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  if (typeof window === 'undefined') return false;
+  try {
+    const nativeBridge = (window as any).AsiaFlixNative;
+    if (typeof nativeBridge?.requestNotificationPermission === 'function') {
+      const res = await nativeBridge.requestNotificationPermission();
+      return Boolean(res !== false);
+    }
+  } catch {}
+
+  if (!('Notification' in window)) {
     return false;
   }
   if (Notification.permission === 'granted') {
@@ -2170,8 +2419,8 @@ export async function requestBrowserNotificationPermission(): Promise<boolean> {
 export const requestWebPushPermission = requestBrowserNotificationPermission;
 
 /**
- * Trigger native OS push notification outside browser (prefers ServiceWorkerRegistration.showNotification
- * for Windows Opera/Chrome/Edge & Android native popups with poster image and system sound).
+ * Trigger native OS push notification outside browser (prefers Native Android APK bridge on Notification volume,
+ * then ServiceWorkerRegistration.showNotification with original colorful AsiaFlix logo).
  */
 export function sendNativeBrowserNotification(
   title: string,
@@ -2179,15 +2428,31 @@ export function sendNativeBrowserNotification(
   iconUrl?: string,
   tagId?: string
 ): void {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
-  if (Notification.permission !== 'granted') return;
-
-  playNotificationSound();
+  if (typeof window === 'undefined') return;
 
   const tag = tagId || `asiaflix-alert-${Date.now()}`;
   const messageBody = body || 'New 1080p episode ready to stream on AsiaFlix Prime!';
   const cleanPreviewImage =
     iconUrl && iconUrl !== DEFAULT_LOGO_URL && !iconUrl.endsWith('/pwa-192x192.png') ? iconUrl : undefined;
+
+  try {
+    const nativeBridge = (window as any).AsiaFlixNative;
+    if (typeof nativeBridge?.showNativeNotification === 'function') {
+      const sent = nativeBridge.showNativeNotification(
+        title,
+        messageBody,
+        cleanPreviewImage || '',
+        tag,
+        'https://asiaflixprime.pages.dev/'
+      );
+      if (sent) return; // Native Android channel already plays custom chime on Notification volume!
+    }
+  } catch {}
+
+  if (!('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+
+  playNotificationSound();
 
   const showFallbackNotification = () => {
     try {

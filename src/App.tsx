@@ -164,7 +164,7 @@ import {
 } from './services/imageVaultService';
 
 export const OFFICIAL_SITE_URL = 'https://asiaflixprime.pages.dev';
-const DEFAULT_DOC_TITLE = 'AsiaFlix Prime — K-Drama & Movies VIP Portal';
+const DEFAULT_DOC_TITLE = 'AsiaFlix Prime — K-Dramas, C-Dramas, Anime & Movies';
 const SHEET_CSV_URL = "/api/catalog-sheet";
 
 const isHollyBollyTitle = (d: DramaItem): boolean => {
@@ -498,12 +498,26 @@ const detectInstalledAppMode = (overrideAdCfg?: Pick<AdConfig, 'allowIosWebApp' 
     const isIos =
       /iPad|iPhone|iPod/i.test(ua) ||
       (/Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1);
-    const isStandaloneDisplay = Boolean(
+    const isDisplayModeStandalone = Boolean(
       window.matchMedia?.('(display-mode: standalone)').matches ||
         window.matchMedia?.('(display-mode: fullscreen)').matches ||
+        window.matchMedia?.('(display-mode: minimal-ui)').matches ||
         (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
         document.referrer.startsWith('android-app://')
     );
+    const hasAppModeParam = /[?&]app_mode=1(?:&|$)/i.test(window.location.search || '');
+    let hasPwaSession = false;
+    try {
+      if (isDisplayModeStandalone || hasAppModeParam) {
+        sessionStorage.setItem('asiaflix_pwa_installed_session', '1');
+        hasPwaSession = true;
+      } else {
+        hasPwaSession = sessionStorage.getItem('asiaflix_pwa_installed_session') === '1';
+      }
+    } catch {
+      hasPwaSession = isDisplayModeStandalone || hasAppModeParam;
+    }
+    const isStandaloneDisplay = isDisplayModeStandalone || hasAppModeParam || hasPwaSession;
 
     const cfg = overrideAdCfg || getLocalAdConfig();
     const allowIos = cfg.allowIosWebApp !== false;
@@ -572,7 +586,18 @@ function AppContent() {
   });
   const transparentAppLogo = useTransparentLogo(customLogoUrl);
   const isInsideAdminPhonePreview = useMemo(() => isInsideAdminPhonePreviewFrame(), []);
-  const [showAppSplash, setShowAppSplash] = useState<boolean>(() => !isInsideAdminPhonePreviewFrame());
+  const [showAppSplash, setShowAppSplash] = useState<boolean>(() => {
+    if (isInsideAdminPhonePreviewFrame()) return false;
+    try {
+      const isNativeApk = Boolean(
+        (window as any).AsiaFlixNative ||
+          (window as any).__ASIAFLIX_NATIVE_APK__ ||
+          /AsiaFlixNativeAPK/i.test(navigator.userAgent || '')
+      );
+      if (isNativeApk) return false;
+    } catch {}
+    return true;
+  });
   const [adminPhonePreview, setAdminPhonePreview] = useState<boolean>(false);
   const [adminPhoneSize, setAdminPhoneSize] = useState<'android' | 'iphone' | 'large'>('iphone');
   const [profileInitialSubView, setProfileInitialSubView] = useState<'main' | 'downloads'>('main');
@@ -894,7 +919,25 @@ function AppContent() {
       const posterUrl = n.posterUrl || matchedDrama?.poster;
 
       try {
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        const nativeBridge = typeof window !== 'undefined' ? (window as any).AsiaFlixNative : undefined;
+        let sentNative = false;
+        if (typeof nativeBridge?.showNativeNotification === 'function') {
+          sentNative = Boolean(
+            nativeBridge.showNativeNotification(
+              n.title,
+              n.message,
+              posterUrl || '',
+              n.id,
+              'https://asiaflixprime.pages.dev/'
+            )
+          );
+        }
+        if (
+          !sentNative &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
           sendNativeBrowserNotification(n.title, n.message, posterUrl, n.id);
         }
       } catch {
@@ -909,6 +952,15 @@ function AppContent() {
       const toAdd = enrichedAlerts.filter((e) => !existingIds.has(e.id));
       return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
     });
+
+    if (typeof window !== 'undefined' && Boolean((window as any).AsiaFlixNative) && 'serviceWorker' in navigator) {
+      try {
+        navigator.serviceWorker.controller?.postMessage({ type: 'DISABLE_SW_NOTIFS' });
+        navigator.serviceWorker.ready
+          .then((reg) => reg.active?.postMessage({ type: 'DISABLE_SW_NOTIFS' }))
+          .catch(() => {});
+      } catch {}
+    }
 
     syncShownIdsToServiceWorker([...persistedArr, ...readNotifIdsRef.current]);
   }, []);
@@ -2088,7 +2140,7 @@ function AppContent() {
   const [isInstantSearchOpen, setIsInstantSearchOpen] = useState(false);
   const [instantSearchQuery, setInstantSearchQuery] = useState('');
   const deferredInstantSearchQuery = useDeferredValue(instantSearchQuery);
-  const [instantFilter, setInstantFilter] = useState<'All' | 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Other Series'>('All');
+  const [instantFilter, setInstantFilter] = useState<'All' | 'Hindi Dubbed' | 'Hindi Fan Dubbed' | 'Original / Eng Sub' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Other Series'>('All');
   const [instantYear, setInstantYear] = useState<string>('all');
   const [instantVisibleLimit, setInstantVisibleLimit] = useState<number>(48);
   const globalPopunderInjectedRef = useRef<boolean>(false);
@@ -2226,6 +2278,15 @@ function AppContent() {
       setIsFirstTimeProfileGateOpen(false);
     };
 
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!cancelled && data?.session?.user) {
+          void applySupabaseAuthUser(data.session.user);
+        }
+      })
+      .catch(() => {});
+
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
         const provider = String(session.user.app_metadata?.provider || '');
@@ -2346,7 +2407,10 @@ function AppContent() {
     };
 
     void runCheck(false);
-    const heartbeat = window.setInterval(() => void runCheck(true), 60_000);
+    const heartbeat = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void runCheck(true);
+    }, 300_000);
     const onVis = () => {
       if (document.visibilityState === 'visible') void runCheck(true);
     };
@@ -2436,7 +2500,12 @@ function AppContent() {
     const isStandalonePwa =
       window.matchMedia?.('(display-mode: standalone)').matches ||
       (navigator as unknown as { standalone?: boolean }).standalone === true;
-    if (isStandalonePwa) return;
+    const isNativeApk = Boolean(
+      (window as any).AsiaFlixNative ||
+        (window as any).__ASIAFLIX_NATIVE_APK__ ||
+        /AsiaFlixNativeAPK/i.test(navigator.userAgent || '')
+    );
+    if (isStandalonePwa || isNativeApk) return;
     const rawCode = adConfig.popunderScriptCode?.trim() || '';
     if (!rawCode || globalPopunderInjectedRef.current) return;
     if (document.querySelector('[data-afp-popunder="1"]')) {
@@ -2932,7 +3001,7 @@ function AppContent() {
       }
     };
 
-    const timer = window.setInterval(pollVaultUpdates, 12000);
+    const timer = window.setInterval(pollVaultUpdates, 45000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -3501,19 +3570,23 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [notifications, enqueueDeviceAlerts]);
 
-  // Background live sync: automatically check Google Sheet every 4 minutes (240000ms) for new streams & Telegram auto-posting
+  // Background live sync: automatically check Google Sheet every 4 minutes (240000ms); throttle AdConfig check to 15 min
   useEffect(() => {
+    let lastAdConfigPollMs = Date.now();
     const pollInterval = setInterval(() => {
       void fetchGoogleSheetData(undefined, true);
-      fetchAdConfigFromSupabase()
-        .then((cfg) => {
-          const sig = JSON.stringify(cfg);
-          if (sig !== lastAdConfigJsonRef.current) {
-            lastAdConfigJsonRef.current = sig;
-            setAdConfig(cfg);
-          }
-        })
-        .catch(() => {});
+      if (Date.now() - lastAdConfigPollMs >= 15 * 60 * 1000) {
+        lastAdConfigPollMs = Date.now();
+        fetchAdConfigFromSupabase()
+          .then((cfg) => {
+            const sig = JSON.stringify(cfg);
+            if (sig !== lastAdConfigJsonRef.current) {
+              lastAdConfigJsonRef.current = sig;
+              setAdConfig(cfg);
+            }
+          })
+          .catch(() => {});
+      }
     }, 240000);
     return () => clearInterval(pollInterval);
   }, []);
@@ -4590,8 +4663,23 @@ function AppContent() {
           subLower.includes('movie') || subLower.includes('film') ||
           Boolean(detailsRaw && /\b\d{1,2}:\d{2}(?::\d{2})?\b/.test(detailsRaw) && !detailsRaw.toLowerCase().includes('ep'));
 
+        const isAnimeRow =
+          catLower.includes('anime') ||
+          catLower.includes('donghua') ||
+          /\b(?:ova|ona)\b/i.test(catLower) ||
+          subLower.includes('anime') ||
+          subLower.includes('donghua') ||
+          /\b(?:ova|ona)\b/i.test(subLower);
+        const isAnimeMovieRow =
+          isAnimeRow &&
+          (catLower.includes('movie') ||
+            catLower.includes('film') ||
+            subLower.includes('movie') ||
+            subLower.includes('film'));
+
         let dramaCategory: DramaCategory = 'K-Drama';
-        if (isHollyBollyRow) dramaCategory = 'Hollywood / Bollywood';
+        if (isAnimeRow) dramaCategory = 'Anime';
+        else if (isHollyBollyRow) dramaCategory = 'Hollywood / Bollywood';
         else if (catLower.includes('movie') || catLower.includes('film')) dramaCategory = 'Asian Movies';
         else if (
           catLower.includes('c-drama') ||
@@ -4614,16 +4702,22 @@ function AppContent() {
           dramaCategory = 'Other Series';
         }
 
-        // Preserve specific label (like J-Drama, Thai Drama) in subCategory if not explicitly given
-        const effectiveSubCategory = subCategory || (
-          catLower.includes('j-drama') || catLower.includes('japanese') || catLower.includes('japan') || countryLower.includes('japan')
-            ? 'J-Drama'
-            : catLower.includes('thai') || catLower.includes('t-drama') || catLower.includes('thailand') || countryLower.includes('thai')
-            ? 'Thai Drama'
-            : categoryRaw && !['K-Drama', 'C-Drama', 'Other Series'].includes(categoryRaw)
-            ? categoryRaw
-            : ''
-        );
+        // Preserve specific label (like Anime Movie, Donghua, Anime Series, J-Drama, Thai Drama) in subCategory if not explicitly given
+        const effectiveSubCategory = isAnimeMovieRow
+          ? 'Anime Movie'
+          : subCategory || (
+              isAnimeRow
+                ? catLower.includes('donghua') || subLower.includes('donghua')
+                  ? 'Donghua'
+                  : 'Anime Series'
+                : catLower.includes('j-drama') || catLower.includes('japanese') || catLower.includes('japan') || countryLower.includes('japan')
+                ? 'J-Drama'
+                : catLower.includes('thai') || catLower.includes('t-drama') || catLower.includes('thailand') || countryLower.includes('thai')
+                ? 'Thai Drama'
+                : categoryRaw && !['K-Drama', 'C-Drama', 'Anime', 'Other Series'].includes(categoryRaw)
+                ? categoryRaw
+                : ''
+            );
 
         // Parse lead cast (supports comma, pipe, semicolon, bullet, slash, and newline delimiters)
         const parsedCast = castRaw
@@ -4892,141 +4986,156 @@ function AppContent() {
           sortTrackEpisodes(hindiEpisodes);
         }
 
-        // Parse TeraBox column (T1=, S2 T1=, TB1=) strictly under Hindi Dubbed (NEVER under Hindi Fan Dubbed)
-        const teraBoxByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
-        let parsedMovieTeraBox: string | undefined;
-        if (rawTeraBoxCell) {
-          const numberedTbRegex =
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:tb|t|terabox|tera\s*box|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-          let tbm: RegExpExecArray | null;
-          while ((tbm = numberedTbRegex.exec(rawTeraBoxCell)) !== null) {
-            const sNum = tbm[1] ? Math.max(1, parseInt(tbm[1], 10)) : rowSeasonNumber;
-            const epNum = parseInt(tbm[2], 10);
-            const safeTbUrl = sanitizeHttpUrl(tbm[3]);
-            if (!Number.isNaN(epNum) && safeTbUrl) {
-              const k = `${sNum}:${epNum}`;
-              if (!teraBoxByEpKey.has(k)) {
-                teraBoxByEpKey.set(k, { seasonNumber: sNum, epNum, url: safeTbUrl });
+        // Unified HD1/FD1/OD1 (+ backward-compatible T1/TB1/F1/FN1/Ep/Fan/Orig) parser for BOTH TeraBox & FileNext
+        const parseUnifiedHostCell = (
+          rawCell: string,
+          opts: { isFileNextColumn: boolean; isTeraBoxColumn: boolean }
+        ) => {
+          const hindiMap = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+          const fanMap = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+          const origMap = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
+          let movieUrl: string | undefined;
+          let movieFanUrl: string | undefined;
+          let movieOrigUrl: string | undefined;
+          if (!rawCell) {
+            return { hindiMap, fanMap, origMap, movieUrl, movieFanUrl, movieOrigUrl };
+          }
+          let rem = rawCell;
+          const collect = (
+            regex: RegExp,
+            target: Map<string, { seasonNumber: number; epNum: number; url: string }>
+          ) => {
+            regex.lastIndex = 0;
+            let m: RegExpExecArray | null;
+            while ((m = regex.exec(rem)) !== null) {
+              const sNum = m[1] ? Math.max(1, parseInt(m[1], 10)) : rowSeasonNumber;
+              const epNum = parseInt(m[2], 10);
+              const safeUrl = sanitizeHttpUrl(m[3]);
+              if (!Number.isNaN(epNum) && safeUrl) {
+                const k = `${sNum}:${epNum}`;
+                if (!target.has(k)) target.set(k, { seasonNumber: sNum, epNum, url: safeUrl });
               }
             }
-          }
-          const strippedTb = rawTeraBoxCell.replace(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:tb|t|terabox|tera\s*box|ep|episode)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
-            ' '
-          );
-          const unnumberedTbMatch = strippedTb.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
-          if (unnumberedTbMatch) {
-            parsedMovieTeraBox = sanitizeHttpUrl(unnumberedTbMatch[1]) || undefined;
-          }
-          if (!parsedMovieTeraBox && teraBoxByEpKey.has(`${rowSeasonNumber}:1`) && isFilm) {
-            parsedMovieTeraBox = teraBoxByEpKey.get(`${rowSeasonNumber}:1`)?.url;
-          } else if (!parsedMovieTeraBox && teraBoxByEpKey.size === 1 && isFilm) {
-            parsedMovieTeraBox = Array.from(teraBoxByEpKey.values())[0]?.url;
-          }
-          teraBoxByEpKey.forEach(({ seasonNumber: sNum, epNum, url: tbUrl }) => {
-            let hEp = hindiEpisodes.find(
-              (ep) => getEpNumValue(ep) === epNum && (ep.seasonNumber || rowSeasonNumber) === sNum
-            );
-            if (!hEp && isFilm && epNum === 1 && hindiEpisodes.length === 1) hEp = hindiEpisodes[0];
-            if (!hEp) {
-              hEp = createBorrowedEpisode('Hindi Dubbed', epNum);
-              hEp.seasonNumber = sNum;
-              if (sNum > 1) hEp.id = `ep-${dramaId}-s${sNum}-HindiDubbed-${isFilm ? 'movie' : epNum}`;
-              hindiEpisodes.push(hEp);
-            }
-            hEp.teraBoxUrl = tbUrl;
-          });
-          if (parsedMovieTeraBox && isFilm && hindiEpisodes.length === 0) {
-            const mEp = createBorrowedEpisode('Hindi Dubbed', 1);
-            mEp.teraBoxUrl = parsedMovieTeraBox;
-            hindiEpisodes.push(mEp);
-          } else if (parsedMovieTeraBox && isFilm && hindiEpisodes[0] && !hindiEpisodes[0].teraBoxUrl) {
-            hindiEpisodes[0].teraBoxUrl = parsedMovieTeraBox;
-          }
-          sortTrackEpisodes(hindiEpisodes);
-        }
+            rem = rem.replace(regex, ' ');
+          };
 
-        // Parse FileNext column (F1=, S2 F1= -> Hindi Dubbed; FD1=, Fan F1= -> Hindi Fan Dubbed; recognizes filenext.in/.com/.net & openfile.one)
-        const fileNextHindiByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
-        const fileNextFanByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
-        let parsedMovieFileNext: string | undefined;
-        const rawFnCombined = rawFileNextCell || '';
-        const isFileNextHost = (u: string) => /(?:filenext\.(?:in|com|net)|openfile\.one)/i.test(u);
-        if (rawFnCombined) {
-          // 1. Fan Dubbed FileNext markers: FD1=, Fan F1=, Fan FileNext 1=
-          const fanFnRegex =
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*f|fan\s*filenext)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-          let ffm: RegExpExecArray | null;
-          while ((ffm = fanFnRegex.exec(rawFnCombined)) !== null) {
-            const sNum = ffm[1] ? Math.max(1, parseInt(ffm[1], 10)) : rowSeasonNumber;
-            const epNum = parseInt(ffm[2], 10);
-            const safeUrl = sanitizeHttpUrl(ffm[3]);
-            if (!Number.isNaN(epNum) && safeUrl) {
-              fileNextFanByEpKey.set(`${sNum}:${epNum}`, { seasonNumber: sNum, epNum, url: safeUrl });
+          // 1. Fan Dubbed numbered markers: FD1=, Fan 1=, Fan T1=, Fan F1=, Fan TeraBox 1=, Fan FileNext 1=
+          collect(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*t(?:b|erabox)?|fan\s*f(?:n|ilenext)?|fan\s*dub(?:bed)?|fan)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            fanMap
+          );
+          // 2. Original / Eng Sub numbered markers: OD1=, OS1=, Orig 1=, Original 1=, Eng 1=
+          collect(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:od|os|orig(?:inal)?|eng(?:lish)?\s*sub)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            origMap
+          );
+          // 3. Hindi Dubbed numbered markers: HD1=, T1=, TB1=, TeraBox 1=, F1=, FN1=, FileNext 1=, Ep 1=
+          collect(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:hd|tb|t|terabox|tera\s*box|fn|f|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            hindiMap
+          );
+
+          // 4. Unnumbered movie-level markers: FD=, OD=, HD=
+          const movieFanMatch = rem.match(/\b(?:fd|fan)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (movieFanMatch) {
+            movieFanUrl = sanitizeHttpUrl(movieFanMatch[1]) || undefined;
+            rem = rem.replace(movieFanMatch[0], ' ');
+          }
+          const movieOrigMatch = rem.match(/\b(?:od|os|orig(?:inal)?)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (movieOrigMatch) {
+            movieOrigUrl = sanitizeHttpUrl(movieOrigMatch[1]) || undefined;
+            rem = rem.replace(movieOrigMatch[0], ' ');
+          }
+          const movieHindiMatch = rem.match(/\b(?:hd|tb|t|fn|f)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (movieHindiMatch) {
+            movieUrl = sanitizeHttpUrl(movieHindiMatch[1]) || undefined;
+            rem = rem.replace(movieHindiMatch[0], ' ');
+          }
+
+          // 5. Bare URL fallback for single-movie rows
+          const bareMatch = rem.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const isKnownFnHost = (u: string) => /(?:filenext\.(?:in|com|net)|openfile\.one)/i.test(u);
+          const isKnownTbHost = (u: string) => /(?:terabox|1024tera|1024terabox|terasharelink|nephobox|mirrobox|momerybox|tibibox|freeterabox)/i.test(u);
+          if (bareMatch) {
+            const safeBare = sanitizeHttpUrl(bareMatch[1]) || undefined;
+            if (
+              safeBare &&
+              (opts.isTeraBoxColumn ||
+                isKnownTbHost(safeBare) ||
+                opts.isFileNextColumn ||
+                isKnownFnHost(safeBare))
+            ) {
+              if (!movieUrl) movieUrl = safeBare;
             }
           }
-          const strippedAfterFanFn = rawFnCombined.replace(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*f|fan\s*filenext)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
-            ' '
-          );
-          // 2. Hindi Dubbed FileNext markers: F1=, S2 F1=, FileNext 1=, Ep 1=
-          const hindiFnRegex =
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:f|fn|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-          let hfm: RegExpExecArray | null;
-          while ((hfm = hindiFnRegex.exec(strippedAfterFanFn)) !== null) {
-            const sNum = hfm[1] ? Math.max(1, parseInt(hfm[1], 10)) : rowSeasonNumber;
-            const epNum = parseInt(hfm[2], 10);
-            const safeUrl = sanitizeHttpUrl(hfm[3]);
-            if (!Number.isNaN(epNum) && safeUrl) {
-              fileNextHindiByEpKey.set(`${sNum}:${epNum}`, { seasonNumber: sNum, epNum, url: safeUrl });
-            }
+          if (!movieUrl && isFilm && hindiMap.has(`${rowSeasonNumber}:1`)) {
+            movieUrl = hindiMap.get(`${rowSeasonNumber}:1`)?.url;
+          } else if (!movieUrl && isFilm && hindiMap.size === 1) {
+            movieUrl = Array.from(hindiMap.values())[0]?.url;
           }
-          const strippedFn = strippedAfterFanFn.replace(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:f|fn|filenext|file\s*next|ep|episode)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
-            ' '
-          );
-          const bareFnMatch = strippedFn.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
-          if (bareFnMatch && (isFileNextHost(bareFnMatch[1]) || fileNextIdx >= 0)) {
-            parsedMovieFileNext = sanitizeHttpUrl(bareFnMatch[1]) || undefined;
-          }
-          if (!parsedMovieFileNext && fileNextHindiByEpKey.has(`${rowSeasonNumber}:1`) && isFilm) {
-            parsedMovieFileNext = fileNextHindiByEpKey.get(`${rowSeasonNumber}:1`)?.url;
-          }
-          fileNextHindiByEpKey.forEach(({ seasonNumber: sNum, epNum, url: fnUrl }) => {
-            let hEp = hindiEpisodes.find(
+          return { hindiMap, fanMap, origMap, movieUrl, movieFanUrl, movieOrigUrl };
+        };
+
+        const attachHostUrlsToTrack = (
+          map: Map<string, { seasonNumber: number; epNum: number; url: string }>,
+          episodes: EpisodeItem[],
+          track: AudioType,
+          idSuffix: string,
+          field: 'teraBoxUrl' | 'fileNextUrl',
+          movieLevelUrl?: string
+        ) => {
+          map.forEach(({ seasonNumber: sNum, epNum, url }) => {
+            let targetEp = episodes.find(
               (ep) => getEpNumValue(ep) === epNum && (ep.seasonNumber || rowSeasonNumber) === sNum
             );
-            if (!hEp && isFilm && epNum === 1 && hindiEpisodes.length === 1) hEp = hindiEpisodes[0];
-            if (!hEp) {
-              hEp = createBorrowedEpisode('Hindi Dubbed', epNum);
-              hEp.seasonNumber = sNum;
-              if (sNum > 1) hEp.id = `ep-${dramaId}-s${sNum}-HindiDubbed-${isFilm ? 'movie' : epNum}`;
-              hindiEpisodes.push(hEp);
+            if (!targetEp && isFilm && epNum === 1 && episodes.length === 1) targetEp = episodes[0];
+            if (!targetEp) {
+              targetEp = createBorrowedEpisode(track, epNum);
+              targetEp.seasonNumber = sNum;
+              if (sNum > 1) targetEp.id = `ep-${dramaId}-s${sNum}-${idSuffix}-${isFilm ? 'movie' : epNum}`;
+              episodes.push(targetEp);
             }
-            hEp.fileNextUrl = fnUrl;
+            targetEp[field] = url;
           });
-          fileNextFanByEpKey.forEach(({ seasonNumber: sNum, epNum, url: fnUrl }) => {
-            let fEp = fanEpisodes.find(
-              (ep) => getEpNumValue(ep) === epNum && (ep.seasonNumber || rowSeasonNumber) === sNum
-            );
-            if (!fEp && isFilm && epNum === 1 && fanEpisodes.length === 1) fEp = fanEpisodes[0];
-            if (!fEp) {
-              fEp = createBorrowedEpisode('Hindi Fan Dubbed', epNum);
-              fEp.seasonNumber = sNum;
-              if (sNum > 1) fEp.id = `ep-${dramaId}-s${sNum}-HindiFanDubbed-${isFilm ? 'movie' : epNum}`;
-              fanEpisodes.push(fEp);
+          if (movieLevelUrl && isFilm) {
+            if (episodes.length === 0) {
+              const mEp = createBorrowedEpisode(track, 1);
+              mEp[field] = movieLevelUrl;
+              episodes.push(mEp);
+            } else if (episodes[0] && !episodes[0][field]) {
+              episodes[0][field] = movieLevelUrl;
             }
-            fEp.fileNextUrl = fnUrl;
-          });
-          if (parsedMovieFileNext && isFilm && hindiEpisodes.length === 0) {
-            const mEp = createBorrowedEpisode('Hindi Dubbed', 1);
-            mEp.fileNextUrl = parsedMovieFileNext;
-            hindiEpisodes.push(mEp);
-          } else if (parsedMovieFileNext && isFilm && hindiEpisodes[0] && !hindiEpisodes[0].fileNextUrl) {
-            hindiEpisodes[0].fileNextUrl = parsedMovieFileNext;
           }
+        };
+
+        // Parse TeraBox column (HD1=/T1=/TB1= -> Hindi Dubbed; FD1=/Fan 1=/Fan T1= -> Hindi Fan Dubbed; OD1=/Orig 1= -> Original / Eng Sub)
+        const tbParsed = parseUnifiedHostCell(rawTeraBoxCell || '', {
+          isFileNextColumn: false,
+          isTeraBoxColumn: teraBoxIdx >= 0,
+        });
+        const parsedMovieTeraBox: string | undefined = tbParsed.movieUrl;
+        if (rawTeraBoxCell) {
+          attachHostUrlsToTrack(tbParsed.hindiMap, hindiEpisodes, 'Hindi Dubbed', 'HindiDubbed', 'teraBoxUrl', tbParsed.movieUrl);
+          attachHostUrlsToTrack(tbParsed.fanMap, fanEpisodes, 'Hindi Fan Dubbed', 'HindiFanDubbed', 'teraBoxUrl', tbParsed.movieFanUrl);
+          attachHostUrlsToTrack(tbParsed.origMap, origEpisodes, 'Original / Eng Sub', 'OriginalEngSub', 'teraBoxUrl', tbParsed.movieOrigUrl);
           sortTrackEpisodes(hindiEpisodes);
           sortTrackEpisodes(fanEpisodes);
+          sortTrackEpisodes(origEpisodes);
+        }
+
+        // Parse FileNext column (HD1=/F1=/FN1= -> Hindi Dubbed; FD1=/Fan F1= -> Hindi Fan Dubbed; OD1=/Orig 1= -> Original / Eng Sub)
+        const fnParsed = parseUnifiedHostCell(rawFileNextCell || '', {
+          isFileNextColumn: fileNextIdx >= 0,
+          isTeraBoxColumn: false,
+        });
+        const parsedMovieFileNext: string | undefined = fnParsed.movieUrl;
+        if (rawFileNextCell) {
+          attachHostUrlsToTrack(fnParsed.hindiMap, hindiEpisodes, 'Hindi Dubbed', 'HindiDubbed', 'fileNextUrl', fnParsed.movieUrl);
+          attachHostUrlsToTrack(fnParsed.fanMap, fanEpisodes, 'Hindi Fan Dubbed', 'HindiFanDubbed', 'fileNextUrl', fnParsed.movieFanUrl);
+          attachHostUrlsToTrack(fnParsed.origMap, origEpisodes, 'Original / Eng Sub', 'OriginalEngSub', 'fileNextUrl', fnParsed.movieOrigUrl);
+          sortTrackEpisodes(hindiEpisodes);
+          sortTrackEpisodes(fanEpisodes);
+          sortTrackEpisodes(origEpisodes);
         }
 
         // Parse Download column (d1=, d2=, S2 d1=, bare d= -> ALWAYS 1080p q1080; legacy dy=480p, dp=720p, di=1080p kept silently)
@@ -6147,7 +6256,6 @@ function AppContent() {
                       : !streamLink && !q1080 && !hindiFanDubStreamLink && engSubStreamLink
                       ? 'Original / Eng Sub'
                       : 'Hindi Dubbed';
-                  const isFanTrack = normalizedAudio === 'Hindi Fan Dubbed' || normalizedAudio === 'Fan Dubbed';
                   const cleanEp: EpisodeItem = {
                     id: ep.id,
                     episodeNumber: ep.episodeNumber,
@@ -6158,7 +6266,7 @@ function AppContent() {
                     ...(engSubStreamLink ? { engSubStreamLink } : {}),
                     ...(hindiFanDubStreamLink ? { hindiFanDubStreamLink } : {}),
                     ...(q1080 ? { downloadLinks: { q1080 }, pixelDrainUrl: q1080 } : {}),
-                    ...(!isFanTrack && teraBoxUrl ? { teraBoxUrl } : {}),
+                    ...(teraBoxUrl ? { teraBoxUrl } : {}),
                     ...(fileNextUrl ? { fileNextUrl } : {}),
                     thumbnailUrl: ep.thumbnailUrl,
                     seasonNumber: ep.seasonNumber,
@@ -6355,10 +6463,7 @@ function AppContent() {
                   const engSubStreamLink = sanitizeHttpUrl(coEp.engSubStreamLink) || '';
                   const hindiFanDubStreamLink = sanitizeHttpUrl(coEp.hindiFanDubStreamLink) || '';
                   const q1080 = sanitizeHttpUrl(coEp.downloadLinks?.q1080) || '';
-                  const teraBoxUrl =
-                    coEp.audio !== 'Hindi Fan Dubbed' && coEp.audio !== 'Fan Dubbed'
-                      ? sanitizeHttpUrl(coEp.teraBoxUrl) || ''
-                      : '';
+                  const teraBoxUrl = sanitizeHttpUrl(coEp.teraBoxUrl) || '';
                   const fileNextUrl = sanitizeHttpUrl(coEp.fileNextUrl) || '';
                   if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080 && !teraBoxUrl && !fileNextUrl) continue;
                   const matchEp = existing.episodes.find(
@@ -7293,6 +7398,8 @@ function AppContent() {
           if (!isAsianMovieTitle(d)) return false;
         } else if (selectedCategory === 'Hollywood / Bollywood' || selectedCategory === 'Holly/Bolly') {
           if (!isHollyBollyTitle(d)) return false;
+        } else if (selectedCategory === 'Anime') {
+          if (d.category !== 'Anime') return false;
         } else if (selectedCategory === 'Other Series' || selectedCategory === 'J-Drama') {
           const isMovie = d.isMovie || d.category === 'Asian Movies' || d.category.toLowerCase().includes('movie');
           const isOther =
@@ -7300,6 +7407,7 @@ function AppContent() {
             !isHollyBollyTitle(d) &&
             d.category !== 'K-Drama' &&
             d.category !== 'C-Drama' &&
+            d.category !== 'Anime' &&
             d.category !== 'Asian Movies' &&
             d.category !== 'Hollywood / Bollywood';
           if (!isOther) return false;
@@ -7476,9 +7584,10 @@ function AppContent() {
   ), [dramas]);
   const kdramaList = useMemo(() => dramas.filter((d) => d.category === 'K-Drama'), [dramas]);
   const cdramaList = useMemo(() => dramas.filter((d) => d.category === 'C-Drama'), [dramas]);
+  const animeList = useMemo(() => dramas.filter((d) => d.category === 'Anime'), [dramas]);
   const otherSeriesList = useMemo(() => dramas.filter((d) => {
     const isMovie = d.isMovie || d.category === 'Asian Movies' || d.category.toLowerCase().includes('movie');
-    return !isMovie && !isHollyBollyTitle(d) && d.category !== 'K-Drama' && d.category !== 'C-Drama' && d.category !== 'Asian Movies' && d.category !== 'Hollywood / Bollywood';
+    return !isMovie && !isHollyBollyTitle(d) && d.category !== 'K-Drama' && d.category !== 'C-Drama' && d.category !== 'Anime' && d.category !== 'Asian Movies' && d.category !== 'Hollywood / Bollywood';
   }), [dramas]);
   const asianMoviesList = useMemo(() => dramas.filter((d) => isAsianMovieTitle(d)), [dramas]);
   const hollyBollyList = useMemo(() => dramas.filter((d) => isHollyBollyTitle(d)), [dramas]);
@@ -7619,16 +7728,17 @@ function AppContent() {
     return null;
   }, [dramas, watchTimestampsVersion]);
 
-  const activeAppQuickChip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule' = useMemo(() => {
+  const activeAppQuickChip: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule' = useMemo(() => {
     if (selectedCategory === 'K-Drama') return 'K-Drama';
     if (selectedCategory === 'C-Drama') return 'C-Drama';
+    if (selectedCategory === 'Anime') return 'Anime';
     if (selectedCategory === 'Asian Movies') return 'Asian Movies';
     if (selectedAudio === 'Hindi Dubbed') return 'Hindi Dubbed';
     return 'all';
   }, [selectedCategory, selectedAudio]);
 
   const handleSelectAppQuickChip = (
-    chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
+    chip: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
   ) => {
     if (chip === 'schedule') {
       setSearchQuery('');
@@ -8501,6 +8611,7 @@ function AppContent() {
                 ongoingDramas={ongoingDramas}
                 kdramaList={kdramaList}
                 cdramaList={cdramaList}
+                animeList={animeList}
                 otherSeriesList={otherSeriesList}
                 asianMoviesList={asianMoviesList}
                 hollyBollyList={hollyBollyList}
@@ -9081,6 +9192,22 @@ function AppContent() {
               isWebPortal={true}
             />
 
+            {/* ⚡ Anime Universe (Hindi Dubbed, Fan Dubbed & Sub) */}
+            {animeList.length > 0 && (
+              <DramaRow
+                id="sec-anime-universe"
+                title="⚡ Anime Universe (Hindi Dubbed & Sub)"
+                subtitle="Epic shonen, isekai, fantasy, romance & anime movies in 1080p"
+                icon="⚡"
+                dramas={animeList}
+                onSelectDrama={handleOpenDrama}
+                onToggleWatchlist={handleToggleWatchlist}
+                isWatchlisted={isDramaWatchlisted}
+                isPhoneDevice={isPhoneDevice}
+                isWebPortal={true}
+              />
+            )}
+
             {/* 🌐 Other Series (J-Drama, T-Drama & More) */}
             {otherSeriesList.length > 0 && (
               <DramaRow
@@ -9405,6 +9532,7 @@ function AppContent() {
                 { id: 'Original / Eng Sub', label: 'Original / Eng Sub', icon: '💬' },
                 { id: 'K-Drama', label: 'K-Drama', icon: '🇰🇷' },
                 { id: 'C-Drama', label: 'C-Drama', icon: '🇨🇳' },
+                { id: 'Anime', label: 'Anime', icon: '⚡' },
                 { id: 'Other Series', label: 'Other Series', icon: '🌐' },
                 { id: 'Asian Movies', label: 'Asian Movies', icon: '🎬' },
               ] as const).map((pill) => (
@@ -9439,9 +9567,10 @@ function AppContent() {
                 }
                 if (instantFilter === 'K-Drama') return d.category === 'K-Drama';
                 if (instantFilter === 'C-Drama') return d.category === 'C-Drama';
+                if (instantFilter === 'Anime') return d.category === 'Anime';
                 if (instantFilter === 'Other Series') {
                   const isMovie = d.isMovie || d.category === 'Asian Movies' || d.category.toLowerCase().includes('movie');
-                  return !isMovie && !isHollyBollyTitle(d) && d.category !== 'K-Drama' && d.category !== 'C-Drama' && d.category !== 'Asian Movies' && d.category !== 'Hollywood / Bollywood';
+                  return !isMovie && !isHollyBollyTitle(d) && d.category !== 'K-Drama' && d.category !== 'C-Drama' && d.category !== 'Anime' && d.category !== 'Asian Movies' && d.category !== 'Hollywood / Bollywood';
                 }
                 if (instantFilter === 'Asian Movies') return isAsianMovieTitle(d);
                 return true;
@@ -10491,7 +10620,7 @@ function AppContent() {
 
             <div className="p-4 rounded-2xl bg-black/50 border border-white/10 space-y-2">
               <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed font-medium">
-                Wishing you an unforgettable year filled with joy, comfort, and endless binge-worthy K-Dramas, C-Dramas &amp; blockbusters! Thank you for being part of the AsiaFlix Prime VIP family.
+                Wishing you an unforgettable year filled with joy, comfort, and endless binge-worthy K-Dramas, C-Dramas, Anime &amp; blockbusters! Thank you for being part of the AsiaFlix Prime VIP family.
               </p>
               <div className="flex items-center justify-center gap-2 pt-1 text-[11px] font-bold text-[#ff7a00]">
                 <span>🎈 Enjoy 1080p Ultra-Clear VIP Cinema All Day</span>

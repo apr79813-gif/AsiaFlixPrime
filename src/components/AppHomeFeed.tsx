@@ -361,6 +361,7 @@ interface AppHomeFeedProps {
   ongoingDramas: DramaItem[];
   kdramaList: DramaItem[];
   cdramaList: DramaItem[];
+  animeList?: DramaItem[];
   otherSeriesList: DramaItem[];
   asianMoviesList: DramaItem[];
   hollyBollyList: DramaItem[];
@@ -395,9 +396,9 @@ interface AppHomeFeedProps {
   onOpenAppUpdate?: () => void;
   hasAppUpdate?: boolean;
   onSurpriseMe?: () => void;
-  activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
+  activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
   onSelectAppQuickChip?: (
-    chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
+    chip: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule'
   ) => void;
   isUserBirthdayToday?: boolean;
   isMusicOpen?: boolean;
@@ -426,6 +427,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   ongoingDramas,
   kdramaList,
   cdramaList,
+  animeList = [],
   otherSeriesList,
   asianMoviesList,
   hollyBollyList,
@@ -478,6 +480,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   const [expandedSearch, setExpandedSearch] = useState('');
   const [expandedSort, setExpandedSort] = useState<'all' | 'top_rated' | 'latest'>('all');
   const [expandedYear, setExpandedYear] = useState<string>('all');
+  const [animeSubFilter, setAnimeSubFilter] = useState<
+    'all' | 'hindi' | 'fandub' | 'sub' | 'action' | 'isekai' | 'romance' | 'movies'
+  >('all');
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
@@ -761,12 +766,13 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   );
 
   const topCategoryPills: Array<{
-    id: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed';
+    id: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed';
     label: string;
   }> = [
     { id: 'all', label: `🏠 ${t('home')}` },
     { id: 'K-Drama', label: `🎬 ${t('kdramas')}` },
     { id: 'C-Drama', label: `📺 ${t('cdramas')}` },
+    { id: 'Anime', label: `⚡ ${t('anime')}` },
     { id: 'Asian Movies', label: t('asianMovies') },
     { id: 'Hindi Dubbed', label: `🎧 ${t('hindiDubbed')}` },
   ];
@@ -898,61 +904,158 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
       {isFiltered ? (
         <>
           <section className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-base sm:text-xl font-extrabold text-white truncate">
-                  {selectedCategory !== 'all'
-                    ? selectedCategory
-                    : selectedAudio !== 'all'
-                    ? selectedAudio
-                    : selectedStatus !== 'all'
-                    ? selectedStatus
-                    : 'Filtered Results'}
-                </h2>
-                <p className="text-xs text-zinc-400">{filteredDramas.length} titles available</p>
-              </div>
-              <button
-                type="button"
-                onClick={onResetFilters}
-                className="px-3 py-1.5 rounded-lg bg-white/[0.07] backdrop-blur-md hover:bg-white/[0.14] text-xs font-bold text-[#ff1e56] border border-white/15 cursor-pointer shrink-0"
-              >
-                Reset
-              </button>
-            </div>
-
-            {filteredDramas.length === 0 ? (
-              <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/15 space-y-3">
-                <p className="text-sm font-bold text-zinc-200">No titles match this filter.</p>
-                <div className="flex items-center justify-center gap-2">
+            {selectedCategory === 'Anime' ? (
+              <div className="relative overflow-hidden rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#160b2c]/95 via-[#0e0c1f]/95 to-[#061c28]/95 p-4 sm:p-5 shadow-[0_0_36px_rgba(139,92,246,0.2)] space-y-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-cyan-300">
+                      <span>⚡ ANIME UNIVERSE</span>
+                      <span className="px-1.5 py-0.5 rounded bg-violet-500/25 border border-violet-400/40 text-violet-200 text-[9px]">
+                        {filteredDramas.length} Titles
+                      </span>
+                    </div>
+                    <h2 className="text-lg sm:text-2xl font-black bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent">
+                      Stream Anime in Hindi Dub, Fan Dub &amp; Sub
+                    </h2>
+                  </div>
                   <button
                     type="button"
-                    onClick={onResetFilters}
-                    className="px-4 py-2 rounded-xl bg-white/10 text-white text-xs font-bold cursor-pointer"
+                    onClick={() => {
+                      setAnimeSubFilter('all');
+                      onResetFilters();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-xs font-bold text-cyan-300 border border-white/15 cursor-pointer shrink-0"
                   >
-                    Show All Titles
+                    Reset
                   </button>
-                  <button
-                    type="button"
-                    onClick={onOpenRequest}
-                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-bold cursor-pointer"
-                  >
-                    Request Drama
-                  </button>
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                  {([
+                    { id: 'all', label: 'All Anime' },
+                    { id: 'hindi', label: '🎙️ Hindi Dubbed' },
+                    { id: 'fandub', label: '🔥 Fan Dubbed' },
+                    { id: 'sub', label: '🇯🇵 Sub / Original' },
+                    { id: 'action', label: '⚔️ Action & Shonen' },
+                    { id: 'isekai', label: '🌀 Isekai & Fantasy' },
+                    { id: 'romance', label: '💖 Romance' },
+                    { id: 'movies', label: '🎬 Anime Movies' },
+                  ] as const).map((sub) => {
+                    const activeSub = animeSubFilter === sub.id;
+                    return (
+                      <button
+                        key={`anime-sub-${sub.id}`}
+                        type="button"
+                        onClick={() => setAnimeSubFilter(sub.id)}
+                        className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                          activeSub
+                            ? 'bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white border-white/30 shadow-[0_0_16px_rgba(139,92,246,0.45)]'
+                            : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-200 border-white/10'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
-                {filteredDramas.map((d) => {
-                  const gridAudio: 'hindi' | 'fandub' | 'orig' | undefined =
-                    selectedAudio === 'Original / Eng Sub'
-                      ? 'orig'
-                      : selectedAudio === 'Hindi Fan Dubbed' || selectedAudio === 'Fan Dubbed'
-                      ? 'fandub'
-                      : selectedAudio === 'Hindi Dubbed'
-                      ? 'hindi'
-                      : undefined;
-                  return (
-                    <AppPosterCard
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-xl font-extrabold text-white truncate">
+                    {selectedCategory !== 'all'
+                      ? selectedCategory
+                      : selectedAudio !== 'all'
+                      ? selectedAudio
+                      : selectedStatus !== 'all'
+                      ? selectedStatus
+                      : 'Filtered Results'}
+                  </h2>
+                  <p className="text-xs text-zinc-400">{filteredDramas.length} titles available</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onResetFilters}
+                  className="px-3 py-1.5 rounded-lg bg-white/[0.07] backdrop-blur-md hover:bg-white/[0.14] text-xs font-bold text-[#ff1e56] border border-white/15 cursor-pointer shrink-0"
+                >
+                  Reset
+                </button>
+              </div>
+            )}
+
+            {(() => {
+              const displayedFiltered =
+                selectedCategory === 'Anime' && animeSubFilter !== 'all'
+                  ? filteredDramas.filter((d) => {
+                      const hay = `${d.title} ${d.subCategory || ''} ${d.synopsis || ''} ${(d.tags || []).join(' ')} ${(d.hashtags || []).join(' ')}`.toLowerCase();
+                      if (animeSubFilter === 'hindi') {
+                        return (
+                          Boolean(d.telegramHindi) ||
+                          d.defaultAudio === 'Hindi Dubbed' ||
+                          (d.availableAudios || []).some((a) => a === 'Hindi Dubbed')
+                        );
+                      }
+                      if (animeSubFilter === 'fandub') {
+                        return (
+                          Boolean(d.telegramFanDub) ||
+                          d.defaultAudio === 'Hindi Fan Dubbed' ||
+                          (d.availableAudios || []).some((a) => a.toLowerCase().includes('fan'))
+                        );
+                      }
+                      if (animeSubFilter === 'sub') {
+                        return (
+                          Boolean(d.telegramOrig) ||
+                          d.defaultAudio === 'Original / Eng Sub' ||
+                          (d.availableAudios || []).some((a) => a.toLowerCase().includes('original') || a.toLowerCase().includes('eng'))
+                        );
+                      }
+                      if (animeSubFilter === 'action') return /action|shonen|shounen|fight|battle|demon|ninja|sword|hunter/i.test(hay);
+                      if (animeSubFilter === 'isekai') return /isekai|fantasy|magic|reincarnat|dungeon|demon lord|world|cultivat|donghua/i.test(hay);
+                      if (animeSubFilter === 'romance') return /romance|love|school|slice of life|comedy|rom-com/i.test(hay);
+                      if (animeSubFilter === 'movies') return Boolean(d.isMovie || /movie|film/i.test(d.subCategory || ''));
+                      return true;
+                    })
+                  : filteredDramas;
+
+              if (displayedFiltered.length === 0) {
+                return (
+                  <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/15 space-y-3">
+                    <p className="text-sm font-bold text-zinc-200">No titles match this filter.</p>
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAnimeSubFilter('all');
+                          onResetFilters();
+                        }}
+                        className="px-4 py-2 rounded-xl bg-white/10 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Show All Titles
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenRequest}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Request Drama
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
+                  {displayedFiltered.map((d) => {
+                    const gridAudio: 'hindi' | 'fandub' | 'orig' | undefined =
+                      selectedAudio === 'Original / Eng Sub' || (selectedCategory === 'Anime' && animeSubFilter === 'sub')
+                        ? 'orig'
+                        : selectedAudio === 'Hindi Fan Dubbed' || selectedAudio === 'Fan Dubbed' || (selectedCategory === 'Anime' && animeSubFilter === 'fandub')
+                        ? 'fandub'
+                        : selectedAudio === 'Hindi Dubbed' || (selectedCategory === 'Anime' && animeSubFilter === 'hindi')
+                        ? 'hindi'
+                        : undefined;
+                    return (
+                      <AppPosterCard
                       key={`app-grid-${d.id}`}
                       drama={d}
                       onSelectDrama={onSelectDrama}
@@ -964,7 +1067,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   );
                 })}
               </div>
-            )}
+              );
+            })()}
           </section>
         </>
       ) : (
@@ -1381,6 +1485,46 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             isWatchlisted={isWatchlisted}
             onViewAll={openCategoryExplorer}
           />
+
+          {animeList.length > 0 && (
+            <section
+              id="app-sec-anime"
+              className="mx-3 sm:mx-6 max-w-[1440px] lg:mx-auto rounded-2xl border border-violet-400/25 bg-gradient-to-r from-[#160a2b]/90 via-[#120b24]/90 to-[#061c2a]/90 py-3.5 shadow-[0_0_28px_rgba(139,92,246,0.16)] space-y-2.5"
+            >
+              <div className="px-3.5 sm:px-5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-base sm:text-lg font-black tracking-tight bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent truncate">
+                    ⚡ Anime Universe
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-violet-500/25 border border-violet-400/40 text-violet-100 shrink-0">
+                    {animeList.length} Titles
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAnimeSubFilter('all');
+                    onSelectAppQuickChip?.('Anime');
+                  }}
+                  className="text-[11px] sm:text-xs font-extrabold text-cyan-300 hover:text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  Explore All Anime →
+                </button>
+              </div>
+              <div className="flex items-stretch gap-2.5 sm:gap-3.5 overflow-x-auto no-scrollbar px-3.5 sm:px-5 pb-1">
+                {animeList.slice(0, 18).map((d) => (
+                  <div key={`anime-showcase-${d.id}`} className="w-[118px] sm:w-[144px] shrink-0">
+                    <AppPosterCard
+                      drama={d}
+                      onSelectDrama={onSelectDrama}
+                      onToggleWatchlist={onToggleWatchlist}
+                      isWatchlisted={isWatchlisted(d.id)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <AppCatalogRow
             id="app-sec-ongoing"

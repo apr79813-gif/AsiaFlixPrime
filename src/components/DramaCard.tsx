@@ -470,10 +470,6 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               <Bookmark className={effectiveIsPhone ? 'w-5 h-5' : 'w-3.5 h-3.5'} />
             )}
           </button>
-
-          {ageInfo.is18Plus && (
-            <AdultsOnlyBadge size={effectiveIsPhone ? 'md' : 'xs'} />
-          )}
         </div>
 
         {/* Hover Center Play Button */}
@@ -617,7 +613,13 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               effectiveIsPhone ? 'text-[16px] font-bold text-zinc-200 mt-1.5' : 'text-[11px] font-semibold text-zinc-400 mt-1'
             }`}
           >
-            <span className="text-zinc-200 truncate">{categoryLabel}</span>
+            {drama.category === 'Anime' ? (
+              <span className="shrink-0 px-1.5 py-0.5 rounded bg-gradient-to-r from-[#e50914]/30 via-[#8b5cf6]/35 to-[#06b6d4]/30 border border-violet-400/50 text-violet-100 text-[9px] font-black tracking-wider uppercase shadow-[0_0_8px_rgba(139,92,246,0.35)]">
+                ANIME
+              </span>
+            ) : (
+              <span className="text-zinc-200 truncate">{categoryLabel}</span>
+            )}
             {displayYear ? (
               <>
                 <span className="shrink-0">•</span>

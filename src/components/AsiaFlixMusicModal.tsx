@@ -81,7 +81,7 @@ interface KineticCue extends SubtitleCue {
   cueFont: string;
 }
 
-type MusicFilterTab = 'All' | 'Hindi OST' | 'K-Drama OST' | 'Fan Favorite';
+type MusicFilterTab = 'All' | 'Hindi OST' | 'K-Drama OST' | 'Anime OST' | 'Fan Favorite';
 
 const CHORUS_HOOK_KEYWORDS =
   /\b(pyar|pyaar|ishq|mohabbat|dil|jaan|tera|tum|hum|forever|always|love|heart|night|dream|baby|oh|yeah|la|na|aah|ho|haunted|tum\s+ho)\b/i;
@@ -253,6 +253,11 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
           drama.category === 'K-Drama' ||
           /k-drama|korean/i.test(`${drama.category} ${drama.subCategory || ''} ${(drama.tags || []).join(' ')}`);
         if (!isKdrama) return false;
+      } else if (filterTab === 'Anime OST') {
+        const isAnime =
+          drama.category === 'Anime' ||
+          /anime|donghua/i.test(`${drama.category} ${drama.subCategory || ''} ${(drama.tags || []).join(' ')}`);
+        if (!isAnime) return false;
       } else if (filterTab === 'Fan Favorite') {
         if ((drama.rating || 0) < 9.0 && !(drama.isTrending || drama.isSpotlight)) return false;
       }
@@ -944,7 +949,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                {(['All', 'Hindi OST', 'K-Drama OST', 'Fan Favorite'] as MusicFilterTab[]).map((tab) => {
+                {(['All', 'Hindi OST', 'K-Drama OST', 'Anime OST', 'Fan Favorite'] as MusicFilterTab[]).map((tab) => {
                   const active = filterTab === tab;
                   return (
                     <button

@@ -3656,15 +3656,28 @@ export async function downloadEpisodeToOfflineVault(params: {
     pushState({ pct: 3, status: 'downloading' });
     let targetVideoUrl = rawVideoUrl;
     const meta = resolveUniversalVideoSource(rawVideoUrl, 0);
-    const wantHeight = quality.includes('144')
-      ? 144
-      : quality.includes('360')
-      ? 360
-      : quality.includes('480')
-      ? 480
-      : quality.includes('720')
-      ? 720
-      : 1080;
+    const qLower = (quality || '').toLowerCase();
+    const wantHeight =
+      qLower.includes('144') || qLower.includes('240') || qLower.includes('lowest') || qLower.includes('mobile')
+        ? 240
+        : qLower.includes('360') || qLower.includes('low')
+        ? 360
+        : qLower.includes('480') || qLower.includes('sd') || qLower.includes('saver')
+        ? 480
+        : qLower.includes('720') || qLower.includes('hd')
+        ? 720
+        : 1080;
+
+    const inferHeightFromText = (label?: string, urlStr?: string): number => {
+      const hay = `${label || ''} ${urlStr || ''}`.toLowerCase();
+      if (/(?:^|\D)(144)(?:p|\D|$)/.test(hay)) return 144;
+      if (/(?:^|\D)(240)(?:p|\D|$)|lowest|mobile/.test(hay)) return 240;
+      if (/(?:^|\D)(360)(?:p|\D|$)|\blow\b/.test(hay)) return 360;
+      if (/(?:^|\D)(480)(?:p|\D|$)|\bsd\b|saver/.test(hay)) return 480;
+      if (/(?:^|\D)(720)(?:p|\D|$)|\bhd\b/.test(hay)) return 720;
+      if (/(?:^|\D)(1080)(?:p|\D|$)|\bfull\b|\bfhd\b/.test(hay)) return 1080;
+      return 0;
+    };
 
     const pickStrictQuality = <T extends { height: number; bandwidth?: number }>(list: T[]): T => {
       const withHeight = list.filter((s) => s.height > 0);
@@ -3692,12 +3705,28 @@ export async function downloadEpisodeToOfflineVault(params: {
     };
 
     if (meta.asyncProvider?.provider === 'archive') {
-      const direct = await resolveArchiveOrgDirectStream(meta.asyncProvider.id);
-      if (direct) targetVideoUrl = direct;
+      const multi = await resolveArchiveOrgMultiQualityStreams(meta.asyncProvider.id);
+      if (multi.length > 0) {
+        const normalizedMulti = multi.map((s) => ({
+          ...s,
+          height: s.height || inferHeightFromText(`${s.quality || ''} ${s.label || ''}`, s.url),
+          bandwidth: s.sizeBytes || 0,
+        }));
+        const picked = pickStrictQuality(normalizedMulti);
+        if (picked?.url) targetVideoUrl = picked.url;
+      } else {
+        const direct = await resolveArchiveOrgDirectStream(meta.asyncProvider.id);
+        if (direct) targetVideoUrl = direct;
+      }
     } else if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
       const extracted = await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
       if (extracted.ok && extracted.streams.length > 0) {
-        const picked = pickStrictQuality(extracted.streams.map((s) => ({ ...s, height: s.height || 0 })));
+        const picked = pickStrictQuality(
+          extracted.streams.map((s) => ({
+            ...s,
+            height: s.height || inferHeightFromText(`${s.quality || ''} ${s.label || ''}`, s.url),
+          }))
+        );
         if (picked?.proxiedUrl) targetVideoUrl = picked.proxiedUrl;
         else if (extracted.proxiedHlsUrl) targetVideoUrl = extracted.proxiedHlsUrl;
       }
@@ -3849,12 +3878,14 @@ export async function downloadEpisodeToOfflineVault(params: {
     let parallelSucceeded = false;
     let parallelBlobs: Blob[] = [];
 
-    if (supportsParallelRanges && totalBytesKnown > 4 * 1024 * 1024) {
+    const isMobileClientCheck =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+    const useSequentialForLargeMobile = isMobileClientCheck && totalBytesKnown > 150 * 1024 * 1024;
+
+    if (supportsParallelRanges && totalBytesKnown > 4 * 1024 * 1024 && !useSequentialForLargeMobile) {
       try {
-        const isMobileClient =
-          typeof window !== 'undefined' &&
-          (window.innerWidth < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
-        const partCount = isMobileClient ? 2 : 4;
+        const partCount = isMobileClientCheck ? 2 : 4;
         const partSize = Math.ceil(totalBytesKnown / partCount);
         const ranges = Array.from({ length: partCount }, (_, idx) => {
           const start = idx * partSize;
@@ -4839,7 +4870,7 @@ export async function fetchDramaWikiDetails(rawTitle: string): Promise<DramaWiki
 }
 
 const GENRE_FALLBACK_ENSEMBLES: Record<
-  'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Other',
+  'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Other',
   {
     directors: Array<{ name: string; knownFor: string; bio: string }>;
     actors: Array<{ name: string; character: string }>;
@@ -4912,6 +4943,32 @@ const GENRE_FALLBACK_ENSEMBLES: Record<
       { name: 'Gong Yoo', character: 'Special Lead' },
     ],
   },
+  Anime: {
+    directors: [
+      {
+        name: 'Makoto Shinkai',
+        knownFor: 'Your Name & Suzume',
+        bio: 'Acclaimed Japanese animation director celebrated for luminous skies, emotional storytelling, and unforgettable soundtracks.',
+      },
+      {
+        name: 'Hayao Miyazaki',
+        knownFor: 'Spirited Away & Princess Mononoke',
+        bio: 'Academy Award-winning Studio Ghibli co-founder renowned worldwide for hand-drawn fantasy masterpieces.',
+      },
+      {
+        name: 'Haruo Sotozaki',
+        knownFor: 'Demon Slayer: Kimetsu no Yaiba',
+        bio: 'Visionary anime director acclaimed for kinetic sword choreography and breathtaking ufotable visual artistry.',
+      },
+    ],
+    actors: [
+      { name: 'Natsuki Hanae', character: 'Lead Protagonist (VA)' },
+      { name: 'Kana Hanazawa', character: 'Female Lead (VA)' },
+      { name: 'Yuki Kaji', character: 'Co-Lead (VA)' },
+      { name: 'Saori Hayami', character: 'Main Cast (VA)' },
+      { name: 'Kenjiro Tsuda', character: 'Mentor / Rival (VA)' },
+    ],
+  },
   Other: {
     directors: [
       {
@@ -4937,8 +4994,10 @@ export function resolveSeriesCastAndDirector(
   director: DirectorProfile;
   directors: DirectorProfile[];
 } {
-  const catBucket: 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Other' =
-    drama.category === 'C-Drama'
+  const catBucket: 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Other' =
+    drama.category === 'Anime'
+      ? 'Anime'
+      : drama.category === 'C-Drama'
       ? 'C-Drama'
       : drama.isMovie || drama.category === 'Asian Movies'
       ? 'Asian Movies'

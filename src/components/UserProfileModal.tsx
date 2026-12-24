@@ -324,7 +324,30 @@ const VisualCaptchaBox: React.FC<{
 export function loadVipProfile(): VipProfile | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(VIP_PROFILE_STORAGE_KEY);
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(VIP_PROFILE_STORAGE_KEY);
+    } catch {}
+    if (!raw) {
+      try {
+        const nativeBridge = (window as any).AsiaFlixNative;
+        const nativeRaw =
+          (typeof nativeBridge?.getPersistentProfile === 'function'
+            ? nativeBridge.getPersistentProfile()
+            : null) || (window as any).__ASIAFLIX_NATIVE_PROFILE__;
+        if (typeof nativeRaw === 'string' && nativeRaw.trim().startsWith('{')) {
+          raw = nativeRaw.trim();
+          try {
+            localStorage.setItem(VIP_PROFILE_STORAGE_KEY, raw);
+          } catch {}
+        } else if (nativeRaw && typeof nativeRaw === 'object') {
+          raw = JSON.stringify(nativeRaw);
+          try {
+            localStorage.setItem(VIP_PROFILE_STORAGE_KEY, raw);
+          } catch {}
+        }
+      } catch {}
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<VipProfile>;
     if (!parsed || typeof parsed.name !== 'string' || !parsed.name.trim()) return null;
@@ -376,7 +399,20 @@ export function saveVipProfile(profile: VipProfile): void {
       ...profile,
       pinOrPassword: '',
     };
-    localStorage.setItem(VIP_PROFILE_STORAGE_KEY, JSON.stringify(safeProfile));
+    const serialized = JSON.stringify(safeProfile);
+    try {
+      localStorage.setItem(VIP_PROFILE_STORAGE_KEY, serialized);
+    } catch {}
+    try {
+      const nativeBridge = (window as any).AsiaFlixNative;
+      (window as any).__ASIAFLIX_NATIVE_PROFILE__ = serialized;
+      if (typeof nativeBridge?.savePersistentProfile === 'function') {
+        nativeBridge.savePersistentProfile(serialized);
+      }
+      if (typeof nativeBridge?.flushSessionStorage === 'function') {
+        nativeBridge.flushSessionStorage();
+      }
+    } catch {}
     if (safeProfile.contact) {
       const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
       const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
@@ -395,7 +431,16 @@ export function saveVipProfile(profile: VipProfile): void {
 export function clearVipProfile(): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.removeItem(VIP_PROFILE_STORAGE_KEY);
+    try {
+      localStorage.removeItem(VIP_PROFILE_STORAGE_KEY);
+    } catch {}
+    try {
+      const nativeBridge = (window as any).AsiaFlixNative;
+      delete (window as any).__ASIAFLIX_NATIVE_PROFILE__;
+      if (typeof nativeBridge?.clearPersistentProfile === 'function') {
+        nativeBridge.clearPersistentProfile();
+      }
+    } catch {}
     window.dispatchEvent(new CustomEvent(VIP_PROFILE_UPDATED_EVENT, { detail: null }));
   } catch {
     // ignore
@@ -1958,77 +2003,50 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   }, [offlinePlayerState, offlineIsPlaying]);
 
   const handlePlayOfflineVaultItem = async (item: OfflineVaultItem) => {
-    const videoUrl = await resolveOfflineCachedStream(item.cachedVideoUrl);
-    const audioUrl = item.cachedAudioUrl
-      ? (await resolveOfflineCachedStream(item.cachedAudioUrl)) || undefined
-      : undefined;
-    const subUrl = item.cachedSubUrl
-      ? (await resolveOfflineCachedStream(item.cachedSubUrl)) || undefined
-      : undefined;
+    const normalizedTitle = (item.dramaTitle || '').trim().toLowerCase();
+    const matchedDrama =
+      dramaById.get(item.dramaId) ||
+      dramas.find(
+        (d) =>
+          d.id === item.dramaId ||
+          (normalizedTitle && d.title.trim().toLowerCase() === normalizedTitle)
+      );
 
-    const loadedTracks: Array<{ code: string; label: string; cues: SubtitleCue[] }> = [];
-    const seenCodes = new Set<string>();
-
-    const fetchAndParseTrack = async (rawCachedUrl: string): Promise<SubtitleCue[]> => {
-      try {
-        const resolved = await resolveOfflineCachedStream(rawCachedUrl);
-        if (!resolved) return [];
-        const subResp = await fetch(resolved);
-        if (!subResp.ok) return [];
-        const rawText = await subResp.text();
-        return parseSrtOrVttContent(rawText);
-      } catch {
-        return [];
-      }
+    const trackAudio = (item.track || 'Hindi Dubbed') as AudioType;
+    const targetDrama: DramaItem = matchedDrama || {
+      id: item.dramaId,
+      title: item.dramaTitle,
+      poster: item.poster,
+      backdrop: item.poster,
+      category: 'K-Drama',
+      releaseYear: new Date().getFullYear(),
+      status: 'Completed (Full Series)',
+      rating: 9.0,
+      synopsis: 'Saved in your AsiaFlix Prime Offline Vault for instant playback.',
+      cast: [],
+      tags: ['Offline Vault'],
+      scheduleInfo: 'Offline Vault',
+      isFeatured: false,
+      isTrending: false,
+      totalEpisodes: Math.max(1, Number(item.epNum) || 1),
+      qualityBadge: item.quality || '1080p FHD',
+      telegramUrl: '',
+      availableAudios: [trackAudio],
+      defaultAudio: trackAudio,
+      episodes: [
+        {
+          id: item.key,
+          episodeNumber: item.epNum,
+          title: `Episode ${item.epNum}`,
+          audio: trackAudio,
+          telegramUrl: '',
+          streamLink: item.cachedVideoUrl,
+        },
+      ],
     };
 
-    if (Array.isArray(item.cachedSubTracks) && item.cachedSubTracks.length > 0) {
-      for (const tr of item.cachedSubTracks) {
-        if (!tr?.url || seenCodes.has(tr.code)) continue;
-        const parsed = await fetchAndParseTrack(tr.url);
-        if (parsed.length > 0) {
-          seenCodes.add(tr.code);
-          loadedTracks.push({ code: tr.code, label: tr.label || tr.code.toUpperCase(), cues: parsed });
-        }
-      }
-    }
-
-    let cues: SubtitleCue[] = [];
-    if (subUrl) {
-      cues = await fetchAndParseTrack(subUrl);
-      if (cues.length > 0 && !seenCodes.has('default')) {
-        const guessedCode = /hi|hindi/i.test(item.track) ? 'hi' : 'en';
-        if (!seenCodes.has(guessedCode)) {
-          loadedTracks.unshift({
-            code: guessedCode,
-            label: guessedCode === 'hi' ? 'Hindi' : 'English',
-            cues,
-          });
-        }
-      }
-    }
-    if (cues.length === 0 && loadedTracks.length > 0) {
-      cues = loadedTracks[0].cues;
-    }
-
-    if (videoUrl) {
-      setOfflineCurrentTime(0);
-      setOfflineDuration(0);
-      setOfflineSpeed(1);
-      setOfflineMuted(false);
-      setOfflineSelectedSubCode(loadedTracks[0]?.code || 'off');
-      setOfflineCcEnabled(loadedTracks.length > 0);
-      setOfflineSubMenuOpen(false);
-      setOfflineShowControls(true);
-      setOfflineSpeedMenuOpen(false);
-      setOfflinePlayerState({ item, videoUrl, audioUrl, subUrl, cues, subTracks: loadedTracks });
-      return;
-    }
-    const drama = dramaById.get(item.dramaId);
-    if (drama) {
-      onClose();
-      onOpenDrama(drama, item.epNum, item.track as AudioType);
-    }
+    onClose();
+    onOpenDrama(targetDrama, item.epNum, trackAudio);
   };
 
   const handleSignOutClick = () => {
@@ -5595,6 +5613,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   controlsList="nodownload noplaybackrate noremoteplayback"
                   disablePictureInPicture
                   disableRemotePlayback
+                  preload="metadata"
                   autoPlay
                   playsInline
                   muted={hasAudioTrack ? true : offlineMuted}

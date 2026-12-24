@@ -355,9 +355,17 @@ export async function fetchDramasFromSupabase(): Promise<DramaItem[] | null> {
         episodes.push(...borrowedTrackEpisodes);
       }
 
-      // Map content_type
+      // Map content_type (restore 'Anime' if stored via 'Other Drama' + genre/genres tag)
+      const rawGenreStr = String(
+        (t as unknown as { genre?: string; genres?: string | string[] }).genre ||
+          (Array.isArray((t as unknown as { genres?: string[] }).genres)
+            ? (t as unknown as { genres?: string[] }).genres?.join(' ')
+            : (t as unknown as { genres?: string }).genres) ||
+          ''
+      ).toLowerCase();
       let category: DramaCategory = 'K-Drama';
-      if (t.content_type === 'C-Drama') category = 'C-Drama';
+      if (t.content_type === 'Anime' || /\b(anime|donghua)\b/i.test(rawGenreStr)) category = 'Anime';
+      else if (t.content_type === 'C-Drama') category = 'C-Drama';
       else if (t.content_type === 'Movie') category = 'Asian Movies';
       else if (t.content_type === 'Other Drama') category = 'Hollywood / Bollywood';
 
@@ -1033,31 +1041,52 @@ export async function insertDramaIntoSupabase(drama: {
     let contentType = 'K-Drama';
     if (drama.category === 'C-Drama') contentType = 'C-Drama';
     else if (drama.category === 'Asian Movies') contentType = 'Movie';
-    else if (drama.category === 'Hollywood / Bollywood') contentType = 'Other Drama';
+    else if (drama.category === 'Hollywood / Bollywood' || drama.category === 'Anime') contentType = 'Other Drama';
 
     // Map status to schema check ('Coming Soon','Ongoing','Completed','Released')
     let status = 'Ongoing';
     if (drama.status.includes('Completed')) status = 'Completed';
     else if (drama.status.includes('Coming')) status = 'Coming Soon';
 
-    // 1. Insert title
-    const { data: titleData, error: titleError } = await supabase
+    // 1. Insert title (for Anime, persist genre marker safely if schema allows or fallback cleanly)
+    const insertPayload: Record<string, unknown> = {
+      title: drama.title,
+      slug,
+      content_type: contentType,
+      release_year: drama.releaseYear,
+      description: drama.description,
+      poster_url: drama.posterUrl,
+      backdrop_url: drama.backdropUrl || drama.posterUrl,
+      status,
+      is_featured: false,
+      is_trending: true,
+      is_published: true,
+    };
+    if (drama.category === 'Anime') {
+      insertPayload.genre = 'Anime';
+    }
+    let { data: titleData, error: titleError } = await supabase
       .from('titles')
-      .insert({
-        title: drama.title,
-        slug,
-        content_type: contentType,
-        release_year: drama.releaseYear,
-        description: drama.description,
-        poster_url: drama.posterUrl,
-        backdrop_url: drama.backdropUrl || drama.posterUrl,
-        status,
-        is_featured: false,
-        is_trending: true,
-        is_published: true,
-      })
+      .insert(insertPayload)
       .select()
       .single();
+    if (titleError && drama.category === 'Anime' && /genre/i.test(titleError.message || '')) {
+      delete insertPayload.genre;
+      insertPayload.genres = ['Anime'];
+      ({ data: titleData, error: titleError } = await supabase
+        .from('titles')
+        .insert(insertPayload)
+        .select()
+        .single());
+      if (titleError && /genres/i.test(titleError.message || '')) {
+        delete insertPayload.genres;
+        ({ data: titleData, error: titleError } = await supabase
+          .from('titles')
+          .insert(insertPayload)
+          .select()
+          .single());
+      }
+    }
 
     if (titleError) {
       return { success: false, error: titleError.message };
@@ -1839,33 +1868,52 @@ export async function seedCatalogToSupabase(
       let contentType = 'K-Drama';
       if (d.category === 'C-Drama') contentType = 'C-Drama';
       else if (d.category === 'Asian Movies') contentType = 'Movie';
-      else if (d.category === 'Hollywood / Bollywood') contentType = 'Other Drama';
+      else if (d.category === 'Hollywood / Bollywood' || d.category === 'Anime') contentType = 'Other Drama';
 
       let status = 'Ongoing';
       if (d.status.includes('Completed')) status = 'Completed';
       else if (d.status.includes('Coming')) status = 'Coming Soon';
 
-      // 1. Insert title
-      const { data: titleData, error: tErr } = await supabase
+      // 1. Insert title (preserve Anime tag safely without violating content_type SQL CHECK)
+      const upsertPayload: Record<string, unknown> = {
+        title: d.title,
+        slug,
+        content_type: contentType,
+        release_year: d.releaseYear,
+        description: d.synopsis || `${d.title} in clean 1080p FHD.`,
+        poster_url: d.poster,
+        backdrop_url: d.backdrop,
+        status,
+        is_featured: !!d.isFeatured,
+        is_trending: !!d.isTrending,
+        is_published: true,
+      };
+      if (d.category === 'Anime') {
+        const mergedGenres = Array.from(new Set(['Anime', ...(d.tags || [])]));
+        upsertPayload.genre = mergedGenres.join(', ');
+      }
+      let { data: titleData, error: tErr } = await supabase
         .from('titles')
-        .upsert(
-          {
-            title: d.title,
-            slug,
-            content_type: contentType,
-            release_year: d.releaseYear,
-            description: d.synopsis || `${d.title} in clean 1080p FHD.`,
-            poster_url: d.poster,
-            backdrop_url: d.backdrop,
-            status,
-            is_featured: !!d.isFeatured,
-            is_trending: !!d.isTrending,
-            is_published: true,
-          },
-          { onConflict: 'slug' }
-        )
+        .upsert(upsertPayload, { onConflict: 'slug' })
         .select()
         .single();
+      if (tErr && d.category === 'Anime' && /genre/i.test(tErr.message || '')) {
+        delete upsertPayload.genre;
+        upsertPayload.genres = Array.from(new Set(['Anime', ...(d.tags || [])]));
+        ({ data: titleData, error: tErr } = await supabase
+          .from('titles')
+          .upsert(upsertPayload, { onConflict: 'slug' })
+          .select()
+          .single());
+        if (tErr && /genres/i.test(tErr.message || '')) {
+          delete upsertPayload.genres;
+          ({ data: titleData, error: tErr } = await supabase
+            .from('titles')
+            .upsert(upsertPayload, { onConflict: 'slug' })
+            .select()
+            .single());
+        }
+      }
 
       if (tErr || !titleData) {
         errors++;

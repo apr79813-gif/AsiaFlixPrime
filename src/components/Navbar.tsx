@@ -62,8 +62,8 @@ interface NavbarProps {
   onOpenAsiaFlixUse?: () => void;
   onOpenAppUpdate?: () => void;
   hasAppUpdate?: boolean;
-  activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
-  onSelectAppQuickChip?: (chip: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule') => void;
+  activeAppQuickChip?: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
+  onSelectAppQuickChip?: (chip: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule') => void;
   isUserBirthdayToday?: boolean;
   isMusicOpen?: boolean;
   isRouletteOpen?: boolean;
@@ -158,12 +158,13 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   if (isInstalledApp) {
     const appQuickChips: Array<{
-      id: 'all' | 'K-Drama' | 'C-Drama' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
+      id: 'all' | 'K-Drama' | 'C-Drama' | 'Anime' | 'Asian Movies' | 'Hindi Dubbed' | 'schedule';
       label: string;
     }> = [
       { id: 'all', label: 'All' },
       { id: 'K-Drama', label: 'K-Drama' },
       { id: 'C-Drama', label: 'C-Drama' },
+      { id: 'Anime', label: '⚡ Anime' },
       { id: 'Asian Movies', label: 'Asian Movies' },
       { id: 'Hindi Dubbed', label: 'Hindi Dubbed' },
       { id: 'schedule', label: 'Schedule' },
@@ -661,6 +662,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               { id: 'all', label: `🏠 ${t('home')}` },
               { id: 'K-Drama', label: `🎬 ${t('kdramas')}` },
               { id: 'C-Drama', label: `📺 ${t('cdramas')}` },
+              { id: 'Anime', label: `⚡ ${t('anime')}` },
               { id: 'Asian Movies', label: t('asianMovies') },
               { id: 'Hindi Dubbed', label: `🎧 ${t('hindiDubbed')}` },
             ] as const

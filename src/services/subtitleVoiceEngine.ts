@@ -396,43 +396,45 @@ function guessGenderFromName(name: string): 'M' | 'F' | null {
 // Layer 2: Multi-language (Hindi, Maithili, Bhojpuri, Bengali, Urdu & English) grammatical / lexical gender detection
 function detectGrammarGenderFromText(text: string): 'M' | 'F' | null {
   const t = text.trim();
-  const malePatterns = [
-    // Hindi / Bhojpuri / Maithili
+  const maleFirstPersonPatterns = [
+    // Highest-signal strict first-person Hindi verb gender cues
+    /लाऊँगा|लाऊंगा|करूँगा|करूंगा|जाऊँगा|जाऊंगा|बोलूँगा|बोलूंगा|देखूँगा|देखूंगा|दूंगा|दूँगा|लूंगा|लूँगा|रहूँगा|रहूंगा|बताऊँगा|बताऊंगा|आऊँगा|आऊंगा/,
+    /सकता\s*(?:हूँ|हुँ|था|होगा)?(?:\s|$|[।,!?.])/,
     /रहा\s*(?:हूँ|हुँ|था|होगा|बानी|बा)/,
-    /करूँगा|करूंगा|लाऊँगा|लाऊंगा|जाऊँगा|जाऊंगा|बताऊँगा|बताऊंगा|आऊँगा|आऊंगा|दूंगा|दूँगा|लूंगा|लूँगा|देखूँगा|देखूंगा|बोलूँगा|बोलूंगा/,
-    /आया(?:\s*(?:हूँ|हुँ|था))?|गया(?:\s*(?:हूँ|हुँ|था))?|किया(?:\s*(?:हूँ|हुँ|था))?|बैठा\s*(?:हूँ|हुँ|था)|खड़ा\s*(?:हूँ|हुँ|था)/,
-    /मेरा(?:\s+(?:भाई|नाम|बाप|पिता))?|भाई|सर|साहब|हमर\s+(?:भाई|भाय|बाबू|पिताजी|बेटा|मरद)/,
-    /मैं\s+करता|मैं\s+जानता|मैं\s+समझता|मैं\s+सोचता/,
+    /गया\s*(?:था|हूँ|हुँ)|आया\s*(?:हूँ|हुँ|था)|हुआ\s*(?:हूँ|हुँ|था)|बैठा\s*(?:हूँ|हुँ|था)|खड़ा\s*(?:हूँ|हुँ|था)/,
+    /(?:भाई|बेटा|पिता|पति)\s*हूँ/,
+    /मैं\s+(?:करता|जानता|समझता|सोचता|सकता)/,
     /हम\s+(?:करैत\s+छी|जा\s+रहल\s+छी|जा\s+रहल\s+बानी|करतानी|कइनी\s+ह|भाइयो)/,
-    /बाबूजी|भैया|हमारी\s+पत्नी|हमर\s+कनियाँ|हमर\s+मेहरारू/,
+    /हमारी\s+पत्नी|हमर\s+कनियाँ|हमर\s+मेहरारू/,
     // Urdu
-    /رہا\s*(?:ہوں|تھا|ہوگا)|کروں\s*گا|جاؤں\s*گا|آیا\s*ہوں|میرا\s+(?:بھائی|والد)|میں\s+کرتا/,
+    /رہا\s*(?:ہوں|تھا|ہوگا)|کروں\s*گا|جاؤں\s*گا|آیا\s*ہوں|میں\s+کرتا/,
     // Bengali
-    /আমার\s+(?:স্ত্রী|ভাই|বাবা|ছেলে)|আমি\s+(?:একজন\s+পুরুষ|ছেলে)|দাদা/,
-    // English & explicit markers
+    /আমার\s+(?:স্ত্রী|ছেলে)|আমি\s+(?:একজন\s+পুরুষ|ছেলে)/,
+    // English explicit self-reference & markers (never bare addressee words!)
     /\[(?:M|Male)\b[^\]]*\]/i,
-    /\b(?:he says|my wife|i am a man|i'm a man|as a father|as your brother|husband|i'm your brother)\b/i,
+    /\b(?:i am a man|i'm a man|as a father|as your brother|i'm your brother|i am the emperor|i am the king|i am the chairman|my wife)\b/i,
   ];
-  const femalePatterns = [
-    // Hindi / Bhojpuri / Maithili
+  const femaleFirstPersonPatterns = [
+    // Highest-signal strict first-person Hindi verb gender cues
+    /लाऊँगी|लाऊंगी|करूँगी|करूंगी|जाऊँगी|जाऊंगी|बोलूँगी|बोलूंगी|देखूँगी|देखूंगी|दूंगी|दूँगी|लूंगी|लूँगी|रहूँगी|रहूंगी|बताऊँगी|बताऊंगी|आऊँगी|आऊंगी/,
+    /सकती\s*(?:हूँ|हुँ|थी|होगी)?(?:\s|$|[।,!?.])/,
     /रही\s*(?:हूँ|हुँ|थी|होगी|बानी|बा)/,
-    /करूँगी|करूंगी|लाऊँगी|लाऊंगी|जाऊँगी|जाऊंगी|बताऊँगी|बताऊंगी|आऊँगी|आऊंगी|दूंगी|दूँगी|लूंगी|लूँगी|देखूँगी|देखूंगी|बोलूँगी|बोलूंगी/,
-    /आई(?:\s*(?:हूँ|हुँ|थी))?|गई(?:\s*(?:हूँ|हुँ|थी))?|बैठी\s*(?:हूँ|हुँ|थी)|खड़ी\s*(?:हूँ|हुँ|थी)/,
-    /मेरी\s+(?:बहन|माँ)|हमर\s+(?:बहीन|बहिन|महतारी|बेटी|माई)/,
-    /मैं\s+करती|मैं\s+जानती|मैं\s+समझती|मैं\s+सोचती/,
+    /गई\s*(?:थी|हूँ|हुँ)|आई\s*(?:हूँ|हुँ|थी)|हुई\s*(?:हूँ|हुँ|थी)|बैठी\s*(?:हूँ|हुँ|थी)|खड़ी\s*(?:हूँ|हुँ|थी)/,
+    /(?:बहन|बेटी|माँ|पत्नी)\s*हूँ/,
+    /मैं\s+(?:करती|जानती|समझती|सोचती|सकती)/,
     /हम\s+(?:जा\s+रहल\s+बानी|करती\s+बानी|कइली\s+ह|बनी)/,
     /मेरे\s+पति|हमर\s+पति|हमर\s+सइयाँ|हमर\s+बलम/,
     // Urdu
-    /رہی\s*(?:ہوں|تھی|ہوگی)|کروں\s*گی|جاؤں\s*گی|آئی\s*ہوں|میری\s+(?:بہن|ماں)|میں\s+کرتی/,
+    /رہی\s*(?:ہوں|تھی|ہوگی)|کروں\s*گی|جاؤں\s*گی|آئی\s*ہوں|میں\s+کرتی/,
     // Bengali
-    /আমার\s+(?:স্বামী|বোন|মা|মেয়ে)|আমি\s+(?:একজন\s+নারী|মেয়ে)|দিদি/,
-    // English & explicit markers
+    /আমার\s+(?:স্বামী|মেয়ে)|আমি\s+(?:একজন\s+নারী|মেয়ে)/,
+    // English explicit self-reference & markers
     /\[(?:F|Female)\b[^\]]*\]/i,
-    /\b(?:she says|my husband|i am a woman|i'm a woman|as a mother|as your sister|wife|i'm your sister)\b/i,
+    /\b(?:i am a woman|i'm a woman|as a mother|as your sister|i'm your sister|i am the empress|i am the queen|my husband)\b/i,
   ];
 
-  const isMale = malePatterns.some((re) => re.test(t));
-  const isFemale = femalePatterns.some((re) => re.test(t));
+  const isMale = maleFirstPersonPatterns.some((re) => re.test(t));
+  const isFemale = femaleFirstPersonPatterns.some((re) => re.test(t));
   if (isMale && !isFemale) return 'M';
   if (isFemale && !isMale) return 'F';
   return null;
@@ -687,6 +689,10 @@ export function cleanSpokenTextForDub(raw: string): string {
 }
 
 function isNonSpeechCaption(text: string): boolean {
+  const rawTrim = (text || '').trim();
+  if (!rawTrim) return true;
+  // Preserve pure music / SFX tag cues from ever being spoken aloud or translated
+  if (/^(\{\\[^}]+\})?\s*[\[(♪♫].*[\])♪♫]\s*$/.test(rawTrim)) return true;
   const cleaned = cleanSpokenTextForDub(text);
   if (!cleaned) return true;
   if (/^[♪♫\s.,!?~-]+$/.test(cleaned)) return true;
@@ -2193,51 +2199,74 @@ export class SubtitleVoiceEngine {
       let profileId: ProfileId | null = null;
       let explicitGender: 'M' | 'F' | null = null;
 
+      // Check explicit [Narration] prefix -> calm male narrator (hi-IN-MadhurNeural, rate 0.97, pitch 1.0)
+      let isNarrationLine = false;
+      const narrationMatch = text.match(/^(?:\{\\[^}]+\}\s*)?\[Narration\]\s*(.+)$/i);
+      if (narrationMatch) {
+        isNarrationLine = true;
+        profileId = 'LEAD_MALE';
+        explicitGender = 'M';
+        text = narrationMatch[1].trim();
+      }
+
       // Strip [Name], [M]/[F]/[Male]/[Female], (Woman)/(Man) cues & lock gender before speaking
-      const tagMatch = text.match(/^\[(M[123]?|F[123]?|Male[123]?|Female[123]?)\]\s*(.+)$/i);
+      const tagMatch = !isNarrationLine
+        ? text.match(/^\[(M[123]?|F[123]?|Male[123]?|Female[123]?)\]\s*(.+)$/i)
+        : null;
       if (tagMatch) {
         profileId = this.resolveTagToken(tagMatch[1]);
         explicitGender = tagMatch[1].toUpperCase().startsWith('M') ? 'M' : 'F';
         text = tagMatch[2].trim();
       }
-      const parenGenderMatch = text.match(/^\((Woman|Lady|Female|Girl|Man|Boy|Male|Sir|Elder|Emperor|Empress)\)\s*(.+)$/i);
+      const parenGenderMatch = !isNarrationLine
+        ? text.match(/^\((Woman|Lady|Female|Girl|Man|Boy|Male|Sir|Elder|Emperor|Empress)\)\s*(.+)$/i)
+        : null;
       if (parenGenderMatch) {
         const gTok = parenGenderMatch[1].toLowerCase();
         explicitGender = /^(woman|lady|female|girl|empress)$/.test(gTok) ? 'F' : 'M';
         text = parenGenderMatch[2].trim();
       }
-      const bracketNameMatch = text.match(/^\[([A-Za-z][A-Za-z0-9 ._-]{1,22})\]\s*(.+)$/);
+      const bracketNameMatch =
+        !isNarrationLine && !profileId
+          ? text.match(/^\[([A-Za-z][A-Za-z0-9 ._-]{1,22})\]\s*(.+)$/)
+          : null;
       if (!profileId && bracketNameMatch) {
         profileId = this.assignNamedProfile(bracketNameMatch[1], explicitGender);
         explicitGender = CHARACTER_PROFILES[profileId].gender;
         text = bracketNameMatch[2].trim();
       }
 
+      // First-person Hindi verb gender is the HIGHEST priority signal
       const grammarGender = detectGrammarGenderFromText(text);
-      if (!explicitGender && grammarGender) {
+      if (!isNarrationLine && grammarGender) {
         explicitGender = grammarGender;
+        if (profileId && CHARACTER_PROFILES[profileId].gender !== grammarGender) {
+          profileId = grammarGender === 'M' ? 'LEAD_MALE' : 'LEAD_FEMALE';
+        }
       }
 
-      // Named speaker "Minho: ..." or "Kang:"
+      // Named speaker prefix "Emperor: ..." / "Chairman: ..." / "Sovieshu: ..."
       if (!profileId) {
         const nameMatch = text.match(/^([A-Za-z][A-Za-z0-9 ._-]{1,22}):\s+(.+)$/);
         if (nameMatch) {
-          profileId = this.assignNamedProfile(nameMatch[1], explicitGender);
-          explicitGender = CHARACTER_PROFILES[profileId].gender;
+          profileId = this.assignNamedProfile(nameMatch[1], grammarGender || explicitGender);
+          explicitGender = grammarGender || CHARACTER_PROFILES[profileId].gender;
           text = nameMatch[2].trim();
         }
       }
 
-      // Character Persona assignment across 4 canonical profiles (LEAD_MALE, LEAD_FEMALE, SUPPORT_MALE_AUTHORITY, SUPPORT_FEMALE_YOUTH) + explicit overrides
+      // Character Persona assignment across 4 canonical profiles + explicit overrides
       const acousticAnalysis = analyzeOriginalAudioAndCue({
         analyser: this.vocalAnalyser,
         audioCtx: this.audioCtx,
         text: seg,
         speakerMap: this.speakerMap,
       });
-      const addresseeCtx = detectAddresseeContext(text);
 
-      if (this.voicePersona === 'male') {
+      if (isNarrationLine) {
+        profileId = 'LEAD_MALE';
+        explicitGender = 'M';
+      } else if (this.voicePersona === 'male') {
         explicitGender = 'M';
         profileId = 'LEAD_MALE';
       } else if (this.voicePersona === 'deep_male') {
@@ -2253,14 +2282,21 @@ export class SubtitleVoiceEngine {
         profileId = this.voicePersona as ProfileId;
         explicitGender = CHARACTER_PROFILES[profileId].gender;
       } else if (!profileId) {
-        if (acousticAnalysis.suggestedProfile) {
+        if (acousticAnalysis.suggestedProfile && !grammarGender) {
           profileId = acousticAnalysis.suggestedProfile;
           explicitGender = CHARACTER_PROFILES[profileId].gender;
         } else {
-          let chosenGender =
-            explicitGender || (idx === 0 ? liveAcousticGender || acousticAnalysis.gender : null);
-          if (!chosenGender && addresseeCtx.addressedGender) {
-            chosenGender = addresseeCtx.addressedGender === 'M' ? 'F' : 'M';
+          // 1) Strict first-person grammar -> 2) Acoustic pitch (when grammar doesn't contradict) -> 3) Dual-dash alternation
+          let chosenGender: 'M' | 'F' | null = grammarGender || explicitGender || null;
+          if (!chosenGender && idx === 0 && (liveAcousticGender || acousticAnalysis.gender)) {
+            chosenGender = liveAcousticGender || acousticAnalysis.gender;
+          }
+          // For two-speaker dash cues, alternate Male/Female cleanly when second turn lacks explicit gender
+          if (!chosenGender && idx > 0 && segments.length > 1) {
+            const prevGender = turns[idx - 1]?.explicitGender || (turns[idx - 1] ? CHARACTER_PROFILES[turns[idx - 1].profileId].gender : null);
+            if (prevGender) {
+              chosenGender = prevGender === 'M' ? 'F' : 'M';
+            }
           }
           // Rolling speaker continuity for brief 1-2 word reaction cues close to the previous line
           const wordCount = text.split(/\s+/).filter(Boolean).length;
@@ -2269,24 +2305,10 @@ export class SubtitleVoiceEngine {
           }
 
           if (chosenGender === 'M') {
-            if (addresseeCtx.isAuthoritySpeaker) {
-              profileId = 'SUPPORT_MALE_AUTHORITY';
-            } else {
-              profileId = this.nextMaleIdx % 3 === 2 ? 'SUPPORT_MALE_AUTHORITY' : 'LEAD_MALE';
-            }
-            if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
-              this.nextMaleIdx++;
-            }
+            profileId = 'LEAD_MALE';
             explicitGender = 'M';
           } else if (chosenGender === 'F') {
-            if (addresseeCtx.isYouthSpeaker) {
-              profileId = 'SUPPORT_FEMALE_YOUTH';
-            } else {
-              profileId = this.nextFemaleIdx % 3 === 2 ? 'SUPPORT_FEMALE_YOUTH' : 'LEAD_FEMALE';
-            }
-            if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
-              this.nextFemaleIdx++;
-            }
+            profileId = 'LEAD_FEMALE';
             explicitGender = 'F';
           } else {
             if (segments.length > 1 || seg.trim().startsWith('-') || gapSincePrev > 1.25) {
@@ -2303,8 +2325,8 @@ export class SubtitleVoiceEngine {
         this.lastDetectedGender = CHARACTER_PROFILES[profileId].gender;
       }
 
-      // Clean all bracketed SFX, Hindi/Hinglish/English noise cues, and speaker labels before speaking
-      text = cleanSpokenTextForDub(text);
+      // Strip ASS alignment tags like {\an8} and bracketed SFX before speaking
+      text = cleanSpokenTextForDub(text.replace(/\{\\[^}]+\}/g, ' '));
       if (this.activeRawLangCode === 'hinglish') {
         text = convertToNaturalHinglish(text);
       }
@@ -2312,12 +2334,12 @@ export class SubtitleVoiceEngine {
       const emo = detectEmotionModifiers(text);
       turns.push({
         text,
-        profileId,
+        profileId: isNarrationLine ? 'LEAD_MALE' : profileId,
         explicitGender,
-        emotion: acousticAnalysis.emotion !== 'calm' ? acousticAnalysis.emotion : emo.emotion,
-        pitchMult: emo.pitchMult,
-        volumeMult: emo.volumeMult,
-        rateMult: emo.rateMult,
+        emotion: isNarrationLine ? 'calm' : acousticAnalysis.emotion !== 'calm' ? acousticAnalysis.emotion : emo.emotion,
+        pitchMult: isNarrationLine ? 1.0 : emo.pitchMult,
+        volumeMult: isNarrationLine ? 1.0 : emo.volumeMult,
+        rateMult: isNarrationLine ? 0.99 : emo.rateMult, // 0.98 * 0.99 ~= 0.97 calm narrator rate
       });
     });
 
@@ -2513,9 +2535,12 @@ export class SubtitleVoiceEngine {
   }
 
   private async ensureTranslatedSpeechText(rawText: string, epoch = this.generationId): Promise<string> {
-    const clean = (rawText || '').trim();
+    const clean = (rawText || '').replace(/\{\\[^}]+\}/g, ' ').replace(/\s+/g, ' ').trim();
     if (!clean) return '';
-    const wantsHindiOrHinglish = this.activeRawLangCode === 'hinglish' || this.activeLangCode === 'hi';
+    // Never translate pure music / SFX cues
+    if (/^[\[(♪♫].*[\])♪♫]$/.test(clean)) return '';
+    const isHinglishMode = this.activeRawLangCode === 'hinglish';
+    const wantsHindiOrHinglish = isHinglishMode || this.activeLangCode === 'hi';
     const hasDevanagari = /[\u0900-\u097F]/.test(clean);
 
     if (wantsHindiOrHinglish && !hasDevanagari && clean.length >= 2) {
@@ -2524,8 +2549,7 @@ export class SubtitleVoiceEngine {
       if (hit) return hit;
 
       const formatResult = (hiText: string): string => {
-        const finalLine =
-          this.activeRawLangCode === 'hinglish' ? convertToNaturalHinglish(hiText) : hiText;
+        const finalLine = isHinglishMode ? convertToNaturalHinglish(hiText) : hiText;
         this.translatedLineCache.set(cKey, finalLine);
         return finalLine;
       };
@@ -2534,12 +2558,23 @@ export class SubtitleVoiceEngine {
         if (epoch !== this.generationId) return clean;
         const ctrl = new AbortController();
         this.activeAbortControllers.add(ctrl);
-        // Tier 1: Server translation proxy (/api/translate GET)
+        // Tier 1: Server translation proxy (/api/translate POST with dialectName='Hinglish' when Hinglish mode)
         try {
-          const res = await fetch(
-            `/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`,
-            { signal: ctrl.signal }
-          );
+          const res = isHinglishMode
+            ? await fetch('/api/translate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  text: clean,
+                  targetLang: 'hi',
+                  dialectName: 'Hinglish',
+                }),
+                signal: ctrl.signal,
+              })
+            : await fetch(
+                `/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`,
+                { signal: ctrl.signal }
+              );
           if (res.ok) {
             const data = (await res.json()) as { translatedText?: string };
             const hiText = (data?.translatedText || '').trim();
@@ -3265,9 +3300,37 @@ function synthesizeArticulatedVocalFallbackBuffer(
   return buf;
 }
 
+async function translateBatchForHinglishWav(lines: string[], signal?: AbortSignal): Promise<string[] | null> {
+  if (!lines.length) return [];
+  const SEP = ' @@AFP@@ ';
+  const joined = lines.join(SEP);
+  try {
+    const resp = await fetch('/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: joined,
+        targetLang: 'hi',
+        dialectName: 'Hinglish',
+      }),
+      signal,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { translatedText?: string };
+    const out = (data?.translatedText || '').trim();
+    if (!out) return null;
+    const parts = out.split(/\s*@@\s*AFP\s*@@\s*/i).map((p) => p.trim());
+    if (parts.length !== lines.length) return null;
+    return parts.map((p, idx) => (p ? convertToNaturalHinglish(p) : lines[idx]));
+  } catch {
+    return null;
+  }
+}
+
 async function translateCueForWavDub(text: string, targetLang: 'hi' | 'hinglish' | 'en'): Promise<string> {
-  const clean = (text || '').trim();
+  const clean = (text || '').replace(/\{\\[^}]+\}/g, ' ').trim();
   if (!clean || targetLang === 'en') return clean;
+  if (/^[\[(♪♫].*[\])♪♫]$/.test(clean)) return clean;
   const cacheKey = `${targetLang}::${clean}`;
   const cached = wavTranslationCache.get(cacheKey);
   if (cached) return cached;
@@ -3279,7 +3342,18 @@ async function translateCueForWavDub(text: string, targetLang: 'hi' | 'hinglish'
     return out;
   }
   try {
-    const resp = await fetch(`/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`);
+    const resp =
+      targetLang === 'hinglish'
+        ? await fetch('/api/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: clean,
+              targetLang: 'hi',
+              dialectName: 'Hinglish',
+            }),
+          })
+        : await fetch(`/api/translate?text=${encodeURIComponent(clean)}&targetLang=hi`);
     if (resp.ok) {
       const data = (await resp.json()) as { translatedText?: string };
       const hi = (data?.translatedText || '').trim();
@@ -3465,40 +3539,46 @@ const DUBBER_FEMALE_8_ROTATION: ProfileId[] = [
 ];
 
 export function assignDubberPersonaForLine(rawClean: string, translated: string, rowIndex: number): ProfileId {
-  const combinedLower = `${rawClean} ${translated}`.toLowerCase();
-
-  if (/\b(?:your majesty|emperor|king|sovereign|his highness|father|grandfather|elder|director|chairman|master)\b/i.test(combinedLower)) {
-    return rowIndex % 2 === 0 ? 'Emperor' : 'SUPPORT_MALE_AUTHORITY';
-  }
-  if (/\b(?:queen dowager|empress dowager|grandmother|matriarch|mother)\b/i.test(combinedLower)) {
-    return rowIndex % 2 === 0 ? 'Queen_Dowager' : 'Empress';
-  }
-  if (/\b(?:general|commander|captain|duke|marshal|detective|inspector|chief)\b/i.test(combinedLower)) {
-    return rowIndex % 2 === 0 ? 'Noble_Duke' : 'Chief_Justice';
-  }
-  if (/\b(?:minister|counselor|advisor|chancellor|villain|secretary)\b/i.test(combinedLower)) {
-    return 'Cunning_Minister';
-  }
-  if (/\b(?:empress|her majesty|queen)\b/i.test(combinedLower)) {
-    return 'Empress';
-  }
-  if (/\b(?:princess|concubine|lady|miss|sister|unnie|noona|girlfriend)\b/i.test(combinedLower)) {
-    return DUBBER_FEMALE_8_ROTATION[rowIndex % DUBBER_FEMALE_8_ROTATION.length];
-  }
-  if (/\b(?:prince|oppa|hyung|lord|scholar|boyfriend)\b/i.test(combinedLower)) {
-    return rowIndex % 2 === 0 ? 'Romantic_Prince' : 'Young_Lord';
-  }
-  if (/\b(?:child|kid|little girl|little boy|baby)\b/i.test(combinedLower)) {
-    return 'Child_Char';
-  }
-
-  const hint = detectGrammarGenderFromText(rawClean) || detectGrammarGenderFromText(translated);
-  if (hint === 'M') {
+  // 1. Strict first-person Hindi / explicit gender markers ALWAYS win (never confuse addressee with speaker!)
+  const firstPersonHint =
+    detectGrammarGenderFromText(translated) || detectGrammarGenderFromText(rawClean);
+  if (firstPersonHint === 'M') {
     return DUBBER_MALE_8_ROTATION[rowIndex % DUBBER_MALE_8_ROTATION.length];
   }
-  if (hint === 'F') {
+  if (firstPersonHint === 'F') {
     return DUBBER_FEMALE_8_ROTATION[rowIndex % DUBBER_FEMALE_8_ROTATION.length];
   }
+
+  // 2. Only check title/name gender when it is a SPEAKER PREFIX (e.g. "Emperor:", "[Chairman]", "Sovieshu:")
+  const prefixMatch = rawClean.match(/^(?:\[([A-Za-z][A-Za-z0-9 ._-]{1,24})\]|([A-Za-z][A-Za-z0-9 ._-]{1,24}):)/);
+  const speakerPrefix = (prefixMatch?.[1] || prefixMatch?.[2] || '').trim().toLowerCase();
+  if (speakerPrefix) {
+    if (/\b(?:emperor|king|sovereign|chairman|director|master|father|grandfather|elder)\b/.test(speakerPrefix)) {
+      return rowIndex % 2 === 0 ? 'Emperor' : 'SUPPORT_MALE_AUTHORITY';
+    }
+    if (/\b(?:queen dowager|empress dowager|grandmother|matriarch|mother)\b/.test(speakerPrefix)) {
+      return rowIndex % 2 === 0 ? 'Queen_Dowager' : 'Empress';
+    }
+    if (/\b(?:general|commander|captain|duke|marshal|detective|inspector|chief)\b/.test(speakerPrefix)) {
+      return rowIndex % 2 === 0 ? 'Noble_Duke' : 'Chief_Justice';
+    }
+    if (/\b(?:minister|counselor|advisor|chancellor|secretary)\b/.test(speakerPrefix)) {
+      return 'Cunning_Minister';
+    }
+    if (/\b(?:empress|queen)\b/.test(speakerPrefix)) {
+      return 'Empress';
+    }
+    if (/\b(?:princess|concubine|lady|miss|sister|unnie|noona)\b/.test(speakerPrefix)) {
+      return DUBBER_FEMALE_8_ROTATION[rowIndex % DUBBER_FEMALE_8_ROTATION.length];
+    }
+    if (/\b(?:prince|oppa|hyung|lord|scholar)\b/.test(speakerPrefix)) {
+      return rowIndex % 2 === 0 ? 'Romantic_Prince' : 'Young_Lord';
+    }
+    const guessed = guessGenderFromName(speakerPrefix);
+    if (guessed === 'M') return DUBBER_MALE_8_ROTATION[rowIndex % DUBBER_MALE_8_ROTATION.length];
+    if (guessed === 'F') return DUBBER_FEMALE_8_ROTATION[rowIndex % DUBBER_FEMALE_8_ROTATION.length];
+  }
+
   return DUBBER_16_PERSONAS[rowIndex % DUBBER_16_PERSONAS.length];
 }
 
@@ -3565,12 +3645,42 @@ export async function loadAndPrepareDubberCues(params: {
     });
   }
 
+  // Pre-batch Hinglish subtitle lines (14 lines / batch separated by @@AFP@@) so Gemini gets scene context
+  const batchedHinglishMap = new Map<string, string>();
+  if (shouldTranslate && params.targetLang === 'hinglish') {
+    const uniqueToTranslate = Array.from(
+      new Set(
+        spokenCues
+          .map((e) => e.cleaned.trim())
+          .filter((t) => t && !/[\u0900-\u097F]/.test(t) && !wavTranslationCache.has(`hinglish::${t}`))
+      )
+    );
+    for (let i = 0; i < uniqueToTranslate.length; i += 14) {
+      if (params.signal?.aborted) break;
+      const chunk = uniqueToTranslate.slice(i, i + 14);
+      const translatedChunk = await translateBatchForHinglishWav(chunk, params.signal);
+      if (translatedChunk && translatedChunk.length === chunk.length) {
+        chunk.forEach((src, idx) => {
+          const val = translatedChunk[idx] || src;
+          batchedHinglishMap.set(src, val);
+          wavTranslationCache.set(`hinglish::${src}`, val);
+        });
+      }
+      params.onProgress?.({
+        completed: Math.min(spokenCues.length, i + chunk.length),
+        total: spokenCues.length,
+        stage: `Hinglish AI context batch ${Math.min(i + chunk.length, uniqueToTranslate.length)}/${uniqueToTranslate.length}...`,
+      });
+    }
+  }
+
   const results = await runConcurrentBatch(
     spokenCues,
     DUBBER_TRANSLATE_CONCURRENCY,
     async (entry) => {
       const translated = shouldTranslate
-        ? await translateCueForWavDub(entry.cleaned, params.targetLang)
+        ? batchedHinglishMap.get(entry.cleaned.trim()) ||
+          (await translateCueForWavDub(entry.cleaned, params.targetLang))
         : entry.cleaned;
       const persona = assignDubberPersonaForLine(entry.cleaned, translated, entry.spokenIdx);
       completedCount++;

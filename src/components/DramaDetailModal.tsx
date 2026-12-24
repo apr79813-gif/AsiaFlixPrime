@@ -287,12 +287,12 @@ function speakAudioWatermarkFallback(volume: number, phrase: string): void {
 
 interface CulturalGlossaryEntry {
   term: string;
-  lang: 'K-Drama' | 'C-Drama' | 'J-Drama';
+  lang: 'K-Drama' | 'C-Drama' | 'J-Drama' | 'Anime';
   meaning: string;
   pattern: RegExp;
 }
 
-const RAW_CULTURAL_TERMS: Array<{ term: string; lang: 'K-Drama' | 'C-Drama' | 'J-Drama'; meaning: string }> = [
+const RAW_CULTURAL_TERMS: Array<{ term: string; lang: 'K-Drama' | 'C-Drama' | 'J-Drama' | 'Anime'; meaning: string }> = [
   { term: 'Oppa', lang: 'K-Drama', meaning: 'Older brother or affectionate older male (used by women).' },
   { term: 'Hyung', lang: 'K-Drama', meaning: 'Older brother or trusted older male friend (used by men).' },
   { term: 'Unnie', lang: 'K-Drama', meaning: 'Older sister or close older female friend (used by women).' },
@@ -338,6 +338,14 @@ const RAW_CULTURAL_TERMS: Array<{ term: string; lang: 'K-Drama' | 'C-Drama' | 'J
   { term: 'Sensei', lang: 'J-Drama', meaning: 'Respectful honorific for a teacher, doctor, or specialist.' },
   { term: 'Oniisan', lang: 'J-Drama', meaning: 'Polite word for older brother.' },
   { term: 'Oneesan', lang: 'J-Drama', meaning: 'Polite word for older sister.' },
+  { term: 'Senpai', lang: 'Anime', meaning: 'Upperclassman, senior mentor, or admired veteran in school or guild.' },
+  { term: 'Sensei', lang: 'Anime', meaning: 'Respected teacher, martial master, or doctor.' },
+  { term: 'Nakama', lang: 'Anime', meaning: 'Deeply bonded comrades or crewmates who fight together like family.' },
+  { term: 'Shonen', lang: 'Anime', meaning: 'High-energy action/adventure anime aimed at young fans.' },
+  { term: 'Isekai', lang: 'Anime', meaning: 'Fantasy genre where a hero is transported or reincarnated into another world.' },
+  { term: 'Onii-chan', lang: 'Anime', meaning: 'Affectionate or playful way to call an older brother.' },
+  { term: 'Kawaii', lang: 'Anime', meaning: 'Japanese expression meaning cute, adorable, or charming.' },
+  { term: 'Nani', lang: 'Anime', meaning: 'Shocked or surprised exclamation meaning "What?!"' },
 ];
 
 const CULTURAL_PHRASE_GLOSSARY: CulturalGlossaryEntry[] = RAW_CULTURAL_TERMS.map((item) => ({
@@ -348,7 +356,7 @@ const CULTURAL_PHRASE_GLOSSARY: CulturalGlossaryEntry[] = RAW_CULTURAL_TERMS.map
 function findCulturalPhraseMatch(
   text: string | undefined,
   seenTerms: Set<string>
-): { term: string; lang: 'K-Drama' | 'C-Drama' | 'J-Drama'; meaning: string } | null {
+): { term: string; lang: 'K-Drama' | 'C-Drama' | 'J-Drama' | 'Anime'; meaning: string } | null {
   if (!text) return null;
   for (const entry of CULTURAL_PHRASE_GLOSSARY) {
     if (seenTerms.has(entry.term)) continue;
@@ -1873,7 +1881,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isCulturalGlossaryOn, setIsCulturalGlossaryOn] = useState<boolean>(true);
   const [culturalLensToast, setCulturalLensToast] = useState<{
     term: string;
-    lang: 'K-Drama' | 'C-Drama' | 'J-Drama';
+    lang: 'K-Drama' | 'C-Drama' | 'J-Drama' | 'Anime';
     meaning: string;
   } | null>(null);
   const seenCulturalTermsRef = useRef<Set<string>>(new Set());
@@ -3623,23 +3631,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   }, []);
 
   // Resolve cached Blob URL when playing an episode saved in Offline Vault
+  const activeVaultKeyForEffect =
+    drama && activeStreamEp !== null && isStreamUnlocked
+      ? makeOfflineVaultKey(drama.id, activeStreamEp, activeAudio)
+      : '';
+  const matchedOfflineForEffect = activeVaultKeyForEffect
+    ? offlineItems.find((it) => it.key === activeVaultKeyForEffect)
+    : undefined;
+  const matchedCachedVideoUrl = matchedOfflineForEffect?.cachedVideoUrl || '';
+  const matchedCachedAudioUrl = matchedOfflineForEffect?.cachedAudioUrl || '';
+
   useEffect(() => {
-    if (!drama || activeStreamEp === null || !isStreamUnlocked) {
+    if (!activeVaultKeyForEffect || !isStreamUnlocked || !matchedCachedVideoUrl) {
       setOfflinePlayableUrls((prev) => {
         if (prev?.videoUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.videoUrl);
         if (prev?.audioUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.audioUrl);
         return null;
       });
-      return;
-    }
-    const vaultKey = makeOfflineVaultKey(drama.id, activeStreamEp, activeAudio);
-    const matched = offlineItems.find((it) => it.key === vaultKey);
-    if (!matched) {
-      setOfflinePlayableUrls((prev) => {
-        if (prev?.videoUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.videoUrl);
-        if (prev?.audioUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.audioUrl);
-        return null;
-      });
+      try {
+        window.dispatchEvent(new CustomEvent('asiaflix:offline-playback', { detail: { active: false } }));
+      } catch {}
       return;
     }
 
@@ -3647,9 +3658,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     let createdVid = '';
     let createdAud = '';
     void (async () => {
-      const vidBlobUrl = await resolveOfflineCachedStream(matched.cachedVideoUrl);
-      const audBlobUrl = matched.cachedAudioUrl
-        ? await resolveOfflineCachedStream(matched.cachedAudioUrl)
+      const vidBlobUrl = await resolveOfflineCachedStream(matchedCachedVideoUrl);
+      const audBlobUrl = matchedCachedAudioUrl
+        ? await resolveOfflineCachedStream(matchedCachedAudioUrl)
         : null;
       if (cancelled) {
         if (vidBlobUrl?.startsWith('blob:')) URL.revokeObjectURL(vidBlobUrl);
@@ -3662,8 +3673,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         setOfflinePlayableUrls((prev) => {
           if (prev?.videoUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.videoUrl);
           if (prev?.audioUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.audioUrl);
-          return { key: vaultKey, videoUrl: vidBlobUrl, audioUrl: audBlobUrl || undefined };
+          return { key: activeVaultKeyForEffect, videoUrl: vidBlobUrl, audioUrl: audBlobUrl || undefined };
         });
+        try {
+          window.dispatchEvent(new CustomEvent('asiaflix:offline-playback', { detail: { active: true } }));
+        } catch {}
       }
     })();
 
@@ -3671,8 +3685,49 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       cancelled = true;
       if (createdVid.startsWith('blob:')) URL.revokeObjectURL(createdVid);
       if (createdAud.startsWith('blob:')) URL.revokeObjectURL(createdAud);
+      try {
+        window.dispatchEvent(new CustomEvent('asiaflix:offline-playback', { detail: { active: false } }));
+      } catch {}
     };
-  }, [drama?.id, activeStreamEp, activeAudio, isStreamUnlocked, offlineItems]);
+  }, [activeVaultKeyForEffect, isStreamUnlocked, matchedCachedVideoUrl, matchedCachedAudioUrl]);
+
+  // Auto-unlock immediately when launched with initialEpisode pointing to a cached Offline Vault item (zero internet safe)
+  useEffect(() => {
+    if (!drama || initialEpisode === null || initialEpisode === undefined) return;
+    const candidateTrack = (initialTrack || activeAudio) as AudioType;
+    const directKey = makeOfflineVaultKey(drama.id, initialEpisode, candidateTrack);
+    const matched = offlineItems.find(
+      (it) =>
+        it.key === directKey ||
+        (it.dramaId === drama.id && Number(it.epNum) === Number(initialEpisode))
+    );
+    if (matched) {
+      if (matched.track && matched.track !== activeAudio) {
+        setActiveAudio(matched.track as AudioType);
+      }
+      if (activeStreamEp !== initialEpisode) {
+        setActiveStreamEp(initialEpisode);
+      }
+      if (!isStreamUnlocked) {
+        setIsStreamUnlocked(true);
+      }
+    }
+  }, [drama?.id, initialEpisode, initialTrack, offlineItems]);
+
+  // Keep ambient SakuraCanvas paused while active cinema video is playing for smooth GPU playback
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isVideoPlaying && isStreamUnlocked) {
+      try {
+        window.dispatchEvent(new CustomEvent('asiaflix:offline-playback', { detail: { active: true } }));
+      } catch {}
+      return () => {
+        try {
+          window.dispatchEvent(new CustomEvent('asiaflix:offline-playback', { detail: { active: false } }));
+        } catch {}
+      };
+    }
+  }, [isVideoPlaying, isStreamUnlocked]);
 
   // Subscribe to Episode Drop Reminders + 1s live countdown timer when ongoing schedule exists
   useEffect(() => {
@@ -3776,23 +3831,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [drama?.id, drama?.title, drama?.poster, drama?.backdrop, drama?.thumbnailUrl, activeStreamEp, activeAudio, isStreamUnlocked, streamablesByTrack]);
 
-  // Anti-leak moving watermark (rotates position every 15s)
+  // Stealth Forensic Watermark (gently repositions every 30s)
   useEffect(() => {
     const id = window.setInterval(() => {
       setWatermarkPosIdx((idx) => (idx + 1) % 6);
-    }, 15_000);
+    }, 30_000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Desktop Anti-Theft: block DevTools shortcuts, PrintScreen blur, and 1.5s DevTools detector overlay
+  // Desktop Anti-Theft: block DevTools shortcuts, PrintScreen blur, and 1.5s DevTools detector overlay (NEVER on mobile/touch/APK)
   useEffect(() => {
-    if (effectiveCaptureBypass) {
+    const isNativeOrTouchDevice =
+      typeof window !== 'undefined' &&
+      (Boolean((window as any).AsiaFlixNative) ||
+        Boolean((window as any).__ASIAFLIX_NATIVE_APK__) ||
+        (typeof navigator !== 'undefined' &&
+          (/Android|iPhone|iPad|iPod|Mobile|MIUI|wv/i.test(navigator.userAgent || '') ||
+            navigator.maxTouchPoints > 0)) ||
+        window.innerWidth <= 1024 ||
+        Boolean(window.matchMedia?.('(pointer: coarse)')?.matches));
+
+    if (effectiveCaptureBypass || isNativeOrTouchDevice) {
       setIsDevToolsShieldOpen(false);
       return;
     }
-    const isDesktopUa =
-      typeof navigator !== 'undefined' &&
-      !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
 
     const onKeyDown = (e: KeyboardEvent) => {
       const key = (e.key || '').toLowerCase();
@@ -3805,7 +3867,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         } catch {}
         return;
       }
-      if (!isDesktopUa) return;
       const isDevShortcut =
         e.key === 'F12' ||
         ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
@@ -3819,27 +3880,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
 
     window.addEventListener('keydown', onKeyDown, true);
-    let devTimer: number | null = null;
-    if (isDesktopUa) {
-      devTimer = window.setInterval(() => {
-        const wDiff = Math.abs(window.outerWidth - window.innerWidth);
-        const hDiff = Math.abs(window.outerHeight - window.innerHeight);
-        const likelyOpen = wDiff > 170 || hDiff > 210;
-        if (likelyOpen) {
-          setIsDevToolsShieldOpen(true);
-          if (videoRef.current && !videoRef.current.paused) {
-            videoRef.current.pause();
-            videoRef.current.muted = true;
-          }
-        } else {
-          setIsDevToolsShieldOpen(false);
+    const devTimer = window.setInterval(() => {
+      const wDiff = Math.abs(window.outerWidth - window.innerWidth);
+      const hDiff = Math.abs(window.outerHeight - window.innerHeight);
+      const likelyOpen = wDiff > 170 || hDiff > 210;
+      if (likelyOpen) {
+        setIsDevToolsShieldOpen(true);
+        if (videoRef.current && !videoRef.current.paused) {
+          videoRef.current.pause();
+          videoRef.current.muted = true;
         }
-      }, 1500);
-    }
+      } else {
+        setIsDevToolsShieldOpen(false);
+      }
+    }, 1500);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
-      if (devTimer !== null) window.clearInterval(devTimer);
+      window.clearInterval(devTimer);
     };
   }, [effectiveCaptureBypass]);
 
@@ -7702,14 +7760,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         sanitizeHttpUrl(drama.movieDownloadLinks.q720) ||
         sanitizeHttpUrl(drama.movieDownloadLinks.q1080))
   );
-  const isFanTrackActive = activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed';
   const hasEpisodeDownloadLinks = episodesForActiveAudio.some((ep) =>
     Boolean(
       (ep.downloadLinks &&
         (sanitizeHttpUrl(ep.downloadLinks.q480) ||
           sanitizeHttpUrl(ep.downloadLinks.q720) ||
           sanitizeHttpUrl(ep.downloadLinks.q1080))) ||
-        (!isFanTrackActive && (sanitizeHttpUrl(ep.pixelDrainUrl) || sanitizeHttpUrl(ep.teraBoxUrl))) ||
+        sanitizeHttpUrl(ep.pixelDrainUrl) ||
+        sanitizeHttpUrl(ep.teraBoxUrl) ||
         sanitizeHttpUrl(ep.fileNextUrl)
     )
   );
@@ -7720,9 +7778,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         sanitizeHttpUrl(drama.movieFileNextUrl))
   );
   const hasAnyHindiDownloadCenterData =
+    hasEpisodeDownloadLinks ||
     (activeAudio === 'Hindi Dubbed' &&
-      (hasCompleteZipDownloads || hasEpisodeDownloadLinks || (isMovie && (hasMovieDownloadLinks || hasMovieHostDownloads)))) ||
-    (isFanTrackActive && episodesForActiveAudio.some((ep) => Boolean(sanitizeHttpUrl(ep.fileNextUrl))));
+      (hasCompleteZipDownloads || (isMovie && (hasMovieDownloadLinks || hasMovieHostDownloads))));
 
   const hasHindiWatchableStreams = episodesForActiveAudio.some(
     (ep) =>
@@ -7732,7 +7790,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   useEffect(() => {
     setShowBingePlanner(false);
-    if (activeAudio === 'Hindi Dubbed' && hasAnyHindiDownloadCenterData && !hasHindiWatchableStreams) {
+    if (hasAnyHindiDownloadCenterData && !hasHindiWatchableStreams) {
       setEpisodeSectionMode('download');
     } else {
       setEpisodeSectionMode('watch');
@@ -8832,23 +8890,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
-          {/* Subtle Drifting Anti-Screen-Record Watermark (Fan Dubbed non-admin playback only) */}
-          {isFanDubActiveTrack && !effectiveCaptureBypass && isStreamUnlocked && (
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none select-none absolute z-[38] transition-all duration-1000 ease-in-out opacity-35 text-[9.5px] sm:text-[10.5px] font-bold tracking-[0.06em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] whitespace-nowrap ${
-                fanDubWatermarkZone === 0
-                  ? 'top-10 left-4'
-                  : fanDubWatermarkZone === 1
-                  ? 'top-10 right-4'
-                  : fanDubWatermarkZone === 2
-                  ? 'bottom-12 left-4'
-                  : 'top-1/2 -translate-y-1/2 right-4'
-              }`}
-            >
-              AsiaFlix Prime · Official Fan Dub · ID: {viewerWatermarkSessionId}
-            </div>
-          )}
+          {/* Visible Fan-Dub text watermark intentionally replaced by single Netflix-style stealth forensic trace inside active frame */}
 
           {/* In-App Only Offline Fan-Dub Audio Pill */}
           {isFanDubActiveTrack &&
@@ -9210,7 +9252,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 x-webkit-airplay="deny"
                 onContextMenu={(e) => e.preventDefault()}
                 onDragStart={(e) => e.preventDefault()}
-                preload={selectedQuality.includes('360') || selectedQuality.includes('480') ? 'metadata' : 'auto'}
+                preload={
+                  Boolean(offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey) ||
+                  selectedQuality.includes('360') ||
+                  selectedQuality.includes('480')
+                    ? 'metadata'
+                    : 'auto'
+                }
                 autoPlay={!isCinematicIntroPlaying}
                 playsInline
                 muted={shouldMuteVideoForExternalAudio || userMasterMuted}
@@ -9682,7 +9730,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     return;
                   }
                   const nowTimeTick = Date.now();
-                  const timeCommitInterval = isPlayerControlsActive ? 500 : 1000;
+                  const timeCommitInterval = isPlayerControlsActive ? 250 : 1000;
                   if (nowTimeTick - lastTimeCommitMsRef.current >= timeCommitInterval || vid.paused) {
                     lastTimeCommitMsRef.current = nowTimeTick;
                     setCurrentVideoTime(vid.currentTime || 0);
@@ -10159,22 +10207,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Moving 15s Anti-Leak Watermark (locked inside active frame) */}
-              {!effectiveCaptureBypass && isStreamUnlocked && !isOffline && (
+              {/* Netflix-Style Stealth Forensic Watermark (invisible to eyes, recoverable if leaked & brightened) */}
+              {!effectiveCaptureBypass && isStreamUnlocked && (
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none select-none absolute z-[24] text-[10px] sm:text-[11px] font-mono font-bold text-white/25 tracking-wider px-2 py-0.5 transition-all duration-700 ${
+                  className={`pointer-events-none select-none absolute z-[24] opacity-[0.018] mix-blend-soft-light text-[9px] font-mono tracking-[0.2em] text-white transition-all duration-1000 whitespace-nowrap ${
                     [
-                      'top-5 left-5',
-                      'top-5 right-5',
+                      'top-6 left-6',
+                      'top-6 right-6',
                       'bottom-14 left-6',
                       'bottom-14 right-6',
-                      'top-1/2 left-6',
-                      'top-1/3 right-6',
+                      'top-1/2 left-8',
+                      'top-1/3 right-8',
                     ][watermarkPosIdx % 6]
                   }`}
                 >
-                  {(activeUserEmail || 'asiaflix-member').split('@')[0]} · {(vipProfileId || 'device').slice(-6)}
+                  {`AFP:${viewerWatermarkSessionId}:${(vipProfileId || 'dev').slice(-6)}`}
                 </div>
               )}
 
@@ -10611,7 +10659,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               key={`${activeAudio}-${activeStreamEp}-${activeExternalAudioUrl}`}
               src={resolvedExternalAudioSrc.isHls ? undefined : activeExternalAudioUrl}
               playsInline
-              preload="auto"
+              preload={
+                Boolean(offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey)
+                  ? 'metadata'
+                  : 'auto'
+              }
               controlsList="nodownload noplaybackrate noremoteplayback"
               disablePictureInPicture
               disableRemotePlayback
@@ -14194,7 +14246,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
-          {/* UNIFIED HORIZONTAL SINGLE-ROW DOWNLOAD TAB (PixelDrain, TeraBox, FileNext — NEVER TeraBox under Fan Dubbed) */}
+          {/* UNIFIED HORIZONTAL SINGLE-ROW DOWNLOAD TAB (PixelDrain, TeraBox, FileNext across Hindi Dubbed, Fan Dubbed & Original/Eng Sub) */}
           {episodeSectionMode === 'download' && hasAnyHindiDownloadCenterData ? (
             <div className="space-y-2.5">
               {(() => {
@@ -14213,8 +14265,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     const clean = sanitizeHttpUrl(raw);
                     if (!clean || seen.has(clean)) return;
                     const isTb = forcedHost === 'terabox' || isTeraBoxHostUrl(clean);
-                    // STRICT RULE: NEVER expose TeraBox under Hindi Fan Dubbed
-                    if (isTb && isFanTrackActive) return;
                     const isFn = forcedHost === 'filenext' || isFileNextHostUrl(clean);
                     const isPx = forcedHost === 'pixeldrain' || /pixeldrain\.|pd\./i.test(clean);
                     const host: DlBtn['host'] = isTb ? 'terabox' : isFn ? 'filenext' : isPx ? 'pixeldrain' : 'generic';
@@ -14234,11 +14284,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   pushUrl(q1080);
                   pushUrl(q720);
                   pushUrl(q480);
-                  if (!isFanTrackActive) pushUrl(tb, 'terabox', 'Download');
+                  pushUrl(tb, 'terabox', 'Download');
                   pushUrl(fn, 'filenext', 'Download');
                   return list;
                 };
 
+                const isHindiMainTrack = activeAudio === 'Hindi Dubbed';
                 const rows: Array<{
                   id: string;
                   epNum: number;
@@ -14255,12 +14306,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         title: drama.title,
                         thumbUrls: [drama.thumbnailUrl, drama.heroBanner2, drama.backdrop, drama.poster],
                         buttons: makeBtns(
-                          drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl,
-                          drama.movieTeraBoxUrl || episodesForActiveAudio[0]?.teraBoxUrl,
-                          drama.movieFileNextUrl || episodesForActiveAudio[0]?.fileNextUrl,
-                          drama.movieDownloadLinks?.q1080 || drama.completeZipDownloads?.q1080,
-                          drama.movieDownloadLinks?.q720 || drama.completeZipDownloads?.q720,
-                          drama.movieDownloadLinks?.q480 || drama.completeZipDownloads?.q480
+                          episodesForActiveAudio[0]?.pixelDrainUrl || (isHindiMainTrack ? drama.moviePixelDrainUrl : undefined),
+                          episodesForActiveAudio[0]?.teraBoxUrl || (isHindiMainTrack ? drama.movieTeraBoxUrl : undefined),
+                          episodesForActiveAudio[0]?.fileNextUrl || (isHindiMainTrack ? drama.movieFileNextUrl : undefined),
+                          episodesForActiveAudio[0]?.downloadLinks?.q1080 || (isHindiMainTrack ? (drama.movieDownloadLinks?.q1080 || drama.completeZipDownloads?.q1080) : undefined),
+                          episodesForActiveAudio[0]?.downloadLinks?.q720 || (isHindiMainTrack ? (drama.movieDownloadLinks?.q720 || drama.completeZipDownloads?.q720) : undefined),
+                          episodesForActiveAudio[0]?.downloadLinks?.q480 || (isHindiMainTrack ? (drama.movieDownloadLinks?.q480 || drama.completeZipDownloads?.q480) : undefined)
                         ),
                       },
                     ].filter((r) => r.buttons.length > 0)

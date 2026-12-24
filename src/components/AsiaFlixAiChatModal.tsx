@@ -2278,7 +2278,7 @@ const AsiaFlixAiChatModalInner: React.FC<AsiaFlixAiChatModalProps> = ({
                         </span>
                       </div>
                       <p className="text-[11px] text-zinc-400 mt-1 line-clamp-1">
-                        K-Dramas, C-Dramas &amp; movie guides
+                        K-Dramas, C-Dramas, Anime &amp; movie guides
                       </p>
                     </button>
 

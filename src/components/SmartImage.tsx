@@ -50,10 +50,15 @@ export const SmartImage: React.FC<SmartImageProps> = ({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onMirror = () => setMirrorTick((n) => n + 1);
+    const onMirror = (e: Event) => {
+      const detail = (e as CustomEvent<{ sourceUrl?: string }>)?.detail;
+      if (!detail?.sourceUrl || detail.sourceUrl === primaryRaw) {
+        setMirrorTick((n) => n + 1);
+      }
+    };
     window.addEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
     return () => window.removeEventListener(POSTER_MIRROR_UPDATED_EVENT, onMirror);
-  }, []);
+  }, [primaryRaw]);
 
   const candidates = useMemo(() => {
     void mirrorTick;

@@ -2,6 +2,8 @@
 // Runs even when tabs are minimized or closed.
 
 const CACHE_NAME = 'asiaflix-prime-v4.5.0';
+const IMAGE_CACHE_NAME = 'asiaflix-img-cache-v1';
+const IMAGE_CACHE_MAX_ENTRIES = 220;
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
@@ -40,6 +42,7 @@ const MAX_AGE_MS = 48 * 60 * 60 * 1000;
 const shownSwNotifIds = new Set();
 let dbLoaded = false;
 let bgTimerId = null;
+let swNotifsDisabled = false;
 
 function openNotifDB() {
   return new Promise((resolve, reject) => {
@@ -158,6 +161,7 @@ async function fetchLatestNotifications() {
 }
 
 async function checkSupabaseNotificationsInBackground() {
+  if (swNotifsDisabled) return;
   await loadShownIdsFromDB();
 
   // Avoid duplicate alerts when an active foreground tab is already handling live sync & display
@@ -218,7 +222,7 @@ async function checkSupabaseNotificationsInBackground() {
 }
 
 function startBackgroundPolling() {
-  if (bgTimerId !== null) return;
+  if (swNotifsDisabled || bgTimerId !== null) return;
   bgTimerId = setInterval(() => {
     checkSupabaseNotificationsInBackground();
   }, CHECK_INTERVAL_MS);
@@ -250,7 +254,7 @@ self.addEventListener('activate', (event) => {
       .then((cacheNames) =>
         Promise.all(
           cacheNames
-            .filter((name) => name !== CACHE_NAME && name !== OFFLINE_VAULT_CACHE)
+            .filter((name) => name !== CACHE_NAME && name !== OFFLINE_VAULT_CACHE && name !== IMAGE_CACHE_NAME)
             .map((name) => caches.delete(name))
         )
       )
@@ -275,6 +279,39 @@ self.addEventListener('fetch', (event) => {
   const hostname = (url.hostname || '').toLowerCase();
   const matchesBypassDomain = (domain) =>
     hostname === domain || hostname.endsWith('.' + domain);
+  const isCacheablePoster =
+    hostname === 'wsrv.nl' ||
+    hostname.endsWith('.wsrv.nl') ||
+    url.pathname.includes('/storage/v1/object/public/media-posters/');
+  if (isCacheablePoster && !req.headers.has('range')) {
+    event.respondWith(
+      caches.open(IMAGE_CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        try {
+          const networkRes = await fetchWithTimeout(req, {}, SW_FETCH_TIMEOUT_MS);
+          if (networkRes && networkRes.ok && networkRes.status === 200) {
+            const clone = networkRes.clone();
+            cache
+              .put(req, clone)
+              .then(async () => {
+                const keys = await cache.keys();
+                if (keys.length > IMAGE_CACHE_MAX_ENTRIES) {
+                  const excess = keys.slice(0, keys.length - IMAGE_CACHE_MAX_ENTRIES);
+                  await Promise.all(excess.map((k) => cache.delete(k)));
+                }
+              })
+              .catch(() => undefined);
+          }
+          return networkRes;
+        } catch {
+          return Response.error();
+        }
+      })
+    );
+    return;
+  }
+
   if (
     url.pathname.startsWith('/api/image-proxy') ||
     url.pathname.startsWith('/api/okru-proxy') ||
@@ -441,21 +478,31 @@ self.addEventListener('message', (event) => {
     );
     return;
   }
+  if (data.type === 'DISABLE_SW_NOTIFS') {
+    swNotifsDisabled = true;
+    if (bgTimerId !== null) {
+      clearInterval(bgTimerId);
+      bgTimerId = null;
+    }
+    return;
+  }
   if (data.type === 'CONFIG') {
     if (data.supabaseUrl) SUPABASE_URL = data.supabaseUrl;
     if (data.supabaseKey) SUPABASE_ANON_KEY = data.supabaseKey;
-    startBackgroundPolling();
+    if (!swNotifsDisabled) startBackgroundPolling();
   } else if (data.type === 'MARK_SHOWN' && Array.isArray(data.ids)) {
     event.waitUntil(
       loadShownIdsFromDB().then(() => persistShownIdsToDB(data.ids))
     );
   } else if (data.type === 'CHECK_NOTIFICATIONS') {
-    event.waitUntil(checkSupabaseNotificationsInBackground());
+    if (!swNotifsDisabled) event.waitUntil(checkSupabaseNotificationsInBackground());
   } else if (data.type === 'SHOW_NOTIFICATION' && data.payload) {
+    if (swNotifsDisabled) return;
     const p = data.payload;
     const tag = String(p.tag || `asiaflix-sw-${Date.now()}`);
     event.waitUntil(
       loadShownIdsFromDB().then(async () => {
+        if (swNotifsDisabled) return;
         await self.registration.showNotification(p.title || 'AsiaFlix Prime', {
           body: p.body || 'New 1080p episode ready to stream!',
           icon: LOGO_URL,

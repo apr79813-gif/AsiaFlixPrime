@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type ParticleMode =
   | 'snow'
@@ -36,10 +36,23 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
   paused = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [offlinePaused, setOfflinePaused] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOfflinePlayback = (evt: Event) => {
+      try {
+        const active = Boolean((evt as CustomEvent<{ active?: boolean }>)?.detail?.active);
+        setOfflinePaused(active);
+      } catch {}
+    };
+    window.addEventListener('asiaflix:offline-playback', onOfflinePlayback);
+    return () => window.removeEventListener('asiaflix:offline-playback', onOfflinePlayback);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!enabled || mode === 'off' || paused) {
+    if (!enabled || mode === 'off' || paused || offlinePaused) {
       if (canvas) {
         const ctx = canvas.getContext('2d');
         ctx?.clearRect(0, 0, canvas.width, canvas.height);
@@ -320,7 +333,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       window.removeEventListener('resize', resize);
       if (animationId) cancelAnimationFrame(animationId);
     };
-  }, [enabled, mode, paused]);
+  }, [enabled, mode, paused, offlinePaused]);
 
   if (!enabled || mode === 'off') return null;
 

@@ -1629,7 +1629,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       .filter(Boolean);
 
     if (rawLines.length === 0) {
-      setBatchFeedback({ type: 'error', message: 'Paste at least one episode URL (one per line, HD1 = URL, or EpNum|URL).' });
+      setBatchFeedback({ type: 'error', message: 'Paste at least one episode URL (one per line, HD1 = URL, FD1 = URL, OD1 = URL, or EpNum|URL).' });
       return;
     }
 
@@ -1666,7 +1666,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     if (parsedEntries.length === 0) {
       setBatchFeedback({
         type: 'error',
-        message: 'No valid http(s) URLs found. Supports "HD1 = https://...", "1|https://...", or plain URLs.',
+        message: 'No valid http(s) URLs found. Supports "HD1 = URL", "FD1 = URL", "OD1 = URL", "1|URL", or plain URLs.',
       });
       return;
     }
@@ -4585,6 +4585,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       >
                         <option value="K-Drama" className="bg-zinc-900">K-Drama</option>
                         <option value="C-Drama" className="bg-zinc-900">C-Drama</option>
+                        <option value="Anime" className="bg-zinc-900">Anime</option>
                         <option value="Asian Movies" className="bg-zinc-900">Asian Movies</option>
                         <option value="Hollywood / Bollywood" className="bg-zinc-900">Hollywood / Bollywood</option>
                         <option value="J-Drama" className="bg-zinc-900">J-Drama</option>
@@ -5322,6 +5323,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     >
                       <option value="K-Drama">K-Drama</option>
                       <option value="C-Drama">C-Drama</option>
+                      <option value="Anime">Anime</option>
                       <option value="Asian Movies">Asian Movie</option>
                       <option value="Hollywood / Bollywood">Hollywood / Bollywood</option>
                       <option value="J-Drama">J-Drama</option>
@@ -9663,13 +9665,13 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
 
                   <div>
                     <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                      Episode Links (1 line per episode, "HD1 = URL", "S01E01 = URL", or "EpNumber|URL")
+                      Episode Links (1 line per episode: "HD1 = URL", "FD1 = URL", "OD1 = URL", "S01E01 = URL", or "EpNum|URL")
                     </label>
                     <textarea
                       rows={6}
                       value={batchUrlsText}
                       onChange={(e) => setBatchUrlsText(e.target.value)}
-                      placeholder={`HD1 = https://archive.org/download/series/ep1.mp3\nHD2 = https://cdn.example.com/ep2.mp3\n3|https://streamwish.to/e/ep3id`}
+                      placeholder={`HD1 = https://archive.org/download/series/ep1.mp4\nFD1 = https://1024terabox.com/s/fandub1\nOD1 = https://filenext.in/orig1\n3|https://streamwish.to/e/ep3id`}
                       className="w-full p-3 rounded-xl bg-black/50 border border-white/10 text-sm sm:text-xs font-mono text-white outline-none focus:border-[#e50914]"
                     />
                   </div>

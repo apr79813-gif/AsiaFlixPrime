@@ -478,6 +478,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                   title={`ad-${slot}`}
                   scrolling="no"
                   frameBorder={0}
+                  sandbox="allow-scripts allow-same-origin"
                   width={728}
                   height={90}
                   className={`mx-auto w-[728px] h-[90px] shrink-0 relative z-10 border-0 bg-transparent block transform origin-center scale-[0.40] min-[375px]:scale-[0.46] min-[415px]:scale-[0.51] sm:scale-[0.82] md:scale-100 ${
@@ -507,6 +508,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                   title={`ad-${slot}`}
                   scrolling="no"
                   frameBorder={0}
+                  sandbox="allow-scripts allow-same-origin"
                   className="w-full min-h-[120px] border-0 bg-transparent overflow-visible relative z-10 block"
                 />
               ) : (

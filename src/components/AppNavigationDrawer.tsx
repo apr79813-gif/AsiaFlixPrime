@@ -227,6 +227,7 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           {[
             { id: 'K-Drama', label: '🇰🇷 K-Drama (Korean)', isComingSoon: false },
             { id: 'C-Drama', label: '🇨🇳 C-Drama (Chinese)', isComingSoon: false },
+            { id: 'Anime', label: '🇯🇵 Anime (Hindi Dub & Sub)', isComingSoon: false },
             { id: 'Asian Movies', label: '🎬 Asian Movies', isComingSoon: false },
             { id: 'Hollywood / Bollywood', label: '🇮🇳 Hollywood & Bollywood Dubbed', isComingSoon: false },
             { id: 'Other Series', label: '🌏 Other Series (J-Drama / T-Drama)', isComingSoon: false },

@@ -19,6 +19,8 @@ import {
   Swords,
   Target,
   Shield,
+  Play,
+  Users,
 } from 'lucide-react';
 import { DramaItem } from '../types/drama';
 import { recordQuizWinGamification } from '../services/vipPlayerHelper';
@@ -554,9 +556,23 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
           <div className="space-y-4">
             {/* Flagship Featured Banner: AsiaFlix PrimeX */}
             <div className="relative overflow-hidden rounded-2xl border border-amber-400/45 bg-gradient-to-r from-[#1a0d24] via-[#0c1a33] to-[#26110d] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xl">
-              <div className="space-y-1.5 max-w-xl">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-black uppercase tracking-wider">
-                  <Shield className="w-3 h-3" /> Flagship 3D Tactical Shooter
+              <svg viewBox="0 0 600 180" className="pointer-events-none absolute right-0 top-0 h-full w-auto opacity-20">
+                <circle cx="490" cy="90" r="78" fill="none" stroke="#f59e0b" strokeWidth="1.5" strokeDasharray="8 6" />
+                <circle cx="490" cy="90" r="46" fill="none" stroke="#22d3ee" strokeWidth="1.5" />
+                <line x1="395" y1="90" x2="585" y2="90" stroke="#f59e0b" strokeWidth="1" />
+                <line x1="490" y1="2" x2="490" y2="178" stroke="#f59e0b" strokeWidth="1" />
+              </svg>
+              <div className="relative space-y-1.5 max-w-xl">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-black uppercase tracking-wider">
+                    <Shield className="w-3 h-3" /> Flagship 3D Tactical Shooter
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/35 text-cyan-200 text-[10px] font-black uppercase">
+                    <Users className="w-3 h-3" /> 24–30P BR / 4v4
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-400 text-black text-[10px] font-black uppercase">
+                    {rankTier}
+                  </span>
                 </div>
                 <h3 className="text-2xl sm:text-3xl font-black tracking-wider bg-gradient-to-r from-white via-cyan-200 to-amber-300 bg-clip-text text-transparent">
                   AsiaFlix PrimeX
@@ -565,16 +581,16 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                   Offline Battle Royale (24–30 combatants) & 4v4 Clash Arena vs Smart AI Bots. 10+ Heroes, 3D Vehicles, Holo Shield Walls, Evo Weapons, Pets & Prime Royale Spin — 100% free Coins & Gems.
                 </p>
               </div>
-              <div className="flex sm:flex-col gap-2 shrink-0">
+              <div className="relative flex sm:flex-col gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     triggerArcadeHaptic(28);
                     setPrimeXLaunch({ active: true, online: false, mode: 'br' });
                   }}
-                  className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 text-black text-xs sm:text-sm font-black uppercase tracking-widest cursor-pointer shadow-lg hover:brightness-110"
+                  className="inline-flex items-center justify-center gap-1.5 px-6 py-3 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 text-black text-xs sm:text-sm font-black uppercase tracking-widest cursor-pointer shadow-lg hover:brightness-110"
                 >
-                  Launch 3D Lobby
+                  <Play className="w-4 h-4 fill-black" /> Launch 3D Lobby
                 </button>
                 <button
                   type="button"
@@ -586,38 +602,194 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
               </div>
             </div>
 
-            {/* 4 Classic Offline Games */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {/* 4 Classic Offline Games with Rich Custom Artwork Banners */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               {([
-                { id: 'ludo', title: 'AsiaFlix Prime Ludo', desc: '15×15 board, safe stars, captures, Solo/Duo/Squad & board themes.', tag: 'Board', grad: 'from-rose-600/25 to-violet-700/25' },
-                { id: 'nitro', title: 'AsiaFlix Prime Nitro', desc: '60fps highway racer with Nitro flames & unlockable supercars.', tag: 'Racer', grad: 'from-cyan-600/25 to-blue-700/25' },
-                { id: 'strike', title: 'AsiaFlix Prime Strike', desc: '2D/2.5D martial-arts arena fighter. Solo vs AI & 2P local Bo3.', tag: 'Fighter', grad: 'from-fuchsia-600/25 to-rose-700/25' },
-                { id: 'trivia', title: 'AsiaFlix Prime Trivia', desc: 'K-Drama, C-Drama & Anime rapid-fire quiz with streak XP & Coins.', tag: 'Quiz', grad: 'from-amber-600/25 to-red-700/25' },
-              ] as const).map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => {
-                    if (g.id === 'trivia') resetQuiz();
-                    setOfflineGame(g.id);
-                    triggerArcadeHaptic(15);
-                  }}
-                  className={`text-left p-4 rounded-2xl bg-gradient-to-br ${g.grad} border border-white/15 hover:border-white/40 transition-all cursor-pointer flex flex-col justify-between gap-3 group`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded bg-black/40 border border-white/15 text-[9px] font-black uppercase text-cyan-200">
-                      {g.tag}
-                    </span>
-                    <span className="text-[11px] font-black text-white group-hover:translate-x-1 transition-transform">
-                      Play →
-                    </span>
+                {
+                  id: 'ludo',
+                  title: 'AsiaFlix Prime Ludo',
+                  desc: 'Royal 15×15 board, glossy teardrop pawns, 3D dice, Classic & Quick Rush.',
+                  tag: 'Board',
+                  players: '1–4P',
+                  matchKey: 'Ludo',
+                  btnGrad: 'from-amber-400 to-rose-500 text-black',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <defs>
+                        <linearGradient id="hubLudoBg" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0%" stopColor="#881337" />
+                          <stop offset="50%" stopColor="#451a03" />
+                          <stop offset="100%" stopColor="#064e3b" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="240" height="110" fill="url(#hubLudoBg)" />
+                      <g opacity="0.22" stroke="#fde68a" strokeWidth="1">
+                        <rect x="18" y="14" width="38" height="38" rx="4" fill="#e11d48" />
+                        <rect x="184" y="14" width="38" height="38" rx="4" fill="#2563eb" />
+                        <rect x="18" y="58" width="38" height="38" rx="4" fill="#059669" />
+                        <rect x="184" y="58" width="38" height="38" rx="4" fill="#f59e0b" />
+                      </g>
+                      <g transform="translate(88,28) rotate(-14)">
+                        <rect width="46" height="46" rx="10" fill="#fffdf5" stroke="#eab308" strokeWidth="3" />
+                        <circle cx="13" cy="13" r="4" fill="#be123c" />
+                        <circle cx="33" cy="13" r="4" fill="#be123c" />
+                        <circle cx="23" cy="23" r="4" fill="#be123c" />
+                        <circle cx="13" cy="33" r="4" fill="#be123c" />
+                        <circle cx="33" cy="33" r="4" fill="#be123c" />
+                      </g>
+                      <g transform="translate(154,54)">
+                        <ellipse cx="0" cy="20" rx="13" ry="5" fill="rgba(0,0,0,0.45)" />
+                        <path d="M-10,16 C-12,4 -9,-10 0,-22 C9,-10 12,4 10,16 Z" fill="#f59e0b" stroke="#fff" strokeWidth="2" />
+                        <circle cx="0" cy="-9" r="8" fill="#fde047" stroke="#fff" strokeWidth="1.5" />
+                      </g>
+                      <path d="M108,20 L114,8 L120,15 L126,8 L132,20 Z" fill="#fde047" stroke="#78350f" strokeWidth="1.2" />
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'nitro',
+                  title: 'AsiaFlix Prime Nitro',
+                  desc: 'Pseudo-3D curving highway, twin Nitro flames, skyline & near-miss combos.',
+                  tag: 'Racer',
+                  players: '1P',
+                  matchKey: 'Nitro',
+                  btnGrad: 'from-cyan-400 to-sky-500 text-black',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <defs>
+                        <linearGradient id="hubNitroSky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#090420" />
+                          <stop offset="65%" stopColor="#4c1d95" />
+                          <stop offset="100%" stopColor="#f43f5e" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="240" height="58" fill="url(#hubNitroSky)" />
+                      <circle cx="120" cy="48" r="24" fill="#fde047" opacity="0.92" />
+                      <rect x="96" y="47" width="48" height="2" fill="#4c1d95" />
+                      <rect x="96" y="52" width="48" height="3" fill="#4c1d95" />
+                      <rect y="58" width="240" height="52" fill="#0b1024" />
+                      <polygon points="104,58 136,58 214,110 26,110" fill="#1e2438" />
+                      <polygon points="100,58 104,58 26,110 18,110" fill="#22d3ee" />
+                      <polygon points="136,58 140,58 222,110 214,110" fill="#ff1e56" />
+                      <line x1="120" y1="60" x2="120" y2="110" stroke="#fff" strokeWidth="2" strokeDasharray="8 6" />
+                      <g transform="translate(120,86)">
+                        <polygon points="-24,6 -28,-4 -18,-14 18,-14 28,-4 24,6" fill="#06b6d4" stroke="#e0f2fe" strokeWidth="1" />
+                        <rect x="-20" y="-6" width="12" height="3" fill="#ff1e56" />
+                        <rect x="8" y="-6" width="12" height="3" fill="#ff1e56" />
+                        <polygon points="-14,6 -11,22 -8,6" fill="#fb923c" />
+                        <polygon points="8,6 11,22 14,6" fill="#38bdf8" />
+                      </g>
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'strike',
+                  title: 'AsiaFlix Prime Strike',
+                  desc: 'Anime/cyber rooftop fighter, katana slash arcs, hit-stop & slow-mo K.O.!',
+                  tag: 'Fighter',
+                  players: '1–2P',
+                  matchKey: 'Strike',
+                  btnGrad: 'from-rose-500 to-fuchsia-500 text-white',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <defs>
+                        <linearGradient id="hubStrikeSky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#070417" />
+                          <stop offset="100%" stopColor="#3b0764" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="240" height="110" fill="url(#hubStrikeSky)" />
+                      <circle cx="120" cy="48" r="30" fill="#fde68a" opacity="0.9" />
+                      <rect x="12" y="34" width="24" height="76" fill="#09061a" />
+                      <rect x="204" y="28" width="24" height="82" fill="#09061a" />
+                      <path d="M56,92 L176,18" stroke="#ff1e56" strokeWidth="5" strokeLinecap="round" />
+                      <path d="M56,92 L176,18" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+                      <path d="M184,92 L64,18" stroke="#22d3ee" strokeWidth="5" strokeLinecap="round" />
+                      <path d="M184,92 L64,18" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+                      <path d="M76,78 Q120,26 164,78" fill="none" stroke="#fde047" strokeWidth="2.5" opacity="0.85" />
+                      <rect y="88" width="240" height="22" fill="#120b24" />
+                      <line x1="0" y1="88" x2="240" y2="88" stroke="#ff1e56" strokeWidth="2" />
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'trivia',
+                  title: 'AsiaFlix Prime Trivia',
+                  desc: 'K-Drama, C-Drama & Anime rapid-fire quiz with streak XP, Coins & Gems.',
+                  tag: 'Quiz',
+                  players: '1P',
+                  matchKey: 'Trivia',
+                  btnGrad: 'from-amber-400 to-orange-500 text-black',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <defs>
+                        <linearGradient id="hubQuizBg" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0%" stopColor="#451a03" />
+                          <stop offset="55%" stopColor="#9a3412" />
+                          <stop offset="100%" stopColor="#881337" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="240" height="110" fill="url(#hubQuizBg)" />
+                      <circle cx="120" cy="52" r="42" fill="#fde047" opacity="0.14" />
+                      <circle cx="120" cy="52" r="28" fill="#fbbf24" opacity="0.22" />
+                      <path d="M100,26 H140 V48 C140,62 130,68 120,68 C110,68 100,62 100,48 Z" fill="#fde047" stroke="#fff" strokeWidth="1.5" />
+                      <rect x="116" y="68" width="8" height="14" fill="#f59e0b" />
+                      <rect x="104" y="82" width="32" height="7" rx="2" fill="#fde047" />
+                      <text x="120" y="54" textAnchor="middle" fontSize="22" fontWeight="900" fill="#78350f">?</text>
+                      <circle cx="62" cy="28" r="3" fill="#fef08a" />
+                      <circle cx="178" cy="30" r="3.5" fill="#fef08a" />
+                      <circle cx="186" cy="70" r="2.5" fill="#fda4af" />
+                      <circle cx="54" cy="74" r="2.5" fill="#67e8f9" />
+                    </svg>
+                  ),
+                },
+              ] as const).map((g) => {
+                const best = profile.localLeaderboard
+                  .filter((e) => e.game.toLowerCase().includes(g.matchKey.toLowerCase()))
+                  .reduce((mx, e) => Math.max(mx, e.score), 0);
+                return (
+                  <div
+                    key={g.id}
+                    className="rounded-2xl overflow-hidden bg-[#0c1020] border border-white/15 hover:border-amber-300/60 shadow-xl transition-all flex flex-col justify-between group hover:-translate-y-0.5"
+                  >
+                    <div className="relative h-28 w-full overflow-hidden border-b border-white/10">
+                      {g.art}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0c1020] via-transparent to-black/25 pointer-events-none" />
+                      <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-black/70 border border-white/20 text-[9px] font-black uppercase text-white">
+                          {g.tag}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 border border-cyan-300/35 text-[9px] font-black text-cyan-200">
+                          <Users className="w-2.5 h-2.5" /> {g.players}
+                        </span>
+                      </div>
+                      <div className="absolute top-2 right-2">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/90 text-black text-[9px] font-black tabular-nums">
+                          {best > 0 ? `BEST ${best}` : rankTier}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 flex flex-col justify-between flex-1 gap-3">
+                      <div>
+                        <h4 className="text-sm font-black text-white leading-tight">{g.title}</h4>
+                        <p className="text-[11px] text-zinc-400 mt-1 leading-snug">{g.desc}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (g.id === 'trivia') resetQuiz();
+                          setOfflineGame(g.id);
+                          triggerArcadeHaptic(15);
+                        }}
+                        className={`w-full py-2 rounded-xl bg-gradient-to-r ${g.btnGrad} text-[11px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 shadow-md hover:brightness-110 cursor-pointer`}
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" /> PLAY
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <h4 className="text-sm font-black text-white">{g.title}</h4>
-                    <p className="text-[11px] text-zinc-300 mt-0.5 leading-snug">{g.desc}</p>
-                  </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -773,24 +945,25 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="p-4 rounded-2xl bg-white/[0.05] border border-white/15 space-y-3">
                   <h3 className="text-base font-black text-white">Choose Online Arena</h3>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-2 gap-2">
                     {([
-                      { id: 'primex', label: 'AsiaFlix PrimeX' },
-                      { id: 'ludo', label: 'Prime Ludo Online' },
-                      { id: 'strike', label: 'Prime Strike Online' },
-                      { id: 'nitro', label: 'Prime Nitro Online' },
+                      { id: 'primex', label: 'AsiaFlix PrimeX', badge: '24–30P BR', grad: 'from-amber-600/35 to-rose-700/35' },
+                      { id: 'ludo', label: 'Prime Ludo Online', badge: '2–4P ROOM', grad: 'from-rose-600/35 to-emerald-700/35' },
+                      { id: 'strike', label: 'Prime Strike Online', badge: '1v1 DUEL', grad: 'from-violet-600/35 to-cyan-700/35' },
+                      { id: 'nitro', label: 'Prime Nitro Online', badge: 'LIVE SPRINT', grad: 'from-cyan-600/35 to-blue-700/35' },
                     ] as const).map((g) => (
                       <button
                         key={g.id}
                         type="button"
                         onClick={() => setOnlineGame(g.id)}
-                        className={`px-3 py-2 rounded-xl text-[11px] font-black border cursor-pointer ${
+                        className={`text-left px-3 py-2.5 rounded-xl bg-gradient-to-br ${g.grad} border cursor-pointer transition-all ${
                           onlineGame === g.id
-                            ? 'bg-gradient-to-r from-[#ff1e56] to-cyan-500 text-white border-white/30'
-                            : 'bg-white/[0.05] text-zinc-300 border-white/10'
+                            ? 'border-amber-300 text-white shadow-[0_0_16px_rgba(251,191,36,0.25)] scale-[1.01]'
+                            : 'border-white/10 text-zinc-200 hover:border-white/30'
                         }`}
                       >
-                        {g.label}
+                        <div className="text-[8.5px] font-black uppercase tracking-wider text-amber-300">{g.badge}</div>
+                        <div className="text-[11px] font-black text-white mt-0.5">{g.label}</div>
                       </button>
                     ))}
                   </div>

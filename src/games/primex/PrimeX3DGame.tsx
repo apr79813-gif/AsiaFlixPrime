@@ -41,6 +41,7 @@ import {
   createPrimeXWebGL,
   disposeObject3D,
   groundHeightAt,
+  hasLineOfSight,
   scheduleNextFrame,
 } from './PrimeXRenderer';
 import { primeXAudio } from './primeXAudio';
@@ -60,17 +61,24 @@ type MatchPhase = 'spawn' | 'drop' | 'play' | 'summary';
 
 interface BotEntity {
   id: string;
+  squadId: string;
   name: string;
   team: 'enemy' | 'ally';
+  weaponId: string;
+  weaponName: string;
   x: number;
   y: number;
   z: number;
   yaw: number;
   hp: number;
   maxHp: number;
+  shield: number;
+  state: 'loot' | 'roam' | 'engage' | 'cover' | 'rotate_zone';
+  targetId: string | null;
   alive: boolean;
   rig: HumanoidRig;
   fireCd: number;
+  firingFlash: number;
   moveAngle: number;
   changeDirTimer: number;
   dissolveTimer: number;
@@ -378,9 +386,15 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     const ballVel = new THREE.Vector3(0, 0, 0);
 
     // Spawn AI Bots (24 total combatants in BR, 4v4 in Clash, 11 targets in Training)
+    // Fair BR drop: place bots >= 28m away from center landing spot
     const botTotal = isClash ? 7 : isTraining ? 11 : 23;
     const bots: BotEntity[] = [];
-    const botNames = ['ViperX', 'KaitoOP', 'Shadow_IN', 'Nova99', 'ZaraPro', 'RohanX', 'FrostByte', 'AryanGG', 'NyxZero', 'CyberAce', 'Blaze7', 'EchoOP'];
+    const botNames = [
+      'ShadowViper', 'NovaBot', 'KaitoOP', 'RohanX', 'ZaraPro', 'FrostByte',
+      'AryanGG', 'NyxZero', 'CyberAce', 'Blaze7', 'EchoOP', 'ViperX',
+    ];
+    let spawnGraceTimer = 0;
+
     for (let i = 0; i < botTotal; i++) {
       const isAlly = isClash && i < 3;
       const bHero = PRIMEX_HEROES[i % PRIMEX_HEROES.length];
@@ -388,12 +402,12 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
       const bRig = buildHumanoidRig(
         bHero,
         {
-          headgear: i % 3 === 0 ? 'hg_phantom' : 'hg_default',
+          headgear: i % 3 === 0 ? 'hg_phantom' : i % 5 === 0 ? 'hg_samurai' : 'hg_default',
           visor: i % 2 === 0 ? 'vs_neon' : 'vs_none',
-          jacket: 'jk_default',
+          jacket: i % 4 === 0 ? 'jk_arctic' : 'jk_default',
           pants: 'pt_default',
           boots: 'bt_default',
-          backpack: 'bp_default',
+          backpack: i % 3 === 0 ? 'bp_katana' : 'bp_default',
           parachute: 'pc_default',
         },
         bWep,
@@ -401,31 +415,65 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         1,
         textures
       );
-      const ang = (i / botTotal) * Math.PI * 2;
-      const rad = isClash ? 8 : isTraining ? 18 + (i % 3) * 12 : 20 + (i % 4) * 18;
+      const ang = (i / botTotal) * Math.PI * 2 + (i % 3) * 0.08;
+      // Fair spacing: BR bots land 30m-92m from player center
+      const rad = isClash ? 8 : isTraining ? 18 + (i % 3) * 12 : 30 + (i % 4) * 19;
       const bx = isClash ? (i % 4) * 6 - 9 : Math.cos(ang) * rad;
       const bz = isClash ? (isAlly ? 24 : -24) : Math.sin(ang) * rad;
       const by = isClash ? 0 : groundHeightAt(mapId, bx, bz);
       bRig.root.position.set(bx, by, bz);
       scene.add(bRig.root);
+      const botMaxHp = isTraining ? 120 : 100 + (i % 5) * 10; // 100–140 HP
+      const botShield = isTraining ? 0 : (i % 3) * 20; // 0–40 Shield
       bots.push({
         id: `bot-${i}`,
+        squadId: isClash ? (isAlly ? 'player-squad' : 'enemy-squad') : `solo-${i}`,
         name: botNames[i % botNames.length] + (i > 11 ? `_${i}` : ''),
         team: isAlly ? 'ally' : 'enemy',
+        weaponId: bWep.id,
+        weaponName: bWep.name,
         x: bx,
         y: by,
         z: bz,
         yaw: ang,
-        hp: isTraining ? 120 : 145,
-        maxHp: isTraining ? 120 : 145,
+        hp: botMaxHp,
+        maxHp: botMaxHp,
+        shield: botShield,
+        state: 'roam',
+        targetId: null,
         alive: true,
         rig: bRig,
-        fireCd: 0.9 + Math.random() * 1.4,
+        fireCd: 0.7 + Math.random() * 1.4,
+        firingFlash: 0,
         moveAngle: Math.random() * Math.PI * 2,
         changeDirTimer: 1.5 + Math.random() * 2.5,
         dissolveTimer: 0,
       });
     }
+
+    const dropLootCrate = (lx: number, lz: number) => {
+      const ly = isClash ? 0 : groundHeightAt(mapId, lx, lz);
+      const kinds: Array<'medkit' | 'shield' | 'ammo' | 'rifle'> = ['medkit', 'shield', 'ammo', 'rifle'];
+      const kind = kinds[Math.floor(Math.random() * kinds.length)];
+      const color = kind === 'medkit' ? '#10b981' : kind === 'shield' ? '#38bdf8' : kind === 'ammo' ? '#f59e0b' : '#f43f5e';
+      const lGroup = new THREE.Group();
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(0.82, 0.5, 0.82),
+        new THREE.MeshStandardMaterial({ map: textures.woodCrateMap, roughness: 0.65, metalness: 0.22 })
+      );
+      box.position.y = 0.28;
+      lGroup.add(box);
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.65, 0.04, 8, 20),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = 0.08;
+      lGroup.add(halo);
+      lGroup.position.set(lx, ly, lz);
+      scene.add(lGroup);
+      built.lootMeshes.push({ id: `drop-${Date.now()}-${Math.random()}`, kind, x: lx, z: lz, mesh: lGroup, picked: false });
+    };
 
     // Visual pools
     const sparks: SparkParticle[] = [];
@@ -541,11 +589,17 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         }
       }
 
-      if (hitBot && phase !== 'spawn') {
+      if (hitBot && phase !== 'spawn' && hasLineOfSight(px, pz, hitBot.x, hitBot.z, built.colliders)) {
         const scopeBonus = scopeLevel > 0 && hero.id === 'nyx' ? 1.16 : 1;
         const rawDmg = w.damage * hero.damageMul * scopeBonus * (isHeadshot ? 1.65 : 1) * (1 + (evoLv - 1) * 0.06);
         const dmg = Math.round(rawDmg);
-        hitBot.hp -= dmg;
+        if (hitBot.shield > 0) {
+          const absorbed = Math.min(hitBot.shield, dmg);
+          hitBot.shield -= absorbed;
+          hitBot.hp -= dmg - absorbed;
+        } else {
+          hitBot.hp -= dmg;
+        }
         damage += dmg;
         hitMarkerTimer = 0.22;
         spawnSparks(new THREE.Vector3(hitBot.x, hitBot.y + 1.25, hitBot.z), isHeadshot ? '#facc15' : '#22d3ee', isHeadshot ? 12 : 7);
@@ -557,7 +611,8 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
           primeXAudio.playHitMarker(true);
           triggerArcadeHaptic(32);
           spawnSparks(new THREE.Vector3(hitBot.x, hitBot.y + 1.1, hitBot.z), '#f43f5e', 16);
-          pushFeed(`${profile.playerName} ELIMINATED ${hitBot.name}${isHeadshot ? ' (HEAD)' : ''}`);
+          if (!isTraining) dropLootCrate(hitBot.x, hitBot.z);
+          pushFeed(`${profile.playerName} eliminated ${hitBot.name} · ${w.name}${isHeadshot ? ' (HEAD)' : ''}`);
           if (hero.id === 'zara') {
             hp = Math.min(maxHp, hp + 30);
             shield = Math.min(100, shield + 20);
@@ -841,7 +896,8 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
             py = gY;
             grounded = true;
             phase = 'play';
-            pushFeed('Touchdown! Gear up & survive!');
+            spawnGraceTimer = 3.0; // 3s fair spawn shield grace
+            pushFeed('Touchdown! 3s Spawn Shield active');
           }
         } else {
           vy -= 21 * dt;
@@ -910,8 +966,12 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
       petRig.root.rotation.y = yaw + Math.PI;
       petRig.update(elapsed);
 
-      // Update AI Bots
+      if (spawnGraceTimer > 0) spawnGraceTimer = Math.max(0, spawnGraceTimer - dt);
+
+      // TRUE BATTLE ROYALE BOT-VS-BOT & SQUAD AI (with LOS wall checks + max 2 player aggro)
       let aliveEnemies = 0;
+      let playerAggroCount = 0;
+
       for (const b of bots) {
         if (!b.alive) {
           if (b.dissolveTimer > 0) {
@@ -922,40 +982,134 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
           continue;
         }
         if (b.team === 'enemy') aliveEnemies++;
+        if (b.firingFlash > 0) b.firingFlash = Math.max(0, b.firingFlash - dt);
 
-        const dToPlayer = Math.hypot(b.x - px, b.z - pz);
-        b.changeDirTimer -= dt;
-        if (b.changeDirTimer <= 0) {
-          b.changeDirTimer = 1.6 + Math.random() * 2.4;
-          b.moveAngle = Math.hypot(b.x, b.z) > zoneRadius * 0.85
-            ? Math.atan2(-b.x, -b.z)
-            : Math.random() * Math.PI * 2;
+        let bSpeed = isTraining ? 0 : phase === 'spawn' ? 2.4 : 4.3;
+        const distFromCenter = Math.hypot(b.x, b.z);
+        const needZoneRotate = phase === 'play' && !isTraining && distFromCenter > zoneRadius * 0.86;
+
+        // Scan nearest VISIBLE target within 42m (both other enemy bots AND player)
+        let targetBot: BotEntity | null = null;
+        let targetIsPlayer = false;
+        let bestDist = 42;
+
+        if (phase === 'play' && !isTraining) {
+          for (const other of bots) {
+            if (!other.alive || other.id === b.id || other.squadId === b.squadId) continue;
+            const d = Math.hypot(other.x - b.x, other.z - b.z);
+            if (d < bestDist && hasLineOfSight(b.x, b.z, other.x, other.z, built.colliders, shieldWalls)) {
+              bestDist = d;
+              targetBot = other;
+              targetIsPlayer = false;
+            }
+          }
+
+          // Consider human player only if enemy, visible, within 42m, and <= 2 bots focusing player
+          if (b.team === 'enemy' && playerAggroCount < 2 && hp > 0 && !activeVehicle) {
+            const dp = Math.hypot(px - b.x, pz - b.z);
+            if (
+              dp < bestDist &&
+              hasLineOfSight(b.x, b.z, px, pz, built.colliders, shieldWalls)
+            ) {
+              bestDist = dp;
+              targetBot = null;
+              targetIsPlayer = true;
+            }
+          }
         }
-        let bSpeed = isTraining ? 0 : phase === 'spawn' ? 2.4 : 4.2;
-        if (dToPlayer < 46 && b.team === 'enemy' && phase === 'play' && !isTraining) {
-          b.yaw = Math.atan2(px - b.x, pz - b.z);
-          if (dToPlayer > 16) {
+
+        if (needZoneRotate && !targetBot && !targetIsPlayer) {
+          b.state = 'rotate_zone';
+          b.moveAngle = Math.atan2(-b.x, -b.z);
+          b.yaw = b.moveAngle;
+          bSpeed = 5.4;
+        } else if (targetBot || targetIsPlayer) {
+          b.state = b.hp < 35 ? 'cover' : 'engage';
+          if (targetIsPlayer) playerAggroCount++;
+          const tx = targetIsPlayer ? px : targetBot!.x;
+          const tz = targetIsPlayer ? pz : targetBot!.z;
+          const ty = targetIsPlayer ? py : targetBot!.y;
+          b.targetId = targetIsPlayer ? 'player' : targetBot!.id;
+          b.yaw = Math.atan2(tx - b.x, tz - b.z);
+
+          if (b.state === 'cover') {
+            b.moveAngle = b.yaw + Math.PI * 0.72;
+            bSpeed = 4.6;
+          } else if (bestDist > 18) {
             b.moveAngle = b.yaw;
           } else {
-            bSpeed = 2.0;
+            // Tactical strafe around target
+            b.moveAngle = b.yaw + (parseInt(b.id.slice(4), 10) % 2 === 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+            bSpeed = 2.6;
           }
+
           b.fireCd -= dt;
           if (b.fireCd <= 0) {
-            b.fireCd = 0.85 + Math.random() * 1.25;
-            // Blocked by player Holo Shield Wall?
-            const blocked = shieldWalls.some((sw) => Math.hypot(sw.x - px, sw.z - pz) < 4.5);
-            if (!blocked && Math.random() < 0.36) {
-              const dmg = hero.id === 'rohan' && skillActiveTimer > 0 ? 5 : 8;
-              if (shield > 0) shield = Math.max(0, shield - dmg);
-              else hp -= dmg;
-            }
+            b.fireCd = 0.75 + Math.random() * 1.1;
+            b.firingFlash = 0.12;
+            const spreadErr = targetIsPlayer ? 1.55 : 0.9;
             spawnTracer(
               new THREE.Vector3(b.x, b.y + 1.4, b.z),
-              new THREE.Vector3(px + (Math.random() - 0.5) * 2, py + 1.2, pz + (Math.random() - 0.5) * 2),
-              '#fb7185'
+              new THREE.Vector3(
+                tx + (Math.random() - 0.5) * spreadErr,
+                ty + 1.15 + (Math.random() - 0.5) * 0.5,
+                tz + (Math.random() - 0.5) * spreadErr
+              ),
+              targetIsPlayer ? '#fb7185' : '#fbbf24'
             );
+
+            if (targetIsPlayer) {
+              // Respect 3s spawn shield grace + realistic accuracy
+              if (spawnGraceTimer <= 0 && Math.random() < 0.29) {
+                const dmg = hero.id === 'rohan' && skillActiveTimer > 0 ? 5 : 7;
+                if (shield > 0) shield = Math.max(0, shield - dmg);
+                else hp -= dmg;
+              }
+            } else if (targetBot) {
+              // Real Bot-vs-Bot damage + Loot Crate drop + Kill Feed!
+              const bDmg = 14 + Math.floor(Math.random() * 15);
+              if (Math.random() < 0.58) {
+                if (targetBot.shield > 0) {
+                  const abs = Math.min(targetBot.shield, bDmg);
+                  targetBot.shield -= abs;
+                  targetBot.hp -= bDmg - abs;
+                } else {
+                  targetBot.hp -= bDmg;
+                }
+                spawnSparks(new THREE.Vector3(targetBot.x, targetBot.y + 1.2, targetBot.z), '#fbbf24', 5);
+                if (targetBot.hp <= 0) {
+                  targetBot.alive = false;
+                  targetBot.dissolveTimer = 0.65;
+                  spawnSparks(new THREE.Vector3(targetBot.x, targetBot.y + 1.1, targetBot.z), '#f43f5e', 12);
+                  dropLootCrate(targetBot.x, targetBot.z);
+                  pushFeed(`${b.name} eliminated ${targetBot.name} · ${b.weaponName}`);
+                }
+              }
+            }
+          }
+        } else {
+          b.state = 'roam';
+          b.targetId = null;
+          b.changeDirTimer -= dt;
+          if (b.changeDirTimer <= 0) {
+            b.changeDirTimer = 1.6 + Math.random() * 2.4;
+            b.moveAngle = distFromCenter > zoneRadius * 0.78
+              ? Math.atan2(-b.x, -b.z)
+              : Math.random() * Math.PI * 2;
           }
         }
+
+        // Zone damage to bots too so matches naturally tighten to final circle!
+        if (phase === 'play' && !isTraining && distFromCenter > zoneRadius) {
+          b.hp -= dt * 5.2;
+          if (b.hp <= 0) {
+            b.alive = false;
+            b.dissolveTimer = 0.55;
+            dropLootCrate(b.x, b.z);
+            pushFeed(`${b.name} eliminated by Safe Zone`);
+          }
+        }
+
         if (bSpeed > 0) {
           const [bx, bz] = collideWorld(b.x + Math.sin(b.moveAngle) * bSpeed * dt, b.z + Math.cos(b.moveAngle) * bSpeed * dt, 0.55);
           b.x = bx;
@@ -964,7 +1118,12 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         }
         b.rig.root.position.set(b.x, b.y, b.z);
         b.rig.root.rotation.y = b.yaw;
-        b.rig.update(dt, { moveSpeed: bSpeed, firing: b.fireCd < 0.08 && !isTraining, crouching: false, gliding: false });
+        b.rig.update(dt, {
+          moveSpeed: bSpeed,
+          firing: b.firingFlash > 0 && !isTraining,
+          crouching: b.state === 'cover',
+          gliding: false,
+        });
       }
 
       // Shield walls lifetime

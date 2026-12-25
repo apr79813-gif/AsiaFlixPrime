@@ -164,58 +164,109 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
     camera.position.set(0, 1.55, 4.9);
     camera.lookAt(0, 1.05, 0);
 
-    // Hangar Backdrop & Lights
-    const hemi = new THREE.HemisphereLight('#93c5fd', '#0f172a', 0.9);
+    // Hangar Backdrop & Dramatic Volumetric Rim Lights
+    const hemi = new THREE.HemisphereLight('#ffd8a8', '#0f172a', 0.95);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight('#fff5e4', 2.4);
-    key.position.set(4, 7, 5);
+    const key = new THREE.DirectionalLight('#fff2d6', 2.7);
+    key.position.set(4.5, 7.2, 5.2);
     key.castShadow = !webgl.isSoftwareGl;
     scene.add(key);
-    const cyanRim = new THREE.DirectionalLight('#22d3ee', 1.4);
-    cyanRim.position.set(-4.5, 3, -3.5);
+    const amberRim = new THREE.DirectionalLight('#f59e0b', 1.65);
+    amberRim.position.set(-4.5, 3.4, -3.6);
+    scene.add(amberRim);
+    const cyanRim = new THREE.DirectionalLight('#22d3ee', 1.55);
+    cyanRim.position.set(4.8, 2.4, -3.2);
     scene.add(cyanRim);
-    const crimsonRim = new THREE.DirectionalLight('#f43f5e', 1.2);
-    crimsonRim.position.set(4.5, 2.2, -3.5);
-    scene.add(crimsonRim);
 
     // Glossy Reflective Hangar Floor
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(10, 48),
+      new THREE.CircleGeometry(10.5, 56),
       new THREE.MeshStandardMaterial({
         map: textures.floorGridMap,
-        roughness: 0.24,
-        metalness: 0.72,
+        roughness: 0.2,
+        metalness: 0.78,
       })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = !webgl.isSoftwareGl;
     scene.add(floor);
 
-    // Raised metallic turntable pedestal
+    // Raised metallic turntable pedestal with dual glowing animated rings
     const pedestal = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.55, 1.75, 0.14, 36),
-      new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.3, metalness: 0.8 })
+      new THREE.CylinderGeometry(1.55, 1.82, 0.16, 48),
+      new THREE.MeshStandardMaterial({ color: '#141926', roughness: 0.26, metalness: 0.85 })
     );
-    pedestal.position.y = 0.07;
+    pedestal.position.y = 0.08;
     scene.add(pedestal);
     const pRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.56, 0.025, 8, 48),
-      new THREE.MeshBasicMaterial({ color: '#22d3ee' })
+      new THREE.TorusGeometry(1.58, 0.024, 10, 64),
+      new THREE.MeshBasicMaterial({ color: '#f59e0b' })
     );
     pRing.rotation.x = Math.PI / 2;
-    pRing.position.y = 0.145;
+    pRing.position.y = 0.165;
     scene.add(pRing);
+    const pRingOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(2.05, 0.015, 8, 64, Math.PI * 1.45),
+      new THREE.MeshBasicMaterial({ color: '#22d3ee' })
+    );
+    pRingOuter.rotation.x = Math.PI / 2;
+    pRingOuter.position.y = 0.03;
+    scene.add(pRingOuter);
 
-    // Hangar structural backdrop ribs (distant so never obstructs)
-    const archMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.55, metalness: 0.65 });
-    [-6, -3, 0, 3, 6].forEach((ax) => {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7, 0.6), archMat);
-      col.position.set(ax, 3.5, -7.2);
+    // Subtle volumetric spotlight cones
+    const beamMatAmber = new THREE.MeshBasicMaterial({
+      color: '#f59e0b',
+      transparent: true,
+      opacity: 0.055,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beamMatCyan = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.05,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beamL = new THREE.Mesh(new THREE.ConeGeometry(2.8, 7.5, 24, 1, true), beamMatAmber);
+    beamL.position.set(-2.6, 3.6, -2.5);
+    beamL.rotation.z = -0.35;
+    scene.add(beamL);
+    const beamR = new THREE.Mesh(new THREE.ConeGeometry(2.8, 7.5, 24, 1, true), beamMatCyan);
+    beamR.position.set(2.6, 3.6, -2.5);
+    beamR.rotation.z = 0.35;
+    scene.add(beamR);
+
+    // Floating dust / ember particles for living hangar atmosphere
+    const dustCount = webgl.isSoftwareGl ? 36 : 90;
+    const dustPositions = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      dustPositions[i * 3] = (Math.random() - 0.5) * 9.5;
+      dustPositions[i * 3 + 1] = 0.25 + Math.random() * 4.5;
+      dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 7.5;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: '#fbbf24',
+      size: 0.055,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    const dustPoints = new THREE.Points(dustGeo, dustMat);
+    scene.add(dustPoints);
+
+    // Hangar curved backdrop pillars
+    const archMat = new THREE.MeshStandardMaterial({ color: '#1b2232', roughness: 0.45, metalness: 0.72 });
+    [-6.2, -3.2, 0, 3.2, 6.2].forEach((ax) => {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 7.2, 12), archMat);
+      col.position.set(ax, 3.6, -7.2);
       scene.add(col);
     });
 
     const heroGroup = new THREE.Group();
-    heroGroup.position.y = 0.14;
+    heroGroup.position.y = 0.16;
     scene.add(heroGroup);
 
     sceneObjsRef.current = { scene, heroGroup, textures, petUpdate: null, heroRigUpdate: null };
@@ -235,6 +286,16 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
       }
       yawRef.current = THREE.MathUtils.lerp(yawRef.current, targetYawRef.current, Math.min(1, dt * 8));
       heroGroup.rotation.y = yawRef.current;
+
+      // Animate hangar floor ring & drifting ember particles
+      pRingOuter.rotation.z += dt * 0.35;
+      const dAttr = dustGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < dustCount; i++) {
+        let py = dAttr.getY(i) + dt * (0.22 + (i % 4) * 0.05);
+        if (py > 4.8) py = 0.25;
+        dAttr.setY(i, py);
+      }
+      dAttr.needsUpdate = true;
 
       sceneObjsRef.current?.heroRigUpdate?.(dt, {
         moveSpeed: 0,

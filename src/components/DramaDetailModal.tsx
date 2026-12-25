@@ -2589,8 +2589,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [hasHardcodedSubtitles, setHasHardcodedSubtitles] = useState<boolean>(false);
   const [detectedHardcodedSubs, setDetectedHardcodedSubs] = useState<boolean>(false);
   const [isPlayerControlsActive, setIsPlayerControlsActive] = useState<boolean>(false);
-  const [subFontSize, setSubFontSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [subFontSize, setSubFontSize] = useState<'sm' | 'md' | 'lg' | 'xl'>('md');
   const [subColor, setSubColor] = useState<'white' | 'silver' | 'slate' | 'yellow' | 'cyan' | 'pink'>('white');
+  const [subBgStyle, setSubBgStyle] = useState<'off' | 'soft' | 'dark'>('off');
+  const [subPosOffset, setSubPosOffset] = useState<'low' | 'mid' | 'high'>('low');
+  const [subSyncOffset, setSubSyncOffset] = useState<number>(0);
+  const [pinchZoom, setPinchZoom] = useState<number>(1);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
+  const [doubleTapRipple, setDoubleTapRipple] = useState<{ side: 'left' | 'right'; totalSec: number } | null>(null);
+  const doubleTapRippleTimerRef = useRef<number | null>(null);
+  const doubleTapAccumRef = useRef<{ side: 'left' | 'right'; totalSec: number; lastTs: number }>({
+    side: 'right',
+    totalSec: 0,
+    lastTs: 0,
+  });
   const [isSubLoading, setIsSubLoading] = useState<boolean>(false);
   const [isCaptionMenuOpen, setIsCaptionMenuOpen] = useState<boolean>(false);
   const [subLangSearch, setSubLangSearch] = useState<string>('');
@@ -5829,10 +5842,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (activeSubLang === 'off' || parsedSubCues.length === 0) {
       return { matchedIdx: -1, matchedCue: null, upcomingIdx: -1 };
     }
-    const matchedIdx = parsedSubCues.findIndex((c) => tNow >= c.start && tNow <= c.end);
+    const adjTime = tNow - subSyncOffset;
+    const matchedIdx = parsedSubCues.findIndex((c) => adjTime >= c.start && adjTime <= c.end);
     const matchedCue = matchedIdx >= 0 ? parsedSubCues[matchedIdx] : null;
     const upcomingIdx =
-      matchedIdx >= 0 ? matchedIdx : parsedSubCues.findIndex((c) => c.start > tNow);
+      matchedIdx >= 0 ? matchedIdx : parsedSubCues.findIndex((c) => c.start > adjTime);
     return { matchedIdx, matchedCue, upcomingIdx };
   };
 
@@ -7675,6 +7689,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const handleNativePiP = () => {
+    try {
+      const nativePiP = (window as any).AsiaFlixNative?.enterPictureInPicture;
+      if (typeof nativePiP === 'function') {
+        nativePiP();
+        return;
+      }
+    } catch {}
     if (videoRef.current && document.pictureInPictureEnabled) {
       if (document.pictureInPictureElement) {
         document.exitPictureInPicture().catch(() => {});
@@ -8307,6 +8328,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         onDragStart={(e) => {
           if (!effectiveCaptureBypass) e.preventDefault();
         }}
+        onTouchStart={(e) => {
+          if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchStartDistRef.current = Math.hypot(dx, dy);
+            pinchStartZoomRef.current = pinchZoom;
+          }
+        }}
+        onTouchMove={(e) => {
+          if (e.touches.length === 2 && pinchStartDistRef.current && pinchStartDistRef.current > 10) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            const nextZoom = Math.min(2.5, Math.max(1, Number((pinchStartZoomRef.current * (dist / pinchStartDistRef.current)).toFixed(2))));
+            setPinchZoom(nextZoom);
+          }
+        }}
+        onTouchEnd={(e) => {
+          if (e.touches.length < 2) {
+            pinchStartDistRef.current = null;
+          }
+        }}
         className={`drm-protected-stage afp-keep-dark bg-black relative overflow-hidden flex items-center justify-center select-none ${
           isIosCssFullscreen
             ? 'fixed inset-0 z-[260] w-screen h-[100dvh] bg-black'
@@ -8577,7 +8620,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             (secondarySubLang !== 'off' && activeSecondaryCue?.text)) ? (
             <div
               className={`pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center justify-center gap-1 px-4 transition-all duration-200 ${
-                isPlayerControlsActive || !isVideoPlaying ? 'bottom-[13%] sm:bottom-[12%]' : 'bottom-[6%] sm:bottom-[8%]'
+                subPosOffset === 'high'
+                  ? 'bottom-[20%] sm:bottom-[19%]'
+                  : subPosOffset === 'mid'
+                  ? 'bottom-[15%] sm:bottom-[14%]'
+                  : isPlayerControlsActive || !isVideoPlaying
+                  ? 'bottom-[13%] sm:bottom-[12%]'
+                  : 'bottom-[6%] sm:bottom-[8%]'
               }`}
             >
               {secondarySubLang !== 'off' && activeSecondaryCue?.text && (
@@ -8590,6 +8639,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           ? 'clamp(0.72rem, 1.25vw, 0.9rem)'
                           : subFontSize === 'lg'
                           ? 'clamp(0.88rem, 1.6vw, 1.12rem)'
+                          : subFontSize === 'xl'
+                          ? 'clamp(0.98rem, 1.85vw, 1.28rem)'
                           : 'clamp(0.8rem, 1.4vw, 0.98rem)',
                       lineHeight: 1.35,
                       textShadow: '0 2px 6px rgba(0,0,0,0.95)',
@@ -8604,7 +8655,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               {activeSubLang !== 'off' && activeCue?.text && (
                 <div
                   style={
-                    shouldBlurSubArea
+                    subBgStyle === 'dark'
+                      ? {
+                          background: 'rgba(0, 0, 0, 0.82)',
+                          borderRadius: '8px',
+                          padding: '4px 12px',
+                        }
+                      : subBgStyle === 'soft'
+                      ? {
+                          background: 'rgba(0, 0, 0, 0.45)',
+                          backdropFilter: 'blur(8px)',
+                          WebkitBackdropFilter: 'blur(8px)',
+                          borderRadius: '8px',
+                          padding: '3px 11px',
+                        }
+                      : shouldBlurSubArea
                       ? {
                           backdropFilter: 'blur(14px)',
                           WebkitBackdropFilter: 'blur(14px)',
@@ -8627,6 +8692,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           ? 'clamp(0.84rem, 1.45vw, 1.05rem)'
                           : subFontSize === 'lg'
                           ? 'clamp(1.02rem, 1.9vw, 1.32rem)'
+                          : subFontSize === 'xl'
+                          ? 'clamp(1.15rem, 2.25vw, 1.56rem)'
                           : 'clamp(0.9rem, 1.65vw, 1.15rem)',
                       fontWeight: 600,
                       lineHeight: 1.4,
@@ -8714,9 +8781,36 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
           {/* Floating Hold-for-2x Speed Pill */}
           {isHolding2x && !isMiniPlayer && (
-            <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-[44] px-3.5 py-1.5 rounded-full bg-black/55 border border-white/25 text-white text-xs font-black tracking-wide shadow-[0_0_20px_rgba(229,9,20,0.6)] backdrop-blur-xl flex items-center gap-1.5 animate-fade-in">
-              <span>2x ⏩ Fast Forward</span>
+            <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-[44] px-3.5 py-1.5 rounded-full bg-black/60 border border-white/25 text-white text-xs font-black tracking-wide shadow-[0_0_20px_rgba(229,9,20,0.6)] backdrop-blur-xl flex items-center gap-1.5 animate-fade-in">
+              <span>⚡ 2x Speed</span>
             </div>
+          )}
+
+          {/* Double-Tap Left/Right Seek Cumulative Ripple Badge */}
+          {doubleTapRipple && !isMiniPlayer && (
+            <div
+              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-[44] w-20 h-20 rounded-full bg-black/55 border border-white/25 backdrop-blur-md flex flex-col items-center justify-center text-white shadow-[0_0_28px_rgba(229,9,20,0.45)] animate-ping-once ${
+                doubleTapRipple.side === 'left' ? 'left-[10%]' : 'right-[10%]'
+              }`}
+            >
+              <span className="text-lg font-black leading-none">
+                {doubleTapRipple.side === 'left' ? '«' : '»'} {doubleTapRipple.totalSec}s
+              </span>
+            </div>
+          )}
+
+          {/* Reset Pinch-to-Zoom Pill */}
+          {pinchZoom > 1.03 && !isMiniPlayer && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPinchZoom(1);
+              }}
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-[46] px-3 py-1 rounded-full bg-black/75 hover:bg-[#e50914] border border-white/25 text-white text-[10.5px] font-black shadow-lg backdrop-blur-md cursor-pointer transition-colors"
+            >
+              🔍 {pinchZoom.toFixed(1)}x • Reset Zoom
+            </button>
           )}
 
           {/* MX Player Edge-Swipe Brightness / Volume Floating HUD Pill */}
@@ -9032,7 +9126,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </div>
             </div>
           ) : resolvedPlayerSource.type === 'video' && !isIframeFallbackActive ? (
-            <div className="relative w-full h-full bg-black flex items-center justify-center">
+            <div
+              className="relative w-full h-full bg-black flex items-center justify-center transition-transform duration-100"
+              style={pinchZoom > 1.01 ? { transform: `scale(${pinchZoom})` } : undefined}
+            >
               {/* Clean 1-Tap Play/Pause Surface + Double-Tap Left/Right Seek + Full-Stage Hold-for-2x & Edge-Swipe Gestures */}
               {!isTouchLocked && !isMiniPlayer && (() => {
                 const startHold2x = (e: React.PointerEvent<HTMLDivElement>, zone: 'left' | 'right' | 'center') => {
@@ -9137,6 +9234,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           stageSingleTapTimerRef.current = null;
                         }
                         handleSeek(-10, '-10s');
+                        {
+                          const prevAcc = doubleTapAccumRef.current;
+                          const total = prevAcc.side === 'left' && now - prevAcc.lastTs < 950 ? prevAcc.totalSec + 10 : 10;
+                          doubleTapAccumRef.current = { side: 'left', totalSec: total, lastTs: now };
+                          setDoubleTapRipple({ side: 'left', totalSec: total });
+                          if (doubleTapRippleTimerRef.current) window.clearTimeout(doubleTapRippleTimerRef.current);
+                          doubleTapRippleTimerRef.current = window.setTimeout(() => setDoubleTapRipple(null), 700);
+                        }
                         lastTapLeftRef.current = 0;
                         bumpPlayerControlsActivity();
                       } else {
@@ -9189,6 +9294,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           stageSingleTapTimerRef.current = null;
                         }
                         handleSeek(10, '+10s');
+                        {
+                          const prevAcc = doubleTapAccumRef.current;
+                          const total = prevAcc.side === 'right' && now - prevAcc.lastTs < 950 ? prevAcc.totalSec + 10 : 10;
+                          doubleTapAccumRef.current = { side: 'right', totalSec: total, lastTs: now };
+                          setDoubleTapRipple({ side: 'right', totalSec: total });
+                          if (doubleTapRippleTimerRef.current) window.clearTimeout(doubleTapRippleTimerRef.current);
+                          doubleTapRippleTimerRef.current = window.setTimeout(() => setDoubleTapRipple(null), 700);
+                        }
                         lastTapRightRef.current = 0;
                         bumpPlayerControlsActivity();
                       } else {
@@ -11993,13 +12106,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const next = Number((audioSyncOffset - 0.5).toFixed(1));
+                    const next = Number((audioSyncOffset - 0.25).toFixed(2));
                     setAudioSyncOffset(next);
                     showHudFeedback(`🎧 Audio Sync: ${next >= 0 ? '+' : ''}${next}s`);
                   }}
                   className="flex-1 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
                 >
-                  -0.5s
+                  -0.25s
                 </button>
                 <button
                   type="button"
@@ -12014,13 +12127,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const next = Number((audioSyncOffset + 0.5).toFixed(1));
+                    const next = Number((audioSyncOffset + 0.25).toFixed(2));
                     setAudioSyncOffset(next);
                     showHudFeedback(`🎧 Audio Sync: ${next >= 0 ? '+' : ''}${next}s`);
                   }}
                   className="flex-1 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
                 >
-                  +0.5s
+                  +0.25s
                 </button>
               </div>
             </div>
@@ -12717,18 +12830,81 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 ))}
               </div>
               <div className="flex items-center gap-1">
-                {(['sm', 'md', 'lg'] as const).map((sz) => (
+                {(['sm', 'md', 'lg', 'xl'] as const).map((sz) => (
                   <button
                     type="button"
                     key={`pop-sz-${sz}`}
                     onClick={() => setSubFontSize(sz)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-black uppercase cursor-pointer ${
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase cursor-pointer ${
                       subFontSize === sz ? 'bg-white text-black' : 'bg-white/10 text-zinc-300'
                     }`}
                   >
-                    {sz}
+                    {sz === 'sm' ? 'S' : sz === 'md' ? 'M' : sz === 'lg' ? 'L' : 'XL'}
                   </button>
                 ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[10px]">
+              <div className="flex items-center gap-1">
+                <span className="text-zinc-400 font-bold mr-0.5">BG:</span>
+                {(['off', 'soft', 'dark'] as const).map((bg) => (
+                  <button
+                    type="button"
+                    key={`pop-bg-${bg}`}
+                    onClick={() => setSubBgStyle(bg)}
+                    className={`px-1.5 py-0.5 rounded font-black capitalize cursor-pointer ${
+                      subBgStyle === bg ? 'bg-cyan-400 text-black' : 'bg-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {bg}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-zinc-400 font-bold mr-0.5">Pos:</span>
+                {(['low', 'mid', 'high'] as const).map((pos) => (
+                  <button
+                    type="button"
+                    key={`pop-pos-${pos}`}
+                    onClick={() => setSubPosOffset(pos)}
+                    className={`px-1.5 py-0.5 rounded font-black capitalize cursor-pointer ${
+                      subPosOffset === pos ? 'bg-amber-400 text-black' : 'bg-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {pos}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-white/10 text-[10px]">
+              <span className="text-zinc-400 font-bold">
+                CC Sync:{' '}
+                <strong className="text-cyan-300 font-mono">
+                  {subSyncOffset >= 0 ? `+${subSyncOffset.toFixed(1)}s` : `${subSyncOffset.toFixed(1)}s`}
+                </strong>
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSubSyncOffset((v) => Number((v - 0.5).toFixed(1)))}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
+                >
+                  -0.5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubSyncOffset(0)}
+                  className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/15 text-zinc-300 font-bold cursor-pointer"
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubSyncOffset((v) => Number((v + 0.5).toFixed(1)))}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
+                >
+                  +0.5s
+                </button>
               </div>
             </div>
           </div>

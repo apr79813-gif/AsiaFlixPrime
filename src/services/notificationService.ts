@@ -255,8 +255,21 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
         });
       });
 
+      let isNativeApk = false;
+      try {
+        isNativeApk = Boolean(
+          (window as any).AsiaFlixNative ||
+            (window as any).__ASIAFLIX_NATIVE_APK__ ||
+            /AsiaFlixNativeAPK/i.test(navigator.userAgent || '')
+        );
+      } catch {}
+
       try {
         const target = registration.active || registration.waiting || registration.installing;
+        if (isNativeApk) {
+          target?.postMessage({ type: 'DISABLE_SW_NOTIFS' });
+          return registration;
+        }
         target?.postMessage({
           type: 'CONFIG',
           supabaseUrl: SUPABASE_URL,
@@ -699,6 +712,13 @@ export interface BrandedEpisodePostPayload {
   logoUrl?: string;
   bottomCredit?: string;
   isPixelDrainPost?: boolean;
+  hasStream?: boolean;
+  hasPixelDrain?: boolean;
+  hasTeraBox?: boolean;
+  hasFileNext?: boolean;
+  pixelDrainUrl?: string;
+  teraBoxUrl?: string;
+  fileNextUrl?: string;
 }
 
 export function stripRawMediaUrls(str?: string): string {
@@ -1480,7 +1500,24 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
   const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
   const backupChannelUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
 
-  const isPixelDrainPost = Boolean(payload.isPixelDrainPost);
+  const isPixelDrainPost = Boolean(payload.isPixelDrainPost || payload.hasPixelDrain);
+  const hasStream = payload.hasStream !== undefined ? Boolean(payload.hasStream) : !isPixelDrainPost || true;
+  const hasPixelDrain = Boolean(payload.hasPixelDrain || payload.isPixelDrainPost);
+  const hasTeraBox = Boolean(payload.hasTeraBox);
+  const hasFileNext = Boolean(payload.hasFileNext);
+
+  const availParts: string[] = [];
+  if (hasStream) availParts.push('Stream');
+  if (hasPixelDrain) availParts.push('PixelDrain');
+  if (hasTeraBox) availParts.push('TeraBox');
+  if (hasFileNext) availParts.push('FileNext');
+  const availableOptionsLine =
+    availParts.length > 0
+      ? `✅ Available: ${availParts.join(' • ')}`
+      : null;
+
+  const isSafeHttpUrl = (u?: string): u is string =>
+    Boolean(u && /^https?:\/\//i.test(u.trim()));
 
   const caption = [
     `🎬 ${escapeTelegramHtml(spacedTitleAndYear)}`,
@@ -1490,7 +1527,7 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
     ...(totalEpisodesLine ? [escapeTelegramHtml(totalEpisodesLine)] : []),
     `⭐️ ${escapeTelegramHtml(rawRatingStr)}/10 • 🔞 ${escapeTelegramHtml(ageRating)}`,
     `👥 ${escapeTelegramHtml(leadCastMax3)}`,
-    ...(isPixelDrainPost ? [`⚡ High-Speed Download &amp; In-App Stream Ready`] : []),
+    ...(availableOptionsLine ? [escapeTelegramHtml(availableOptionsLine)] : []),
     '',
     ` 📌W A T C H  N O W !`,
     `  👉 <a href="${escapeTelegramHtml(watchInAppUrl)}">Click here...</a>`,
@@ -1502,23 +1539,46 @@ function buildBrandedTelegramCaptionAndMarkup(payload: BrandedEpisodePostPayload
     `— Team AsiaFlix Prime ✦`,
   ].join('\n');
 
+  const keyboardRows: Array<Array<{ text: string; url: string }>> = [];
+  if (hasStream || (!hasPixelDrain && !hasTeraBox && !hasFileNext)) {
+    keyboardRows.push([
+      {
+        text: isMoviePost
+          ? '▶️ Watch Full Movie in App'
+          : '▶️ Watch Episodes in App',
+        url: watchInAppUrl,
+      },
+    ]);
+  }
+  const hostButtons: Array<{ text: string; url: string }> = [];
+  if (hasPixelDrain) {
+    hostButtons.push({
+      text: '🔥 PixelDrain HD',
+      url: isSafeHttpUrl(payload.pixelDrainUrl) ? payload.pixelDrainUrl.trim() : watchInAppUrl,
+    });
+  }
+  if (hasTeraBox) {
+    hostButtons.push({
+      text: '☁️ TeraBox Link',
+      url: isSafeHttpUrl(payload.teraBoxUrl) ? payload.teraBoxUrl.trim() : watchInAppUrl,
+    });
+  }
+  if (hasFileNext) {
+    hostButtons.push({
+      text: '📂 FileNext Cloud',
+      url: isSafeHttpUrl(payload.fileNextUrl) ? payload.fileNextUrl.trim() : watchInAppUrl,
+    });
+  }
+  for (let i = 0; i < hostButtons.length; i += 2) {
+    keyboardRows.push(hostButtons.slice(i, i + 2));
+  }
+  keyboardRows.push([
+    { text: '📲 Install App', url: installUrl },
+    { text: '📢 Official Channel', url: channelUrl },
+  ]);
+
   const replyMarkupObj = {
-    inline_keyboard: [
-      [
-        {
-          text: isPixelDrainPost
-            ? '🔥 Watch / Download HD'
-            : isMoviePost
-            ? '▶️ Watch Full Movie in App'
-            : '▶️ Watch Episodes in App',
-          url: watchInAppUrl,
-        },
-      ],
-      [
-        { text: '📲 Install App', url: installUrl },
-        { text: '📢 Official Channel', url: channelUrl },
-      ],
-    ],
+    inline_keyboard: keyboardRows,
   };
 
   return { caption, replyMarkupObj, watchInAppUrl, isMoviePost };

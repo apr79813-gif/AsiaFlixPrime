@@ -4,6 +4,13 @@ import { canStartAudioContext } from './services/audioGestureGate';
 import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem, DownloadQualityLinks } from './types/drama';
 import { INITIAL_DRAMAS, INITIAL_NOTIFICATIONS, INITIAL_TICKETS, INITIAL_HERO_BANNERS } from './data/initialCatalog';
 import { SakuraCanvas, ParticleMode } from './components/SakuraCanvas';
+import {
+  FestivalThemeConfig,
+  detectActiveFestival,
+  applyFestivalThemeToDocument,
+  isFestivalGreetingDismissed,
+  dismissFestivalGreeting,
+} from './services/festivalThemeService';
 import { MarqueeNotice } from './components/MarqueeNotice';
 import { AudienceNotificationBanner } from './components/AudienceNotificationBanner';
 import { Navbar } from './components/Navbar';
@@ -236,6 +243,45 @@ const getDramaAllYears = (d: DramaItem): Set<string> => {
   return years;
 };
 
+const editDistance = (a: string, b: string): number => {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let val = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, dp[i - 2][j - 2] + 1);
+      }
+      dp[i][j] = val;
+    }
+  }
+  return dp[m][n];
+};
+
+const matchesFuzzyToken = (tok: string, words: string[]): boolean => {
+  if (tok.length < 3) return false;
+  const maxDist = tok.length <= 5 ? 1 : 2;
+  for (const w of words) {
+    if (!w) continue;
+    if (w.length >= 2 && Math.abs(w.length - tok.length) <= maxDist && editDistance(tok, w) <= maxDist) {
+      return true;
+    }
+    if (w.length > tok.length) {
+      const prefix = w.slice(0, tok.length);
+      if (editDistance(tok, prefix) <= maxDist) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const scoreDramaSearch = (d: DramaItem, rawQuery: string): number => {
   const qNorm = normalizeSearchText(rawQuery);
   if (!qNorm) return 1;
@@ -267,6 +313,9 @@ const scoreDramaSearch = (d: DramaItem, rawQuery: string): number => {
     return titleCompact.includes(qCompact) ? 740 : 560;
   }
 
+  const titleWords = `${titleNorm} ${origNorm}`.split(' ').filter(Boolean);
+  const castWords = castNorm.split(' ').filter(Boolean);
+
   let score = 0;
   for (const tok of tokens) {
     if (titleNorm.includes(tok) || origNorm.includes(tok)) {
@@ -278,6 +327,10 @@ const scoreDramaSearch = (d: DramaItem, rawQuery: string): number => {
     } else if (metaNorm.includes(tok)) {
       score += 65;
     } else if (synopsisNorm.includes(tok)) {
+      score += 40;
+    } else if (matchesFuzzyToken(tok, titleWords)) {
+      score += 60;
+    } else if (matchesFuzzyToken(tok, castWords)) {
       score += 40;
     } else if (tok.length >= 4 && fullHay.includes(tok.slice(0, tok.length - 1))) {
       score += 20;
@@ -1262,6 +1315,30 @@ function AppContent() {
   });
   const [isInstantVoiceListening, setIsInstantVoiceListening] = useState<boolean>(false);
   const [isResumeBarDismissed, setIsResumeBarDismissed] = useState<boolean>(false);
+  const [activeFestival, setActiveFestival] = useState<FestivalThemeConfig | null>(() =>
+    detectActiveFestival()
+  );
+  const [festivalGreetingDismissed, setFestivalGreetingDismissed] = useState<boolean>(() => {
+    const f = detectActiveFestival();
+    return f ? isFestivalGreetingDismissed(f.id) : true;
+  });
+  const restoreAppliedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    applyFestivalThemeToDocument(activeFestival);
+  }, [activeFestival]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncFestival = () => {
+      const f = detectActiveFestival();
+      setActiveFestival(f);
+      setFestivalGreetingDismissed(f ? isFestivalGreetingDismissed(f.id) : true);
+      applyFestivalThemeToDocument(f);
+    };
+    window.addEventListener('asiaflix:festival-changed', syncFestival);
+    return () => window.removeEventListener('asiaflix:festival-changed', syncFestival);
+  }, []);
   const [watchTimestampsVersion, setWatchTimestampsVersion] = useState<number>(0);
   const [followedSeriesMap, setFollowedSeriesMap] = useState<Record<string, FollowedSeriesLocalEntry>>(() =>
     getFollowedSeriesMap()
@@ -2123,6 +2200,21 @@ function AppContent() {
     setDeepLinkParty(null);
     setDeepLinkTrack(null);
     setSelectedDrama(null);
+    try {
+      safeSessionSet(
+        'afp_restore_state_v1',
+        JSON.stringify({
+          dramaId: null,
+          epNum: null,
+          track: null,
+          timeSec: 0,
+          selectedCategory,
+          activeAppTab,
+          scrollY: restoreY,
+          ts: Date.now(),
+        })
+      );
+    } catch {}
     updateClientShareMetaTags(null, null);
     if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
       safeHistoryPushState({}, '', '/');
@@ -2575,6 +2667,23 @@ function AppContent() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    let isStandalonePwa = false;
+    let isNativeApk = false;
+    try {
+      isStandalonePwa = Boolean(
+        window.matchMedia?.('(display-mode: standalone)').matches ||
+          window.matchMedia?.('(display-mode: fullscreen)').matches ||
+          window.matchMedia?.('(display-mode: minimal-ui)').matches ||
+          (window.navigator as { standalone?: boolean }).standalone === true ||
+          safeSessionGet('asiaflix_pwa_installed_session') === '1'
+      );
+      isNativeApk = Boolean(
+        (window as any).AsiaFlixNative ||
+          (window as any).__ASIAFLIX_NATIVE_APK__ ||
+          /AsiaFlixNativeAPK/i.test(navigator.userAgent || '')
+      );
+    } catch {}
+    if (isStandalonePwa || isNativeApk) return;
     if (
       !adConfig?.enabled ||
       !adConfig?.smartClickAdEnabled ||
@@ -3531,6 +3640,28 @@ function AppContent() {
 
   // Register background Service Worker & auto-request OS notification permission on first interaction
   useEffect(() => {
+    try {
+      const isNativeApk = Boolean(
+        (window as any).AsiaFlixNative ||
+          (window as any).__ASIAFLIX_NATIVE_APK__ ||
+          /AsiaFlixNativeAPK/i.test(navigator.userAgent || '')
+      );
+      if (isNativeApk && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations?.().then((regs) => {
+          regs.forEach((reg) => {
+            try {
+              (reg.active || reg.waiting || reg.installing)?.postMessage({ type: 'DISABLE_SW_NOTIFS' });
+            } catch {}
+          });
+        }).catch(() => {});
+        try {
+          navigator.serviceWorker.controller?.postMessage({ type: 'DISABLE_SW_NOTIFS' });
+        } catch {}
+        registerServiceWorker();
+        return;
+      }
+    } catch {}
+
     registerServiceWorker();
 
     try {
@@ -3560,6 +3691,85 @@ function AppContent() {
       window.removeEventListener('touchstart', handleFirstInteraction, true);
     };
   }, []);
+
+  // Part 4: Persist & restore navigation/playback state across quick tab switches / reloads (30-min TTL)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saveRestoreSnapshot = () => {
+      try {
+        const snapshot = {
+          dramaId: selectedDrama?.id || null,
+          epNum: deepLinkEpisode ?? null,
+          track: deepLinkTrack ?? null,
+          timeSec: deepLinkTime ?? 0,
+          selectedCategory,
+          activeAppTab,
+          scrollY: window.scrollY || 0,
+          ts: Date.now(),
+        };
+        safeSessionSet('afp_restore_state_v1', JSON.stringify(snapshot));
+      } catch {}
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') saveRestoreSnapshot();
+    };
+    window.addEventListener('pagehide', saveRestoreSnapshot);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', saveRestoreSnapshot);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [selectedDrama?.id, deepLinkEpisode, deepLinkTrack, deepLinkTime, selectedCategory, activeAppTab]);
+
+  useEffect(() => {
+    if (restoreAppliedRef.current || dramas.length === 0) return;
+    restoreAppliedRef.current = true;
+    try {
+      const hasExplicitDeepLink = Boolean(
+        window.location.pathname.startsWith('/watch/') ||
+          window.location.search.includes('vcode=') ||
+          window.location.search.includes('drama=')
+      );
+      if (hasExplicitDeepLink) return;
+      const raw = safeSessionGet('afp_restore_state_v1');
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        dramaId?: string | null;
+        epNum?: number | null;
+        track?: string | null;
+        timeSec?: number;
+        selectedCategory?: string;
+        activeAppTab?: 'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile';
+        scrollY?: number;
+        ts?: number;
+      };
+      if (!parsed || typeof parsed.ts !== 'number' || Date.now() - parsed.ts > 30 * 60 * 1000) {
+        return;
+      }
+      if (parsed.activeAppTab) setActiveAppTab(parsed.activeAppTab);
+      if (parsed.selectedCategory && parsed.selectedCategory !== 'all') {
+        setSelectedCategory(parsed.selectedCategory as DramaCategory | 'all');
+      }
+      if (parsed.dramaId) {
+        const match = dramas.find((d) => d.id === parsed.dramaId);
+        if (match && (isInstalledApp || allowInAppWebPlayer)) {
+          setDeepLinkEpisode(typeof parsed.epNum === 'number' ? parsed.epNum : null);
+          if (typeof parsed.timeSec === 'number' && parsed.timeSec > 0) {
+            setDeepLinkTime(parsed.timeSec);
+          }
+          setSelectedDrama(match);
+          return;
+        }
+      }
+      if (typeof parsed.scrollY === 'number' && parsed.scrollY > 80) {
+        window.setTimeout(() => {
+          try {
+            window.scrollTo({ top: parsed.scrollY || 0, behavior: 'auto' });
+          } catch {}
+        }, 120);
+      }
+    } catch {}
+  }, [dramas, isInstalledApp, allowInAppWebPlayer]);
 
   // Auto-trigger on-screen toast queue & native phone push notification for un-alerted notifications
   useEffect(() => {
@@ -4236,9 +4446,16 @@ function AppContent() {
           h === 'pixeldrain' ||
           h === 'pixel drain' ||
           h === 'px' ||
+          h === 'pd' ||
+          h === 'px link' ||
+          h === 'px links' ||
+          h === 'pd link' ||
+          h === 'pd links' ||
           h === 'pixeldrain link' ||
-          h === 'pixel drain link',
-        (h) => h.includes('pixeldrain') || h.includes('pixel drain'),
+          h === 'pixeldrain links' ||
+          h === 'pixel drain link' ||
+          h === 'pixel drain links',
+        (h) => h.includes('pixel') || /\b(?:px|pd)\b/.test(h),
       ]);
       const teraBoxIdx = findHeaderCol([
         (h) =>
@@ -4521,8 +4738,16 @@ function AppContent() {
           hasDownloadHttp;
         const hasAnyComingSoon = isHindiComingSoon || isFanDubComingSoon || isOrigComingSoon;
 
-        // Skip row if NO track/audio column has http or coming soon
-        if (!hasAnyHttp && !hasAnyComingSoon) {
+        const rawPosterPreview = posterIdx >= 0 ? row[posterIdx]?.trim() || '' : '';
+        const rawCategoryPreview = catIdx >= 0 ? row[catIdx]?.trim() || '' : '';
+        const hasValidPosterOrCategory =
+          /^https?:\/\//i.test(rawPosterPreview) ||
+          /(?:k-?drama|c-?drama|j-?drama|thai|anime|donghua|ova|movie|film|series|variety|bl|gl|pak|indian|hollywood|turkish|action|romance|comedy|thriller)/i.test(
+            rawCategoryPreview
+          );
+
+        // Keep row if it has ANY link, coming soon text, OR valid Title + (Poster URL or Category)
+        if (!hasAnyHttp && !hasAnyComingSoon && !hasValidPosterOrCategory) {
           continue;
         }
 
@@ -4924,72 +5149,10 @@ function AppContent() {
         sortTrackEpisodes(fanEpisodes);
         sortTrackEpisodes(origEpisodes);
 
-        // Parse PixelDrain external Chrome HD links (Px1 = ..., Px2 = ..., Px = ...) strictly under Hindi Dubbed
-        const pixelDrainByEpKey = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
-        let parsedMoviePixelDrain: string | undefined;
-        if (rawPixelDrainCell) {
-          const numberedPxRegex =
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:px|pixel\s*drain|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-          let pxm: RegExpExecArray | null;
-          while ((pxm = numberedPxRegex.exec(rawPixelDrainCell)) !== null) {
-            const sNum = pxm[1] ? Math.max(1, parseInt(pxm[1], 10)) : rowSeasonNumber;
-            const epNum = parseInt(pxm[2], 10);
-            const safePxUrl = sanitizeHttpUrl(pxm[3]);
-            if (!Number.isNaN(epNum) && safePxUrl) {
-              const k = `${sNum}:${epNum}`;
-              if (!pixelDrainByEpKey.has(k)) {
-                pixelDrainByEpKey.set(k, { seasonNumber: sNum, epNum, url: safePxUrl });
-              }
-            }
-          }
-          const strippedPx = rawPixelDrainCell.replace(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:px|pixel\s*drain|ep|episode)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
-            ' '
-          );
-          const unnumberedPxMatch = strippedPx.match(/(?:\b(?:px|pixel\s*drain)\b\s*[:=\-|]*)?(https?:\/\/[^\s,\n|"'<>]+)/i);
-          if (unnumberedPxMatch) {
-            parsedMoviePixelDrain = sanitizeHttpUrl(unnumberedPxMatch[1]) || undefined;
-          }
-          if (!parsedMoviePixelDrain && pixelDrainByEpKey.has(`${rowSeasonNumber}:1`)) {
-            parsedMoviePixelDrain = pixelDrainByEpKey.get(`${rowSeasonNumber}:1`)?.url;
-          } else if (!parsedMoviePixelDrain && pixelDrainByEpKey.size === 1) {
-            parsedMoviePixelDrain = Array.from(pixelDrainByEpKey.values())[0]?.url;
-          }
-
-          pixelDrainByEpKey.forEach(({ seasonNumber: sNum, epNum, url: pxUrl }) => {
-            let hEp = hindiEpisodes.find(
-              (ep) =>
-                getEpNumValue(ep) === epNum &&
-                (ep.seasonNumber || rowSeasonNumber) === sNum
-            );
-            if (!hEp && isFilm && epNum === 1 && hindiEpisodes.length === 1) {
-              hEp = hindiEpisodes[0];
-            }
-            if (!hEp) {
-              hEp = createBorrowedEpisode('Hindi Dubbed', epNum);
-              hEp.seasonNumber = sNum;
-              if (sNum > 1) {
-                hEp.id = `ep-${dramaId}-s${sNum}-HindiDubbed-${isFilm ? 'movie' : epNum}`;
-              }
-              hindiEpisodes.push(hEp);
-            }
-            hEp.pixelDrainUrl = pxUrl;
-          });
-
-          if (parsedMoviePixelDrain && isFilm && hindiEpisodes.length === 0) {
-            const mEp = createBorrowedEpisode('Hindi Dubbed', 1);
-            mEp.pixelDrainUrl = parsedMoviePixelDrain;
-            hindiEpisodes.push(mEp);
-          } else if (parsedMoviePixelDrain && isFilm && hindiEpisodes[0] && !hindiEpisodes[0].pixelDrainUrl) {
-            hindiEpisodes[0].pixelDrainUrl = parsedMoviePixelDrain;
-          }
-          sortTrackEpisodes(hindiEpisodes);
-        }
-
-        // Unified HD1/FD1/OD1 (+ backward-compatible T1/TB1/F1/FN1/Ep/Fan/Orig) parser for BOTH TeraBox & FileNext
+        // Unified HD1/FD1/OD1 (+ backward-compatible Px1/PD1/T1/TB1/F1/FN1/Ep/Fan/Orig) parser for PixelDrain, TeraBox & FileNext
         const parseUnifiedHostCell = (
           rawCell: string,
-          opts: { isFileNextColumn: boolean; isTeraBoxColumn: boolean }
+          opts: { isFileNextColumn: boolean; isTeraBoxColumn: boolean; isPixelDrainColumn?: boolean }
         ) => {
           const hindiMap = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
           const fanMap = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
@@ -5019,19 +5182,19 @@ function AppContent() {
             rem = rem.replace(regex, ' ');
           };
 
-          // 1. Fan Dubbed numbered markers: FD1=, Fan 1=, Fan T1=, Fan F1=, Fan TeraBox 1=, Fan FileNext 1=
+          // 1. Fan Dubbed numbered markers: FD1=, Fan 1=, Fan Px1=, Fan PD1=, Fan T1=, Fan F1=, Fan TeraBox 1=, Fan FileNext 1=
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*t(?:b|erabox)?|fan\s*f(?:n|ilenext)?|fan\s*dub(?:bed)?|fan)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*(?:px|pd|pixel\s*drain)|fan\s*t(?:b|erabox)?|fan\s*f(?:n|ilenext)?|fan\s*dub(?:bed)?|fan)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
             fanMap
           );
-          // 2. Original / Eng Sub numbered markers: OD1=, OS1=, Orig 1=, Original 1=, Eng 1=
+          // 2. Original / Eng Sub numbered markers: OD1=, OS1=, Orig Px1=, Orig PD1=, Orig 1=, Original 1=, Eng 1=
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:od|os|orig(?:inal)?|eng(?:lish)?\s*sub)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:od|os|orig(?:inal)?\s*(?:px|pd|pixel\s*drain)?|eng(?:lish)?\s*sub)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
             origMap
           );
-          // 3. Hindi Dubbed numbered markers: HD1=, T1=, TB1=, TeraBox 1=, F1=, FN1=, FileNext 1=, Ep 1=
+          // 3. Hindi Dubbed numbered markers: HD1=, Px1=, PD1=, PixelDrain 1=, T1=, TB1=, TeraBox 1=, F1=, FN1=, FileNext 1=, Ep 1=
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:hd|tb|t|terabox|tera\s*box|fn|f|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:hd|px|pd|pixel\s*drain|tb|t|terabox|tera\s*box|fn|f|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
             hindiMap
           );
 
@@ -5046,7 +5209,7 @@ function AppContent() {
             movieOrigUrl = sanitizeHttpUrl(movieOrigMatch[1]) || undefined;
             rem = rem.replace(movieOrigMatch[0], ' ');
           }
-          const movieHindiMatch = rem.match(/\b(?:hd|tb|t|fn|f)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const movieHindiMatch = rem.match(/\b(?:hd|px|pd|pixel\s*drain|tb|t|fn|f)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
           if (movieHindiMatch) {
             movieUrl = sanitizeHttpUrl(movieHindiMatch[1]) || undefined;
             rem = rem.replace(movieHindiMatch[0], ' ');
@@ -5056,6 +5219,7 @@ function AppContent() {
           const bareMatch = rem.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
           const isKnownFnHost = (u: string) => /(?:filenext\.(?:in|com|net)|openfile\.one)/i.test(u);
           const isKnownTbHost = (u: string) => /(?:terabox|1024tera|1024terabox|terasharelink|nephobox|mirrobox|momerybox|tibibox|freeterabox)/i.test(u);
+          const isKnownPxHost = (u: string) => /pixeldrain\.(?:com|net|dev|eu\.cc)/i.test(u);
           if (bareMatch) {
             const safeBare = sanitizeHttpUrl(bareMatch[1]) || undefined;
             if (
@@ -5063,7 +5227,9 @@ function AppContent() {
               (opts.isTeraBoxColumn ||
                 isKnownTbHost(safeBare) ||
                 opts.isFileNextColumn ||
-                isKnownFnHost(safeBare))
+                isKnownFnHost(safeBare) ||
+                Boolean(opts.isPixelDrainColumn) ||
+                isKnownPxHost(safeBare))
             ) {
               if (!movieUrl) movieUrl = safeBare;
             }
@@ -5081,7 +5247,7 @@ function AppContent() {
           episodes: EpisodeItem[],
           track: AudioType,
           idSuffix: string,
-          field: 'teraBoxUrl' | 'fileNextUrl',
+          field: 'teraBoxUrl' | 'fileNextUrl' | 'pixelDrainUrl',
           movieLevelUrl?: string
         ) => {
           map.forEach(({ seasonNumber: sNum, epNum, url }) => {
@@ -5107,6 +5273,22 @@ function AppContent() {
             }
           }
         };
+
+        // Parse PixelDrain column (HD1=/Px1=/PD1= -> Hindi Dubbed; FD1=/Fan Px1= -> Hindi Fan Dubbed; OD1=/Orig Px1= -> Original / Eng Sub)
+        const pxParsed = parseUnifiedHostCell(rawPixelDrainCell || '', {
+          isFileNextColumn: false,
+          isTeraBoxColumn: false,
+          isPixelDrainColumn: pixelDrainIdx >= 0,
+        });
+        const parsedMoviePixelDrain: string | undefined = pxParsed.movieUrl;
+        if (rawPixelDrainCell) {
+          attachHostUrlsToTrack(pxParsed.hindiMap, hindiEpisodes, 'Hindi Dubbed', 'HindiDubbed', 'pixelDrainUrl', pxParsed.movieUrl);
+          attachHostUrlsToTrack(pxParsed.fanMap, fanEpisodes, 'Hindi Fan Dubbed', 'HindiFanDubbed', 'pixelDrainUrl', pxParsed.movieFanUrl);
+          attachHostUrlsToTrack(pxParsed.origMap, origEpisodes, 'Original / Eng Sub', 'OriginalEngSub', 'pixelDrainUrl', pxParsed.movieOrigUrl);
+          sortTrackEpisodes(hindiEpisodes);
+          sortTrackEpisodes(fanEpisodes);
+          sortTrackEpisodes(origEpisodes);
+        }
 
         // Parse TeraBox column (HD1=/T1=/TB1= -> Hindi Dubbed; FD1=/Fan 1=/Fan T1= -> Hindi Fan Dubbed; OD1=/Orig 1= -> Original / Eng Sub)
         const tbParsed = parseUnifiedHostCell(rawTeraBoxCell || '', {
@@ -5298,10 +5480,16 @@ function AppContent() {
           );
         const hasFanDubPlayable =
           hasFanDubHttp ||
-          fanEpisodes.some((ep) => Boolean(ep.hindiFanDubStreamLink || ep.fileNextUrl)) ||
+          fanEpisodes.some((ep) =>
+            Boolean(ep.hindiFanDubStreamLink || ep.pixelDrainUrl || ep.teraBoxUrl || ep.fileNextUrl)
+          ) ||
           Boolean(resolvedMovieFanDubStream);
         const hasOrigPlayable =
-          hasOrigHttp || origEpisodes.some((ep) => Boolean(ep.engSubStreamLink)) || Boolean(resolvedMovieOrigStream);
+          hasOrigHttp ||
+          origEpisodes.some((ep) =>
+            Boolean(ep.engSubStreamLink || ep.pixelDrainUrl || ep.teraBoxUrl || ep.fileNextUrl)
+          ) ||
+          Boolean(resolvedMovieOrigStream);
 
         const availableAudios: AudioType[] = [];
         if (hasHindiPlayable) availableAudios.push('Hindi Dubbed');
@@ -5515,7 +5703,7 @@ function AppContent() {
         let dramaStatus: DramaStatus = 'Completed (Full Series)';
         let statusText = isFilm ? 'Completed (Full Movie)' : 'Completed (Full Series)';
 
-        if (!hasAnyHttp && hasAnyComingSoon) {
+        if (!hasAnyHttp) {
           dramaStatus = 'Coming Soon';
           statusText = 'Coming Soon';
         } else if (isFilm) {
@@ -7872,8 +8060,8 @@ function AppContent() {
       {/* Crisp Falling Particle Ambience Canvas (Paused automatically during modals/players for zero lag) */}
       {!isInstallPage && (
         <SakuraCanvas
-          enabled={particleMode !== 'off'}
-          mode={particleMode}
+          enabled={Boolean(activeFestival) || particleMode !== 'off'}
+          mode={activeFestival ? activeFestival.particleMode : particleMode}
           paused={Boolean(
           (selectedDrama && !isMiniPlayer) ||
             isClipsOpen ||
@@ -8122,6 +8310,31 @@ function AppContent() {
                 onOpenNotificationsDrawer={() => setIsNotificationsOpen(true)}
                 isWebPortal={true}
               />
+            </div>
+          )}
+
+          {/* Auto Indian & Global Festival Theme Greeting Pill (Dismissible) */}
+          {activeFestival && !festivalGreetingDismissed && !selectedDrama && (
+            <div className={`w-full px-3 sm:px-6 ${isInstalledApp ? 'pt-2' : 'pt-1'} max-w-[1440px] mx-auto`}>
+              <div
+                className={`flex items-center justify-between gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r ${activeFestival.pillGradient} border border-white/20 backdrop-blur-md shadow-lg text-white text-[11px] sm:text-xs font-bold`}
+              >
+                <div className="flex items-center gap-2 min-w-0 truncate">
+                  <span className="text-sm shrink-0">{activeFestival.emoji}</span>
+                  <span className="truncate">{activeFestival.greeting}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissFestivalGreeting(activeFestival.id);
+                    setFestivalGreetingDismissed(true);
+                  }}
+                  aria-label="Dismiss festival greeting"
+                  className="p-0.5 rounded-full bg-black/25 hover:bg-black/50 text-white cursor-pointer shrink-0 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
 

@@ -53,11 +53,17 @@
       })();
     </script>
     <meta name="referrer" content="no-referrer" />
-    <meta name="viewport" content="width=1360, initial-scale=0.28, minimum-scale=0.2, maximum-scale=2.0, user-scalable=yes" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, viewport-fit=cover" />
     <script>
       (function () {
         try {
+          var isNative = Boolean(
+            window.AsiaFlixNative ||
+              window.__ASIAFLIX_NATIVE_APK__ ||
+              /AsiaFlixNativeAPK/i.test(navigator.userAgent || '')
+          );
           var isApp =
+            isNative ||
             (window.matchMedia &&
               (window.matchMedia('(display-mode: standalone)').matches ||
                 window.matchMedia('(display-mode: fullscreen)').matches ||

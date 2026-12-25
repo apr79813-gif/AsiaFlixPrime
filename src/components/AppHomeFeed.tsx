@@ -218,17 +218,21 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
           }`}
         >
           {showProgressBar && watchTs ? (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#e50914] text-white text-[9px] font-black shadow">
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#e50914] text-white text-[9px] font-black shadow shrink-0">
               <Play className="w-2.5 h-2.5 fill-white" />
               <span>{isMovieContent(drama) ? 'Full Movie' : `Ep ${watchTs.ep}`}</span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-amber-300 text-[10px] font-bold">
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-amber-300 text-[9.5px] sm:text-[10px] font-bold shrink-0">
               <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
               <span>{formatLiveRatingNumber(liveMeta?.rating, drama.rating)}</span>
             </span>
           )}
-          {ageInfo.is18Plus && <AdultsOnlyBadge size="xs" />}
+          {ageInfo.is18Plus && (
+            <span className="shrink-0 scale-90 sm:scale-100 origin-right">
+              <AdultsOnlyBadge size="xs" />
+            </span>
+          )}
         </div>
 
         {/* Continue Watching Bottom Progress Bar */}
@@ -905,13 +909,28 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <>
           <section className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4">
             {selectedCategory === 'Anime' ? (
-              <div className="relative overflow-hidden rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#160b2c]/95 via-[#0e0c1f]/95 to-[#061c28]/95 p-4 sm:p-5 shadow-[0_0_36px_rgba(139,92,246,0.2)] space-y-3.5">
-                <div className="flex items-start justify-between gap-3">
+              <div className="relative overflow-hidden rounded-2xl border border-violet-400/35 bg-gradient-to-br from-[#160b2c]/95 via-[#0e0c1f]/95 to-[#061c28]/95 p-4 sm:p-5 shadow-[0_0_36px_rgba(139,92,246,0.22)] space-y-3.5">
+                {/* Manga halftone dot grid + diagonal speed lines + faint katakana backdrop */}
+                <div
+                  className="absolute inset-0 pointer-events-none opacity-25"
+                  style={{
+                    backgroundImage:
+                      'radial-gradient(rgba(192,132,252,0.45) 1px, transparent 1px), repeating-linear-gradient(-28deg, rgba(34,211,238,0.08) 0px, rgba(34,211,238,0.08) 2px, transparent 2px, transparent 14px)',
+                    backgroundSize: '14px 14px, 100% 100%',
+                  }}
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-2 -top-4 text-[76px] sm:text-[108px] font-black tracking-widest text-white/[0.045] select-none pointer-events-none leading-none"
+                >
+                  アニメ
+                </span>
+                <div className="relative flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-cyan-300">
                       <span>⚡ ANIME UNIVERSE</span>
                       <span className="px-1.5 py-0.5 rounded bg-violet-500/25 border border-violet-400/40 text-violet-200 text-[9px]">
-                        {filteredDramas.length} Titles
+                        {filteredDramas.length === 1 ? '1 Title' : `${filteredDramas.length} Titles`}
                       </span>
                     </div>
                     <h2 className="text-lg sm:text-2xl font-black bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent">
@@ -929,7 +948,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     Reset
                   </button>
                 </div>
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                <div className="relative flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
                   {([
                     { id: 'all', label: 'All Anime' },
                     { id: 'hindi', label: '🎙️ Hindi Dubbed' },
@@ -1489,15 +1508,29 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           {animeList.length > 0 && (
             <section
               id="app-sec-anime"
-              className="mx-3 sm:mx-6 max-w-[1440px] lg:mx-auto rounded-2xl border border-violet-400/25 bg-gradient-to-r from-[#160a2b]/90 via-[#120b24]/90 to-[#061c2a]/90 py-3.5 shadow-[0_0_28px_rgba(139,92,246,0.16)] space-y-2.5"
+              className="relative overflow-hidden mx-3 sm:mx-6 max-w-[1440px] lg:mx-auto rounded-2xl border border-violet-400/30 bg-gradient-to-r from-[#160a2b]/95 via-[#120b24]/95 to-[#061c2a]/95 py-3.5 shadow-[0_0_28px_rgba(139,92,246,0.18)] space-y-3"
             >
-              <div className="px-3.5 sm:px-5 flex items-center justify-between gap-2">
+              <div
+                className="absolute inset-0 pointer-events-none opacity-25"
+                style={{
+                  backgroundImage:
+                    'radial-gradient(rgba(192,132,252,0.42) 1px, transparent 1px), repeating-linear-gradient(-28deg, rgba(34,211,238,0.08) 0px, rgba(34,211,238,0.08) 2px, transparent 2px, transparent 14px)',
+                  backgroundSize: '14px 14px, 100% 100%',
+                }}
+              />
+              <span
+                aria-hidden="true"
+                className="absolute right-3 -top-3 text-[64px] sm:text-[92px] font-black tracking-widest text-white/[0.045] select-none pointer-events-none leading-none"
+              >
+                アニメ
+              </span>
+              <div className="relative px-3.5 sm:px-5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <h2 className="text-base sm:text-lg font-black tracking-tight bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent truncate">
                     ⚡ Anime Universe
                   </h2>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-violet-500/25 border border-violet-400/40 text-violet-100 shrink-0">
-                    {animeList.length} Titles
+                    {animeList.length === 1 ? '1 Title' : `${animeList.length} Titles`}
                   </span>
                 </div>
                 <button
@@ -1511,7 +1544,43 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   Explore All Anime →
                 </button>
               </div>
-              <div className="flex items-stretch gap-2.5 sm:gap-3.5 overflow-x-auto no-scrollbar px-3.5 sm:px-5 pb-1">
+              {animeList.length <= 4 && animeList[0] && (
+                <div className="relative mx-3.5 sm:mx-5 rounded-xl overflow-hidden border border-violet-400/30 bg-black/50">
+                  <div className="relative flex flex-col sm:flex-row items-stretch">
+                    <div className="relative w-full sm:w-[44%] h-[150px] sm:h-[175px] overflow-hidden">
+                      <img
+                        src={animeList[0].backdrop || animeList[0].heroBanner || animeList[0].thumbnailUrl || animeList[0].poster}
+                        alt={animeList[0].title}
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t sm:bg-gradient-to-r from-[#120b24] via-transparent to-transparent" />
+                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-gradient-to-r from-[#ff4d6d] to-[#8b5cf6] text-[9px] font-black uppercase tracking-wider text-white shadow">
+                        Featured Anime
+                      </span>
+                    </div>
+                    <div className="flex-1 p-3.5 sm:p-4 flex flex-col justify-center gap-1.5 min-w-0">
+                      <h3 className="text-base sm:text-lg font-black text-white truncate">
+                        {animeList[0].title}
+                      </h3>
+                      <p className="text-[11px] sm:text-xs text-zinc-300 line-clamp-2">
+                        {animeList[0].synopsis || 'Watch the latest episodes in Hindi Dub, Fan Dub & Original Sub.'}
+                      </p>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onSelectDrama(animeList[0])}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white text-xs font-black shadow hover:brightness-110 cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          Watch Now
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div className="relative flex items-stretch gap-2.5 sm:gap-3.5 overflow-x-auto no-scrollbar px-3.5 sm:px-5 pb-1">
                 {animeList.slice(0, 18).map((d) => (
                   <div key={`anime-showcase-${d.id}`} className="w-[118px] sm:w-[144px] shrink-0">
                     <AppPosterCard

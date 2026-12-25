@@ -3558,6 +3558,53 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </button>
               </div>
 
+              {typeof window !== 'undefined' &&
+                typeof (window as any).AsiaFlixNative?.openNotificationSettings === 'function' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        (window as any).AsiaFlixNative.openNotificationSettings();
+                      } catch {}
+                    }}
+                    className="w-full py-2.5 px-3.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-bold text-zinc-100 flex items-center justify-center gap-2 cursor-pointer transition-all"
+                  >
+                    <Bell className="w-4 h-4 text-amber-400" />
+                    <span>Open App Notification Settings</span>
+                  </button>
+                )}
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  try {
+                    const cur = localStorage.getItem('afp_festival_auto_enabled_v1') !== 'false';
+                    const next = !cur;
+                    localStorage.setItem('afp_festival_auto_enabled_v1', next ? 'true' : 'false');
+                    window.dispatchEvent(new CustomEvent('asiaflix:festival-changed'));
+                    const badge = e.currentTarget.querySelector('[data-fest-badge]');
+                    if (badge) badge.textContent = next ? 'ON' : 'OFF';
+                  } catch {}
+                }}
+                className="w-full py-2.5 px-3.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-bold text-zinc-100 flex items-center justify-between gap-2 cursor-pointer transition-all"
+              >
+                <span>🎉 Auto Festival Theme (Christmas, Diwali, Eid &amp; more)</span>
+                <span
+                  data-fest-badge="true"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 border border-amber-400/40 text-amber-200"
+                >
+                  {(() => {
+                    try {
+                      return localStorage.getItem('afp_festival_auto_enabled_v1') !== 'false'
+                        ? 'ON'
+                        : 'OFF';
+                    } catch {
+                      return 'ON';
+                    }
+                  })()}
+                </span>
+              </button>
+
               {/* SECTION 3B: REALISTIC 30 GB APP STORAGE & NETWORK DATA MONITOR */}
               <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 shadow-lg space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">

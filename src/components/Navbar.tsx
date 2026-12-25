@@ -550,6 +550,36 @@ export const Navbar: React.FC<NavbarProps> = ({
                 label: 'Unlocked Theme: Retro 90s VHS (Click to switch)',
                 style: 'bg-purple-500/20 border-purple-400/50 text-purple-200 hover:bg-purple-500/30 shadow-[0_0_14px_rgba(192,132,252,0.3)]',
               },
+              festive_snow: {
+                icon: '🎄',
+                label: 'Festive Snow (Click to switch)',
+                style: 'bg-red-500/20 border-emerald-400/45 text-emerald-100 hover:bg-red-500/30',
+              },
+              confetti_gold: {
+                icon: '🎆',
+                label: 'Golden Confetti (Click to switch)',
+                style: 'bg-amber-500/20 border-amber-400/45 text-amber-200 hover:bg-amber-500/30',
+              },
+              tricolor_petals: {
+                icon: '🇮🇳',
+                label: 'Tricolor Petals (Click to switch)',
+                style: 'bg-orange-500/20 border-emerald-400/45 text-orange-100 hover:bg-orange-500/30',
+              },
+              holi_gulal: {
+                icon: '🎨',
+                label: 'Holi Gulal (Click to switch)',
+                style: 'bg-fuchsia-500/20 border-cyan-400/45 text-pink-200 hover:bg-fuchsia-500/30',
+              },
+              diya_sparks: {
+                icon: '🪔',
+                label: 'Diya Sparks (Click to switch)',
+                style: 'bg-amber-500/20 border-orange-400/45 text-amber-200 hover:bg-amber-500/30',
+              },
+              emerald_stars: {
+                icon: '🌙',
+                label: 'Emerald Stars (Click to switch)',
+                style: 'bg-emerald-500/20 border-amber-400/45 text-emerald-200 hover:bg-emerald-500/30',
+              },
               off: {
                 icon: '🚫',
                 label: 'Ambience: Off (Click to enable First Snow)',

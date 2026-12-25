@@ -7,7 +7,13 @@ export type ParticleMode =
   | 'off'
   | 'seoul_neon'
   | 'rainy_cafe'
-  | 'retro_90s';
+  | 'retro_90s'
+  | 'festive_snow'
+  | 'confetti_gold'
+  | 'tricolor_petals'
+  | 'holi_gulal'
+  | 'diya_sparks'
+  | 'emerald_stars';
 
 interface SakuraCanvasProps {
   enabled?: boolean;
@@ -109,6 +115,18 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       } else if (mode === 'retro_90s') {
         size = 2 + Math.random() * 3;
         vy = 0.4 + Math.random() * 0.5;
+      } else if (mode === 'festive_snow') {
+        size = 2.5 + Math.random() * 3.5;
+        vy = 0.55 + Math.random() * 0.7;
+      } else if (mode === 'confetti_gold' || mode === 'tricolor_petals' || mode === 'holi_gulal') {
+        size = 3.5 + Math.random() * 3.5;
+        vy = 0.7 + Math.random() * 0.85;
+      } else if (mode === 'diya_sparks') {
+        size = 2 + Math.random() * 2.5;
+        vy = -(0.45 + Math.random() * 0.75);
+      } else if (mode === 'emerald_stars') {
+        size = 2.5 + Math.random() * 3;
+        vy = 0.3 + Math.random() * 0.45;
       }
 
       return {
@@ -253,10 +271,114 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       ctx.restore();
     };
 
+    const drawFestiveSnow = (p: FallingParticle, idx: number) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      const mod = idx % 3;
+      if (mod === 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (mod === 1) {
+        ctx.fillStyle = `rgba(245, 158, 11, ${(p.alpha * 0.85).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(0, -p.size);
+        ctx.lineTo(p.size * 0.65, 0);
+        ctx.lineTo(0, p.size);
+        ctx.lineTo(-p.size * 0.65, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = `rgba(239, 68, 68, ${(p.alpha * 0.75).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const drawConfettiGold = (p: FallingParticle, idx: number) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      const colors = ['#facc15', '#f59e0b', '#ffffff', '#fb7185'];
+      ctx.globalAlpha = p.alpha;
+      ctx.fillStyle = colors[idx % colors.length];
+      ctx.fillRect(-p.size, -p.size * 0.45, p.size * 2, p.size * 0.9);
+      ctx.restore();
+    };
+
+    const drawTricolorPetal = (p: FallingParticle, idx: number) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      const colors = ['#ff9933', '#ffffff', '#138808'];
+      ctx.globalAlpha = p.alpha * 0.9;
+      ctx.fillStyle = colors[idx % colors.length];
+      const s = p.size;
+      ctx.beginPath();
+      ctx.moveTo(0, -s);
+      ctx.bezierCurveTo(s * 0.8, -s * 0.4, s * 0.65, s * 0.6, 0, s);
+      ctx.bezierCurveTo(-s * 0.65, s * 0.6, -s * 0.8, -s * 0.4, 0, -s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const drawHoliGulal = (p: FallingParticle, idx: number) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      const colors = ['#ec4899', '#facc15', '#22d3ee', '#a855f7', '#4ade80'];
+      ctx.globalAlpha = p.alpha * 0.72;
+      ctx.fillStyle = colors[idx % colors.length];
+      ctx.beginPath();
+      ctx.arc(0, 0, p.size * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const drawDiyaSpark = (p: FallingParticle, idx: number) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      const colors = ['#fbbf24', '#f97316', '#fde047'];
+      ctx.shadowColor = '#f59e0b';
+      ctx.shadowBlur = isMobileViewport ? 0 : 6;
+      ctx.fillStyle = colors[idx % colors.length];
+      ctx.globalAlpha = p.alpha;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const drawEmeraldStar = (p: FallingParticle, idx: number) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      const isGold = idx % 2 === 0;
+      ctx.fillStyle = isGold ? '#facc15' : '#10b981';
+      ctx.globalAlpha = p.alpha * 0.85;
+      const r = p.size;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.2);
+      ctx.lineTo(r * 0.35, -r * 0.35);
+      ctx.lineTo(r * 1.2, 0);
+      ctx.lineTo(r * 0.35, r * 0.35);
+      ctx.lineTo(0, r * 1.2);
+      ctx.lineTo(-r * 0.35, r * 0.35);
+      ctx.lineTo(-r * 1.2, 0);
+      ctx.lineTo(-r * 0.35, -r * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
     const renderFrame = (animate: boolean) => {
       ctx.clearRect(0, 0, width, height);
 
-      for (const p of particles) {
+      particles.forEach((p, idx) => {
         if (animate) {
           p.swayPhase += p.swaySpeed;
           p.y += p.vy;
@@ -286,8 +408,20 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
           drawRainyCafe(p);
         } else if (mode === 'retro_90s') {
           drawRetro90s(p);
+        } else if (mode === 'festive_snow') {
+          drawFestiveSnow(p, idx);
+        } else if (mode === 'confetti_gold') {
+          drawConfettiGold(p, idx);
+        } else if (mode === 'tricolor_petals') {
+          drawTricolorPetal(p, idx);
+        } else if (mode === 'holi_gulal') {
+          drawHoliGulal(p, idx);
+        } else if (mode === 'diya_sparks') {
+          drawDiyaSpark(p, idx);
+        } else if (mode === 'emerald_stars') {
+          drawEmeraldStar(p, idx);
         }
-      }
+      });
     };
 
     if (prefersReducedMotion) {

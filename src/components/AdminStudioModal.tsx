@@ -632,6 +632,19 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   );
   const [tgControllerAudio, setTgControllerAudio] = useState<AudioType>('Hindi Dubbed');
   const [tgControllerPostMode, setTgControllerPostMode] = useState<'auto' | 'stream' | 'pixeldrain'>('auto');
+  const [tgControllerMultiHosts, setTgControllerMultiHosts] = useState<{
+    autoAll: boolean;
+    stream: boolean;
+    pixeldrain: boolean;
+    terabox: boolean;
+    filenext: boolean;
+  }>({
+    autoAll: true,
+    stream: true,
+    pixeldrain: false,
+    terabox: false,
+    filenext: false,
+  });
   const [tgTargetScope, setTgTargetScope] = useState<string>('ALL_OFFICIAL');
   const [isSendingSeriesCard, setIsSendingSeriesCard] = useState(false);
 
@@ -6318,18 +6331,44 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       filteredControllerDramas.find((d) => d.id === activeControllerId) ||
                       localDramas.find((d) => d.id === activeControllerId) ||
                       null;
-                    const selectedHasPixelDrain = Boolean(
-                      tgControllerAudio === 'Hindi Dubbed' &&
-                        selectedControllerDrama &&
-                        ((selectedControllerDrama.moviePixelDrainUrl &&
-                          /^https?:\/\//i.test(selectedControllerDrama.moviePixelDrainUrl)) ||
+                    const isValidHttp = (u?: string) => Boolean(u && /^https?:\/\//i.test(u.trim()));
+                    const selectedHasStream = Boolean(
+                      selectedControllerDrama &&
+                        (isValidHttp(selectedControllerDrama.movieStreamLink) ||
+                          isValidHttp(selectedControllerDrama.movieFanDubStreamLink) ||
+                          isValidHttp(selectedControllerDrama.movieEngSubStreamLink) ||
                           selectedControllerDrama.episodes?.some(
-                            (ep) => ep.pixelDrainUrl && /^https?:\/\//i.test(ep.pixelDrainUrl)
+                            (ep) =>
+                              isValidHttp(ep.streamLink) ||
+                              isValidHttp(ep.hindiFanDubStreamLink) ||
+                              isValidHttp(ep.engSubStreamLink)
                           ))
                     );
-                    const effectiveIsPixelDrainPost =
-                      tgControllerPostMode === 'pixeldrain' ||
-                      (tgControllerPostMode === 'auto' && selectedHasPixelDrain);
+                    const selectedHasPixelDrain = Boolean(
+                      selectedControllerDrama &&
+                        (isValidHttp(selectedControllerDrama.moviePixelDrainUrl) ||
+                          selectedControllerDrama.episodes?.some((ep) => isValidHttp(ep.pixelDrainUrl)))
+                    );
+                    const selectedHasTeraBox = Boolean(
+                      selectedControllerDrama &&
+                        (isValidHttp(selectedControllerDrama.movieTeraBoxUrl) ||
+                          selectedControllerDrama.episodes?.some((ep) => isValidHttp(ep.teraBoxUrl)))
+                    );
+                    const selectedHasFileNext = Boolean(
+                      selectedControllerDrama &&
+                        (isValidHttp(selectedControllerDrama.movieFileNextUrl) ||
+                          selectedControllerDrama.episodes?.some((ep) => isValidHttp(ep.fileNextUrl)))
+                    );
+                    const effHasStream = tgControllerMultiHosts.autoAll ? selectedHasStream : tgControllerMultiHosts.stream;
+                    const effHasPixelDrain = tgControllerMultiHosts.autoAll ? selectedHasPixelDrain : tgControllerMultiHosts.pixeldrain;
+                    const effHasTeraBox = tgControllerMultiHosts.autoAll ? selectedHasTeraBox : tgControllerMultiHosts.terabox;
+                    const effHasFileNext = tgControllerMultiHosts.autoAll ? selectedHasFileNext : tgControllerMultiHosts.filenext;
+                    const previewParts: string[] = [];
+                    if (effHasStream) previewParts.push('Stream');
+                    if (effHasPixelDrain) previewParts.push('PixelDrain');
+                    if (effHasTeraBox) previewParts.push('TeraBox');
+                    if (effHasFileNext) previewParts.push('FileNext');
+                    const effectiveIsPixelDrainPost = effHasPixelDrain && !effHasStream;
 
                     return (
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
@@ -6486,32 +6525,84 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </select>
                     </div>
 
-                    {/* Telegram Release Template Mode: Stream vs PixelDrain Chrome Download */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    {/* Telegram Release Multi-Host Format Toggles */}
+                    <div className="space-y-2 pt-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mr-1">
                           Card Format:
                         </span>
-                        {[
-                          { id: 'auto', label: selectedHasPixelDrain ? '✨ Auto (PixelDrain Detected)' : '✨ Auto (In-App Stream)' },
-                          { id: 'stream', label: '🎬 In-App Stream HD Post' },
-                          { id: 'pixeldrain', label: '🔥 Chrome Watch / Download (PixelDrain) Post' },
-                        ].map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setTgControllerPostMode(opt.id as 'auto' | 'stream' | 'pixeldrain')}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border transition-all cursor-pointer ${
-                              tgControllerPostMode === opt.id
-                                ? opt.id === 'pixeldrain' || (opt.id === 'auto' && effectiveIsPixelDrainPost)
-                                  ? 'bg-gradient-to-r from-[#ff2d20] to-[#ff6b35] text-white border-orange-300/60 shadow'
-                                  : 'bg-[#e50914] text-white border-red-400/60 shadow'
-                                : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/[0.12]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTgControllerPostMode('auto');
+                            setTgControllerMultiHosts({
+                              autoAll: true,
+                              stream: selectedHasStream,
+                              pixeldrain: selectedHasPixelDrain,
+                              terabox: selectedHasTeraBox,
+                              filenext: selectedHasFileNext,
+                            });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border transition-all cursor-pointer ${
+                            tgControllerMultiHosts.autoAll
+                              ? 'bg-gradient-to-r from-violet-600 to-cyan-500 text-white border-cyan-300/60 shadow'
+                              : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          ✨ Auto-Detect All
+                        </button>
+                        {([
+                          { key: 'stream', label: '🎬 In-App Stream', detected: selectedHasStream, activeCls: 'bg-[#e50914] text-white border-red-400/60' },
+                          { key: 'pixeldrain', label: '🔥 PixelDrain', detected: selectedHasPixelDrain, activeCls: 'bg-gradient-to-r from-[#ff2d20] to-[#ff6b35] text-white border-orange-300/60' },
+                          { key: 'terabox', label: '☁️ TeraBox', detected: selectedHasTeraBox, activeCls: 'bg-sky-600 text-white border-sky-300/60' },
+                          { key: 'filenext', label: '📂 FileNext', detected: selectedHasFileNext, activeCls: 'bg-emerald-600 text-white border-emerald-300/60' },
+                        ] as const).map((item) => {
+                          const isActive = tgControllerMultiHosts.autoAll
+                            ? item.detected
+                            : tgControllerMultiHosts[item.key];
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              onClick={() =>
+                                setTgControllerMultiHosts((prev) => {
+                                  const base = prev.autoAll
+                                    ? {
+                                        stream: selectedHasStream,
+                                        pixeldrain: selectedHasPixelDrain,
+                                        terabox: selectedHasTeraBox,
+                                        filenext: selectedHasFileNext,
+                                      }
+                                    : {
+                                        stream: prev.stream,
+                                        pixeldrain: prev.pixeldrain,
+                                        terabox: prev.terabox,
+                                        filenext: prev.filenext,
+                                      };
+                                  return {
+                                    ...base,
+                                    autoAll: false,
+                                    [item.key]: !base[item.key],
+                                  };
+                                })
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border transition-all cursor-pointer ${
+                                isActive
+                                  ? `${item.activeCls} shadow`
+                                  : 'bg-white/[0.05] text-zinc-400 border-white/10 hover:bg-white/[0.12]'
+                              }`}
+                            >
+                              {item.label}
+                              {item.detected ? ' •' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/40 border border-white/10 text-[10px] font-bold text-emerald-300">
+                        <span>Will send:</span>
+                        <span className="text-white">
+                          {previewParts.length > 0 ? previewParts.join(' + ') : 'In-App Watch Fallback'}
+                        </span>
                       </div>
                     </div>
 
@@ -6675,6 +6766,38 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             target.backdrop ||
                             target.poster;
 
+                          const firstMatchedEp = (() => {
+                            if (isFilmMode) return target.episodes[0] || null;
+                            const targetNum = typeof resolvedDeepLinkEp === 'number'
+                              ? resolvedDeepLinkEp
+                              : parseInt(String(resolvedDeepLinkEp).match(/(\d+)/)?.[1] || '1', 10);
+                            return (
+                              target.episodes.find((ep) => {
+                                const n =
+                                  typeof ep.episodeNumber === 'number'
+                                    ? ep.episodeNumber
+                                    : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
+                                return n === targetNum;
+                              }) || target.episodes[0] || null
+                            );
+                          })();
+                          const resolvedPxUrl =
+                            (isFilmMode ? target.moviePixelDrainUrl : undefined) || firstMatchedEp?.pixelDrainUrl || undefined;
+                          const resolvedTbUrl =
+                            (isFilmMode ? target.movieTeraBoxUrl : undefined) || firstMatchedEp?.teraBoxUrl || undefined;
+                          const resolvedFnUrl =
+                            (isFilmMode ? target.movieFileNextUrl : undefined) || firstMatchedEp?.fileNextUrl || undefined;
+                          const finalHasStream = tgControllerMultiHosts.autoAll ? selectedHasStream : tgControllerMultiHosts.stream;
+                          const finalHasPixelDrain = tgControllerMultiHosts.autoAll
+                            ? Boolean(resolvedPxUrl || selectionHasPixelDrain || selectedHasPixelDrain)
+                            : tgControllerMultiHosts.pixeldrain;
+                          const finalHasTeraBox = tgControllerMultiHosts.autoAll
+                            ? Boolean(resolvedTbUrl || selectedHasTeraBox)
+                            : tgControllerMultiHosts.terabox;
+                          const finalHasFileNext = tgControllerMultiHosts.autoAll
+                            ? Boolean(resolvedFnUrl || selectedHasFileNext)
+                            : tgControllerMultiHosts.filenext;
+
                           const res = await sendVegaStyleTelegramReleasePost(destToken, destChat, {
                             title: target.title,
                             episodeNumber: isFilmMode ? undefined : resolvedDeepLinkEp,
@@ -6716,7 +6839,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             ].filter((u): u is string => Boolean(u)),
                             watchUrl,
                             bottomCredit: 'AsiaFlix Prime ✦',
-                            isPixelDrainPost: usePixelDrainTemplate,
+                            isPixelDrainPost: usePixelDrainTemplate || finalHasPixelDrain,
+                            hasStream: finalHasStream,
+                            hasPixelDrain: finalHasPixelDrain,
+                            hasTeraBox: finalHasTeraBox,
+                            hasFileNext: finalHasFileNext,
+                            pixelDrainUrl: resolvedPxUrl,
+                            teraBoxUrl: resolvedTbUrl,
+                            fileNextUrl: resolvedFnUrl,
                           });
                           if (res.success && res.messageId) {
                             const deliveredPairs =

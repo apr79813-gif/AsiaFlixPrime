@@ -58,6 +58,57 @@
     );
   }
 
+  html[data-festival="christmas"] {
+    --bg-gradient: radial-gradient(circle at 12% 8%, rgba(220, 38, 38, 0.2), transparent 44%),
+      radial-gradient(circle at 88% 12%, rgba(16, 185, 129, 0.16), transparent 44%),
+      #05070a;
+    --card-hover-border: rgba(248, 113, 113, 0.65);
+  }
+
+  html[data-festival="new_year"],
+  html[data-festival="diwali"],
+  html[data-festival="lohri_makar_sankranti"],
+  html[data-festival="navratri_ram_navami"],
+  html[data-festival="ganesh_chaturthi"],
+  html[data-festival="durga_puja_dussehra"] {
+    --bg-gradient: radial-gradient(circle at 14% 8%, rgba(245, 158, 11, 0.2), transparent 46%),
+      radial-gradient(circle at 86% 14%, rgba(239, 68, 68, 0.15), transparent 44%),
+      #08060a;
+    --card-hover-border: rgba(251, 191, 36, 0.65);
+  }
+
+  html[data-festival="republic_day"],
+  html[data-festival="independence_day"] {
+    --bg-gradient: radial-gradient(circle at 10% 8%, rgba(255, 153, 51, 0.2), transparent 44%),
+      radial-gradient(circle at 90% 12%, rgba(19, 136, 8, 0.18), transparent 44%),
+      #05070a;
+    --card-hover-border: rgba(255, 153, 51, 0.6);
+  }
+
+  html[data-festival="holi"] {
+    --bg-gradient: radial-gradient(circle at 12% 8%, rgba(236, 72, 153, 0.2), transparent 42%),
+      radial-gradient(circle at 88% 12%, rgba(34, 211, 238, 0.18), transparent 42%),
+      radial-gradient(circle at 50% 90%, rgba(168, 85, 247, 0.14), transparent 50%),
+      #06060b;
+    --card-hover-border: rgba(236, 72, 153, 0.65);
+  }
+
+  html[data-festival="eid_ul_fitr"],
+  html[data-festival="eid_ul_adha"],
+  html[data-festival="janmashtami"] {
+    --bg-gradient: radial-gradient(circle at 14% 8%, rgba(16, 185, 129, 0.2), transparent 44%),
+      radial-gradient(circle at 86% 14%, rgba(250, 204, 21, 0.14), transparent 42%),
+      #050809;
+    --card-hover-border: rgba(52, 211, 153, 0.6);
+  }
+
+  html[data-festival="valentine"] {
+    --bg-gradient: radial-gradient(circle at 14% 8%, rgba(236, 72, 153, 0.22), transparent 46%),
+      radial-gradient(circle at 86% 14%, rgba(225, 29, 72, 0.16), transparent 44%),
+      #090509;
+    --card-hover-border: rgba(244, 114, 182, 0.65);
+  }
+
   body {
     background: var(--bg-gradient);
     background-color: #05060a;

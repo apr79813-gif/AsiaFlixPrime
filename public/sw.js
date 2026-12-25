@@ -7,6 +7,8 @@ const IMAGE_CACHE_MAX_ENTRIES = 220;
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
 const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/pwa-192x192.png'];
 const LOGO_URL = '/pwa-192x192.png';
+const BADGE_URL = '/pwa-badge-72x72.png';
+const SW_NOTIFS_DISABLED_KEY = '__SW_NOTIFS_DISABLED__';
 const TARGET_SITE_URL = 'https://asiaflixprime.pages.dev/';
 const SW_FETCH_TIMEOUT_MS = 15000;
 const SW_NAV_FETCH_TIMEOUT_MS = 20000;
@@ -72,7 +74,14 @@ async function loadShownIdsFromDB() {
       const req = store.getAllKeys();
       req.onsuccess = () => {
         const keys = req.result || [];
-        keys.forEach((k) => shownSwNotifIds.add(String(k)));
+        keys.forEach((k) => {
+          const ks = String(k);
+          if (ks === SW_NOTIFS_DISABLED_KEY) {
+            swNotifsDisabled = true;
+          } else {
+            shownSwNotifIds.add(ks);
+          }
+        });
         dbLoaded = true;
         resolve();
       };
@@ -84,6 +93,20 @@ async function loadShownIdsFromDB() {
   } catch {
     dbLoaded = true;
   }
+}
+
+async function persistSwNotifsDisabled() {
+  swNotifsDisabled = true;
+  try {
+    const db = await openNotifDB();
+    await new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.put({ id: SW_NOTIFS_DISABLED_KEY, disabled: true, ts: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {}
 }
 
 async function persistShownIdsToDB(ids) {
@@ -200,7 +223,7 @@ async function checkSupabaseNotificationsInBackground() {
         body: message,
         icon: LOGO_URL,
         image: posterUrl || undefined,
-        badge: LOGO_URL,
+        badge: BADGE_URL,
         tag: id,
         renotify: true,
         silent: false,
@@ -260,9 +283,11 @@ self.addEventListener('activate', (event) => {
       )
       .catch(() => undefined)
       .then(() => self.clients.claim())
+      .then(() => loadShownIdsFromDB())
       .then(() => {
-        startBackgroundPolling();
-        return loadShownIdsFromDB();
+        if (!swNotifsDisabled) {
+          startBackgroundPolling();
+        }
       })
   );
 });
@@ -403,6 +428,7 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('push', (event) => {
+  if (swNotifsDisabled) return;
   let payload = {};
   if (event.data) {
     try {
@@ -423,12 +449,13 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     loadShownIdsFromDB().then(async () => {
+      if (swNotifsDisabled) return;
       if (shownSwNotifIds.has(String(tag))) return;
       await self.registration.showNotification(title, {
         body,
         icon: LOGO_URL,
         image: posterUrl || undefined,
-        badge: LOGO_URL,
+        badge: BADGE_URL,
         tag: String(tag),
         renotify: true,
         silent: false,
@@ -444,14 +471,24 @@ self.addEventListener('push', (event) => {
 });
 
 self.addEventListener('periodicsync', (event) => {
+  if (swNotifsDisabled) return;
   if (!event.tag || event.tag === 'asiaflix-bg-notifs') {
-    event.waitUntil(checkSupabaseNotificationsInBackground());
+    event.waitUntil(
+      loadShownIdsFromDB().then(() => {
+        if (!swNotifsDisabled) return checkSupabaseNotificationsInBackground();
+      })
+    );
   }
 });
 
 self.addEventListener('sync', (event) => {
+  if (swNotifsDisabled) return;
   if (!event.tag || event.tag === 'asiaflix-bg-notifs') {
-    event.waitUntil(checkSupabaseNotificationsInBackground());
+    event.waitUntil(
+      loadShownIdsFromDB().then(() => {
+        if (!swNotifsDisabled) return checkSupabaseNotificationsInBackground();
+      })
+    );
   }
 });
 
@@ -484,12 +521,17 @@ self.addEventListener('message', (event) => {
       clearInterval(bgTimerId);
       bgTimerId = null;
     }
+    event.waitUntil(persistSwNotifsDisabled());
     return;
   }
   if (data.type === 'CONFIG') {
     if (data.supabaseUrl) SUPABASE_URL = data.supabaseUrl;
     if (data.supabaseKey) SUPABASE_ANON_KEY = data.supabaseKey;
-    if (!swNotifsDisabled) startBackgroundPolling();
+    event.waitUntil(
+      loadShownIdsFromDB().then(() => {
+        if (!swNotifsDisabled) startBackgroundPolling();
+      })
+    );
   } else if (data.type === 'MARK_SHOWN' && Array.isArray(data.ids)) {
     event.waitUntil(
       loadShownIdsFromDB().then(() => persistShownIdsToDB(data.ids))
@@ -507,7 +549,7 @@ self.addEventListener('message', (event) => {
           body: p.body || 'New 1080p episode ready to stream!',
           icon: LOGO_URL,
           image: p.image || p.icon || undefined,
-          badge: LOGO_URL,
+          badge: BADGE_URL,
           tag,
           renotify: true,
           silent: false,

@@ -111,6 +111,9 @@ export default defineConfig(() => {
             if (normalized.includes('/node_modules/lucide-react/')) {
               return 'icons-vendor';
             }
+            if (normalized.includes('/node_modules/three/')) {
+              return 'three-vendor';
+            }
           },
         },
       },

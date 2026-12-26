@@ -81,7 +81,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1.5 : 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1.0 : 2);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -93,8 +93,8 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     window.addEventListener('resize', resize);
 
     const isMobileViewport = width < 768;
-    // Cap to 10 crisp particles on mobile for steady 60fps UI scroll, 20 on desktop
-    const count = mode === 'rainy_cafe' ? (isMobileViewport ? 16 : 28) : isMobileViewport ? 10 : 20;
+    // Cap to <=8 crisp particles on mobile for steady 60fps UI scroll
+    const count = isMobileViewport ? 8 : mode === 'rainy_cafe' ? 28 : 20;
     const particles: FallingParticle[] = Array.from({ length: count }).map((_, i) => {
       let size = 4;
       let vy = 0.65 + Math.random() * 0.85;
@@ -428,9 +428,11 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       renderFrame(false);
     } else {
       let lastFrameTime = 0;
+      let isTouchScrolling = false;
+      let touchResumeTimer: number | null = null;
       const minIntervalMs = isMobileViewport ? 33 : 0; // ~30fps cap on mobile
       const loop = (now: number) => {
-        if (document.hidden) {
+        if (document.hidden || isTouchScrolling) {
           animationId = 0;
           return;
         }
@@ -440,25 +442,46 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
         }
         animationId = requestAnimationFrame(loop);
       };
+      const resumeLoop = () => {
+        if (!document.hidden && !isTouchScrolling && !animationId) {
+          lastFrameTime = 0;
+          animationId = requestAnimationFrame(loop);
+        }
+      };
+      const pauseForTouch = () => {
+        isTouchScrolling = true;
+        if (animationId) {
+          cancelAnimationFrame(animationId);
+          animationId = 0;
+        }
+        if (touchResumeTimer !== null) window.clearTimeout(touchResumeTimer);
+        touchResumeTimer = window.setTimeout(() => {
+          touchResumeTimer = null;
+          isTouchScrolling = false;
+          resumeLoop();
+        }, 250);
+      };
       const handleVisibilityChange = () => {
         if (document.hidden) {
           if (animationId) {
             cancelAnimationFrame(animationId);
             animationId = 0;
           }
-        } else if (!animationId) {
-          lastFrameTime = 0;
-          animationId = requestAnimationFrame(loop);
+        } else {
+          resumeLoop();
         }
       };
       document.addEventListener('visibilitychange', handleVisibilityChange);
-      if (!document.hidden) {
-        animationId = requestAnimationFrame(loop);
-      }
+      window.addEventListener('touchmove', pauseForTouch, { passive: true });
+      window.addEventListener('touchend', pauseForTouch, { passive: true });
+      resumeLoop();
 
       return () => {
         window.removeEventListener('resize', resize);
         document.removeEventListener('visibilitychange', handleVisibilityChange);
+        window.removeEventListener('touchmove', pauseForTouch);
+        window.removeEventListener('touchend', pauseForTouch);
+        if (touchResumeTimer !== null) window.clearTimeout(touchResumeTimer);
         if (animationId) cancelAnimationFrame(animationId);
       };
     }

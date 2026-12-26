@@ -799,7 +799,10 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setOfflineGame('hub')}
+                onClick={() => {
+                  exitArcadeLandscape();
+                  setOfflineGame('hub');
+                }}
                 className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer"
               >
                 ← Back to Offline Games

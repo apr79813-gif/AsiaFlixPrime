@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Play, RotateCcw, Volume2, VolumeX, Flame } from 'lucide-react';
+import { Play, RotateCcw, Volume2, VolumeX, Flame, Maximize2, Minimize2, ArrowLeft } from 'lucide-react';
 import { triggerArcadeHaptic } from '../../services/arcadeService';
 
 export type StrikeAction = 'left' | 'right' | 'jump' | 'light' | 'heavy' | 'block' | 'dash' | 'surge';
@@ -193,11 +193,53 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
   onlineSync,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<'ready' | 'playing' | 'over'>('ready');
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [rounds, setRounds] = useState<[number, number]>([0, 0]);
   const [banner, setBanner] = useState('Best of 3 • Cyber Dojo Rooftop');
   const [difficulty, setDifficulty] = useState<AiDifficulty>('ronin');
   const [muted, setMuted] = useState(false);
+
+  const enterImmersiveFullscreen = useCallback(() => {
+    try {
+      const el = stageRef.current || document.documentElement;
+      if (el && !document.fullscreenElement && el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {});
+      }
+      const orient = (window.screen as unknown as { orientation?: { lock?: (m: string) => Promise<void> } })?.orientation;
+      if (orient?.lock && window.innerWidth < 1024) {
+        orient.lock('landscape').catch(() => {});
+      }
+    } catch {}
+  }, []);
+
+  const exitImmersiveFullscreen = useCallback(() => {
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      const orient = (window.screen as unknown as { orientation?: { unlock?: () => void } })?.orientation;
+      if (orient?.unlock) orient.unlock();
+    } catch {}
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      exitImmersiveFullscreen();
+    } else {
+      enterImmersiveFullscreen();
+    }
+  }, [enterImmersiveFullscreen, exitImmersiveFullscreen]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      exitImmersiveFullscreen();
+    };
+  }, [exitImmersiveFullscreen]);
 
   const audioRef = useRef<ReturnType<typeof createStrikeAudio> | null>(null);
   const propsRef = useRef({ twoPlayerLocal, skinPrimary, onFinish, onlineSync, difficulty, muted });
@@ -282,10 +324,13 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
       s.rounds = [0, 0];
       setRounds([0, 0]);
       setBanner('Round 1 — FIGHT!');
+      if (typeof window !== 'undefined' && (window.innerWidth < 900 || navigator.maxTouchPoints > 0)) {
+        window.setTimeout(() => enterImmersiveFullscreen(), 30);
+      }
     }
     s.running = true;
     setStatus('playing');
-  }, []);
+  }, [enterImmersiveFullscreen]);
 
   const performAction = useCallback((who: 0 | 1, action: StrikeAction) => {
     const s = simRef.current;
@@ -1371,18 +1416,55 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
     </div>
   );
 
+  const activeFull = status === 'playing' || isFullscreen;
+
   return (
-    <div className="flex flex-col items-center gap-2.5 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-2 w-full max-w-[820px] px-1">
-        <div className="flex items-center gap-2 text-[11px] font-black">
+    <div
+      ref={stageRef}
+      className={
+        activeFull
+          ? 'fixed inset-0 z-[100200] w-screen h-[100dvh] bg-black overflow-hidden flex flex-col items-center justify-center'
+          : 'flex flex-col items-center gap-2.5 w-full'
+      }
+    >
+      <div
+        className={
+          activeFull
+            ? 'absolute top-0 left-0 right-0 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-auto'
+            : 'flex flex-wrap items-center justify-between gap-2 w-full max-w-[820px] px-1'
+        }
+        style={
+          activeFull
+            ? {
+                paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+      >
+        <div className="flex items-center gap-2 text-[11px] font-black px-2.5 py-1 rounded-lg bg-black/70 border border-white/10">
+          {activeFull && (
+            <button
+              type="button"
+              onClick={() => {
+                simRef.current.running = false;
+                exitImmersiveFullscreen();
+                setStatus('ready');
+              }}
+              className="inline-flex items-center gap-1 pr-2 mr-1 border-r border-white/15 text-white hover:text-rose-300 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Exit
+            </button>
+          )}
           <span style={{ color: skinPrimary || '#ff2a6d' }}>P1: {rounds[0]}/2</span>
           <span className="text-zinc-500">|</span>
           <span className="text-cyan-300">P2: {rounds[1]}/2</span>
-          <span className="text-zinc-300 truncate max-w-[200px] hidden sm:inline">• {banner}</span>
+          {!activeFull && <span className="text-zinc-300 truncate max-w-[200px] hidden sm:inline">• {banner}</span>}
         </div>
 
         <div className="flex items-center gap-1.5">
-          {!twoPlayerLocal && !onlineSync && (
+          {!twoPlayerLocal && !onlineSync && !activeFull && (
             <div className="inline-flex items-center gap-1 rounded-lg bg-black/50 border border-white/15 p-0.5">
               {([
                 { id: 'rookie', label: 'Rookie' },
@@ -1404,22 +1486,36 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
           )}
           <button
             type="button"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            className="p-1.5 rounded-lg bg-black/75 hover:bg-white/20 border border-white/15 text-white cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={() => setMuted((m) => !m)}
             aria-label={muted ? 'Unmute Strike audio' : 'Mute Strike audio'}
-            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            className="p-1.5 rounded-lg bg-black/75 hover:bg-white/20 border border-white/15 text-white cursor-pointer"
           >
             {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
         </div>
       </div>
 
-      <div className="relative w-full max-w-[820px] aspect-video rounded-2xl overflow-hidden border border-rose-500/40 shadow-[0_0_40px_rgba(255,30,86,0.28)] bg-[#070417]">
+      <div
+        className={
+          activeFull
+            ? 'relative w-full h-full flex items-center justify-center bg-[#070417]'
+            : 'relative w-full max-w-[820px] aspect-video rounded-2xl overflow-hidden border border-rose-500/40 shadow-[0_0_40px_rgba(255,30,86,0.28)] bg-[#070417]'
+        }
+      >
         <canvas
           ref={canvasRef}
           width={ARENA_W}
           height={ARENA_H}
           data-testid="prime-strike-canvas"
-          className="w-full h-full block"
+          className={activeFull ? 'w-full h-full object-contain block' : 'w-full h-full block'}
         />
         {status !== 'playing' && (
           <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/48 to-black/32 flex flex-col items-center justify-center gap-3 p-4 text-center">
@@ -1446,8 +1542,25 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
         )}
       </div>
 
-      {renderControls(localSlot, twoPlayerLocal ? 'Player 1 — Cyber Katana' : 'Your Fighter — Cyber Katana', skinPrimary || '#ff2a6d')}
-      {twoPlayerLocal && !onlineSync && renderControls(1, 'Player 2 — Energy Gauntlets', '#06b6d4')}
+      <div
+        className={
+          activeFull
+            ? 'absolute bottom-0 left-0 right-0 z-20 flex flex-col items-center gap-1.5 pointer-events-auto'
+            : 'w-full flex flex-col items-center gap-2'
+        }
+        style={
+          activeFull
+            ? {
+                paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+                paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+      >
+        {renderControls(localSlot, twoPlayerLocal ? 'Player 1 — Cyber Katana' : 'Your Fighter — Cyber Katana', skinPrimary || '#ff2a6d')}
+        {twoPlayerLocal && !onlineSync && renderControls(1, 'Player 2 — Energy Gauntlets', '#06b6d4')}
+      </div>
     </div>
   );
 };

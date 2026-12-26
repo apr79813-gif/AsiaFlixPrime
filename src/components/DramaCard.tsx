@@ -423,7 +423,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               </span>
             ) : (
               <span
-                className={`bg-black/75 backdrop-blur-md text-zinc-200 border border-white/15 font-black rounded shadow ${
+                className={`bg-black/80 text-zinc-200 border border-white/15 font-black rounded shadow ${
                   effectiveIsPhone ? 'text-[15px] px-3.5 py-1.5' : 'text-[9px] px-1.5 py-0.5'
                 }`}
               >
@@ -455,12 +455,12 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               e.stopPropagation();
               onToggleWatchlist(drama);
             }}
-            className={`rounded-full backdrop-blur-md border transition-all cursor-pointer flex items-center justify-center ${
+            className={`rounded-full border transition-all cursor-pointer flex items-center justify-center ${
               effectiveIsPhone ? 'w-11 h-11' : 'p-1.5'
             } ${
               isWatchlisted
-                ? 'bg-amber-500/90 border-amber-300 text-black shadow-lg opacity-100'
-                : 'bg-black/60 border-white/20 text-white hover:bg-[#e50914] hover:border-[#e50914] opacity-85 group-hover:opacity-100'
+                ? 'bg-amber-500/95 border-amber-300 text-black shadow-lg opacity-100'
+                : 'bg-black/75 border-white/20 text-white hover:bg-[#e50914] hover:border-[#e50914] opacity-90 group-hover:opacity-100'
             }`}
             title={isWatchlisted ? 'In Watchlist' : 'Add to Watchlist'}
           >
@@ -492,7 +492,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           >
             {drama.issueFixedText ? (
               <span
-                className={`inline-flex items-center gap-1 rounded-full bg-emerald-500/90 backdrop-blur-md text-black font-black uppercase tracking-wider border border-emerald-200/70 shadow-[0_0_14px_rgba(16,185,129,0.75)] ${
+                className={`inline-flex items-center gap-1 rounded-full bg-emerald-500/95 text-black font-black uppercase tracking-wider border border-emerald-200/70 shadow-[0_0_14px_rgba(16,185,129,0.75)] ${
                   effectiveIsPhone ? 'text-[14px] px-3.5 py-1.5' : 'text-[9px] px-2 py-0.5'
                 }`}
               >
@@ -500,7 +500,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
               </span>
             ) : (
               <span
-                className={`inline-flex items-center gap-1 rounded-full bg-amber-500/90 backdrop-blur-md text-black font-black uppercase tracking-wider border border-amber-200/70 shadow-[0_0_14px_rgba(245,158,11,0.75)] animate-pulse ${
+                className={`inline-flex items-center gap-1 rounded-full bg-amber-500/95 text-black font-black uppercase tracking-wider border border-amber-200/70 shadow-[0_0_14px_rgba(245,158,11,0.75)] ${
                   effectiveIsPhone ? 'text-[14px] px-3.5 py-1.5' : 'text-[9px] px-2 py-0.5'
                 }`}
               >
@@ -524,7 +524,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             }`}
           >
             <span
-              className={`inline-flex items-center gap-1 rounded-lg bg-[#e50914]/95 backdrop-blur-md text-white font-black border border-red-300/40 shadow-[0_0_12px_rgba(229,9,20,0.65)] ${
+              className={`inline-flex items-center gap-1 rounded-lg bg-[#e50914] text-white font-black border border-red-300/40 shadow-[0_0_12px_rgba(229,9,20,0.65)] ${
                 effectiveIsPhone ? 'text-[13px] px-3 py-1' : 'text-[9px] px-2 py-0.5'
               }`}
             >
@@ -540,7 +540,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           }`}
         >
           <div
-            className={`flex items-center gap-2 bg-black/65 backdrop-blur-md rounded-full border border-white/15 text-white min-w-0 shadow-[0_6px_16px_rgba(0,0,0,0.5)] ${
+            className={`flex items-center gap-2 bg-black/80 rounded-full border border-white/15 text-white min-w-0 shadow-[0_6px_16px_rgba(0,0,0,0.5)] ${
               effectiveIsPhone ? 'px-3.5 py-1.5 max-w-[300px] font-black' : 'px-2 py-0.5 max-w-[calc(100%-46px)] font-bold'
             }`}
             title={smartPosterStatusText}
@@ -556,7 +556,7 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
           </div>
 
           <span
-            className={`bg-black/65 backdrop-blur-md text-amber-300 rounded-full border border-white/15 shadow-[0_6px_16px_rgba(0,0,0,0.5)] flex items-center gap-1 shrink-0 ${
+            className={`bg-black/80 text-amber-300 rounded-full border border-white/15 shadow-[0_6px_16px_rgba(0,0,0,0.5)] flex items-center gap-1 shrink-0 ${
               effectiveIsPhone ? 'text-[15px] px-3.5 py-1.5 font-black' : 'font-black text-[9.5px] px-1.5 py-0.5 gap-0.5'
             }`}
           >

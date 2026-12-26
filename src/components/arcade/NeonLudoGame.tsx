@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { RotateCcw, Dices, Volume2, VolumeX, Crown, Zap, Users, Bot } from 'lucide-react';
+import { RotateCcw, Dices, Volume2, VolumeX, Crown, Zap, Users, Bot, Maximize2, Minimize2 } from 'lucide-react';
 import { triggerArcadeHaptic } from '../../services/arcadeService';
 
 export type LudoMode = 'solo' | 'duo' | 'squad';
@@ -304,13 +304,45 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
   const [fxBursts, setFxBursts] = useState<FxBurst[]>([]);
   const [lastSixGlow, setLastSixGlow] = useState(false);
   const [captureFlash, setCaptureFlash] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const finishedReportedRef = useRef(false);
   const audioRef = useRef<ReturnType<typeof createAudioEngine> | null>(null);
   const hopTimersRef = useRef<number[]>([]);
   const fxIdRef = useRef(1);
   const diceRef = useRef<number | null>(null);
   diceRef.current = dice;
+
+  const toggleFullscreen = useCallback(() => {
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+        setIsFullscreen(false);
+      } else {
+        setIsFullscreen(true);
+        const el = stageRef.current;
+        if (el?.requestFullscreen) {
+          el.requestFullscreen().catch(() => {});
+        }
+      }
+    } catch {
+      setIsFullscreen((v) => !v);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) setIsFullscreen(false);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      try {
+        if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      } catch {}
+    };
+  }, []);
 
   const getAudio = useCallback(() => {
     if (!audioRef.current) audioRef.current = createAudioEngine();
@@ -881,7 +913,24 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
     !rolling && !animating && dice === null && winner === null && roundOverWinner === null && canLocalAct && !currentPlayer.isAI;
 
   return (
-    <div className="flex flex-col items-center gap-3 w-full">
+    <div
+      ref={stageRef}
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-[100200] w-screen h-[100dvh] bg-[#0d0806] overflow-y-auto flex flex-col items-center justify-center gap-2.5 px-2'
+          : 'flex flex-col items-center gap-3 w-full'
+      }
+      style={
+        isFullscreen
+          ? {
+              paddingTop: 'max(0.6rem, env(safe-area-inset-top))',
+              paddingBottom: 'max(0.6rem, env(safe-area-inset-bottom))',
+              paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+              paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+            }
+          : undefined
+      }
+    >
       <div className="w-full max-w-[min(92vw,600px)] flex flex-wrap items-center justify-between gap-2 px-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="inline-flex items-center gap-1 rounded-xl bg-black/45 border border-white/15 p-1">
@@ -957,6 +1006,14 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
           </span>
           <button
             type="button"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={() => setMuted((m) => !m)}
             aria-label={muted ? 'Unmute Ludo audio' : 'Mute Ludo audio'}
             className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 cursor-pointer"
@@ -973,7 +1030,9 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
 
       {/* Mahogany & Obsidian Outer Tabletop Frame with Brushed Gold Trim */}
       <div
-        className={`relative w-full max-w-[min(88vw,560px)] aspect-square rounded-[26px] p-2.5 sm:p-3 transition-transform ${
+        className={`relative w-full ${
+          isFullscreen ? 'max-w-[min(92vw,68dvh)]' : 'max-w-[min(88vw,560px)]'
+        } aspect-square rounded-[26px] p-2.5 sm:p-3 transition-transform ${
           captureFlash ? 'scale-[1.012]' : ''
         }`}
         style={{

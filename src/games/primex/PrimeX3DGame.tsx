@@ -348,7 +348,8 @@ interface HudSnapshot {
   teamSize: PrimeXTeamSize;
 }
 
-const RIG_POOL_SIZE = 18;
+const RIG_POOL_SIZE = 16;
+const MOBILE_RIG_POOL_SIZE = 10;
 const QUICK_CHATS = ['Push together!', 'I need a Medkit!', 'Enemy spotted!', 'Nice shot!', 'Wait for Zone!'];
 
 export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
@@ -800,10 +801,15 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     scene.add(petRig.root);
 
     const ballVel = new THREE.Vector3(0, 0, 0);
+    const scratchA = new THREE.Vector3();
+    const scratchB = new THREE.Vector3();
 
-    // === MOBILE 18-RIG LOD POOL ===
+    // === MOBILE 10-RIG / DESKTOP 16-RIG LOD POOL (all 50 combatants simulated in logic) ===
+    const isMobileViewport =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || navigator.maxTouchPoints > 0);
     const botTotal = isLoneWolf ? 1 : isClash ? 7 : isTraining ? 11 : 49;
-    const rigPoolSize = Math.min(RIG_POOL_SIZE, botTotal);
+    const rigPoolSize = Math.min(isMobileViewport ? MOBILE_RIG_POOL_SIZE : RIG_POOL_SIZE, botTotal);
     const rigPool: HumanoidRig[] = [];
     for (let r = 0; r < rigPoolSize; r++) {
       const rHero = PRIMEX_HEROES[r % PRIMEX_HEROES.length];
@@ -1262,7 +1268,8 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         pz = p.destZ;
         py = groundHeightAt(mapDef.id, px, pz);
         portalCd = 2.0;
-        spawnSparks(new THREE.Vector3(px, py + 1.2, pz), p.color, 14);
+        scratchA.set(px, py + 1.2, pz);
+        spawnSparks(scratchA, p.color, 14);
         pushFeed('Teleported!');
       },
       useSlideTrack: () => {
@@ -1435,7 +1442,7 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     let lastTs = performance.now();
     let hudTick = 0;
 
-    // Pre-allocated temp vectors
+    // Pre-allocated temp vectors (reused across frames to eliminate GC spikes)
     const camTarget = new THREE.Vector3();
     const camPos = new THREE.Vector3();
     const rayDir = new THREE.Vector3();
@@ -1889,7 +1896,8 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         }
         g.mesh.position.set(g.x, g.y, g.z);
         if (g.fuse <= 0) {
-          spawnSparks(new THREE.Vector3(g.x, g.y + 0.6, g.z), '#f97316', 18);
+          scratchA.set(g.x, g.y + 0.6, g.z);
+          spawnSparks(scratchA, '#f97316', 18);
           bots.forEach((b) => {
             if (!b.alive || b.team === 'ally') return;
             const d = Math.hypot(b.x - g.x, b.z - g.z);
@@ -2050,11 +2058,9 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
             const bWep = getWeaponById(b.weaponId);
             const rawDmg = Math.round(bWep.damage * 0.42);
             if (b.rigIndex >= 0) {
-              spawnTracer(
-                new THREE.Vector3(b.x, b.y + 1.35, b.z),
-                new THREE.Vector3(bestTarget.x, b.y + 1.25, bestTarget.z),
-                '#f87171'
-              );
+              scratchA.set(b.x, b.y + 1.35, b.z);
+              scratchB.set(bestTarget.x, b.y + 1.25, bestTarget.z);
+              spawnTracer(scratchA, scratchB, '#f87171');
             }
             if (bestTarget.isPlayer) {
               applyPlayerDamage(rawDmg, b.name);
@@ -2183,11 +2189,13 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
           const fm = fppWeaponBuilt.flash.material as THREE.MeshBasicMaterial;
           if (inputRef.current.firing && hasActiveGun) {
             fm.opacity = 0.85;
-            fppWeaponBuilt.flashLight.intensity = 3.2;
+            if (fppWeaponBuilt.flashLight) fppWeaponBuilt.flashLight.intensity = 3.2;
             fppWeaponBuilt.flash.rotation.z += dt * 40;
           } else {
             fm.opacity = Math.max(0, fm.opacity - dt * 16);
-            fppWeaponBuilt.flashLight.intensity = Math.max(0, fppWeaponBuilt.flashLight.intensity - dt * 36);
+            if (fppWeaponBuilt.flashLight) {
+              fppWeaponBuilt.flashLight.intensity = Math.max(0, fppWeaponBuilt.flashLight.intensity - dt * 36);
+            }
           }
         }
       } else {
@@ -2298,9 +2306,9 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
 
       webgl.renderer.render(scene, camera);
 
-      // Throttled HUD snapshot update (12Hz)
+      // Throttled HUD snapshot update (~7Hz) for rock-solid 60fps
       hudTick += dt;
-      if (hudTick >= 0.085) {
+      if (hudTick >= 0.14) {
         hudTick = 0;
         const nearVeh = built.vehicles.find((v) => Math.hypot(v.x - px, v.z - pz) < 5.2);
         const nearZip = built.ziplines.some(

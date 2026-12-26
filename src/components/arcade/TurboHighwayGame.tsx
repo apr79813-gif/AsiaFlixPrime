@@ -12,6 +12,9 @@ import {
   Flame,
   Siren,
   Flag,
+  Maximize2,
+  Minimize2,
+  ArrowLeft,
 } from 'lucide-react';
 import { triggerArcadeHaptic } from '../../services/arcadeService';
 
@@ -518,8 +521,11 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
   onFinish,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<ReturnType<typeof createNitroAudio> | null>(null);
   if (!audioRef.current) audioRef.current = createNitroAudio();
+
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [trackId, setTrackId] = useState<TrackId>('city');
   const [gameMode, setGameMode] = useState<GameModeId>('circuit');
@@ -576,6 +582,46 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
   useEffect(() => {
     audioRef.current?.setMuted(muted);
   }, [muted]);
+
+  const enterImmersiveFullscreen = useCallback(() => {
+    try {
+      const el = stageRef.current || document.documentElement;
+      if (el && !document.fullscreenElement && el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {});
+      }
+      const orient = (window.screen as unknown as { orientation?: { lock?: (m: string) => Promise<void> } })?.orientation;
+      if (orient?.lock && window.innerWidth < 1024) {
+        orient.lock('landscape').catch(() => {});
+      }
+    } catch {}
+  }, []);
+
+  const exitImmersiveFullscreen = useCallback(() => {
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      const orient = (window.screen as unknown as { orientation?: { unlock?: () => void } })?.orientation;
+      if (orient?.unlock) orient.unlock();
+    } catch {}
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      exitImmersiveFullscreen();
+    } else {
+      enterImmersiveFullscreen();
+    }
+  }, [enterImmersiveFullscreen, exitImmersiveFullscreen]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      exitImmersiveFullscreen();
+    };
+  }, [exitImmersiveFullscreen]);
 
   const activeTrack = TRACKS.find((t) => t.id === trackId) || TRACKS[0];
   const minimapPath = useRef<MinimapPoint[]>([]);
@@ -800,13 +846,16 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
     setFinishSummary(null);
     setHud((prev) => ({ ...prev, bestTime, totalLaps: laps, lap: 1, position: 1, timeSec: 0 }));
     setPhase('racing');
+    if (typeof window !== 'undefined' && (window.innerWidth < 900 || navigator.maxTouchPoints > 0)) {
+      window.setTimeout(() => enterImmersiveFullscreen(), 30);
+    }
     spawnPopup(
       gameMode === 'police' ? 'ESCAPE THE SIRENS!' : gameMode === 'drift' ? 'DRIFT FOR 90S!' : 'GO! GO! GO!',
       track.accent,
       track.name.toUpperCase()
     );
     triggerArcadeHaptic(25);
-  }, [trackId, gameMode, totalLaps]);
+  }, [trackId, gameMode, totalLaps, enterImmersiveFullscreen]);
 
   // Keyboard bindings
   useEffect(() => {
@@ -847,8 +896,35 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
 
     const W = 800;
     const H = 450;
-    canvas.width = W;
-    canvas.height = H;
+    const isMobile = window.innerWidth < 900 || navigator.maxTouchPoints > 0;
+    let bufW = W;
+    let bufH = H;
+    let cachedSkyGrad: CanvasGradient | null = null;
+    let cachedSkyHorizon = -999;
+    let cachedTrackId: TrackId | null = null;
+    let cachedSunGrad: CanvasGradient | null = null;
+    let cachedSunKey = '';
+
+    const resizeCanvas = () => {
+      const parent = canvas.parentElement;
+      const cw = parent ? parent.clientWidth : window.innerWidth;
+      const ch = parent ? parent.clientHeight : window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+      const maxW = isMobile ? 960 : 1280;
+      const targetW = Math.max(320, Math.round(cw * dpr));
+      const targetH = Math.max(200, Math.round(ch * dpr));
+      const capScale = targetW > maxW ? maxW / targetW : 1;
+      bufW = Math.max(320, Math.round(targetW * capScale));
+      bufH = Math.max(200, Math.round(targetH * capScale));
+      if (canvas.width !== bufW || canvas.height !== bufH) {
+        canvas.width = bufW;
+        canvas.height = bufH;
+        cachedSkyGrad = null;
+        cachedSunGrad = null;
+      }
+    };
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
 
     let rafId = 0;
     let lastTs = performance.now();
@@ -1179,8 +1255,20 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
         }
       }
 
-      // ---- DRAW SCENE ----
+      // ---- DRAW SCENE (aspect-correct viewport fill) ----
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = track.skyTop;
+      ctx.fillRect(0, 0, bufW, bufH * 0.55);
+      ctx.fillStyle = track.groundB;
+      ctx.fillRect(0, bufH * 0.45, bufW, bufH * 0.6);
+
+      const fitScale = Math.min(bufW / W, bufH / H);
+      const offsetX = (bufW - W * fitScale) * 0.5;
+      const offsetY = (bufH - H * fitScale) * 0.5;
+
       ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(fitScale, fitScale);
       const sx = s.shake > 0 ? (Math.random() - 0.5) * s.shake * 2 : 0;
       const sy = s.shake > 0 ? (Math.random() - 0.5) * s.shake * 1.4 : 0;
       ctx.translate(sx, sy);
@@ -1195,21 +1283,29 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
 
       const horizonY = Math.round(H * 0.43 - s.currentHill * 22 + s.airY * 18);
 
-      // 1) Sky Gradient
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-      skyGrad.addColorStop(0, track.skyTop);
-      skyGrad.addColorStop(0.58, track.skyMid);
-      skyGrad.addColorStop(1, track.skyBottom);
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, W, horizonY + 12);
+      // 1) Cached Sky Gradient (rebuilt only on resize, track change, or >4px horizon shift)
+      if (!cachedSkyGrad || cachedTrackId !== track.id || Math.abs(horizonY - cachedSkyHorizon) >= 4) {
+        cachedSkyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+        cachedSkyGrad.addColorStop(0, track.skyTop);
+        cachedSkyGrad.addColorStop(0.58, track.skyMid);
+        cachedSkyGrad.addColorStop(1, track.skyBottom);
+        cachedSkyHorizon = horizonY;
+        cachedTrackId = track.id;
+      }
+      ctx.fillStyle = cachedSkyGrad;
+      ctx.fillRect(-120, -40, W + 240, horizonY + 52);
 
-      // Sun / Stadium Halo
+      // Sun / Stadium Halo (cached gradient bucketed to reduce per-frame allocations)
       const sunX = W / 2 - s.currentCurve * 65;
       const sunY = horizonY - (track.id === 'stadium' ? 92 : 34);
-      const sunGrad = ctx.createLinearGradient(sunX, sunY - 52, sunX, sunY + 52);
-      sunGrad.addColorStop(0, track.sunTop);
-      sunGrad.addColorStop(1, track.sunBottom);
-      ctx.fillStyle = sunGrad;
+      const sunKey = `${track.id}:${Math.round(sunX / 8)}:${Math.round(sunY / 6)}`;
+      if (!cachedSunGrad || cachedSunKey !== sunKey) {
+        cachedSunGrad = ctx.createLinearGradient(sunX, sunY - 52, sunX, sunY + 52);
+        cachedSunGrad.addColorStop(0, track.sunTop);
+        cachedSunGrad.addColorStop(1, track.sunBottom);
+        cachedSunKey = sunKey;
+      }
+      ctx.fillStyle = cachedSunGrad;
       ctx.beginPath();
       ctx.arc(sunX, sunY, track.id === 'stadium' ? 28 : 48, 0, Math.PI * 2);
       ctx.fill();
@@ -1611,9 +1707,9 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
 
       ctx.restore();
 
-      // Throttle React HUD state updates (~12 fps) for ultra-smooth 60fps Canvas
+      // Throttle React HUD state updates (~10 fps) for ultra-smooth 60fps Canvas
       hudAccum += dt;
-      if (hudAccum >= 0.08) {
+      if (hudAccum >= 0.1) {
         hudAccum = 0;
         const playerDot = getMinimapCoord(s.dist, track.lapLength);
         const rivalDots = s.rivals
@@ -1655,7 +1751,10 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
     };
 
     rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      window.removeEventListener('resize', resizeCanvas);
+      cancelAnimationFrame(rafId);
+    };
   }, [phase, skinPrimary, skinSecondary, finishRace]);
 
   const holdBtn = (key: 'left' | 'right' | 'drift' | 'nitro') => ({
@@ -1796,15 +1895,25 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
       )}
 
       {phase !== 'menu' && (
-        <div className="relative w-full max-w-4xl rounded-2xl overflow-hidden bg-black border border-white/15 shadow-2xl">
-          <canvas ref={canvasRef} className="w-full h-auto block aspect-[16/9] touch-none" />
+        <div
+          ref={stageRef}
+          className="fixed inset-0 z-[100200] w-screen h-[100dvh] bg-black overflow-hidden flex items-center justify-center"
+        >
+          <canvas ref={canvasRef} className="w-full h-full block touch-none" />
 
           {/* Top Racing HUD */}
           {phase === 'racing' && (
-            <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex items-start justify-between gap-2">
+            <div
+              className="pointer-events-none absolute top-0 left-0 right-0 flex items-start justify-between gap-2"
+              style={{
+                paddingTop: 'max(0.65rem, env(safe-area-inset-top))',
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }}
+            >
               {/* Left Cluster: Position / Lap / Mode Info */}
               <div className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-md border border-white/15">
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/75 border border-white/15">
                   <span className="text-lg sm:text-xl font-black text-amber-300 leading-none">
                     P{hud.position}
                     <span className="text-[11px] text-zinc-400 font-bold"> / {hud.aliveCount}</span>
@@ -1856,8 +1965,17 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={toggleFullscreen}
+                    aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                    className="p-1.5 rounded-lg bg-black/75 hover:bg-black/90 border border-white/15 text-zinc-100 cursor-pointer"
+                  >
+                    {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setMuted((m) => !m)}
-                    className="p-1.5 rounded-lg bg-black/65 hover:bg-black/85 border border-white/15 text-zinc-200 cursor-pointer"
+                    aria-label={muted ? 'Unmute Nitro audio' : 'Mute Nitro audio'}
+                    className="p-1.5 rounded-lg bg-black/75 hover:bg-black/90 border border-white/15 text-zinc-200 cursor-pointer"
                   >
                     {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                   </button>
@@ -1865,16 +1983,17 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
                     type="button"
                     onClick={() => {
                       if (simRef.current) simRef.current.running = false;
+                      exitImmersiveFullscreen();
                       setPhase('menu');
                     }}
-                    className="px-2 py-1 rounded-lg bg-black/65 hover:bg-red-600/80 border border-white/15 text-[10px] font-black text-white cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-red-600/85 border border-white/15 text-[10px] font-black text-white cursor-pointer"
                   >
-                    EXIT
+                    <ArrowLeft className="w-3 h-3" /> Exit
                   </button>
                 </div>
 
                 {/* Speedometer & Nitro Bar */}
-                <div className="px-3 py-1.5 rounded-xl bg-black/70 backdrop-blur-md border border-white/15 text-right min-w-[106px]">
+                <div className="px-3 py-1.5 rounded-xl bg-black/80 border border-white/15 text-right min-w-[106px]">
                   <div className="text-lg sm:text-xl font-black text-white leading-none tabular-nums">
                     {hud.speedKmh} <span className="text-[10px] text-cyan-300 font-bold">KM/H</span>
                   </div>
@@ -1906,37 +2025,44 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
             </div>
           )}
 
-          {/* On-Screen Touch / Click Controls */}
+          {/* On-Screen Ergonomic Corner Touch / Click Controls */}
           {phase === 'racing' && (
-            <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-end justify-between pointer-events-none">
-              <div className="flex items-center gap-2 pointer-events-auto">
+            <div
+              className="absolute bottom-0 left-0 right-0 flex items-end justify-between pointer-events-none"
+              style={{
+                paddingBottom: 'max(0.85rem, env(safe-area-inset-bottom))',
+                paddingLeft: 'max(0.85rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.85rem, env(safe-area-inset-right))',
+              }}
+            >
+              <div className="flex items-center gap-2.5 pointer-events-auto">
                 <button
                   type="button"
                   {...holdBtn('left')}
-                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-black/55 active:bg-cyan-500/70 border border-white/20 text-white font-black text-xl backdrop-blur-sm cursor-pointer touch-none"
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-black/65 active:bg-cyan-500/80 border border-white/25 text-white font-black text-xl cursor-pointer touch-none"
                 >
                   ◀
                 </button>
                 <button
                   type="button"
                   {...holdBtn('right')}
-                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-black/55 active:bg-cyan-500/70 border border-white/20 text-white font-black text-xl backdrop-blur-sm cursor-pointer touch-none"
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-black/65 active:bg-cyan-500/80 border border-white/25 text-white font-black text-xl cursor-pointer touch-none"
                 >
                   ▶
                 </button>
               </div>
-              <div className="flex items-center gap-2 pointer-events-auto">
+              <div className="flex items-center gap-2.5 pointer-events-auto">
                 <button
                   type="button"
                   {...holdBtn('drift')}
-                  className="px-3.5 h-12 sm:h-14 rounded-2xl bg-amber-500/75 active:bg-amber-400 border border-amber-200/40 text-black font-black text-xs sm:text-sm backdrop-blur-sm cursor-pointer touch-none"
+                  className="px-4 h-14 sm:h-16 rounded-2xl bg-amber-500/85 active:bg-amber-400 border border-amber-200/50 text-black font-black text-xs sm:text-sm cursor-pointer touch-none"
                 >
                   DRIFT
                 </button>
                 <button
                   type="button"
                   {...holdBtn('nitro')}
-                  className="px-3.5 h-12 sm:h-14 rounded-2xl bg-cyan-500/80 active:bg-cyan-300 border border-cyan-100/40 text-black font-black text-xs sm:text-sm flex items-center gap-1 backdrop-blur-sm cursor-pointer touch-none"
+                  className="px-4 h-14 sm:h-16 rounded-2xl bg-cyan-500/90 active:bg-cyan-300 border border-cyan-100/50 text-black font-black text-xs sm:text-sm flex items-center gap-1 cursor-pointer touch-none"
                 >
                   <Zap className="w-4 h-4 fill-black" />
                   <span>NITRO</span>
@@ -1969,7 +2095,10 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPhase('menu')}
+                  onClick={() => {
+                    exitImmersiveFullscreen();
+                    setPhase('menu');
+                  }}
                   className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-black text-sm border border-white/15 cursor-pointer"
                 >
                   TRACKS / MODES

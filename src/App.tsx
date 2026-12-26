@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { canStartAudioContext } from './services/audioGestureGate';
 import { sanitizeTrailerUrl } from './services/trailerService';
@@ -25,15 +25,11 @@ import { FilterBar } from './components/FilterBar';
 import { DramaRow } from './components/DramaRow';
 import { DramaCard } from './components/DramaCard';
 import { SmartImage } from './components/SmartImage';
-import { DramaDetailModal } from './components/DramaDetailModal';
 import { WatchlistDrawer } from './components/WatchlistDrawer';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { RequestDramaModal } from './components/RequestDramaModal';
 import { SupportDeskModal } from './components/SupportDeskModal';
-import { ArcadeHubModal } from './components/ArcadeHubModal';
-import { AdminStudioModal } from './components/AdminStudioModal';
-import { ClipsFeedModal } from './components/ClipsFeedModal';
-import { UserProfileModal, VIP_PROFILE_UPDATED_EVENT, loadVipProfile, saveVipProfile, clearVipProfile } from './components/UserProfileModal';
+import { VIP_PROFILE_UPDATED_EVENT, loadVipProfile, saveVipProfile, clearVipProfile } from './components/UserProfileModal';
 import { PolicySafetySection } from './components/PolicySafetySection';
 import { Footer } from './components/Footer';
 import { LiveToastNotification } from './components/LiveToastNotification';
@@ -42,8 +38,15 @@ import { FloatingPopupAd } from './components/FloatingPopupAd';
 import { AppNavigationDrawer } from './components/AppNavigationDrawer';
 import { AppHomeFeed } from './components/AppHomeFeed';
 import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
-import { AsiaFlixMusicModal } from './components/AsiaFlixMusicModal';
-import { AsiaFlixAiChatModal, NovaBoyAvatar } from './components/AsiaFlixAiChatModal';
+import { NovaBoyAvatar } from './components/AsiaFlixAiChatModal';
+
+const LazyDramaDetailModal = React.lazy(() => import('./components/DramaDetailModal').then((m) => ({ default: m.DramaDetailModal })));
+const LazyArcadeHubModal = React.lazy(() => import('./components/ArcadeHubModal').then((m) => ({ default: m.ArcadeHubModal })));
+const LazyAdminStudioModal = React.lazy(() => import('./components/AdminStudioModal').then((m) => ({ default: m.AdminStudioModal })));
+const LazyClipsFeedModal = React.lazy(() => import('./components/ClipsFeedModal').then((m) => ({ default: m.ClipsFeedModal })));
+const LazyUserProfileModal = React.lazy(() => import('./components/UserProfileModal').then((m) => ({ default: m.UserProfileModal })));
+const LazyAsiaFlixMusicModal = React.lazy(() => import('./components/AsiaFlixMusicModal').then((m) => ({ default: m.AsiaFlixMusicModal })));
+const LazyAsiaFlixAiChatModal = React.lazy(() => import('./components/AsiaFlixAiChatModal').then((m) => ({ default: m.AsiaFlixAiChatModal })));
 import { AppRequiredGate } from './components/AppRequiredGate';
 import { APP_LANGUAGES, useAppTranslation } from './services/i18nEngine';
 import { isUnder18User } from './services/ageRatingHelper';
@@ -1168,7 +1171,7 @@ function AppContent() {
     ) {
       return saved;
     }
-    return 'snow';
+    return typeof window !== 'undefined' && window.innerWidth < 768 ? 'off' : 'snow';
   });
 
   useEffect(() => {
@@ -8208,7 +8211,8 @@ function AppContent() {
       )}
 
       {(isInstalledApp || allowInAppWebPlayer) && selectedDrama && (
-        <DramaDetailModal
+        <Suspense fallback={null}>
+          <LazyDramaDetailModal
             drama={selectedDrama}
             allDramas={dramas}
             onSelectDrama={(nextDrama) => handleOpenDrama(nextDrama)}
@@ -8274,6 +8278,7 @@ function AppContent() {
                 : undefined
             }
           />
+        </Suspense>
       )}
 
       {!isInstallRoute && (!isInstalledApp || !selectedDrama || isMiniPlayer) && (
@@ -9634,17 +9639,22 @@ function AppContent() {
       />
 
       {/* 6. Arcade Hub Modal */}
-      <ArcadeHubModal
-        isOpen={isArcadeOpen}
-        onClose={() => setIsArcadeOpen(false)}
-        dramas={dramas}
-        onSelectDrama={handleOpenDrama}
-      />
+      {isArcadeOpen && (
+        <Suspense fallback={null}>
+          <LazyArcadeHubModal
+            isOpen={isArcadeOpen}
+            onClose={() => setIsArcadeOpen(false)}
+            dramas={dramas}
+            onSelectDrama={handleOpenDrama}
+          />
+        </Suspense>
+      )}
 
       {/* 7. Admin / Partner Studio Modal */}
       {isAdminOpen && (
-        <AdminStudioModal
-          isOpen={isAdminOpen}
+        <Suspense fallback={null}>
+          <LazyAdminStudioModal
+            isOpen={isAdminOpen}
           onClose={() => setIsAdminOpen(false)}
           onForceSync={syncCatalogAndNotifs}
           onAddDrama={handleAddDrama}
@@ -9676,7 +9686,8 @@ function AppContent() {
             setIsAdminOpen(false);
             setAdminPhonePreview(true);
           }}
-        />
+          />
+        </Suspense>
       )}
 
       {/* 8. Instant Search Popup Modal */}
@@ -10274,36 +10285,42 @@ function AppContent() {
       )}
 
       {/* 15. NETFLIX-STYLE VERTICAL SHORT CLIPS FEED (INSTALLED APP EXCLUSIVE) */}
-      <ClipsFeedModal
-        isOpen={isInstalledApp && isClipsOpen}
-        onClose={() => {
-          setIsClipsOpen(false);
-          setInitialClipId(null);
-          if (activeAppTab === 'clips') setActiveAppTab('home');
-        }}
-        dramas={dramas}
-        onOpenDramaEpisode={(drama, epNum, track, startTime) => {
-          handleOpenDrama(drama, epNum);
-          setDeepLinkTrack(track);
-          setDeepLinkTime(startTime && startTime > 0 ? startTime : null);
-        }}
-        onToggleWatchlist={handleToggleWatchlist}
-        isWatchlisted={(dramaId) => isDramaWatchlisted(dramaId)}
-        preferredAudio={vipProfile?.defaultAudio}
-        initialClipId={initialClipId}
-        customLogoUrl={customLogoUrl}
-        isAdminAuthenticated={effectiveAdminUi}
-        canBypassCaptureProtection={isAdminAuthenticated}
-        isInstalledApp={isInstalledApp}
-        onRequestInstallApp={() => {
-          if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
-        }}
-        showAdminClipCount={effectiveAdminUi}
-      />
+      {isInstalledApp && isClipsOpen && (
+        <Suspense fallback={null}>
+          <LazyClipsFeedModal
+            isOpen={isInstalledApp && isClipsOpen}
+            onClose={() => {
+              setIsClipsOpen(false);
+              setInitialClipId(null);
+              if (activeAppTab === 'clips') setActiveAppTab('home');
+            }}
+            dramas={dramas}
+            onOpenDramaEpisode={(drama, epNum, track, startTime) => {
+              handleOpenDrama(drama, epNum);
+              setDeepLinkTrack(track);
+              setDeepLinkTime(startTime && startTime > 0 ? startTime : null);
+            }}
+            onToggleWatchlist={handleToggleWatchlist}
+            isWatchlisted={(dramaId) => isDramaWatchlisted(dramaId)}
+            preferredAudio={vipProfile?.defaultAudio}
+            initialClipId={initialClipId}
+            customLogoUrl={customLogoUrl}
+            isAdminAuthenticated={effectiveAdminUi}
+            canBypassCaptureProtection={isAdminAuthenticated}
+            isInstalledApp={isInstalledApp}
+            onRequestInstallApp={() => {
+              if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+            }}
+            showAdminClipCount={effectiveAdminUi}
+          />
+        </Suspense>
+      )}
 
       {/* 16. APP-ONLY VIP USER PROFILE HUB & FIRST-TIME PROFILE GATE */}
-      <UserProfileModal
-        isOpen={isInstalledApp && (isProfileModalOpen || isFirstTimeProfileGateOpen)}
+      {isInstalledApp && (isProfileModalOpen || isFirstTimeProfileGateOpen) && (
+        <Suspense fallback={null}>
+          <LazyUserProfileModal
+            isOpen={isInstalledApp && (isProfileModalOpen || isFirstTimeProfileGateOpen)}
         onClose={() => {
           if (isInstalledApp && !vipProfile) return;
           setIsProfileModalOpen(false);
@@ -10364,8 +10381,10 @@ function AppContent() {
         onOpenAppUpdate={isInstalledApp ? handleOpenAppUpdateModal : undefined}
         hasAppUpdate={isInstalledApp ? hasAppUpdate : false}
         appVersion={installedAppVersion}
-        socialLinks={socialLinks}
-      />
+            socialLinks={socialLinks}
+          />
+        </Suspense>
+      )}
 
       {/* 17. ASIAFLIX USE — WEBSITE & APP GUIDE MODAL */}
       <AsiaFlixUseModal
@@ -10383,27 +10402,31 @@ function AppContent() {
       />
 
       {/* 17B. ASIAFLIX MUSIC — DEDICATED OST & KINETIC LYRIC VIDEO STUDIO */}
-      <AsiaFlixMusicModal
-        isOpen={isInstalledApp && isMusicOpen}
-        onClose={() => {
-          setIsMusicOpen(false);
-          setInitialMusicVideo(null);
-        }}
-        dramas={dramas}
-        initialMusicVideo={initialMusicVideo}
-        onOpenDrama={(d) => {
-          setIsMusicOpen(false);
-          setInitialMusicVideo(null);
-          handleOpenDrama(d);
-        }}
-        customLogoUrl={customLogoUrl}
-        isInstalledApp={isInstalledApp}
-        isAdminAuthenticated={effectiveAdminUi}
-        canBypassCaptureProtection={isAdminAuthenticated}
-        onRequestInstallApp={() => {
-          if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
-        }}
-      />
+      {isInstalledApp && isMusicOpen && (
+        <Suspense fallback={null}>
+          <LazyAsiaFlixMusicModal
+            isOpen={isInstalledApp && isMusicOpen}
+            onClose={() => {
+              setIsMusicOpen(false);
+              setInitialMusicVideo(null);
+            }}
+            dramas={dramas}
+            initialMusicVideo={initialMusicVideo}
+            onOpenDrama={(d) => {
+              setIsMusicOpen(false);
+              setInitialMusicVideo(null);
+              handleOpenDrama(d);
+            }}
+            customLogoUrl={customLogoUrl}
+            isInstalledApp={isInstalledApp}
+            isAdminAuthenticated={effectiveAdminUi}
+            canBypassCaptureProtection={isAdminAuthenticated}
+            onRequestInstallApp={() => {
+              if (isAppInstallEnabled()) setIsAppDownloadModalOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* 17C. GLOBAL NATIVE BOTTOM NAV FOR INSTALLED APP (1-Tap Switching Across Every Screen & Modal) */}
       {shouldShowInstalledBottomNav && !(showAppSplash && !isInstallPage) && (
@@ -10476,12 +10499,16 @@ function AppContent() {
         })()}
 
       {/* 17E. ASIAFLIX NOVA — PERSONAL AI CHAT COMPANION MODAL */}
-      <AsiaFlixAiChatModal
-        isOpen={isInstalledApp && isAiChatOpen}
-        onClose={() => setIsAiChatOpen(false)}
-        vipProfile={vipProfile}
-        dramas={dramas}
-      />
+      {isInstalledApp && isAiChatOpen && (
+        <Suspense fallback={null}>
+          <LazyAsiaFlixAiChatModal
+            isOpen={isInstalledApp && isAiChatOpen}
+            onClose={() => setIsAiChatOpen(false)}
+            vipProfile={vipProfile}
+            dramas={dramas}
+          />
+        </Suspense>
+      )}
 
       {/* 18. TRIPLE-TAP ADMIN VIEW MODE SWITCHER (ADMIN VS NORMAL USER PREVIEW) */}
       {isAdminModeSwitcherOpen && isAdminAuthenticated && typeof document !== 'undefined' && createPortal(

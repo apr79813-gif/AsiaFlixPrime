@@ -167,22 +167,29 @@ export function createPrimeXWebGL(
   maxAnisotropy: number;
   dispose: () => void;
 } {
+  const isMobile =
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 900 || navigator.maxTouchPoints > 0);
   const renderer = new THREE.WebGLRenderer({
-    antialias: preset !== 'Low',
+    antialias: !isMobile && preset !== 'Low',
     powerPreference: 'high-performance',
     alpha: false,
   });
   const isSoftwareGl = detectSoftwareGl(renderer.getContext());
-  const dprCap = isSoftwareGl ? 1 : preset === 'Ultra' ? 2 : preset === 'High' ? 1.5 : preset === 'Medium' ? 1.25 : 1;
+  const dprCap = isSoftwareGl || isMobile
+    ? 1.0
+    : preset === 'Ultra' || preset === 'High'
+    ? 1.25
+    : 1.0;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
   renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
 
-  const enableShadows = !isSoftwareGl && (preset === 'High' || preset === 'Ultra');
+  const enableShadows = !isSoftwareGl && !isMobile && (preset === 'High' || preset === 'Ultra');
   renderer.shadowMap.enabled = enableShadows;
-  renderer.shadowMap.type = enableShadows ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+  renderer.shadowMap.type = THREE.BasicShadowMap;
 
   container.innerHTML = '';
   renderer.domElement.style.display = 'block';
@@ -404,7 +411,7 @@ export interface HumanoidRig {
   rightLeg: THREE.Group;
   muzzlePoint: THREE.Object3D;
   muzzleFlash: THREE.Mesh;
-  muzzleLight: THREE.PointLight;
+  muzzleLight?: THREE.PointLight;
   parachuteGroup: THREE.Group;
   auraRing: THREE.Mesh;
   phase: number;
@@ -420,7 +427,7 @@ function buildWeaponMesh(
   skinId: string | undefined,
   evoLevel: number,
   textures: PrimeXTexturePack
-): { group: THREE.Group; muzzle: THREE.Object3D; flash: THREE.Mesh; flashLight: THREE.PointLight } {
+): { group: THREE.Group; muzzle: THREE.Object3D; flash: THREE.Mesh; flashLight?: THREE.PointLight } {
   const group = new THREE.Group();
   const skin = weapon.skins.find((s) => s.id === skinId) || weapon.skins[0];
   const bodyMat = new THREE.MeshStandardMaterial({
@@ -560,11 +567,8 @@ function buildWeaponMesh(
   flash.scale.set(0.85, 0.85, 2.0);
   group.add(flash);
 
-  const flashLight = new THREE.PointLight('#ffd27d', 0, 7);
-  flashLight.position.copy(muzzle.position);
-  group.add(flashLight);
-
-  return { group, muzzle, flash, flashLight };
+  // Zero per-weapon PointLights for rock-solid 60fps on mobile; rely on emissive muzzle flash mesh
+  return { group, muzzle, flash, flashLight: undefined };
 }
 
 /** Foreground weapon viewmodel for FPP tactical camera */
@@ -573,7 +577,7 @@ export function buildFppWeaponViewModel(
   skinId: string | undefined,
   evoLevel: number,
   textures: PrimeXTexturePack
-): { group: THREE.Group; muzzle: THREE.Object3D; flash: THREE.Mesh; flashLight: THREE.PointLight } {
+): { group: THREE.Group; muzzle: THREE.Object3D; flash: THREE.Mesh; flashLight?: THREE.PointLight } {
   return buildWeaponMesh(weapon, skinId, evoLevel, textures);
 }
 
@@ -787,11 +791,11 @@ export function buildHumanoidRig(
         const flashMat = rig.muzzleFlash.material as THREE.MeshBasicMaterial;
         if (opts.firing && gunUp && weapon.class !== 'MELEE') {
           flashMat.opacity = 0.92;
-          rig.muzzleLight.intensity = 4.5;
+          if (rig.muzzleLight) rig.muzzleLight.intensity = 4.5;
           rig.muzzleFlash.rotation.z += dt * 42;
         } else {
           flashMat.opacity = Math.max(0, flashMat.opacity - dt * 16);
-          rig.muzzleLight.intensity = Math.max(0, rig.muzzleLight.intensity - dt * 40);
+          if (rig.muzzleLight) rig.muzzleLight.intensity = Math.max(0, rig.muzzleLight.intensity - dt * 40);
         }
 
         rig.parachuteGroup.visible = opts.gliding;
@@ -1335,11 +1339,11 @@ export function buildHumanoidRig(
       const flashMat = rig.muzzleFlash.material as THREE.MeshBasicMaterial;
       if (opts.firing && gunUp && weapon.class !== 'MELEE') {
         flashMat.opacity = 0.92;
-        rig.muzzleLight.intensity = 4.5;
+        if (rig.muzzleLight) rig.muzzleLight.intensity = 4.5;
         rig.muzzleFlash.rotation.z += dt * 42;
       } else {
         flashMat.opacity = Math.max(0, flashMat.opacity - dt * 16);
-        rig.muzzleLight.intensity = Math.max(0, rig.muzzleLight.intensity - dt * 40);
+        if (rig.muzzleLight) rig.muzzleLight.intensity = Math.max(0, rig.muzzleLight.intensity - dt * 40);
       }
 
       rig.parachuteGroup.visible = opts.gliding;
@@ -1975,9 +1979,12 @@ export function buildMapScene(
   group.add(hemi);
   const sun = new THREE.DirectionalLight(id === 'prime_nextera' ? '#bae6fd' : '#fff7e6', id === 'prime_nextera' ? 1.9 : 2.65);
   sun.position.set(-95, 92, 68);
-  sun.castShadow = !isSoftwareGl;
-  if (!isSoftwareGl) {
-    sun.shadow.mapSize.set(1024, 1024);
+  const isTouchDevice =
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 900 || navigator.maxTouchPoints > 0);
+  sun.castShadow = !isSoftwareGl && !isTouchDevice;
+  if (!isSoftwareGl && !isTouchDevice) {
+    sun.shadow.mapSize.set(512, 512);
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = 360;
     sun.shadow.camera.left = -135;

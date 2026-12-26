@@ -204,10 +204,10 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
             e.stopPropagation();
             onToggleWatchlist(drama);
           }}
-          className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors cursor-pointer ${
+          className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
             isWatchlisted
               ? 'bg-amber-400 text-black border-amber-200'
-              : 'bg-black/60 text-white border-white/20 hover:bg-[#e50914]'
+              : 'bg-black/75 text-white border-white/20 hover:bg-[#e50914]'
           }`}
           aria-label={isWatchlisted ? 'Remove from watchlist' : 'Add to watchlist'}
         >
@@ -226,7 +226,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
               <span>{isMovieContent(drama) ? 'Full Movie' : `Ep ${watchTs.ep}`}</span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-amber-300 text-[9.5px] sm:text-[10px] font-bold shrink-0">
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/80 border border-white/15 text-amber-300 text-[9.5px] sm:text-[10px] font-bold shrink-0">
               <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
               <span>{formatLiveRatingNumber(liveMeta?.rating, drama.rating)}</span>
             </span>
@@ -301,7 +301,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
   if (uniqueList.length === 0) return null;
 
   return (
-    <section id={id} className="space-y-3 px-3 sm:px-6 max-w-[1440px] mx-auto w-full">
+    <section id={id} className="afp-cv-row space-y-3 px-3 sm:px-6 max-w-[1440px] mx-auto w-full">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-1 h-5 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0 shadow-[0_0_10px_rgba(255,30,86,0.5)]" />
@@ -764,7 +764,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             )}
           </span>
           {isUserBirthdayToday && (
-            <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
+            <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs drop-shadow">
               🎈
             </span>
           )}
@@ -901,7 +901,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 className="h-7 sm:h-9 w-auto object-contain select-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] shrink-0 opacity-100"
               />
               {isUserBirthdayToday && (
-                <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
+                <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs drop-shadow">
                   🎈
                 </span>
               )}
@@ -959,17 +959,15 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   {/* Animated Aurora Accents */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl animate-pulse"
+                    className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl"
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -bottom-24 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl animate-pulse"
-                    style={{ animationDelay: '1.2s' }}
+                    className="pointer-events-none absolute -bottom-24 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl"
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-20 -right-20 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl animate-pulse"
-                    style={{ animationDelay: '2.4s' }}
+                    className="pointer-events-none absolute -top-20 -right-20 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl"
                   />
                   {/* Manga halftone dot grid + diagonal lines */}
                   <div
@@ -1025,6 +1023,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                             spotAnime.poster
                           }
                           alt={spotAnime.title}
+                          loading="lazy"
+                          decoding="async"
                           className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-[#070812] via-[#070812]/55 to-black/20" />
@@ -1121,6 +1121,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                                 alt={item.title}
                                 className="w-10 h-14 rounded-lg object-cover shrink-0 bg-zinc-900"
                                 loading="lazy"
+                                decoding="async"
                               />
                               <div className="min-w-0 flex-1">
                                 <p className="text-[11px] font-black text-white line-clamp-2 leading-tight">
@@ -1759,17 +1760,15 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 {/* Animated Aurora Glow Accents */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl animate-pulse"
+                  className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-28 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl animate-pulse"
-                  style={{ animationDelay: '1.4s' }}
+                  className="pointer-events-none absolute -bottom-28 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -top-20 -right-24 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl animate-pulse"
-                  style={{ animationDelay: '2.6s' }}
+                  className="pointer-events-none absolute -top-20 -right-24 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl"
                 />
                 {/* Manga Halftone + Diagonal Speed Lines */}
                 <div
@@ -1824,6 +1823,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       alt={spotAnime.title}
                       className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
                       loading="lazy"
+                      decoding="async"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#070812] via-[#070812]/55 to-black/20" />
                     <div className="absolute inset-0 bg-gradient-to-r from-[#070812]/95 via-[#070812]/40 to-transparent" />
@@ -1947,6 +1947,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                                 alt={d.title}
                                 className="w-full h-full object-cover"
                                 loading="lazy"
+                                decoding="async"
                               />
                               {dAge.is18Plus && (
                                 <span className="absolute bottom-0.5 right-0.5 px-1 py-0.5 rounded bg-[#e50914] text-white text-[7.5px] font-black leading-none">
@@ -2035,13 +2036,14 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                               alt={d.title}
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                               loading="lazy"
+                              decoding="async"
                             />
                             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0a0b16] via-transparent to-black/25" />
-                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-cyan-300/35 text-cyan-200 text-[8.5px] font-black tracking-wide uppercase">
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-cyan-300/35 text-cyan-200 text-[8.5px] font-black tracking-wide uppercase">
                               {cardAudioPill}
                             </span>
                             <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-amber-300 text-[9px] font-bold shrink-0">
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/80 border border-white/15 text-amber-300 text-[9px] font-bold shrink-0">
                                 <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                                 {formatLiveRatingNumber(undefined, d.rating)}
                               </span>

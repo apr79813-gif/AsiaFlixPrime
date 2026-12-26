@@ -499,3 +499,21 @@
 .animate-festival-sheen {
   animation: festivalSheen 6.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
+
+/* 60fps off-screen row virtualization for horizontal catalog shelves */
+.afp-cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+
+/* Tone down heavy stacked backdrop-filter blur radii on mobile sticky bars for smoother scrolling */
+@media (max-width: 767px) {
+  .glass-surface,
+  .glass-card,
+  .backdrop-blur-2xl,
+  .backdrop-blur-xl {
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+  }
+}
+

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
   PrimeXHeroDef,
   PrimeXMapDef,
@@ -12,6 +14,103 @@ import {
 } from './primeXCatalog';
 import { PrimeXTexturePack, createHumanFaceTexture } from './primeXTextures';
 import type { PrimeXGraphicsPreset } from '../../services/arcadeService';
+
+export interface LoadedSoldierTemplate {
+  url: string;
+  scene: THREE.Group;
+  animations: THREE.AnimationClip[];
+  clips: {
+    idle?: THREE.AnimationClip;
+    walk?: THREE.AnimationClip;
+    run?: THREE.AnimationClip;
+    jump?: THREE.AnimationClip;
+    crouch?: THREE.AnimationClip;
+  };
+  height: number;
+  scaleFactor: number;
+  minYOffset: number;
+}
+
+const SOLDIER_MODEL_URLS = [
+  '/models/soldier.glb',
+  '/models/soldier_2.glb',
+  '/models/soldier_3.glb',
+  '/models/soldier_4.glb',
+];
+
+let cachedSoldierTemplates: LoadedSoldierTemplate[] = [];
+let soldierPreloadPromise: Promise<LoadedSoldierTemplate[]> | null = null;
+
+function mapSoldierClips(animations: THREE.AnimationClip[]): LoadedSoldierTemplate['clips'] {
+  const find = (re: RegExp) => animations.find((a) => re.test(a.name));
+  return {
+    idle: find(/idle|stand|breath/i),
+    walk: find(/walk|jog/i),
+    run: find(/run|sprint/i),
+    jump: find(/jump|fall|air/i),
+    crouch: find(/crouch|kneel/i),
+  };
+}
+
+/**
+ * Loads real rigged 3D human `.glb` models from `/models/` ONCE and caches them in memory.
+ * Silently ignores missing files (404 or SPA HTML fallback) so procedural fallback kicks in cleanly.
+ */
+export function preloadPrimeXSoldierModels(): Promise<LoadedSoldierTemplate[]> {
+  if (soldierPreloadPromise) return soldierPreloadPromise;
+
+  soldierPreloadPromise = (async () => {
+    const loader = new GLTFLoader();
+    const loaded: LoadedSoldierTemplate[] = [];
+
+    for (const url of SOLDIER_MODEL_URLS) {
+      try {
+        const res = await fetch(url, { method: 'GET' });
+        if (!res.ok) continue;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        // Vite/SPA fallback returns index.html with 200 OK for missing assets — ignore cleanly!
+        if (ct.includes('text/html') || ct.includes('text/plain')) continue;
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength < 12) continue;
+        // Verify glTF binary magic header "glTF" (0x46546C67)
+        const magic = new DataView(buf).getUint32(0, true);
+        if (magic !== 0x46546c67) continue;
+
+        const gltf = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>(
+          (resolve, reject) => {
+            loader.parse(buf, '/models/', resolve, reject);
+          }
+        );
+
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const rawHeight = Math.max(0.01, box.max.y - box.min.y);
+        const scaleFactor = 1.78 / rawHeight;
+        const minYOffset = -box.min.y * scaleFactor;
+
+        loaded.push({
+          url,
+          scene: gltf.scene,
+          animations: gltf.animations || [],
+          clips: mapSoldierClips(gltf.animations || []),
+          height: 1.78,
+          scaleFactor,
+          minYOffset,
+        });
+      } catch {
+        // Ignore missing/invalid optional GLB files cleanly
+      }
+    }
+
+    cachedSoldierTemplates = loaded;
+    return loaded;
+  })();
+
+  return soldierPreloadPromise;
+}
+
+export function getLoadedSoldierCount(): number {
+  return cachedSoldierTemplates.length;
+}
 
 export function getDaytimeFogHex(mapId: PrimeXMapId, fallbackFogHex: string): { hex: string; density: number } {
   const id = normalizeMapId(mapId);
@@ -468,18 +567,239 @@ function buildWeaponMesh(
   return { group, muzzle, flash, flashLight };
 }
 
-/** Realistic sculpted humanoid using CapsuleGeometry, SphereGeometry, CylinderGeometry & LatheGeometry — ZERO raw BoxGeometry body parts */
+/** Foreground weapon viewmodel for FPP tactical camera */
+export function buildFppWeaponViewModel(
+  weapon: PrimeXWeaponDef,
+  skinId: string | undefined,
+  evoLevel: number,
+  textures: PrimeXTexturePack
+): { group: THREE.Group; muzzle: THREE.Object3D; flash: THREE.Mesh; flashLight: THREE.PointLight } {
+  return buildWeaponMesh(weapon, skinId, evoLevel, textures);
+}
+
+/** Realistic rigged .glb human soldier (when cached in /models/) with graceful procedural fallback */
 export function buildHumanoidRig(
   hero: PrimeXHeroDef,
   equippedVault: Record<Exclude<PrimeXVaultSlot, 'bundle'>, string>,
   weapon: PrimeXWeaponDef,
   weaponSkinId: string | undefined,
   evoLevel: number,
-  textures: PrimeXTexturePack
+  textures: PrimeXTexturePack,
+  templateIndex = 0
 ): HumanoidRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
+
+  const pc = getVaultItemById(equippedVault.parachute);
+
+  // Soft Ground Contact Shadow (shared for GLB & procedural)
+  const makeGroundAccessories = () => {
+    const shadowDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.25, 1.25),
+      new THREE.MeshBasicMaterial({ map: textures.contactShadowMap, transparent: true, depthWrite: false, opacity: 0.68 })
+    );
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.018;
+    root.add(shadowDisc);
+
+    const auraRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.52, 36),
+      new THREE.MeshBasicMaterial({
+        color: hero.accentHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: evoLevel >= 3 ? 0.58 : 0.24,
+        depthWrite: false,
+      })
+    );
+    auraRing.rotation.x = -Math.PI / 2;
+    auraRing.position.y = 0.025;
+    root.add(auraRing);
+
+    const parachuteGroup = new THREE.Group();
+    parachuteGroup.position.y = 2.65;
+    parachuteGroup.visible = false;
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: pc.primaryHex,
+      roughness: 0.52,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+    });
+    const canopy = new THREE.Mesh(
+      new THREE.SphereGeometry(2.35, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.45),
+      canopyMat
+    );
+    canopy.scale.set(1.32, 0.54, 0.86);
+    parachuteGroup.add(canopy);
+    const lineMat = new THREE.LineBasicMaterial({ color: '#e2e8f0' });
+    [
+      [-2.0, -0.35], [2.0, -0.35], [-1.2, 0.35], [1.2, 0.35],
+    ].forEach(([lx, lz]) => {
+      const pts = [new THREE.Vector3(lx, 0.15, lz), new THREE.Vector3(lx * 0.12, -1.2, 0)];
+      parachuteGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat));
+    });
+    root.add(parachuteGroup);
+    return { auraRing, parachuteGroup };
+  };
+
+  // === REAL MIXAMO / GLB HUMAN SOLDIER ENGINE ===
+  if (cachedSoldierTemplates.length > 0) {
+    const tpl = cachedSoldierTemplates[Math.abs(templateIndex) % cachedSoldierTemplates.length];
+    const cloned = cloneSkeleton(tpl.scene) as THREE.Group;
+    cloned.scale.setScalar(tpl.scaleFactor);
+    cloned.position.y = tpl.minYOffset;
+    // Standard Mixamo GLBs face +Z; ensure clean shadow setup & per-instance tactical rim tinting
+    const tintColor = new THREE.Color(hero.accentHex || '#38bdf8');
+    const outfitColor = new THREE.Color(hero.secondaryHex || '#334155');
+    let rightHandBone: THREE.Object3D | null = null;
+    let headBone: THREE.Object3D | null = null;
+
+    cloned.traverse((obj) => {
+      if (!rightHandBone && /righthand|hand_r|hand\.r|r_hand/i.test(obj.name)) {
+        rightHandBone = obj;
+      }
+      if (!headBone && /head/i.test(obj.name) && !/headtop|end/i.test(obj.name)) {
+        headBone = obj;
+      }
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const applyTint = (srcMat: THREE.Material) => {
+          const m = srcMat.clone();
+          if (m instanceof THREE.MeshStandardMaterial) {
+            if (/jacket|vest|armor|body|suit|shirt|top|cloth|uniform/i.test(mesh.name + ' ' + m.name)) {
+              m.color.lerp(outfitColor, 0.22);
+              m.emissive.copy(tintColor);
+              m.emissiveIntensity = 0.08;
+            } else {
+              m.emissive.copy(tintColor);
+              m.emissiveIntensity = 0.04;
+            }
+          }
+          return m;
+        };
+        if (Array.isArray(mesh.material)) {
+          mesh.material = mesh.material.map(applyTint);
+        } else if (mesh.material) {
+          mesh.material = applyTint(mesh.material);
+        }
+      }
+    });
+
+    bodyGroup.add(cloned);
+
+    const { auraRing, parachuteGroup } = makeGroundAccessories();
+    const builtWeapon = buildWeaponMesh(weapon, weaponSkinId, evoLevel, textures);
+
+    // Attach 3D rifle directly to Mixamo/GLB right-hand bone (counter-scaling so gun stays real-world size!)
+    if (rightHandBone) {
+      const invScale = 1 / Math.max(0.001, tpl.scaleFactor);
+      builtWeapon.group.scale.setScalar(invScale);
+      builtWeapon.group.position.set(0.02 * invScale, 0.06 * invScale, 0.04 * invScale);
+      builtWeapon.group.rotation.set(Math.PI * 0.48, 0, Math.PI * 0.04);
+      (rightHandBone as THREE.Object3D).add(builtWeapon.group);
+    } else {
+      builtWeapon.group.position.set(0.28, 1.24, 0.32);
+      bodyGroup.add(builtWeapon.group);
+    }
+
+    const mixer = new THREE.AnimationMixer(cloned);
+    const actions: Partial<Record<'idle' | 'walk' | 'run' | 'jump' | 'crouch', THREE.AnimationAction>> = {};
+    (['idle', 'walk', 'run', 'jump', 'crouch'] as const).forEach((key) => {
+      const clip = tpl.clips[key];
+      if (clip) actions[key] = mixer.clipAction(clip);
+    });
+    const fallbackAction =
+      actions.idle || actions.walk || actions.run || (tpl.animations[0] ? mixer.clipAction(tpl.animations[0]) : undefined);
+    let currentAction: THREE.AnimationAction | undefined = fallbackAction;
+    if (currentAction) {
+      currentAction.reset().play();
+    }
+    let currentKey: string = actions.idle ? 'idle' : 'fallback';
+
+    const switchAnim = (targetKey: 'idle' | 'walk' | 'run' | 'jump' | 'crouch', timeScale = 1) => {
+      let next = actions[targetKey];
+      let actualKey: string = targetKey;
+      if (!next && targetKey === 'walk' && actions.run) {
+        next = actions.run;
+        timeScale = Math.min(0.75, timeScale);
+        actualKey = 'run';
+      }
+      if (!next) {
+        next = fallbackAction;
+        actualKey = 'fallback';
+      }
+      if (!next) return;
+      next.setEffectiveTimeScale(timeScale);
+      if (next !== currentAction && actualKey !== currentKey) {
+        next.reset().setEffectiveWeight(1).play();
+        if (currentAction) {
+          currentAction.crossFadeTo(next, 0.18, true);
+        }
+        currentAction = next;
+        currentKey = actualKey;
+      }
+    };
+
+    const dummyGroup = new THREE.Group();
+    const rig: HumanoidRig = {
+      root,
+      bodyGroup,
+      headGroup: (headBone as unknown as THREE.Group) || dummyGroup,
+      leftArm: dummyGroup,
+      rightArm: (rightHandBone as unknown as THREE.Group) || dummyGroup,
+      leftLeg: dummyGroup,
+      rightLeg: dummyGroup,
+      muzzlePoint: builtWeapon.muzzle,
+      muzzleFlash: builtWeapon.flash,
+      muzzleLight: builtWeapon.flashLight,
+      parachuteGroup,
+      auraRing,
+      phase: Math.random() * Math.PI * 2,
+      setArmed: (hasGun: boolean) => {
+        builtWeapon.group.visible = hasGun;
+      },
+      update: (dt, opts) => {
+        rig.phase += dt * (opts.moveSpeed > 0.3 ? 10.6 : 2.15);
+        mixer.update(Math.min(0.05, dt));
+
+        if (opts.gliding || opts.freeFall) {
+          switchAnim('jump', opts.freeFall ? 0.65 : 0.4);
+        } else if (opts.crouching) {
+          switchAnim('crouch', opts.moveSpeed > 0.3 ? 1.0 : 0.4);
+        } else if (opts.moveSpeed > 4.2) {
+          switchAnim('run', THREE.MathUtils.clamp(opts.moveSpeed / 7.8, 0.75, 1.35));
+        } else if (opts.moveSpeed > 0.3) {
+          switchAnim('walk', THREE.MathUtils.clamp(opts.moveSpeed / 3.8, 0.65, 1.15));
+        } else {
+          switchAnim('idle', 1.0);
+        }
+
+        // Subtle posture fallback if GLB lacks crouch/skydiving clips
+        const targetY = opts.crouching && !actions.crouch ? -0.32 : 0;
+        bodyGroup.position.y = THREE.MathUtils.lerp(bodyGroup.position.y, targetY, Math.min(1, dt * 10));
+        const targetPitch = opts.freeFall ? 1.05 : opts.gliding ? 0.22 : 0;
+        bodyGroup.rotation.x = THREE.MathUtils.lerp(bodyGroup.rotation.x, targetPitch, Math.min(1, dt * 8));
+
+        const gunUp = builtWeapon.group.visible;
+        const flashMat = rig.muzzleFlash.material as THREE.MeshBasicMaterial;
+        if (opts.firing && gunUp && weapon.class !== 'MELEE') {
+          flashMat.opacity = 0.92;
+          rig.muzzleLight.intensity = 4.5;
+          rig.muzzleFlash.rotation.z += dt * 42;
+        } else {
+          flashMat.opacity = Math.max(0, flashMat.opacity - dt * 16);
+          rig.muzzleLight.intensity = Math.max(0, rig.muzzleLight.intensity - dt * 40);
+        }
+
+        rig.parachuteGroup.visible = opts.gliding;
+        auraRing.rotation.z += dt * 0.4;
+      },
+    };
+    return rig;
+  }
 
   const hg = getVaultItemById(equippedVault.headgear);
   const vs = getVaultItemById(equippedVault.visor);
@@ -487,7 +807,6 @@ export function buildHumanoidRig(
   const pt = getVaultItemById(equippedVault.pants);
   const bt = getVaultItemById(equippedVault.boots);
   const bp = getVaultItemById(equippedVault.backpack);
-  const pc = getVaultItemById(equippedVault.parachute);
 
   const isDarkColor = (hex: string) => {
     const c = new THREE.Color(hex);

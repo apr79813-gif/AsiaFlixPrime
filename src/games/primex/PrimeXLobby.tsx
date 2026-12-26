@@ -66,6 +66,7 @@ import {
   buildPetRig,
   createPrimeXWebGL,
   disposeObject3D,
+  preloadPrimeXSoldierModels,
   scheduleNextFrame,
 } from './PrimeXRenderer';
 import { PrimeXSettingsModal } from './PrimeXSettingsModal';
@@ -123,6 +124,8 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
     heroRigUpdate: ((dt: number, o: { moveSpeed: number; firing: boolean; crouching: boolean; gliding: boolean }) => void) | null;
   } | null>(null);
 
+  const petRootRef = useRef<THREE.Group | null>(null);
+  const [soldierModelsVersion, setSoldierModelsVersion] = useState(0);
   const [tab, setTab] = useState<LobbyTab>('HOME');
   const [vaultSlot, setVaultSlot] = useState<PrimeXVaultSlot>('bundle');
   const [selectedWeaponId, setSelectedWeaponId] = useState<string>(profile.primeX.equippedPrimaryWeaponId || 'prime_m4a1');
@@ -160,6 +163,19 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   };
+
+  // Preload optional Mixamo / GLB real human soldier models once on Lobby mount
+  useEffect(() => {
+    let cancelled = false;
+    preloadPrimeXSoldierModels().then((loaded) => {
+      if (!cancelled && loaded.length > 0) {
+        setSoldierModelsVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Mount Three.js 3D Lobby Stage once
   useEffect(() => {
@@ -369,13 +385,16 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
       equippedWeapon,
       wSkinId,
       evoLv,
-      ctx.textures
+      ctx.textures,
+      0
     );
     ctx.heroGroup.add(rig.root);
     ctx.heroRigUpdate = rig.update;
 
     const petRig = buildPetRig(equippedPet);
     petRig.root.position.set(1.05, 0, -0.35);
+    petRig.root.visible = tab === 'PETS';
+    petRootRef.current = petRig.root;
     ctx.heroGroup.add(petRig.root);
     ctx.petUpdate = petRig.update;
 
@@ -397,7 +416,8 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
         getWeaponById('prime_m4a1'),
         'm4_std',
         1,
-        ctx.textures
+        ctx.textures,
+        idx + 1
       );
       mate.root.position.set(idx === 0 ? -1.4 : 1.55, 0, -1.25);
       mate.root.scale.setScalar(0.92);
@@ -413,7 +433,15 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
     profile.primeX.weaponEvoLevels,
     profile.squad,
     profile.friends,
+    soldierModelsVersion,
   ]);
+
+  // Show floating pet ONLY when user explicitly selects the PETS tab
+  useEffect(() => {
+    if (petRootRef.current) {
+      petRootRef.current.visible = tab === 'PETS';
+    }
+  }, [tab]);
 
   const handleSpin = (useFree: boolean) => {
     if (spinning) return;
@@ -969,9 +997,9 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
       )}
 
       {/* RIGHT FRIENDS / SQUAD & START DOCK */}
-      <aside className="absolute right-2 top-14 bottom-2 z-20 w-[166px] sm:w-[216px] flex flex-col justify-between gap-2 pointer-events-none">
+      <aside className="absolute right-2 top-12 bottom-2 z-20 w-[168px] sm:w-[216px] flex flex-col justify-end gap-1.5 pointer-events-none max-h-[calc(100%-3.5rem)] overflow-hidden">
         {/* Squad / Friends Box */}
-        <div className="bg-[#080d1b]/92 border border-white/15 rounded-xl p-2 space-y-1.5 pointer-events-auto max-h-[52%] overflow-y-auto no-scrollbar">
+        <div className="bg-[#080d1b]/92 border border-white/15 rounded-xl p-1.5 sm:p-2 space-y-1 pointer-events-auto min-h-0 flex-1 max-h-[38%] overflow-y-auto no-scrollbar">
           <div className="flex items-center justify-between text-[9.5px] font-black uppercase text-cyan-300">
             <span className="inline-flex items-center gap-1"><Users className="w-3 h-3" /> Squad ({1 + profile.squad.length}/4)</span>
             {roomCode && <span className="font-mono text-amber-300">{roomCode}</span>}
@@ -1034,7 +1062,7 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
         </div>
 
         {/* Mode / Map / Online Toggle + Golden START Button */}
-        <div className="bg-[#080d1b]/94 border border-amber-400/35 rounded-xl p-2 space-y-1.5 pointer-events-auto">
+        <div className="bg-[#080d1b]/94 border border-amber-400/35 rounded-xl p-1.5 sm:p-2 space-y-1 pointer-events-auto shrink-0">
           <div className="grid grid-cols-2 gap-1">
             <button
               type="button"
@@ -1086,7 +1114,7 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
           )}
 
           {/* 6 Selectable 420m Maps */}
-          <div className="grid grid-cols-2 gap-1 max-h-[112px] overflow-y-auto pr-0.5">
+          <div className="grid grid-cols-2 gap-1 max-h-[76px] sm:max-h-[96px] overflow-y-auto pr-0.5">
             {PRIMEX_MAPS.map((m) => {
               const active = normMapId === m.id;
               return (

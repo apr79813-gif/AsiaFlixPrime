@@ -2,11 +2,10 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import {
   Crosshair,
-  Shield,
-  Heart,
   Zap,
   Settings,
   ArrowLeft,
+  Camera,
   Car,
   RotateCw,
   Trophy,
@@ -57,6 +56,7 @@ import {
   LootKind,
   VehicleRig,
   buildAirdropCrateMesh,
+  buildFppWeaponViewModel,
   buildGlooWallMesh,
   buildHumanoidRig,
   buildMapScene,
@@ -66,6 +66,7 @@ import {
   getDaytimeFogHex,
   groundHeightAt,
   hasLineOfSight,
+  preloadPrimeXSoldierModels,
   scheduleNextFrame,
   surfaceHeightAt,
 } from './PrimeXRenderer';
@@ -100,7 +101,8 @@ type HudBtnId =
   | 'crouch'
   | 'prone'
   | 'grenade'
-  | 'freeLook';
+  | 'freeLook'
+  | 'camSwitch';
 
 interface HudBtnLayout {
   xPct: number;
@@ -109,35 +111,40 @@ interface HudBtnLayout {
   opacity: number;
 }
 
-const HUD_LAYOUT_KEY = 'primex_custom_hud_v1';
+const HUD_LAYOUT_KEY = 'primex_custom_hud_v2';
 
+// Ergonomic Free Fire Bottom-Left & Bottom-Right thumb arcs
 const DEFAULT_HUD_LAYOUT: Record<HudBtnId, HudBtnLayout> = {
-  joystick: { xPct: 14, yPct: 79, scale: 1.0, opacity: 0.9 },
-  sprint: { xPct: 14, yPct: 57, scale: 0.95, opacity: 0.9 },
-  backpack: { xPct: 6, yPct: 64, scale: 0.92, opacity: 0.9 },
-  medkit: { xPct: 6, yPct: 77, scale: 0.95, opacity: 0.92 },
-  inhaler: { xPct: 6, yPct: 89, scale: 0.88, opacity: 0.88 },
-  gloo: { xPct: 26, yPct: 86, scale: 0.95, opacity: 0.92 },
-  skill: { xPct: 26, yPct: 72, scale: 0.95, opacity: 0.94 },
-  leftFire: { xPct: 9, yPct: 44, scale: 0.92, opacity: 0.88 },
-  fire: { xPct: 86, yPct: 75, scale: 1.05, opacity: 0.94 },
-  scope: { xPct: 93, yPct: 59, scale: 0.95, opacity: 0.92 },
-  reload: { xPct: 84, yPct: 56, scale: 0.9, opacity: 0.9 },
-  jump: { xPct: 94, yPct: 76, scale: 0.94, opacity: 0.92 },
-  crouch: { xPct: 91, yPct: 89, scale: 0.92, opacity: 0.92 },
-  prone: { xPct: 81, yPct: 91, scale: 0.88, opacity: 0.9 },
-  grenade: { xPct: 74, yPct: 85, scale: 0.92, opacity: 0.9 },
-  freeLook: { xPct: 77, yPct: 48, scale: 0.88, opacity: 0.88 },
+  // Bottom-Left arc (Movement, Support, Camera)
+  joystick: { xPct: 14, yPct: 79, scale: 1.0, opacity: 0.92 },
+  sprint: { xPct: 14, yPct: 57, scale: 0.94, opacity: 0.9 },
+  camSwitch: { xPct: 24, yPct: 60, scale: 0.92, opacity: 0.92 },
+  backpack: { xPct: 5.5, yPct: 62, scale: 0.92, opacity: 0.92 },
+  medkit: { xPct: 5.5, yPct: 75, scale: 0.96, opacity: 0.94 },
+  inhaler: { xPct: 5.5, yPct: 88, scale: 0.9, opacity: 0.9 },
+  leftFire: { xPct: 8.5, yPct: 45, scale: 0.92, opacity: 0.9 },
+  skill: { xPct: 26, yPct: 74, scale: 0.96, opacity: 0.94 },
+  gloo: { xPct: 26, yPct: 88, scale: 0.96, opacity: 0.94 },
+  // Bottom-Right arc (Combat & Stance)
+  fire: { xPct: 84, yPct: 76, scale: 1.04, opacity: 0.96 },
+  scope: { xPct: 92, yPct: 58, scale: 0.96, opacity: 0.94 },
+  reload: { xPct: 81, yPct: 56, scale: 0.92, opacity: 0.92 },
+  jump: { xPct: 94.5, yPct: 72, scale: 0.94, opacity: 0.94 },
+  crouch: { xPct: 93, yPct: 86, scale: 0.94, opacity: 0.94 },
+  prone: { xPct: 82.5, yPct: 91, scale: 0.9, opacity: 0.92 },
+  grenade: { xPct: 72, yPct: 86, scale: 0.92, opacity: 0.92 },
+  freeLook: { xPct: 72, yPct: 58, scale: 0.88, opacity: 0.9 },
 };
 
 const HUD_BTN_LABELS: Record<HudBtnId, string> = {
   joystick: 'Joystick',
-  sprint: 'Sprint',
-  backpack: 'Backpack',
-  medkit: 'Medkit',
-  inhaler: 'Inhaler',
+  sprint: 'Run',
+  camSwitch: 'TPP / FPP',
+  backpack: 'Bag',
+  medkit: 'Heal',
+  inhaler: 'EP Boost',
   gloo: 'Gloo Wall',
-  skill: 'Active Skill',
+  skill: 'Skill',
   leftFire: 'Left Fire',
   fire: 'Fire',
   scope: 'Scope',
@@ -146,7 +153,7 @@ const HUD_BTN_LABELS: Record<HudBtnId, string> = {
   crouch: 'Crouch',
   prone: 'Prone',
   grenade: 'Grenade',
-  freeLook: 'Free Look',
+  freeLook: 'Look',
 };
 
 const ZONE_ROUNDS = [
@@ -301,6 +308,7 @@ interface HudSnapshot {
   reloadPct: number;
   activeSlot: 0 | 1 | 2;
   scopeLevel: 0 | 2 | 4;
+  viewMode: 'tpp' | 'fpp';
   stance: 'stand' | 'crouch' | 'prone';
   autoSprint: boolean;
   medkits: number;
@@ -437,6 +445,7 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     skipSpawn: () => void;
     ejectPlane: () => void;
     openChute: () => void;
+    toggleViewMode: () => void;
   }>({
     reload: () => {},
     jump: () => {},
@@ -470,6 +479,7 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     skipSpawn: () => {},
     ejectPlane: () => {},
     openChute: () => {},
+    toggleViewMode: () => {},
   });
 
   const [hud, setHud] = useState<HudSnapshot>({
@@ -506,6 +516,7 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     reloadPct: 0,
     activeSlot: isBR ? 2 : 0,
     scopeLevel: 0,
+    viewMode: 'tpp',
     stance: 'stand',
     autoSprint: false,
     medkits: isBR ? 0 : 3,
@@ -602,6 +613,41 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
       0.15,
       540
     );
+    scene.add(camera);
+
+    // Kick off cached GLB soldier preload (no-op if already loaded by Lobby)
+    preloadPrimeXSoldierModels().catch(() => {});
+
+    // First-Person foreground weapon viewmodel (visible only when player toggles FPP)
+    const fppPivot = new THREE.Group();
+    fppPivot.position.set(0.24, -0.22, -0.44);
+    fppPivot.rotation.set(0, Math.PI, 0);
+    fppPivot.visible = false;
+    camera.add(fppPivot);
+    let fppWeaponId = '';
+    let fppWeaponBuilt: ReturnType<typeof buildFppWeaponViewModel> | null = null;
+    const syncFppViewModel = (wId: string) => {
+      if (wId === fppWeaponId && fppWeaponBuilt) return;
+      fppWeaponId = wId;
+      while (fppPivot.children.length > 0) {
+        const ch = fppPivot.children[0];
+        fppPivot.remove(ch);
+        disposeObject3D(ch);
+      }
+      if (!wId) {
+        fppWeaponBuilt = null;
+        return;
+      }
+      const wDef = safeWeapon(wId);
+      fppWeaponBuilt = buildFppWeaponViewModel(
+        wDef,
+        profile.primeX.equippedWeaponSkins[wId],
+        profile.primeX.weaponEvoLevels[wId] || 1,
+        textures
+      );
+      fppWeaponBuilt.group.scale.setScalar(0.85);
+      fppPivot.add(fppWeaponBuilt.group);
+    };
 
     const built = buildMapScene(mapDef, textures, webgl.isSoftwareGl, mode);
     scene.add(built.group);
@@ -658,6 +704,7 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     let grounded = true;
     let activeSlot: 0 | 1 | 2 = isBR ? 2 : 0;
     let scopeLevel: 0 | 2 | 4 = 0;
+    let viewMode: 'tpp' | 'fpp' = 'tpp';
     const ammoBySlot = [
       isBR ? 0 : safeWeapon(slotsRef.current[0]).magSize,
       isBR ? 0 : safeWeapon(slotsRef.current[1]).magSize,
@@ -741,7 +788,8 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
       safeWeapon(slotsRef.current[0]),
       profile.primeX.equippedWeaponSkins[slotsRef.current[0]],
       profile.primeX.weaponEvoLevels[slotsRef.current[0]] || 1,
-      textures
+      textures,
+      0
     );
     playerRig.setArmed?.(!isBR);
     scene.add(playerRig.root);
@@ -774,7 +822,8 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         rWep,
         rWep.skins[0].id,
         1,
-        textures
+        textures,
+        r + 1
       );
       rig.root.visible = false;
       scene.add(rig.root);
@@ -1089,6 +1138,10 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         const w = getWeaponById(slotsRef.current[activeSlot]);
         if (w.class === 'MELEE') return;
         scopeLevel = scopeLevel === 0 ? (w.class === 'SR' ? 4 : 2) : scopeLevel === 2 ? 4 : 0;
+      },
+      toggleViewMode: () => {
+        viewMode = viewMode === 'tpp' ? 'fpp' : 'tpp';
+        triggerArcadeHaptic(12);
       },
       useMedkit: () => {
         if (medkits <= 0 || healingElapsed > 0 || hp >= maxHp) return;
@@ -2097,9 +2150,11 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         }
       }
 
-      // Update Player rig (hide during vehicle or inside plane; keep floating pet hidden in combat!)
-      const hasActiveGun = Boolean(slotsRef.current[activeSlot]) && safeWeapon(slotsRef.current[activeSlot]).class !== 'MELEE';
-      playerRig.root.visible = !activeVehicle && phase !== 'plane';
+      // Update Player rig (hide during vehicle, plane, or active FPP view; keep pet hidden in combat!)
+      const isFppNow = viewMode === 'fpp' && phase === 'play' && !activeVehicle;
+      const activeWeaponId = slotsRef.current[activeSlot];
+      const hasActiveGun = Boolean(activeWeaponId) && safeWeapon(activeWeaponId).class !== 'MELEE';
+      playerRig.root.visible = !activeVehicle && phase !== 'plane' && !isFppNow;
       playerRig.root.position.set(px, py, pz);
       playerRig.root.rotation.y = yaw;
       playerRig.setArmed?.(phase === 'play' && hasActiveGun);
@@ -2111,6 +2166,33 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         freeFall: phase === 'drop' && !chuteOpen,
       });
       petRig.root.visible = false;
+
+      // Update FPP foreground weapon viewmodel (bob + recoil + muzzle flash)
+      if (isFppNow && scopeLevel === 0 && Boolean(activeWeaponId)) {
+        syncFppViewModel(activeWeaponId);
+        fppPivot.visible = true;
+        const bobT = performance.now() * 0.008;
+        const bobAmt = moveLen > 0.05 ? 0.012 : 0.003;
+        const recoilKick = inputRef.current.firing && hasActiveGun ? 0.032 : 0;
+        fppPivot.position.set(
+          0.24 + Math.cos(bobT) * bobAmt,
+          -0.22 + Math.abs(Math.sin(bobT)) * bobAmt * 0.9,
+          -0.44 + recoilKick
+        );
+        if (fppWeaponBuilt) {
+          const fm = fppWeaponBuilt.flash.material as THREE.MeshBasicMaterial;
+          if (inputRef.current.firing && hasActiveGun) {
+            fm.opacity = 0.85;
+            fppWeaponBuilt.flashLight.intensity = 3.2;
+            fppWeaponBuilt.flash.rotation.z += dt * 40;
+          } else {
+            fm.opacity = Math.max(0, fm.opacity - dt * 16);
+            fppWeaponBuilt.flashLight.intensity = Math.max(0, fppWeaponBuilt.flashLight.intensity - dt * 36);
+          }
+        }
+      } else {
+        fppPivot.visible = false;
+      }
 
       // Clean transient FX
       for (let i = sparks.length - 1; i >= 0; i--) {
@@ -2141,7 +2223,7 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         }
       }
 
-      // Third-person over-shoulder camera (Aeroplane Chase / Skydiving / Scope zoom / Free-Look)
+      // Free Fire TPP Over-Right-Shoulder (with STRICT anti-wall-clipping) + FPP Tactical Toggle
       const camYaw = yaw + (inputRef.current.freeLook ? inputRef.current.freeLookYaw : 0);
       if (phase === 'plane') {
         camTarget.set(px + Math.sin(planeYaw) * 10, py - 14, pz + Math.cos(planeYaw) * 10);
@@ -2151,20 +2233,67 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
           pz - Math.cos(planeYaw) * 32 + Math.sin(planeYaw) * 4
         );
         camera.fov = 68;
-      } else {
-        const camDist = scopeLevel === 4 ? 1.4 : scopeLevel === 2 ? 2.6 : activeVehicle ? 7.4 : phase === 'drop' ? 9.5 : 5.2;
-        const camHeight = stance === 'prone' ? 1.15 : stance === 'crouch' ? 1.95 : activeVehicle ? 3.5 : phase === 'drop' ? 4.2 : 2.65;
-        const shoulder = scopeLevel > 0 ? 0.35 : 0.78;
-        camTarget.set(px + Math.sin(camYaw) * 8, py + (stance === 'prone' ? 0.8 : 1.55) - pitch * 4.5, pz + Math.cos(camYaw) * 8);
-        camPos.set(
-          px - Math.sin(camYaw) * camDist - Math.cos(camYaw) * shoulder,
-          py + camHeight + pitch * 2.1,
-          pz - Math.cos(camYaw) * camDist + Math.sin(camYaw) * shoulder
+      } else if (isFppNow) {
+        const eyeH = stance === 'prone' ? 0.65 : stance === 'crouch' ? 1.18 : 1.62;
+        camPos.set(px, py + eyeH, pz);
+        camTarget.set(
+          px + Math.sin(camYaw) * 16,
+          py + eyeH - pitch * 12,
+          pz + Math.cos(camYaw) * 16
         );
+        camera.fov = scopeLevel === 4 ? 26 : scopeLevel === 2 ? 40 : 68;
+      } else {
+        const rawDist = scopeLevel === 4 ? 1.4 : scopeLevel === 2 ? 2.6 : activeVehicle ? 7.4 : phase === 'drop' ? 9.5 : 4.9;
+        const camHeight = stance === 'prone' ? 1.15 : stance === 'crouch' ? 1.92 : activeVehicle ? 3.5 : phase === 'drop' ? 4.2 : 2.5;
+        const shoulder = scopeLevel > 0 ? 0.35 : 0.78;
+        const headX = px;
+        const headY = py + (stance === 'prone' ? 0.8 : 1.55);
+        const headZ = pz;
+        camTarget.set(px + Math.sin(camYaw) * 8, headY - pitch * 4.5, pz + Math.cos(camYaw) * 8);
+
+        let desiredX = px - Math.sin(camYaw) * rawDist - Math.cos(camYaw) * shoulder;
+        let desiredY = py + camHeight + pitch * 2.1;
+        let desiredZ = pz - Math.cos(camYaw) * rawDist + Math.sin(camYaw) * shoulder;
+
+        // STRICT Anti-Wall-Clipping step-sample against ALL colliders & terrain height
+        if (phase === 'play' && !activeVehicle) {
+          const steps = 14;
+          let hitFrac = 1.0;
+          for (let s = 1; s <= steps; s++) {
+            const frac = s / steps;
+            const sx = headX + (desiredX - headX) * frac;
+            const sy = headY + (desiredY - headY) * frac;
+            const sz = headZ + (desiredZ - headZ) * frac;
+            let blocked = false;
+            for (let ci = 0; ci < built.colliders.length; ci++) {
+              const c = built.colliders[ci];
+              const lo = c.minY ?? -10;
+              const hi = c.maxY ?? lo + c.height;
+              if (sy < lo - 0.1 || sy > hi + 0.18) continue;
+              if (sx >= c.minX - 0.28 && sx <= c.maxX + 0.28 && sz >= c.minZ - 0.28 && sz <= c.maxZ + 0.28) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) {
+              hitFrac = (s - 1) / steps;
+              break;
+            }
+          }
+          if (hitFrac < 1.0) {
+            const safeDist = Math.max(0.65, hitFrac * rawDist - 0.35);
+            const pull = safeDist / Math.max(0.01, rawDist);
+            desiredX = headX + (desiredX - headX) * pull;
+            desiredY = headY + (desiredY - headY) * pull;
+            desiredZ = headZ + (desiredZ - headZ) * pull;
+          }
+        }
+        const terrainMinY = (isFlatArena ? 0 : groundHeightAt(mapDef.id, desiredX, desiredZ)) + 0.55;
+        camPos.set(desiredX, Math.max(terrainMinY, desiredY), desiredZ);
         camera.fov = scopeLevel === 4 ? 26 : scopeLevel === 2 ? 40 : 62;
       }
       camera.updateProjectionMatrix();
-      camera.position.lerp(camPos, Math.min(1, dt * 14));
+      camera.position.lerp(camPos, Math.min(1, dt * (isFppNow ? 26 : 16)));
       camera.lookAt(camTarget);
 
       webgl.renderer.render(scene, camera);
@@ -2237,6 +2366,7 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
           reloadPct: Math.min(100, Math.round((reloadElapsed / Math.max(1, curW.reloadMs)) * 100)),
           activeSlot,
           scopeLevel,
+          viewMode,
           stance,
           autoSprint: inputRef.current.autoSprint,
           medkits,
@@ -2295,7 +2425,6 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, mapId]);
 
-  const activeWeapon = safeWeapon(hud.slotIds[hud.activeSlot]);
   const sensScale =
     hud.scopeLevel === 4
       ? profile.primeX.settings.scope4xSensitivity / 100
@@ -2335,7 +2464,8 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
   };
 
   const circleGlassBtn =
-    'rounded-full bg-black/45 hover:bg-black/65 active:scale-95 border border-white/30 backdrop-blur-sm flex items-center justify-center text-white shadow-lg transition cursor-pointer';
+    'rounded-full bg-black/52 hover:bg-black/72 active:scale-95 border border-white/30 backdrop-blur-sm flex flex-col items-center justify-center gap-[1px] text-white shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition cursor-pointer leading-none';
+  const hudMicroLbl = 'text-[7.5px] sm:text-[8px] font-black uppercase tracking-wider text-white/90 leading-none';
 
   return (
     <div
@@ -2925,11 +3055,11 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         </div>
       )}
 
-      {/* === AUTHENTIC FREE FIRE CIRCULAR TRANSLUCENT HUD (DRAG / SIZE / OPACITY CUSTOMIZABLE!) === */}
+      {/* === CRYSTAL-CLEAR LABELED FREE FIRE CIRCULAR HUD (DRAG / SIZE / OPACITY CUSTOMIZABLE!) === */}
       {/* Joystick */}
       <div {...hudWrapProps('joystick')}>
         <div
-          className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-black/30 border-2 border-white/30 backdrop-blur-[2px] relative flex items-center justify-center touch-none shadow-lg"
+          className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-black/32 border-2 border-white/30 backdrop-blur-[2px] relative flex items-center justify-center touch-none shadow-lg"
           onPointerMove={(e) => {
             if (hudEditOpen) return;
             if (e.buttons === 0 && e.pointerType === 'mouse') return;
@@ -2949,70 +3079,96 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         </div>
       </div>
 
-      {/* Sprint */}
+      {/* Sprint (RUN) */}
       <div {...hudWrapProps('sprint')}>
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.toggleAutoSprint()}
-          className={`w-10 h-10 ${circleGlassBtn} ${hud.autoSprint ? '!bg-amber-400/85 !text-black !border-white' : ''}`}
+          className={`w-[44px] h-[44px] ${circleGlassBtn} ${hud.autoSprint ? '!bg-amber-400/90 !text-black !border-white' : ''}`}
           aria-label="Auto Sprint"
         >
           <Footprints className="w-4 h-4" />
+          <span className={`${hudMicroLbl} ${hud.autoSprint ? '!text-black' : ''}`}>RUN</span>
         </button>
       </div>
 
-      {/* Backpack */}
+      {/* Camera View Switch (TPP / FPP) */}
+      <div {...hudWrapProps('camSwitch')}>
+        <button
+          type="button"
+          onClick={() => !hudEditOpen && actionRef.current.toggleViewMode()}
+          className={`w-[44px] h-[44px] ${circleGlassBtn} ${hud.viewMode === 'fpp' ? '!bg-cyan-500/85 !text-black !border-white' : '!border-cyan-300/45'}`}
+          aria-label="Toggle TPP or FPP Camera"
+        >
+          <Camera className="w-3.5 h-3.5" />
+          <span className={`${hudMicroLbl} ${hud.viewMode === 'fpp' ? '!text-black' : 'text-cyan-200'}`}>
+            {hud.viewMode.toUpperCase()}
+          </span>
+        </button>
+      </div>
+
+      {/* Backpack (BAG) */}
       <div {...hudWrapProps('backpack')}>
         <button
           type="button"
           onClick={() => !hudEditOpen && setBackpackOpen(true)}
-          className={`w-10 h-10 ${circleGlassBtn}`}
+          className={`w-[46px] h-[46px] ${circleGlassBtn}`}
           aria-label="Backpack"
         >
-          <Backpack className="w-4 h-4" />
+          <Backpack className="w-4 h-4 text-amber-200" />
+          <span className={hudMicroLbl}>BAG</span>
         </button>
       </div>
 
-      {/* Medkit [+] */}
+      {/* Medkit — Medical [+] Cross SVG + HEAL */}
       <div {...hudWrapProps('medkit')}>
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.useMedkit()}
-          className={`w-10 h-10 relative ${circleGlassBtn}`}
-          aria-label="Medkit"
+          className={`w-[48px] h-[48px] relative ${circleGlassBtn} !border-emerald-300/50`}
+          aria-label="Medkit Heal"
         >
-          <Heart className="w-4 h-4 text-emerald-300" />
-          <span className="absolute -bottom-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-black text-[8px] font-black flex items-center justify-center">
+          <svg viewBox="0 0 24 24" className="w-4 h-4" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="4" fill="rgba(16,185,129,0.2)" stroke="#34d399" strokeWidth="1.8" />
+            <path d="M12 7v10M7 12h10" stroke="#6ee7b7" strokeWidth="2.8" strokeLinecap="round" />
+          </svg>
+          <span className={`${hudMicroLbl} text-emerald-200`}>HEAL</span>
+          <span className="absolute -top-1 -right-1 min-w-[17px] h-4 px-1 rounded-full bg-emerald-400 text-black text-[8px] font-black flex items-center justify-center shadow">
             {hud.healingPct > 0 ? `${hud.healingPct}%` : hud.medkits}
           </span>
         </button>
       </div>
 
-      {/* Inhaler */}
+      {/* Inhaler (EP) */}
       <div {...hudWrapProps('inhaler')}>
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.useInhaler()}
-          className={`w-9 h-9 relative ${circleGlassBtn}`}
-          aria-label="Inhaler"
+          className={`w-[44px] h-[44px] relative ${circleGlassBtn} !border-amber-300/45`}
+          aria-label="EP Inhaler"
         >
           <Wind className="w-3.5 h-3.5 text-amber-300" />
-          <span className="absolute -bottom-1 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-amber-400 text-black text-[8px] font-black flex items-center justify-center">
+          <span className={`${hudMicroLbl} text-amber-200`}>EP</span>
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-black text-[8px] font-black flex items-center justify-center shadow">
             {hud.inhalers}
           </span>
         </button>
       </div>
 
-      {/* Gloo Wall Shield */}
+      {/* Gloo Wall — Curved Blue Shield Barrier SVG + GLOO */}
       <div {...hudWrapProps('gloo')}>
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.deployShieldWall()}
-          className={`w-12 h-12 relative ${circleGlassBtn}`}
-          aria-label="Gloo Wall"
+          className={`w-[50px] h-[50px] relative ${circleGlassBtn} !border-cyan-300/55`}
+          aria-label="Gloo Wall Shield"
         >
-          <Shield className="w-5 h-5 text-cyan-300" />
-          <span className="absolute -bottom-1 -right-1 min-w-[18px] h-4 px-1 rounded-full bg-cyan-400 text-black text-[9px] font-black flex items-center justify-center">
+          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+            <path d="M3 16c2.5-6 6-9 9-9s6.5 3 9 9v2.5c-2.8-1.6-6-2.5-9-2.5s-6.2.9-9 2.5V16z" fill="rgba(56,189,248,0.32)" stroke="#38bdf8" strokeWidth="1.8" strokeLinejoin="round" />
+            <path d="M8 10.5c1.3-.9 2.6-1.3 4-1.3s2.7.4 4 1.3" stroke="#bae6fd" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+          </svg>
+          <span className={`${hudMicroLbl} text-cyan-200`}>GLOO</span>
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-4 px-1 rounded-full bg-cyan-400 text-black text-[9px] font-black flex items-center justify-center shadow">
             {hud.shieldsLeft}
           </span>
         </button>
@@ -3023,14 +3179,15 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.useActiveSkill()}
-          className={`w-12 h-12 relative ${circleGlassBtn} ${
-            hud.skillReady ? '!border-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.55)]' : 'opacity-65'
+          className={`w-[50px] h-[50px] relative ${circleGlassBtn} ${
+            hud.skillReady ? '!border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.5)]' : 'opacity-65'
           }`}
           aria-label="Active Skill"
         >
-          <Zap className={`w-5 h-5 ${hud.skillReady ? 'text-amber-300' : 'text-zinc-400'}`} />
+          <Zap className={`w-4.5 h-4.5 ${hud.skillReady ? 'text-amber-300 fill-amber-300/20' : 'text-zinc-400'}`} />
+          <span className={`${hudMicroLbl} ${hud.skillReady ? 'text-amber-200' : 'text-zinc-400'}`}>SKILL</span>
           {!hud.skillReady && (
-            <span className="absolute inset-0 rounded-full bg-black/60 flex items-center justify-center text-[10px] font-black text-white">
+            <span className="absolute inset-0 rounded-full bg-black/70 flex items-center justify-center text-[11px] font-black text-white">
               {hud.skillCd}
             </span>
           )}
@@ -3045,15 +3202,20 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
             onPointerDown={() => { if (!hudEditOpen) inputRef.current.firing = true; }}
             onPointerUp={() => { inputRef.current.firing = false; }}
             onPointerLeave={() => { inputRef.current.firing = false; }}
-            className="w-12 h-12 rounded-full bg-black/45 border-2 border-white/45 backdrop-blur-sm flex items-center justify-center text-white shadow-lg cursor-pointer"
+            className={`w-[48px] h-[48px] ${circleGlassBtn} !border-rose-400/70`}
             aria-label="Left Fire"
           >
-            <Crosshair className="w-5 h-5 text-rose-400" />
+            <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+              <circle cx="12" cy="12" r="7" fill="none" stroke="#fb7185" strokeWidth="1.8" />
+              <path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="#fda4af" strokeWidth="1.8" strokeLinecap="round" />
+              <circle cx="12" cy="12" r="2" fill="#facc15" />
+            </svg>
+            <span className={`${hudMicroLbl} text-rose-200`}>FIRE</span>
           </button>
         </div>
       )}
 
-      {/* Primary Fire Circle (68–76px hold + drag to aim!) */}
+      {/* Primary Fire Circle (72px crimson-amber ring + crisp Bullet/Rifle Crosshair SVG + FIRE) */}
       <div {...hudWrapProps('fire')}>
         <button
           type="button"
@@ -3061,22 +3223,32 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
           onPointerUp={() => { inputRef.current.firing = false; }}
           onPointerLeave={() => { inputRef.current.firing = false; }}
           onPointerCancel={() => { inputRef.current.firing = false; }}
-          className="w-[70px] h-[70px] sm:w-[76px] sm:h-[76px] rounded-full bg-black/50 active:scale-95 active:bg-rose-500/60 border-[3px] border-white/75 backdrop-blur-sm text-white shadow-[0_0_22px_rgba(0,0,0,0.6)] cursor-pointer flex items-center justify-center"
+          className="w-[72px] h-[72px] rounded-full bg-gradient-to-br from-rose-950/70 via-black/60 to-amber-950/70 active:scale-95 active:from-rose-600/80 active:to-amber-500/80 border-[3px] border-amber-400/90 ring-2 ring-rose-500/45 backdrop-blur-sm text-white shadow-[0_0_24px_rgba(245,158,11,0.35),0_6px_18px_rgba(0,0,0,0.65)] cursor-pointer flex flex-col items-center justify-center gap-0.5"
           aria-label="Fire"
         >
-          <Flame className="w-8 h-8 text-amber-300" />
+          <svg viewBox="0 0 36 36" className="w-8 h-8" aria-hidden="true">
+            <circle cx="18" cy="18" r="11" fill="none" stroke="#fbbf24" strokeWidth="2" opacity="0.85" />
+            <path d="M18 3v6M18 27v6M3 18h6M27 18h6" stroke="#fde68a" strokeWidth="2.2" strokeLinecap="round" />
+            {/* Stylized brass tactical bullet pointing up */}
+            <path d="M18 9c2.2 2.4 3 5.2 3 8.2v6.3h-6v-6.3c0-3 .8-5.8 3-8.2z" fill="#fef3c7" stroke="#f59e0b" strokeWidth="1.2" />
+            <rect x="14.5" y="23.5" width="7" height="3" rx="0.8" fill="#fb7185" />
+          </svg>
+          <span className="text-[9px] font-black uppercase tracking-[0.14em] text-amber-200 leading-none">FIRE</span>
         </button>
       </div>
 
-      {/* Scope Crosshair (2X / 4X) */}
+      {/* Scope Crosshair (SCOPE / 2X / 4X) */}
       <div {...hudWrapProps('scope')}>
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.toggleScope()}
-          className={`w-12 h-12 ${circleGlassBtn} ${hud.scopeLevel > 0 ? '!bg-cyan-500/80 !text-black !border-white' : ''}`}
+          className={`w-[50px] h-[50px] ${circleGlassBtn} ${hud.scopeLevel > 0 ? '!bg-cyan-500/90 !text-black !border-white' : '!border-white/40'}`}
           aria-label="Scope"
         >
-          {hud.scopeLevel > 0 ? <span className="text-xs font-black">{hud.scopeLevel}x</span> : <Crosshair className="w-5 h-5" />}
+          <Crosshair className="w-4.5 h-4.5" />
+          <span className={`${hudMicroLbl} ${hud.scopeLevel > 0 ? '!text-black' : ''}`}>
+            {hud.scopeLevel > 0 ? `${hud.scopeLevel}X` : 'SCOPE'}
+          </span>
         </button>
       </div>
 
@@ -3085,10 +3257,11 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.reload()}
-          className={`w-11 h-11 ${circleGlassBtn}`}
+          className={`w-[46px] h-[46px] ${circleGlassBtn}`}
           aria-label="Reload"
         >
           <RotateCw className={`w-4 h-4 ${hud.reloading ? 'animate-spin text-amber-300' : 'text-white'}`} />
+          <span className={hudMicroLbl}>RELOAD</span>
         </button>
       </div>
 
@@ -3097,10 +3270,11 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.jump()}
-          className={`w-12 h-12 ${circleGlassBtn}`}
+          className={`w-[46px] h-[46px] ${circleGlassBtn}`}
           aria-label="Jump"
         >
-          <ArrowUp className="w-5 h-5" />
+          <ArrowUp className="w-4.5 h-4.5" />
+          <span className={hudMicroLbl}>JUMP</span>
         </button>
       </div>
 
@@ -3109,10 +3283,11 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.toggleCrouch()}
-          className={`w-11 h-11 ${circleGlassBtn} ${hud.stance === 'crouch' ? '!bg-amber-400/85 !text-black !border-white' : ''}`}
+          className={`w-[46px] h-[46px] ${circleGlassBtn} ${hud.stance === 'crouch' ? '!bg-amber-400/90 !text-black !border-white' : ''}`}
           aria-label="Crouch"
         >
           <ArrowDown className="w-4 h-4" />
+          <span className={`${hudMicroLbl} ${hud.stance === 'crouch' ? '!text-black' : ''}`}>CROUCH</span>
         </button>
       </div>
 
@@ -3121,10 +3296,11 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.toggleProne()}
-          className={`w-10 h-10 ${circleGlassBtn} ${hud.stance === 'prone' ? '!bg-amber-400/85 !text-black !border-white' : ''}`}
+          className={`w-[46px] h-[46px] ${circleGlassBtn} ${hud.stance === 'prone' ? '!bg-amber-400/90 !text-black !border-white' : ''}`}
           aria-label="Prone"
         >
           <PersonStanding className="w-4 h-4 rotate-90" />
+          <span className={`${hudMicroLbl} ${hud.stance === 'prone' ? '!text-black' : ''}`}>PRONE</span>
         </button>
       </div>
 
@@ -3133,11 +3309,12 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
         <button
           type="button"
           onClick={() => !hudEditOpen && actionRef.current.throwGrenade()}
-          className={`w-11 h-11 relative ${circleGlassBtn}`}
+          className={`w-[44px] h-[44px] relative ${circleGlassBtn} !border-orange-300/45`}
           aria-label="Throw Grenade"
         >
           <Bomb className="w-4 h-4 text-orange-300" />
-          <span className="absolute -bottom-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-orange-400 text-black text-[8px] font-black flex items-center justify-center">
+          <span className={`${hudMicroLbl} text-orange-200`}>NADE</span>
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-orange-400 text-black text-[8px] font-black flex items-center justify-center shadow">
             {hud.grenades}
           </span>
         </button>
@@ -3149,10 +3326,11 @@ export const PrimeX3DGame: React.FC<PrimeX3DGameProps> = ({
           <button
             type="button"
             onClick={() => !hudEditOpen && actionRef.current.toggleFreeLook()}
-            className={`w-10 h-10 ${circleGlassBtn} ${inputRef.current.freeLook ? '!bg-cyan-500/85 !text-black' : ''}`}
+            className={`w-[42px] h-[42px] ${circleGlassBtn} ${inputRef.current.freeLook ? '!bg-cyan-500/85 !text-black !border-white' : ''}`}
             aria-label="Free Look"
           >
-            <Eye className="w-4 h-4" />
+            <Eye className="w-3.5 h-3.5" />
+            <span className={`${hudMicroLbl} ${inputRef.current.freeLook ? '!text-black' : ''}`}>LOOK</span>
           </button>
         </div>
       )}

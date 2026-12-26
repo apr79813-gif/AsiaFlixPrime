@@ -2806,7 +2806,34 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isHeroTrailerDismissed, setIsHeroTrailerDismissed] = useState<boolean>(false);
   const heroTrailerVideoRef = useRef<HTMLVideoElement | null>(null);
   const heroTrailerIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const heroBannerRef = useRef<HTMLDivElement | null>(null);
+  const [heroBannerNode, setHeroBannerNode] = useState<HTMLDivElement | null>(null);
+  const [heroBannerSize, setHeroBannerSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const seekWatchdogTimerRef = useRef<number | null>(null);
+
+  // Measure active hero banner (mobile or desktop) so YouTube iframe renders true object-cover with zero sidebars
+  useEffect(() => {
+    const el = heroBannerNode;
+    heroBannerRef.current = el;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setHeroBannerSize((prev) =>
+          Math.abs(prev.w - rect.width) > 1 || Math.abs(prev.h - rect.height) > 1
+            ? { w: rect.width, h: rect.height }
+            : prev
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  }, [heroBannerNode]);
 
   // Auto-resolve inline hero trailer (muted by default) whenever series modal opens
   useEffect(() => {
@@ -2932,12 +2959,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   };
 
-  const heroTrailerBadgeLabel =
-    heroTrailer?.kind === 'okru'
-      ? 'AsiaFlix Prime Trailer'
-      : heroTrailer?.channelName
-      ? `Official Trailer · ${heroTrailer.channelName}`
-      : 'Official Trailer';
+  const isHeroSheetOrOkRuTrailer = heroTrailer?.kind === 'okru' || heroTrailer?.source === 'sheet';
 
   const renderInlineHeroTrailerOverlay = () => {
     if (!drama || !heroTrailer) return null;
@@ -2993,15 +3015,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 className="w-full h-full object-cover"
               />
             ) : heroTrailer.kind === 'youtube' && heroTrailer.videoId ? (
-              <iframe
-                ref={heroTrailerIframeRef}
-                key={`hero-yt-${drama.id}-${heroTrailer.videoId}`}
-                src={buildHeroYouTubeEmbedUrl(heroTrailer.videoId)}
-                title={`${drama.title} Official Trailer`}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                referrerPolicy="strict-origin-when-cross-origin"
-                className="w-full h-full border-0 scale-[1.08] pointer-events-none"
-              />
+              (() => {
+                const bw = heroBannerSize.w || 1280;
+                const bh = heroBannerSize.h || 460;
+                const ytCoverStyle: React.CSSProperties =
+                  bw / Math.max(1, bh) > 16 / 9
+                    ? { width: bw * 1.05, height: (bw * 1.05 * 9) / 16 }
+                    : { width: (bh * 1.05 * 16) / 9, height: bh * 1.05 };
+                return (
+                  <iframe
+                    ref={heroTrailerIframeRef}
+                    key={`hero-yt-${drama.id}-${heroTrailer.videoId}`}
+                    src={buildHeroYouTubeEmbedUrl(heroTrailer.videoId)}
+                    title={`${drama.title} Official Trailer`}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    style={ytCoverStyle}
+                    className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 max-w-none max-h-none border-0 pointer-events-none"
+                  />
+                );
+              })()
             ) : null}
           </div>
         )}
@@ -3009,9 +3042,30 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {/* Bottom gradient veil so pills and metadata always read crisply */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 z-10 bg-gradient-to-t from-[#07070c] via-[#07070c]/55 to-transparent" />
 
-        {/* Subtle bottom-left source attribution badge */}
-        <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[52%] truncate px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[10px] font-bold text-white/90 tracking-wide">
-          {heroTrailerBadgeLabel}
+        {/* Sleek obsidian glass bottom-left trailer lockup */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[60%] px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-xl border border-white/15 shadow-lg flex items-center gap-2 text-[10px] sm:text-[10.5px] font-bold tracking-wide text-white/95">
+          {isHeroSheetOrOkRuTrailer ? (
+            <>
+              <span className="w-1.5 h-1.5 rounded-full bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.9)] shrink-0" />
+              <span className="truncate flex items-center gap-1.5">
+                <span className="font-extrabold">AsiaFlix</span>
+                <span className="px-1 py-[1px] rounded bg-[#e50914] text-white text-[8px] font-black uppercase tracking-wider leading-tight">
+                  PRIME
+                </span>
+                <span className="text-white/80 font-semibold">Trailer</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] shrink-0" />
+              <span className="truncate">
+                <span className="font-black uppercase tracking-[0.12em] text-white">Official Trailer</span>
+                {heroTrailer?.channelName ? (
+                  <span className="text-zinc-300/85 font-semibold"> · {heroTrailer.channelName}</span>
+                ) : null}
+              </span>
+            </>
+          )}
         </div>
 
         {/* Sleek bottom-right floating control pill: Sound On/Off, Fullscreen, Poster */}
@@ -16001,7 +16055,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
             {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
-            <div className="relative aspect-video w-full overflow-hidden bg-[#0a0a12] shrink-0">
+            <div ref={setHeroBannerNode} className="relative aspect-video w-full overflow-hidden bg-[#0a0a12] shrink-0">
               {activeHeroArtworkSrc ? (
                 <img
                   src={activeHeroArtworkSrc}
@@ -16648,7 +16702,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {/* Desktop Pre-Playback Uncovered Banner + Metadata & Actions Cleanly Below */}
         {!isPlayerActive && !isMiniPlayer && (
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
-            <div className="relative aspect-video min-h-[260px] max-h-[460px] w-full overflow-hidden bg-[#0a0a12] sm:rounded-b-2xl shrink-0">
+            <div ref={setHeroBannerNode} className="relative aspect-video min-h-[260px] max-h-[460px] w-full overflow-hidden bg-[#0a0a12] sm:rounded-b-2xl shrink-0">
               {activeHeroArtworkSrc ? (
                 <img
                   src={activeHeroArtworkSrc}

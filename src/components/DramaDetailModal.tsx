@@ -2,6 +2,13 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import { TrailerLightboxModal } from './TrailerLightboxModal';
+import {
+  ResolvedTrailer,
+  NativeOkRuTrailerStream,
+  resolveSeriesTrailer,
+  resolveOkRuTrailerNativeUrl,
+  buildHeroYouTubeEmbedUrl,
+} from '../services/trailerService';
 import { DramaItem, EpisodeItem, AudioType, WatchlistStatus, SubtitleTrackItem, MusicVideoItem } from '../types/drama';
 import {
   X,
@@ -2793,7 +2800,276 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     audioUrl?: string;
   } | null>(null);
   const [isTrailerModalOpen, setIsTrailerModalOpen] = useState(false);
+  const [heroTrailer, setHeroTrailer] = useState<ResolvedTrailer | null>(null);
+  const [heroOkRuStream, setHeroOkRuStream] = useState<NativeOkRuTrailerStream | null>(null);
+  const [isHeroTrailerMuted, setIsHeroTrailerMuted] = useState<boolean>(true);
+  const [isHeroTrailerDismissed, setIsHeroTrailerDismissed] = useState<boolean>(false);
+  const heroTrailerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const heroTrailerIframeRef = useRef<HTMLIFrameElement | null>(null);
   const seekWatchdogTimerRef = useRef<number | null>(null);
+
+  // Auto-resolve inline hero trailer (muted by default) whenever series modal opens
+  useEffect(() => {
+    if (!drama) return;
+    let cancelled = false;
+    setHeroTrailer(null);
+    setHeroOkRuStream(null);
+    setIsHeroTrailerMuted(true);
+    setIsHeroTrailerDismissed(false);
+
+    const dramaIsMovie = isMovieContent(drama);
+    resolveSeriesTrailer({
+      title: drama.title,
+      year: drama.releaseYear,
+      isMovie: dramaIsMovie,
+      category: drama.category,
+      sheetTrailerUrl: drama.trailerUrl,
+    })
+      .then(async (res) => {
+        if (cancelled || !res.trailer) return;
+        if (res.trailer.kind === 'okru') {
+          const native = await resolveOkRuTrailerNativeUrl(res.trailer.watchUrl);
+          if (cancelled || !native) return;
+          setHeroOkRuStream(native);
+          setHeroTrailer(res.trailer);
+          return;
+        }
+        if (res.trailer.kind === 'youtube' || res.trailer.kind === 'mp4') {
+          setHeroTrailer(res.trailer);
+        }
+      })
+      .catch(() => {
+        // Keep static hero artwork silently on any failure
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [drama?.id, drama?.trailerUrl, drama?.title, drama?.releaseYear, drama?.category, drama]);
+
+  const shouldShowInlineHeroTrailer =
+    !isStreamUnlocked &&
+    activeStreamEp === null &&
+    !isMiniPlayer &&
+    !isTrailerModalOpen &&
+    !isHeroTrailerDismissed &&
+    Boolean(
+      heroTrailer &&
+        ((heroTrailer.kind === 'okru' && heroOkRuStream?.url) ||
+          (heroTrailer.kind === 'mp4' && heroTrailer.embedUrl) ||
+          (heroTrailer.kind === 'youtube' && heroTrailer.videoId))
+    );
+
+  // Pause & release native hero trailer immediately when unlocking stream / opening full player / lightbox
+  useEffect(() => {
+    if (!shouldShowInlineHeroTrailer) {
+      const vid = heroTrailerVideoRef.current;
+      if (vid) {
+        try {
+          vid.pause();
+        } catch {}
+      }
+      if (!isHeroTrailerMuted) {
+        setIsHeroTrailerMuted(true);
+      }
+    }
+  }, [shouldShowInlineHeroTrailer, isHeroTrailerMuted]);
+
+  // Attach HLS.js if OK.ru trailer returns an HLS playlist
+  useEffect(() => {
+    if (!shouldShowInlineHeroTrailer || heroTrailer?.kind !== 'okru' || !heroOkRuStream?.isHls) return;
+    const videoEl = heroTrailerVideoRef.current;
+    if (!videoEl) return;
+    if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+      videoEl.src = heroOkRuStream.url;
+      videoEl.muted = isHeroTrailerMuted;
+      videoEl.play().catch(() => {});
+      return;
+    }
+    if (Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+      hls.loadSource(heroOkRuStream.url);
+      hls.attachMedia(videoEl);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        videoEl.muted = isHeroTrailerMuted;
+        videoEl.play().catch(() => {});
+      });
+      return () => {
+        hls.destroy();
+      };
+    }
+  }, [shouldShowInlineHeroTrailer, heroTrailer?.kind, heroOkRuStream, isHeroTrailerMuted]);
+
+  const toggleHeroTrailerMute = () => {
+    const nextMuted = !isHeroTrailerMuted;
+    setIsHeroTrailerMuted(nextMuted);
+
+    if (heroTrailer?.kind === 'youtube') {
+      const cw = heroTrailerIframeRef.current?.contentWindow;
+      if (cw) {
+        try {
+          cw.postMessage(
+            JSON.stringify({ event: 'command', func: nextMuted ? 'mute' : 'unMute', args: '' }),
+            '*'
+          );
+          if (!nextMuted) {
+            cw.postMessage(
+              JSON.stringify({ event: 'command', func: 'playVideo', args: '' }),
+              '*'
+            );
+          }
+        } catch {}
+      }
+      return;
+    }
+
+    const vid = heroTrailerVideoRef.current;
+    if (vid) {
+      try {
+        vid.muted = nextMuted;
+        vid.play().catch(() => {});
+      } catch {}
+    }
+  };
+
+  const heroTrailerBadgeLabel =
+    heroTrailer?.kind === 'okru'
+      ? 'AsiaFlix Prime Trailer'
+      : heroTrailer?.channelName
+      ? `Official Trailer · ${heroTrailer.channelName}`
+      : 'Official Trailer';
+
+  const renderInlineHeroTrailerOverlay = () => {
+    if (!drama || !heroTrailer) return null;
+    const hasPlayableTrailer =
+      (heroTrailer.kind === 'okru' && Boolean(heroOkRuStream?.url)) ||
+      (heroTrailer.kind === 'mp4' && Boolean(heroTrailer.embedUrl)) ||
+      (heroTrailer.kind === 'youtube' && Boolean(heroTrailer.videoId));
+    if (!hasPlayableTrailer || isStreamUnlocked || activeStreamEp !== null || isMiniPlayer) return null;
+
+    if (isHeroTrailerDismissed) {
+      return (
+        <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsHeroTrailerMuted(true);
+              setIsHeroTrailerDismissed(false);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white text-[11px] font-bold shadow-lg cursor-pointer transition-all"
+          >
+            <Play className="w-3 h-3 fill-white" />
+            <span>Preview</span>
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {shouldShowInlineHeroTrailer && (
+          <div className="absolute inset-0 z-10 overflow-hidden bg-black">
+            {heroTrailer.kind === 'okru' && heroOkRuStream ? (
+              <video
+                ref={heroTrailerVideoRef}
+                src={heroOkRuStream.isHls ? undefined : heroOkRuStream.url}
+                poster={activeHeroArtworkSrc || undefined}
+                autoPlay
+                muted={isHeroTrailerMuted}
+                loop
+                playsInline
+                className="w-full h-full object-cover"
+              />
+            ) : heroTrailer.kind === 'mp4' && heroTrailer.embedUrl ? (
+              <video
+                ref={heroTrailerVideoRef}
+                src={heroTrailer.embedUrl}
+                poster={activeHeroArtworkSrc || undefined}
+                autoPlay
+                muted={isHeroTrailerMuted}
+                loop
+                playsInline
+                className="w-full h-full object-cover"
+              />
+            ) : heroTrailer.kind === 'youtube' && heroTrailer.videoId ? (
+              <iframe
+                ref={heroTrailerIframeRef}
+                key={`hero-yt-${drama.id}-${heroTrailer.videoId}`}
+                src={buildHeroYouTubeEmbedUrl(heroTrailer.videoId)}
+                title={`${drama.title} Official Trailer`}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
+                className="w-full h-full border-0 scale-[1.08] pointer-events-none"
+              />
+            ) : null}
+          </div>
+        )}
+
+        {/* Bottom gradient veil so pills and metadata always read crisply */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 z-10 bg-gradient-to-t from-[#07070c] via-[#07070c]/55 to-transparent" />
+
+        {/* Subtle bottom-left source attribution badge */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[52%] truncate px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[10px] font-bold text-white/90 tracking-wide">
+          {heroTrailerBadgeLabel}
+        </div>
+
+        {/* Sleek bottom-right floating control pill: Sound On/Off, Fullscreen, Poster */}
+        <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleHeroTrailerMute();
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/25 text-white text-[10.5px] sm:text-[11px] font-bold shadow-lg cursor-pointer transition-all"
+            aria-label={isHeroTrailerMuted ? 'Turn trailer sound on' : 'Mute trailer'}
+          >
+            {isHeroTrailerMuted ? (
+              <>
+                <VolumeX className="w-3.5 h-3.5 text-amber-300" />
+                <span className="hidden sm:inline">Sound Off</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                <span className="hidden sm:inline">Sound On</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsHeroTrailerMuted(true);
+              setIsTrailerModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white text-[10.5px] sm:text-[11px] font-bold shadow-lg cursor-pointer transition-all"
+            aria-label="Open Fullscreen Trailer"
+            title="Fullscreen Trailer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Fullscreen</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsHeroTrailerMuted(true);
+              setIsHeroTrailerDismissed(true);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white text-[10px] font-bold shadow-lg cursor-pointer transition-all"
+            aria-label="Show static poster"
+            title="Show Poster"
+          >
+            <span>Poster</span>
+          </button>
+        </div>
+      </>
+    );
+  };
   const [activeActorModal, setActiveActorModal] = useState<{
     name: string;
     roleLabel?: string;
@@ -15754,6 +16030,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#07070c] to-transparent" />
+              {renderInlineHeroTrailerOverlay()}
             </div>
 
             {/* Metadata, Title & Primary Actions cleanly BELOW the banner */}
@@ -15904,7 +16181,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       </button>
                     );
                   }
-                  if (!heroStreamTarget) return null;
+                  if (!heroStreamTarget) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setIsTrailerModalOpen(true)}
+                        className="w-full h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-md border border-amber-300/45 text-amber-100 font-black text-xs shadow-[0_0_20px_rgba(245,158,11,0.2)] flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.99]"
+                      >
+                        <Film className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>Watch Trailer</span>
+                      </button>
+                    );
+                  }
                   return (
                     <>
                       <button
@@ -16186,6 +16474,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <>
             {mobileJsx}
             {renderVerifyFlowOverlay()}
+            <TrailerLightboxModal
+              drama={drama}
+              isOpen={isTrailerModalOpen}
+              onClose={() => setIsTrailerModalOpen(false)}
+              onStartWatching={
+                heroStreamTarget
+                  ? () => {
+                      handleOpenStream(
+                        heroStreamTarget.ep.epNum,
+                        heroStreamTarget.track,
+                        heroStreamTarget.ep.episodeKey
+                      );
+                    }
+                  : undefined
+              }
+            />
           </>,
           document.body
         )
@@ -16373,6 +16677,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#07070c] to-transparent" />
+              {renderInlineHeroTrailerOverlay()}
             </div>
 
             {/* Banner Metadata, Title & Quick Actions Cleanly Below the Artwork */}
@@ -16548,7 +16853,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       </button>
                     );
                   }
-                  if (!heroStreamTarget) return null;
+                  if (!heroStreamTarget) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setIsTrailerModalOpen(true)}
+                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.18] backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_22px_rgba(245,158,11,0.22)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                      >
+                        <Film className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Watch Trailer</span>
+                      </button>
+                    );
+                  }
                   return (
                     <>
                       <button
@@ -17050,15 +17366,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             drama={drama}
             isOpen={isTrailerModalOpen}
             onClose={() => setIsTrailerModalOpen(false)}
-            onStartWatching={() => {
-              if (heroStreamTarget) {
-                handleOpenStream(
-                  heroStreamTarget.ep.epNum,
-                  heroStreamTarget.track,
-                  heroStreamTarget.ep.episodeKey
-                );
-              }
-            }}
+            onStartWatching={
+              heroStreamTarget
+                ? () => {
+                    handleOpenStream(
+                      heroStreamTarget.ep.epNum,
+                      heroStreamTarget.track,
+                      heroStreamTarget.ep.episodeKey
+                    );
+                  }
+                : undefined
+            }
           />
         </>,
         document.body

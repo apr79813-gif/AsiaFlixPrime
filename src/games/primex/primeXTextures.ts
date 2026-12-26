@@ -111,17 +111,17 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
   }
   const roadMarkedMap = reg(configureTexture(rmC, { srgb: true, repeatX: 1, repeatY: 16, anisotropy: maxAnisotropy }));
 
-  // Grass / Terrain albedo (lush tropical olive-earth mix)
+  // Grass / Terrain albedo (lush sunlit meadow & tropical island green)
   const [gC, gCtx] = makeCanvas(256);
-  gCtx.fillStyle = '#4e653e';
+  gCtx.fillStyle = '#5a8a3d';
   gCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 4600; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
     const shade = rand();
     gCtx.fillStyle =
-      shade > 0.72 ? '#68804c' : shade > 0.42 ? '#445937' : shade > 0.16 ? '#5e583b' : '#35482e';
-    gCtx.fillRect(x, y, 2 + rand() * 2.5, 2.5 + rand() * 2.5);
+      shade > 0.76 ? '#78ab52' : shade > 0.45 ? '#6fa14a' : shade > 0.2 ? '#497532' : '#5e9240';
+    gCtx.fillRect(x, y, 2 + rand() * 3, 2.5 + rand() * 2.5);
   }
   const grassMap = reg(configureTexture(gC, { srgb: true, repeat: 32, anisotropy: maxAnisotropy }));
 
@@ -463,3 +463,127 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
     },
   };
 }
+
+const faceTextureCache = new Map<string, THREE.CanvasTexture>();
+
+/** Generates a crisp realistic painted human face CanvasTexture (mapped onto curved front face patch). */
+export function createHumanFaceTexture(skinHex: string, irisHex = '#2c4a3e'): THREE.CanvasTexture {
+  const key = `${skinHex}|${irisHex}`;
+  const existing = faceTextureCache.get(key);
+  if (existing) return existing;
+
+  const [c, ctx] = makeCanvas(256);
+
+  // Base warm skin fill + subtle cheekbone & jawline shading
+  ctx.fillStyle = skinHex || '#e5b89b';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const faceGrad = ctx.createRadialGradient(128, 118, 22, 128, 128, 132);
+  faceGrad.addColorStop(0, 'rgba(255,244,232,0.22)');
+  faceGrad.addColorStop(0.65, 'rgba(255,210,185,0.0)');
+  faceGrad.addColorStop(1, 'rgba(68,36,20,0.28)');
+  ctx.fillStyle = faceGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Warm cheek blush
+  [66, 190].forEach((cx) => {
+    const blush = ctx.createRadialGradient(cx, 146, 4, cx, 146, 32);
+    blush.addColorStop(0, 'rgba(218,98,84,0.16)');
+    blush.addColorStop(1, 'rgba(218,98,84,0)');
+    ctx.fillStyle = blush;
+    ctx.fillRect(cx - 34, 112, 68, 68);
+  });
+
+  // Eyebrows (expressive angled tactical look)
+  ctx.strokeStyle = '#1f1612';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 8.5;
+  ctx.beginPath();
+  ctx.moveTo(54, 92);
+  ctx.quadraticCurveTo(82, 81, 108, 91);
+  ctx.moveTo(202, 92);
+  ctx.quadraticCurveTo(174, 81, 148, 91);
+  ctx.stroke();
+
+  // Realistic Eyes (sclera, dark crease, iris, pupil, eyelashes, specular glint)
+  [82, 174].forEach((ex) => {
+    // Upper eyelid crease shadow
+    ctx.strokeStyle = 'rgba(72,38,24,0.45)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(ex, 116, 24, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+
+    // Eye white (sclera)
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.ellipse(ex, 114, 21, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Iris
+    ctx.fillStyle = irisHex;
+    ctx.beginPath();
+    ctx.arc(ex, 114, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pupil
+    ctx.fillStyle = '#09090b';
+    ctx.beginPath();
+    ctx.arc(ex, 114, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Specular highlight glint
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(ex - 3.2, 110.5, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Upper lash line
+    ctx.strokeStyle = '#14100d';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.ellipse(ex, 114, 22, 11.5, 0, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+  });
+
+  // Nose bridge highlight & subtle nostril shading
+  ctx.strokeStyle = 'rgba(255,244,230,0.34)';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(128, 108);
+  ctx.lineTo(128, 152);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(92,50,32,0.38)';
+  ctx.beginPath();
+  ctx.ellipse(118, 158, 7.5, 4, 0.25, 0, Math.PI * 2);
+  ctx.ellipse(138, 158, 7.5, 4, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle determined mouth / lips
+  ctx.fillStyle = '#a85a50';
+  ctx.beginPath();
+  ctx.moveTo(100, 188);
+  ctx.quadraticCurveTo(128, 181, 156, 188);
+  ctx.quadraticCurveTo(128, 200, 100, 188);
+  ctx.fill();
+
+  ctx.strokeStyle = '#6d342c';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(99, 188);
+  ctx.quadraticCurveTo(128, 191, 157, 188);
+  ctx.stroke();
+
+  // Chin highlight & subtle jaw contour
+  ctx.strokeStyle = 'rgba(72,40,22,0.22)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(128, 196, 36, Math.PI * 0.22, Math.PI * 0.78);
+  ctx.stroke();
+
+  const tex = configureTexture(c, { srgb: true, clamp: true });
+  faceTextureCache.set(key, tex);
+  return tex;
+}
+

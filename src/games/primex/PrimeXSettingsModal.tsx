@@ -7,6 +7,7 @@ interface PrimeXSettingsModalProps {
   settings: PrimeXControlSettings;
   onChange: (next: PrimeXControlSettings) => void;
   onClose: () => void;
+  onOpenHudEditor?: () => void;
 }
 
 export const PrimeXSettingsModal: React.FC<PrimeXSettingsModalProps> = ({
@@ -14,6 +15,7 @@ export const PrimeXSettingsModal: React.FC<PrimeXSettingsModalProps> = ({
   settings,
   onChange,
   onClose,
+  onOpenHudEditor,
 }) => {
   if (!open) return null;
 
@@ -110,6 +112,22 @@ export const PrimeXSettingsModal: React.FC<PrimeXSettingsModalProps> = ({
                 </button>
               </div>
             ))}
+
+            {onOpenHudEditor && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenHudEditor();
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-400 via-orange-400 to-rose-500 text-black text-[11px] font-black uppercase tracking-wider shadow-lg hover:brightness-110 active:scale-[0.98] transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  Customize HUD (Drag / Size / Opacity)
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Sensitivity & Graphics Column */}

@@ -438,7 +438,7 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-black text-white tracking-tight truncate">
-                AsiaFlix Prime Game Zone
+                AsiaFlix Prime Games
               </h2>
               <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[9px] font-black uppercase">
                 {rankTier}
@@ -506,7 +506,7 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Game Zone"
+            aria-label="Close AsiaFlix Prime Games"
             className="w-9 h-9 rounded-xl bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" />

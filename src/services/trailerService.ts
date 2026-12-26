@@ -5,6 +5,7 @@ export interface ResolvedTrailer {
   watchUrl: string;
   videoId?: string;
   title: string;
+  channelName?: string;
   source: 'sheet' | 'tmdb' | 'youtube';
 }
 
@@ -13,9 +14,71 @@ export interface TrailerCacheEntry {
   expiresAt: number;
 }
 
-const TRAILER_CACHE_KEY = 'afp_trailer_cache_v1';
+const TRAILER_CACHE_KEY = 'afp_trailer_cache_v2';
 const TRAILER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TRAILER_MISS_TTL_MS = 6 * 60 * 60 * 1000;
+
+export function buildHeroYouTubeEmbedUrl(videoId: string): string {
+  const safeId = encodeURIComponent(videoId);
+  return `https://www.youtube-nocookie.com/embed/${safeId}?autoplay=1&mute=1&enablejsapi=1&controls=0&rel=0&modestbranding=1&playsinline=1&loop=1&playlist=${safeId}`;
+}
+
+export interface NativeOkRuTrailerStream {
+  url: string;
+  isHls: boolean;
+}
+
+const okRuTrailerCache = new Map<string, NativeOkRuTrailerStream | null>();
+
+export async function resolveOkRuTrailerNativeUrl(
+  rawUrl: string
+): Promise<NativeOkRuTrailerStream | null> {
+  const key = (rawUrl || '').trim();
+  if (!key) return null;
+  if (okRuTrailerCache.has(key)) {
+    return okRuTrailerCache.get(key) ?? null;
+  }
+  try {
+    const resp = await fetch(`/api/okru-stream?url=${encodeURIComponent(key)}`);
+    if (!resp.ok) {
+      okRuTrailerCache.set(key, null);
+      return null;
+    }
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      hlsUrl?: string;
+      proxiedHlsUrl?: string;
+      streams?: Array<{ height?: number; url?: string; proxiedUrl?: string }>;
+    };
+    if (!data?.ok) {
+      okRuTrailerCache.set(key, null);
+      return null;
+    }
+    const sorted = Array.isArray(data.streams)
+      ? [...data.streams].sort((a, b) => (b.height || 0) - (a.height || 0))
+      : [];
+    // Prefer 720p/1080p MP4 first for ultra-fast smooth native <video> autoplay
+    const preferredMp4 =
+      sorted.find((s) => (s.height || 0) <= 720 && (s.proxiedUrl || s.url)) ||
+      sorted[0];
+    const mp4Url = preferredMp4?.proxiedUrl || preferredMp4?.url || '';
+    if (mp4Url) {
+      const result: NativeOkRuTrailerStream = { url: mp4Url, isHls: false };
+      okRuTrailerCache.set(key, result);
+      return result;
+    }
+    const hls = data.proxiedHlsUrl || data.hlsUrl || '';
+    if (hls) {
+      const result: NativeOkRuTrailerStream = { url: hls, isHls: true };
+      okRuTrailerCache.set(key, result);
+      return result;
+    }
+    okRuTrailerCache.set(key, null);
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export function sanitizeTrailerUrl(raw?: string): string | undefined {
   if (!raw || typeof raw !== 'string') return undefined;
@@ -216,6 +279,7 @@ export async function resolveSeriesTrailer(params: {
       embedUrl?: string;
       watchUrl?: string;
       title?: string;
+      channelName?: string;
       source?: 'tmdb' | 'youtube';
     };
     if (json?.ok && json.videoId && json.embedUrl) {
@@ -226,6 +290,7 @@ export async function resolveSeriesTrailer(params: {
         embedUrl: json.embedUrl,
         watchUrl: json.watchUrl || `https://www.youtube.com/watch?v=${json.videoId}`,
         title: json.title || `${params.title} — Official Trailer`,
+        ...(json.channelName ? { channelName: json.channelName } : {}),
         source: json.source || 'youtube',
       };
       writeTrailerCacheEntry(cacheKey, resolved);

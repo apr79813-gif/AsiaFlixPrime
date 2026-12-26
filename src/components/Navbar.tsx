@@ -632,10 +632,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={onOpenArcade}
             className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 text-xs md:text-[13px] font-extrabold text-zinc-200 hover:text-white transition-all whitespace-nowrap shrink-0 cursor-pointer"
-            title="Drama Arcade (Memory, Quiz, Wheel)"
+            title="AsiaFlix Prime Games — PrimeX, Ludo, Nitro & Strike"
           >
             <Gamepad2 className="w-3.5 h-3.5 text-[#ff2b54]" />
-            <span>Arcade</span>
+            <span>Prime Games</span>
           </button>
 
           {/* Support Desk */}

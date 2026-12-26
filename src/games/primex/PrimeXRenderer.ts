@@ -3,14 +3,23 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   PrimeXHeroDef,
   PrimeXMapDef,
+  PrimeXMapId,
   PrimeXPetDef,
   PrimeXVaultSlot,
   PrimeXWeaponDef,
   getVaultItemById,
   normalizeMapId,
 } from './primeXCatalog';
-import { PrimeXTexturePack } from './primeXTextures';
+import { PrimeXTexturePack, createHumanFaceTexture } from './primeXTextures';
 import type { PrimeXGraphicsPreset } from '../../services/arcadeService';
+
+export function getDaytimeFogHex(mapId: PrimeXMapId, fallbackFogHex: string): { hex: string; density: number } {
+  const id = normalizeMapId(mapId);
+  if (id === 'prime_nextera') return { hex: fallbackFogHex, density: 0.0022 };
+  if (id === 'prime_alpine') return { hex: '#d8eeff', density: 0.0014 };
+  if (id === 'prime_kalahari') return { hex: '#e8d7bd', density: 0.0015 };
+  return { hex: '#c6e3fa', density: 0.00145 };
+}
 
 export function detectSoftwareGl(gl?: WebGLRenderingContext | WebGL2RenderingContext | null): boolean {
   try {
@@ -300,9 +309,10 @@ export interface HumanoidRig {
   parachuteGroup: THREE.Group;
   auraRing: THREE.Mesh;
   phase: number;
+  setArmed?: (hasGun: boolean) => void;
   update: (
     dt: number,
-    opts: { moveSpeed: number; firing: boolean; crouching: boolean; gliding: boolean; hitFlash?: number }
+    opts: { moveSpeed: number; firing: boolean; crouching: boolean; gliding: boolean; hitFlash?: number; freeFall?: boolean }
   ) => void;
 }
 
@@ -479,43 +489,56 @@ export function buildHumanoidRig(
   const bp = getVaultItemById(equippedVault.backpack);
   const pc = getVaultItemById(equippedVault.parachute);
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: hero.skinTone, roughness: 0.56, metalness: 0.04 });
+  const isDarkColor = (hex: string) => {
+    const c = new THREE.Color(hex);
+    return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b < 0.22;
+  };
+  const jacketBaseColor =
+    jk.id !== 'jk_default'
+      ? jk.primaryHex
+      : isDarkColor(hero.secondaryHex)
+      ? hero.accentHex
+      : hero.secondaryHex;
+  const jacketTrimColor = jk.id !== 'jk_default' ? jk.accentHex : isDarkColor(hero.secondaryHex) ? '#f8fafc' : hero.accentHex;
+  const pantsBaseColor =
+    pt.id !== 'pt_default' ? pt.primaryHex : isDarkColor(hero.secondaryHex) ? '#2b3b52' : '#334155';
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: hero.skinTone || '#e2b291', roughness: 0.54, metalness: 0.03 });
   const jacketMat = new THREE.MeshStandardMaterial({
-    color: jk.id === 'jk_default' ? hero.secondaryHex : jk.primaryHex,
+    color: jacketBaseColor,
     map: textures.fabricMap,
-    roughness: 0.62,
-    metalness: 0.22,
+    roughness: 0.58,
+    metalness: 0.12,
   });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: jk.id === 'jk_default' ? hero.accentHex : jk.accentHex,
-    emissive: jk.id === 'jk_default' ? hero.accentHex : jk.accentHex,
-    emissiveIntensity: 0.5,
-    roughness: 0.3,
-    metalness: 0.65,
+    color: jacketTrimColor,
+    emissive: jk.id === 'jk_cyber' ? jacketTrimColor : '#000000',
+    emissiveIntensity: jk.id === 'jk_cyber' ? 0.35 : 0,
+    roughness: 0.36,
+    metalness: 0.35,
   });
   const pantsMat = new THREE.MeshStandardMaterial({
-    color: pt.primaryHex,
+    color: pantsBaseColor,
     map: textures.fabricMap,
     roughness: 0.68,
-    metalness: 0.14,
+    metalness: 0.08,
   });
   const bootMat = new THREE.MeshStandardMaterial({
-    color: bt.primaryHex,
-    roughness: 0.44,
-    metalness: 0.38,
+    color: bt.id === 'bt_default' ? '#f1f5f9' : bt.primaryHex,
+    roughness: 0.42,
+    metalness: 0.18,
   });
   const bootTrimMat = new THREE.MeshStandardMaterial({
-    color: bt.accentHex,
+    color: bt.id === 'bt_default' ? hero.accentHex : bt.accentHex,
     emissive: bt.id === 'bt_neon' ? bt.accentHex : '#000000',
-    emissiveIntensity: bt.id === 'bt_neon' ? 1.0 : 0,
-    roughness: 0.3,
+    emissiveIntensity: bt.id === 'bt_neon' ? 0.9 : 0,
+    roughness: 0.32,
   });
   const armorMat = new THREE.MeshStandardMaterial({
-    color: '#1e2532',
-    map: textures.metalMap,
-    roughnessMap: textures.metalRough,
-    roughness: 0.36,
-    metalness: 0.78,
+    color: '#2c3645',
+    map: textures.fabricMap,
+    roughness: 0.62,
+    metalness: 0.32,
   });
 
   // Soft Ground Contact Shadow
@@ -628,22 +651,36 @@ export function buildHumanoidRig(
   torso.castShadow = true;
   bodyGroup.add(torso);
 
-  // Contoured Kevlar Chest Vest
-  const vestProfile = [
-    new THREE.Vector2(0.195, 0.12),
-    new THREE.Vector2(0.238, 0.28),
-    new THREE.Vector2(0.246, 0.42),
-    new THREE.Vector2(0.18, 0.48),
-  ];
-  const chestVest = new THREE.Mesh(new THREE.LatheGeometry(vestProfile, 16), armorMat);
-  chestVest.position.set(0, 1.05, 0.01);
-  chestVest.scale.set(0.98, 1.0, 0.72);
-  chestVest.castShadow = true;
-  bodyGroup.add(chestVest);
+  // Cargo Pants Side Pocket Pouches (subtle sculpted capsules)
+  [leftLeg, rightLeg].forEach((leg, li) => {
+    const pocket = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.11, 5, 8), armorMat);
+    pocket.position.set(li === 0 ? -0.088 : 0.088, -0.25, 0.01);
+    pocket.scale.set(0.55, 1, 1.15);
+    leg.add(pocket);
+  });
 
-  // Emissive Tactical Spine / Chest Core
-  const coreStrip = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.19, 6, 8), accentMat);
-  coreStrip.position.set(0, 1.38, 0.175);
+  // Slim Contoured Tactical Webbing Straps & Chest Rig (lets vibrant jacket shine through!)
+  [-0.105, 0.105].forEach((sx) => {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.44, 0.025), armorMat);
+    strap.position.set(sx, 1.36, 0.165);
+    strap.rotation.z = sx > 0 ? 0.14 : -0.14;
+    strap.rotation.x = -0.12;
+    bodyGroup.add(strap);
+    // Back strap
+    const bStrap = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.44, 0.025), armorMat);
+    bStrap.position.set(sx, 1.36, -0.155);
+    bStrap.rotation.x = 0.12;
+    bodyGroup.add(bStrap);
+  });
+  // Slim Front Utility Pouches
+  [-0.085, 0, 0.085].forEach((px) => {
+    const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.095, 0.042), armorMat);
+    pouch.position.set(px, 1.18, 0.168);
+    bodyGroup.add(pouch);
+  });
+  // Crisp White/Accent Jacket Zipper Trim Line
+  const coreStrip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.34, 0.02), accentMat);
+  coreStrip.position.set(0, 1.4, 0.166);
   bodyGroup.add(coreStrip);
 
   // Flowing Trench / Samurai Coat Hem (curved Cylinder segment instead of boxy panels)
@@ -729,39 +766,66 @@ export function buildHumanoidRig(
     canister.rotation.z = Math.PI / 2;
     packGroup.add(canister);
   }
+  // Slung Secondary Rifle across backpack for authentic BR soldier silhouette
+  const slung = new THREE.Group();
+  const sGunMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.72 });
+  const sBody = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.088, 0.52), sGunMat);
+  slung.add(sBody);
+  const sBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.34, 8), sGunMat);
+  sBarrel.rotation.x = Math.PI / 2;
+  sBarrel.position.set(0, 0.015, 0.38);
+  slung.add(sBarrel);
+  const sScope = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.14, 8), armorMat);
+  sScope.rotation.x = Math.PI / 2;
+  sScope.position.set(0, 0.068, 0.06);
+  slung.add(sScope);
+  slung.position.set(0.08, 0.06, -0.09);
+  slung.rotation.set(Math.PI * 0.24, 0.08, -0.52);
+  packGroup.add(slung);
   bodyGroup.add(packGroup);
 
-  // Sculpted Realistic Head + Jaw + Eyes + Hair/Helmet + Visor
+  // Sculpted Realistic Human Head + Painted Face Texture + Nose + Ears + Hair/Helmet
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.66, 0);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.13, 14), skinMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.08, 0.135, 14), skinMat);
   neck.position.y = 0.01;
   headGroup.add(neck);
 
-  // Rounded anatomical cranium + slightly tapered jaw
+  // Anatomical cranium + warm skin base
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.148, 20, 16), skinMat);
   head.position.y = 0.18;
-  head.scale.set(0.88, 1.06, 0.96);
+  head.scale.set(0.87, 1.06, 0.96);
   head.castShadow = true;
   headGroup.add(head);
 
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.05, 8), skinMat);
-  nose.rotation.x = Math.PI / 2 + 0.18;
-  nose.position.set(0, 0.165, 0.145);
-  headGroup.add(nose);
+  // Curved painted Human Face Patch facing +Z (crisp eyes, irises, brows, nose shadow, lips!)
+  const faceTex = createHumanFaceTexture(hero.skinTone || '#e2b291', hero.accentHex === '#06b6d4' ? '#1e6091' : '#3a271c');
+  const facePatchMat = new THREE.MeshStandardMaterial({
+    map: faceTex,
+    roughness: 0.56,
+    metalness: 0.02,
+  });
+  // SphereGeometry thetaStart/phiStart places patch directly over front face when rotated -PI/2 on Y
+  const facePatch = new THREE.Mesh(
+    new THREE.SphereGeometry(0.15, 18, 14, -Math.PI * 0.34, Math.PI * 0.68, Math.PI * 0.28, Math.PI * 0.52),
+    facePatchMat
+  );
+  facePatch.rotation.y = -Math.PI / 2;
+  facePatch.position.y = 0.18;
+  facePatch.scale.set(0.96, 1.06, 0.88);
+  headGroup.add(facePatch);
 
-  // Subtle recessed eyes
-  const eyeMat = new THREE.MeshBasicMaterial({ color: '#0f172a' });
-  const irisMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
-  [-0.048, 0.048].forEach((ex) => {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), eyeMat);
-    eye.position.set(ex, 0.195, 0.122);
-    eye.scale.set(1.25, 0.72, 0.45);
-    headGroup.add(eye);
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 6), irisMat);
-    glint.position.set(ex, 0.197, 0.13);
-    headGroup.add(glint);
+  // Subtle sculpted nose bridge & ears
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.044, 8), skinMat);
+  nose.rotation.x = Math.PI / 2 + 0.18;
+  nose.position.set(0, 0.165, 0.142);
+  headGroup.add(nose);
+  [-0.128, 0.128].forEach((ex) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), skinMat);
+    ear.position.set(ex, 0.18, -0.008);
+    ear.scale.set(0.55, 1.1, 0.72);
+    headGroup.add(ear);
   });
 
   // Headgear / Sculpted Hair
@@ -918,6 +982,9 @@ export function buildHumanoidRig(
     parachuteGroup,
     auraRing,
     phase: Math.random() * Math.PI * 2,
+    setArmed: (hasGun: boolean) => {
+      builtWeapon.group.visible = hasGun;
+    },
     update: (dt, opts) => {
       rig.phase += dt * (opts.moveSpeed > 0.3 ? 10.6 : 2.15);
       const runAmp = Math.min(1, opts.moveSpeed / 8);
@@ -930,12 +997,24 @@ export function buildHumanoidRig(
       rightLeg.rotation.x = -Math.sin(rig.phase) * 0.72 * runAmp;
 
       const recoil = opts.firing ? Math.sin(rig.phase * 4.8) * 0.1 : 0;
-      rightArm.rotation.x = -1.16 + recoil + (opts.crouching ? 0.08 : 0);
-      leftArm.rotation.x = -0.9 + Math.sin(rig.phase) * 0.18 * runAmp;
-      leftArm.rotation.z = -0.26;
+      const gunUp = builtWeapon.group.visible;
+      if (opts.freeFall) {
+        rightArm.rotation.x = -0.3;
+        leftArm.rotation.x = -0.3;
+        leftArm.rotation.z = -1.1;
+        rightArm.rotation.z = 1.1;
+        bodyGroup.rotation.x = 1.05;
+        leftLeg.rotation.x = 0.28;
+        rightLeg.rotation.x = -0.18;
+      } else {
+        rightArm.rotation.z = 0;
+        rightArm.rotation.x = (gunUp ? -1.16 : -0.45 + Math.sin(rig.phase) * 0.38 * runAmp) + recoil + (opts.crouching ? 0.08 : 0);
+        leftArm.rotation.x = (gunUp ? -0.9 : -0.35 - Math.sin(rig.phase) * 0.38 * runAmp) + Math.sin(rig.phase) * 0.16 * runAmp;
+        leftArm.rotation.z = gunUp ? -0.26 : -0.1;
+      }
 
       const flashMat = rig.muzzleFlash.material as THREE.MeshBasicMaterial;
-      if (opts.firing && weapon.class !== 'MELEE') {
+      if (opts.firing && gunUp && weapon.class !== 'MELEE') {
         flashMat.opacity = 0.92;
         rig.muzzleLight.intensity = 4.5;
         rig.muzzleFlash.rotation.z += dt * 42;
@@ -946,10 +1025,12 @@ export function buildHumanoidRig(
 
       rig.parachuteGroup.visible = opts.gliding;
       if (opts.gliding) {
-        bodyGroup.rotation.x = 0.24;
-        leftLeg.rotation.x = 0.4;
+        bodyGroup.rotation.x = 0.22;
+        leftLeg.rotation.x = 0.42;
         rightLeg.rotation.x = 0.2;
-      } else {
+        leftArm.rotation.x = -2.2;
+        rightArm.rotation.x = -2.2;
+      } else if (!opts.freeFall) {
         bodyGroup.rotation.x = THREE.MathUtils.lerp(bodyGroup.rotation.x, runAmp * 0.13, Math.min(1, dt * 8));
       }
 
@@ -1341,7 +1422,7 @@ export function buildAirdropCrateMesh(textures: PrimeXTexturePack): THREE.Group 
   return g;
 }
 
-/** Dramatic Biome Sky Dome with clouds, sun disc & distant silhouettes */
+/** Bright sunlit blue-sky biome dome with fluffy cumulus clouds & distant coastal mountains */
 function buildGoldenHourSkyDome(map: PrimeXMapDef, radius: number): THREE.Mesh {
   const id = normalizeMapId(map.id);
   const c = document.createElement('canvas');
@@ -1349,56 +1430,75 @@ function buildGoldenHourSkyDome(map: PrimeXMapDef, radius: number): THREE.Mesh {
   c.height = 256;
   const ctx = c.getContext('2d')!;
 
+  const isNextera = id === 'prime_nextera';
+  const isAlpine = id === 'prime_alpine';
+  const isDesert = id === 'prime_kalahari';
+
   const sg = ctx.createLinearGradient(0, 0, 0, 256);
-  sg.addColorStop(0.0, map.skyTopHex);
-  sg.addColorStop(
-    0.32,
-    id === 'prime_nextera' ? '#2c2252' : id === 'prime_alpine' ? '#4d7399' : id === 'prime_solara' ? '#3a7da6' : '#5e4b6e'
-  );
-  sg.addColorStop(0.5, map.skyBottomHex);
-  sg.addColorStop(0.62, map.fogHex);
-  sg.addColorStop(1.0, id === 'prime_nextera' ? '#121024' : id === 'prime_alpine' ? '#8ea5b8' : '#3a2d28');
+  if (isNextera) {
+    sg.addColorStop(0.0, '#0f172a');
+    sg.addColorStop(0.32, '#1e2952');
+    sg.addColorStop(0.54, '#38bdf8');
+    sg.addColorStop(0.68, '#1e293b');
+    sg.addColorStop(1.0, '#0b1120');
+  } else if (isDesert) {
+    sg.addColorStop(0.0, '#1e6bd6');
+    sg.addColorStop(0.34, '#60a5fa');
+    sg.addColorStop(0.54, '#dbeafe');
+    sg.addColorStop(0.64, '#f3e5c8');
+    sg.addColorStop(1.0, '#d2b48c');
+  } else {
+    // Crisp bright sunlit tropical / alpine sky!
+    sg.addColorStop(0.0, isAlpine ? '#2563eb' : '#1b6fd9');
+    sg.addColorStop(0.3, isAlpine ? '#60a5fa' : '#4fa3f2');
+    sg.addColorStop(0.5, isAlpine ? '#d8eeff' : '#b7e2ff');
+    sg.addColorStop(0.64, isAlpine ? '#e6f3ff' : '#d6eeff');
+    sg.addColorStop(1.0, isAlpine ? '#bfd8eb' : '#8ecae6');
+  }
   ctx.fillStyle = sg;
   ctx.fillRect(0, 0, 512, 256);
 
-  const sunX = 160;
-  const sunY = id === 'prime_alpine' ? 88 : 112;
-  const corona = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 85);
-  corona.addColorStop(0, id === 'prime_nextera' ? 'rgba(195,245,255,0.92)' : 'rgba(255,248,220,0.95)');
-  corona.addColorStop(0.22, id === 'prime_nextera' ? 'rgba(56,189,248,0.52)' : 'rgba(255,206,136,0.65)');
-  corona.addColorStop(0.6, 'rgba(235,140,94,0.16)');
-  corona.addColorStop(1, 'rgba(235,140,94,0)');
+  // Bright Sun Disc & Warm Corona
+  const sunX = 164;
+  const sunY = isAlpine ? 74 : 78;
+  const corona = ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, 72);
+  corona.addColorStop(0, isNextera ? 'rgba(200,248,255,0.95)' : 'rgba(255,254,240,1.0)');
+  corona.addColorStop(0.24, isNextera ? 'rgba(56,189,248,0.5)' : 'rgba(255,244,196,0.7)');
+  corona.addColorStop(0.6, isNextera ? 'rgba(125,211,252,0.14)' : 'rgba(255,235,175,0.18)');
+  corona.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = corona;
   ctx.fillRect(0, 0, 512, 256);
 
+  // Fluffy Bright White Cumulus Clouds
   let seed = 42;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < 28; i++) {
     const cx = rand() * 512;
-    const cy = 54 + rand() * 68;
-    const rw = 26 + rand() * 62;
-    const rh = 4 + rand() * 10;
-    const cGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, rw);
-    cGrad.addColorStop(0, id === 'prime_alpine' ? 'rgba(245,252,255,0.45)' : 'rgba(255,222,188,0.34)');
-    cGrad.addColorStop(1, 'rgba(255,222,188,0)');
+    const cy = 48 + rand() * 64;
+    const rw = 24 + rand() * 44;
+    const rh = 7 + rand() * 11;
+    const alpha = isNextera ? 0.22 : 0.62;
+    const cGrad = ctx.createRadialGradient(cx, cy - rh * 0.25, 2, cx, cy, rw);
+    cGrad.addColorStop(0, isNextera ? `rgba(186,230,253,${alpha})` : `rgba(255,255,255,${alpha})`);
+    cGrad.addColorStop(0.65, isNextera ? 'rgba(125,211,252,0.08)' : 'rgba(232,244,255,0.28)');
+    cGrad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = cGrad;
     ctx.beginPath();
     ctx.ellipse(cx, cy, rw, rh, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.fillStyle =
-    id === 'prime_nextera' ? '#1c1836' : id === 'prime_alpine' ? '#6d8299' : id === 'prime_kalahari' ? '#69402e' : '#4a3531';
+  // Soft Atmospheric Distant Mountain Horizon
+  ctx.fillStyle = isNextera ? '#1e2948' : isAlpine ? '#8ab0d1' : isDesert ? '#c49b72' : '#6ca0b8';
   ctx.beginPath();
   ctx.moveTo(0, 148);
   for (let x = 0; x <= 512; x += 10) {
-    const h =
-      id === 'prime_alpine'
-        ? Math.abs(Math.sin(x * 0.05) * 26 + Math.cos(x * 0.13) * 10)
-        : Math.abs(Math.sin(x * 0.045) * 14 + Math.cos(x * 0.11) * 7 + Math.sin(x * 0.019) * 11);
+    const h = isAlpine
+      ? Math.abs(Math.sin(x * 0.05) * 24 + Math.cos(x * 0.13) * 10)
+      : Math.abs(Math.sin(x * 0.045) * 13 + Math.cos(x * 0.11) * 6 + Math.sin(x * 0.019) * 9);
     ctx.lineTo(x, 144 - h);
   }
   ctx.lineTo(512, 256);
@@ -1417,27 +1517,63 @@ function buildGoldenHourSkyDome(map: PrimeXMapDef, radius: number): THREE.Mesh {
   );
 }
 
+/** Detailed 3D Tactical Cargo Aeroplane for BR Parachute Drop & Airdrops */
 function buildAirdropPlane(): THREE.Group {
   const g = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.65 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.4 });
-  const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(1.5, 11, 6, 12), hullMat);
+  const hullMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.42, metalness: 0.55 });
+  const bellyMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.5, metalness: 0.4 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.35 });
+  const glassMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+
+  const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(1.9, 14.5, 8, 16), hullMat);
   fuselage.rotation.x = Math.PI / 2;
   g.add(fuselage);
-  const wings = new THREE.Mesh(new THREE.BoxGeometry(17, 0.35, 2.8), hullMat);
-  wings.position.set(0, 0.4, 0.5);
+
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(1.94, 1.94, 1.2, 16), accentMat);
+  stripe.rotation.x = Math.PI / 2;
+  stripe.position.set(0, 0.15, 2.2);
+  g.add(stripe);
+
+  const cockpit = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), glassMat);
+  cockpit.scale.set(1.25, 0.55, 1.15);
+  cockpit.position.set(0, 1.05, 7.2);
+  g.add(cockpit);
+
+  const wings = new THREE.Mesh(new THREE.BoxGeometry(22.5, 0.42, 3.4), bellyMat);
+  wings.position.set(0, 0.65, 0.8);
   g.add(wings);
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(6, 0.28, 1.8), accentMat);
-  tail.position.set(0, 0.7, -5.8);
+
+  // Twin under-wing turbine engines
+  [-5.2, 5.2].forEach((ex) => {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.52, 2.8, 12), hullMat);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(ex, 0.05, 1.8);
+    g.add(pod);
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(0.45, 10), new THREE.MeshBasicMaterial({ color: '#fbbf24' }));
+    glow.position.set(ex, 0.05, 0.38);
+    glow.rotation.y = Math.PI;
+    g.add(glow);
+  });
+
+  // Wingtip navigation beacons
+  const redTip = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), new THREE.MeshBasicMaterial({ color: '#ef4444' }));
+  redTip.position.set(-11.2, 0.65, 0.8);
+  const greenTip = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), new THREE.MeshBasicMaterial({ color: '#22c55e' }));
+  greenTip.position.set(11.2, 0.65, 0.8);
+  g.add(redTip, greenTip);
+
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.32, 2.1), accentMat);
+  tail.position.set(0, 1.1, -7.8);
   g.add(tail);
-  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.0, 2.0), accentMat);
-  fin.position.set(0, 2.0, -5.8);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.36, 4.2, 2.6), accentMat);
+  fin.position.set(0, 2.8, -7.8);
   g.add(fin);
+
   const beacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.38, 8, 8),
+    new THREE.SphereGeometry(0.42, 8, 8),
     new THREE.MeshBasicMaterial({ color: '#ef4444' })
   );
-  beacon.position.set(0, -1.6, 0);
+  beacon.position.set(0, -2.0, 0);
   g.add(beacon);
   return g;
 }
@@ -1511,15 +1647,15 @@ export function buildMapScene(
   terrain.receiveShadow = !isSoftwareGl;
   group.add(terrain);
 
-  // Biome Lighting
+  // Crisp Bright Sunlit Biome Lighting
   const hemi = new THREE.HemisphereLight(
-    id === 'prime_alpine' ? '#d8eeff' : id === 'prime_nextera' ? '#7dd3fc' : '#f6c398',
-    map.groundHex,
-    id === 'prime_alpine' ? 1.05 : 0.9
+    id === 'prime_nextera' ? '#7dd3fc' : '#e6f4ff',
+    id === 'prime_alpine' ? '#bcd6eb' : id === 'prime_kalahari' ? '#d4b48a' : '#6ca84d',
+    id === 'prime_nextera' ? 0.95 : 1.22
   );
   group.add(hemi);
-  const sun = new THREE.DirectionalLight(map.sunHex, id === 'prime_nextera' ? 1.9 : 2.45);
-  sun.position.set(-95, 78, 62);
+  const sun = new THREE.DirectionalLight(id === 'prime_nextera' ? '#bae6fd' : '#fff7e6', id === 'prime_nextera' ? 1.9 : 2.65);
+  sun.position.set(-95, 92, 68);
   sun.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
     sun.shadow.mapSize.set(1024, 1024);
@@ -1532,32 +1668,32 @@ export function buildMapScene(
     sun.shadow.bias = -0.0005;
   }
   group.add(sun);
-  const coolRim = new THREE.DirectionalLight(id === 'prime_nextera' ? '#c084fc' : '#6da8d8', 0.65);
-  coolRim.position.set(70, 40, -70);
+  const coolRim = new THREE.DirectionalLight(id === 'prime_nextera' ? '#c084fc' : '#8ec5fc', 0.72);
+  coolRim.position.set(70, 46, -70);
   group.add(coolRim);
 
-  // Shared Materials
+  // Shared Materials (warm sunlit stucco, terracotta roofs, bright concrete)
   const wallMat = new THREE.MeshStandardMaterial({
     color:
       id === 'prime_nextera'
         ? '#3b4a68'
         : id === 'prime_kalahari'
-        ? '#be8c60'
+        ? '#deb080'
         : id === 'prime_alpine'
-        ? '#9aaab8'
+        ? '#d4e2ee'
         : id === 'prime_solara'
-        ? '#e2d7c3'
-        : '#cfc6b8',
+        ? '#f5ead6'
+        : '#f2e6d0',
     map: id === 'prime_nextera' ? textures.concreteMap : textures.stuccoMap,
     roughnessMap: textures.concreteRough,
-    roughness: 0.85,
-    metalness: id === 'prime_nextera' ? 0.3 : 0.05,
+    roughness: 0.82,
+    metalness: id === 'prime_nextera' ? 0.3 : 0.04,
   });
   const roofMat = new THREE.MeshStandardMaterial({
-    color: id === 'prime_nextera' ? '#162138' : id === 'prime_alpine' ? '#3a4a5e' : '#4a3d35',
+    color: id === 'prime_nextera' ? '#1e2f4f' : id === 'prime_alpine' ? '#4f6c8a' : '#b85c38',
     map: textures.concreteMap,
-    roughness: 0.78,
-    metalness: 0.2,
+    roughness: 0.74,
+    metalness: 0.14,
   });
   const innerFloorMat = new THREE.MeshStandardMaterial({
     map: textures.tileFloorMap,
@@ -2203,13 +2339,21 @@ export function buildMapScene(
         addShippingContainer(cx, cz, ang, scatterColors[i % scatterColors.length]);
       }
     }
-    const groundKinds: LootKind[] = ['medkit', 'inhaler', 'vest', 'helmet', 'ammo', 'rifle', 'gloo', 'token'];
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      const r = 16 + (i % 5) * 26;
+    // 120+ Total Ground Loot Pickups across towns, villages, huts, tents & jungle groves!
+    const groundKinds: LootKind[] = ['rifle', 'ammo', 'medkit', 'rifle', 'vest', 'helmet', 'inhaler', 'gloo', 'rifle', 'token'];
+    const lootWeapons = ['prime_m4a1', 'viper_ak', 'nova_mp5', 'titan_m1887', 'phantom_awm'];
+    for (let i = 0; i < 96; i++) {
+      const ang = i * 2.39996;
+      const r = 10 + ((i * 19.7) % (half - 24));
       const lx = Math.cos(ang) * r;
       const lz = Math.sin(ang) * r;
-      addLootItem(groundKinds[i % groundKinds.length], lx, groundHeightAt(id, lx, lz), lz);
+      if (map.hasRiver && Math.abs(lz - Math.sin(lx * 0.022) * 14) < 18) continue;
+      if (map.hasHarbor && lz < -88) continue;
+      const kind = groundKinds[i % groundKinds.length];
+      addLootItem(kind, lx, groundHeightAt(id, lx, lz), lz, {
+        weaponId: kind === 'rifle' ? lootWeapons[i % lootWeapons.length] : undefined,
+        tier: kind === 'vest' || kind === 'helmet' ? (((i % 3) + 1) as 1 | 2 | 3) : undefined,
+      });
     }
 
     // === DENSE NATURAL COVER (InstancedMesh for crisp 50-60 FPS on mobile!) ===

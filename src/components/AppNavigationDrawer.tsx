@@ -312,10 +312,15 @@ export const AppNavigationDrawer: React.FC<AppNavigationDrawerProps> = ({
           <button
             type="button"
             onClick={() => runAction(onOpenArcade)}
-            className="w-full px-3 py-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-zinc-200 hover:text-white text-sm font-semibold flex items-center gap-3 transition-colors cursor-pointer text-left"
+            className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#ff1e56]/15 via-[#8b5cf6]/15 to-[#06b6d4]/10 hover:from-[#ff1e56]/25 hover:via-[#8b5cf6]/25 border border-violet-400/30 text-white text-sm font-bold flex items-center justify-between gap-2 transition-all cursor-pointer text-left shadow-[0_0_20px_rgba(139,92,246,0.16)]"
           >
-            <Gamepad2 className="w-4 h-4 text-pink-400 shrink-0" />
-            <span>🎮 Arcade Hub</span>
+            <span className="flex items-center gap-3 min-w-0">
+              <Gamepad2 className="w-4 h-4 text-[#ff2b54] shrink-0" />
+              <span className="truncate">AsiaFlix Prime Games</span>
+            </span>
+            <span className="bg-gradient-to-r from-[#ff1e56] to-[#8b5cf6] text-white text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 shadow-[0_0_12px_rgba(255,30,86,0.45)]">
+              PLAY
+            </span>
           </button>
 
           {onOpenLanguage && (

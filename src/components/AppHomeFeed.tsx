@@ -15,7 +15,9 @@ import {
   Dices,
   Globe,
   X,
+  Film,
 } from 'lucide-react';
+import { TrailerLightboxModal } from './TrailerLightboxModal';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import {
@@ -488,10 +490,21 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     'all' | 'hindi' | 'fandub' | 'sub' | 'action' | 'isekai' | 'romance' | 'movies'
   >('all');
   const [featuredAnimeIdx, setFeaturedAnimeIdx] = useState(0);
+  const [animeSpotlightPaused, setAnimeSpotlightPaused] = useState(false);
+  const [trailerDrama, setTrailerDrama] = useState<DramaItem | null>(null);
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
   const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const spotlightCount = Math.min(6, animeList.length);
+    if (spotlightCount <= 1 || animeSpotlightPaused) return;
+    const timer = window.setInterval(() => {
+      setFeaturedAnimeIdx((i) => (i + 1) % spotlightCount);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [animeList.length, animeSpotlightPaused]);
 
   const openCategoryExplorer = (payload: {
     title: string;
@@ -677,7 +690,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppUpdate}
-          className={`relative h-8 sm:h-9 px-2 sm:px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+          className={`hidden sm:flex relative h-9 px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
             hasAppUpdate
               ? 'bg-amber-500/25 hover:bg-amber-500/35 border-amber-400/70 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
               : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
@@ -690,13 +703,13 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               hasAppUpdate ? 'text-amber-300 animate-spin' : 'text-emerald-400'
             }`}
           />
-          <span className="hidden sm:inline">{t('appUpdate')}</span>
-          <span className="relative flex w-1.5 h-1.5 sm:w-2 sm:h-2">
+          <span>{t('appUpdate')}</span>
+          <span className="relative flex w-2 h-2">
             {hasAppUpdate && (
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-85" />
             )}
             <span
-              className={`relative inline-flex w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
+              className={`relative inline-flex w-2 h-2 rounded-full ${
                 hasAppUpdate ? 'bg-amber-400' : 'bg-emerald-400'
               }`}
             />
@@ -707,7 +720,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenLanguage}
-          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="hidden sm:flex w-9 h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white items-center justify-center transition-colors cursor-pointer shrink-0"
           aria-label="App Language"
           title="App Language"
         >
@@ -872,11 +885,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-transparent">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
       <div className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all">
-        <header className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3">
+        <header className="max-w-[1440px] mx-auto w-full px-2.5 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3 overflow-hidden">
           <button
             type="button"
             onClick={handleLogoTap}
-            className="flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink cursor-pointer"
           >
             <div className="relative shrink-0 bg-transparent border-none shadow-none">
               <img
@@ -884,7 +897,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 alt="AsiaFlix Prime"
                 referrerPolicy="no-referrer"
                 style={{ background: 'transparent', mixBlendMode: 'screen' }}
-                className="h-10 sm:h-11 w-auto object-contain select-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] shrink-0 opacity-100"
+                className="h-7 sm:h-9 w-auto object-contain select-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)] shrink-0 opacity-100"
               />
               {isUserBirthdayToday && (
                 <span className="pointer-events-none absolute -top-2 -right-1.5 text-xs animate-bounce drop-shadow">
@@ -892,9 +905,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-              <span className="text-[15px] sm:text-lg font-black text-white tracking-tight whitespace-nowrap">AsiaFlix</span>
-              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-[#e50914] text-white tracking-wider uppercase shadow-[0_0_10px_rgba(229,9,20,0.5)]">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 whitespace-nowrap">
+              <span className="text-[13.5px] sm:text-lg font-black text-white tracking-tight whitespace-nowrap">AsiaFlix</span>
+              <span className="text-[8.5px] sm:text-[9px] font-black px-1.5 py-0.5 rounded bg-[#e50914] text-white tracking-wider uppercase shadow-[0_0_10px_rgba(229,9,20,0.5)]">
                 PRIME
               </span>
             </div>
@@ -909,76 +922,250 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
       {isFiltered ? (
         <>
           <section className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4">
-            {selectedCategory === 'Anime' ? (
-              <div className="relative overflow-hidden rounded-2xl border border-violet-400/35 bg-gradient-to-br from-[#160b2c]/95 via-[#0e0c1f]/95 to-[#061c28]/95 p-4 sm:p-5 shadow-[0_0_36px_rgba(139,92,246,0.22)] space-y-3.5">
-                {/* Manga halftone dot grid + diagonal speed lines + faint katakana backdrop */}
+            {selectedCategory === 'Anime' ? (() => {
+              const spotPool = filteredDramas.slice(0, 6);
+              const safeIdx = spotPool.length > 0 ? featuredAnimeIdx % spotPool.length : 0;
+              const spotAnime = spotPool[safeIdx];
+              const spotAge = spotAnime ? getAgeRatingMeta(spotAnime.ageRating) : null;
+              const hasDub = spotAnime
+                ? Boolean(
+                    spotAnime.telegramHindi ||
+                      spotAnime.telegramFanDub ||
+                      (spotAnime.availableAudios || []).some((a) => a.toLowerCase().includes('hindi') || a.toLowerCase().includes('fan'))
+                  )
+                : false;
+              const hasSub = spotAnime
+                ? Boolean(
+                    spotAnime.telegramOrig ||
+                      (spotAnime.availableAudios || []).some((a) => a.toLowerCase().includes('orig') || a.toLowerCase().includes('eng'))
+                  )
+                : false;
+              const epCountLabel = spotAnime
+                ? isMovieContent(spotAnime)
+                  ? 'Full Movie'
+                  : spotAnime.totalEpisodes && spotAnime.totalEpisodes > 0
+                  ? `${spotAnime.totalEpisodes} Eps`
+                  : spotAnime.episodes?.length > 0
+                  ? `${spotAnime.episodes.length} Eps`
+                  : ''
+                : '';
+              return (
                 <div
-                  className="absolute inset-0 pointer-events-none opacity-25"
-                  style={{
-                    backgroundImage:
-                      'radial-gradient(rgba(192,132,252,0.45) 1px, transparent 1px), repeating-linear-gradient(-28deg, rgba(34,211,238,0.08) 0px, rgba(34,211,238,0.08) 2px, transparent 2px, transparent 14px)',
-                    backgroundSize: '14px 14px, 100% 100%',
-                  }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-2 -top-4 text-[76px] sm:text-[108px] font-black tracking-widest text-white/[0.045] select-none pointer-events-none leading-none"
+                  onMouseEnter={() => setAnimeSpotlightPaused(true)}
+                  onMouseLeave={() => setAnimeSpotlightPaused(false)}
+                  className="relative overflow-hidden rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#120726]/98 via-[#0a0b1d]/98 to-[#051824]/98 p-4 sm:p-5 shadow-[0_0_44px_rgba(139,92,246,0.22)] space-y-4"
                 >
-                  アニメ
-                </span>
-                <div className="relative flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-cyan-300">
-                      <span>⚡ ANIME UNIVERSE</span>
-                      <span className="px-1.5 py-0.5 rounded bg-violet-500/25 border border-violet-400/40 text-violet-200 text-[9px]">
-                        {filteredDramas.length === 1 ? '1 Title' : `${filteredDramas.length} Titles`}
-                      </span>
-                    </div>
-                    <h2 className="text-lg sm:text-2xl font-black bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent">
-                      Stream Anime in Hindi Dub, Fan Dub &amp; Sub
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAnimeSubFilter('all');
-                      onResetFilters();
+                  {/* Animated Aurora Accents */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl animate-pulse"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -bottom-24 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl animate-pulse"
+                    style={{ animationDelay: '1.2s' }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-20 -right-20 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl animate-pulse"
+                    style={{ animationDelay: '2.4s' }}
+                  />
+                  {/* Manga halftone dot grid + diagonal lines */}
+                  <div
+                    className="absolute inset-0 pointer-events-none opacity-20"
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(rgba(192,132,252,0.45) 1px, transparent 1px), repeating-linear-gradient(-28deg, rgba(34,211,238,0.08) 0px, rgba(34,211,238,0.08) 2px, transparent 2px, transparent 14px)',
+                      backgroundSize: '14px 14px, 100% 100%',
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-xs font-bold text-cyan-300 border border-white/15 cursor-pointer shrink-0"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-2 -top-4 text-[76px] sm:text-[108px] font-black tracking-widest text-white/[0.04] select-none pointer-events-none leading-none"
                   >
-                    Reset
-                  </button>
+                    アニメ
+                  </span>
+
+                  <div className="relative flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-cyan-300">
+                        <span>⚡ ANIME UNIVERSE</span>
+                        <span className="px-1.5 py-0.5 rounded bg-violet-500/25 border border-violet-400/40 text-violet-200 text-[9px]">
+                          {filteredDramas.length === 1 ? '1 Title' : `${filteredDramas.length} Titles`}
+                        </span>
+                      </div>
+                      <h2 className="text-lg sm:text-2xl font-black bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent">
+                        Stream Anime in Hindi Dub, Fan Dub &amp; Sub
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnimeSubFilter('all');
+                        onResetFilters();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-xs font-bold text-cyan-300 border border-white/15 cursor-pointer shrink-0"
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  {/* Top Split Hero Spotlight on Anime Category Page */}
+                  {spotAnime && (
+                    <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-3 rounded-xl overflow-hidden border border-white/12 bg-[#070812]/90">
+                      <div className="lg:col-span-8 relative min-h-[220px] sm:min-h-[280px] overflow-hidden group">
+                        <img
+                          key={`cat-anime-spot-${spotAnime.id}`}
+                          src={
+                            spotAnime.backdrop ||
+                            spotAnime.heroBanner ||
+                            spotAnime.heroBanner2 ||
+                            spotAnime.thumbnailUrl ||
+                            spotAnime.poster
+                          }
+                          alt={spotAnime.title}
+                          className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#070812] via-[#070812]/55 to-black/20" />
+                        <div className="absolute inset-0 bg-gradient-to-r from-[#070812]/95 via-[#070812]/45 to-transparent" />
+                        <div className="relative z-10 h-full flex flex-col justify-end p-4 sm:p-5 space-y-2 max-w-xl">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded bg-gradient-to-r from-[#e50914] to-[#8b5cf6] text-[9px] font-black uppercase tracking-wider text-white">
+                              ⚡ Anime Universe
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/40 text-cyan-200 text-[9px] font-black uppercase">
+                              {hasDub && hasSub ? 'SUB | DUB' : hasDub ? 'DUB' : 'SUB'}
+                            </span>
+                            {spotAge?.is18Plus && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#e50914] border border-red-300/60 text-white text-[9px] font-black leading-none">
+                                18+
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-xl sm:text-2xl font-black text-white leading-tight drop-shadow">
+                            {spotAnime.title}
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-zinc-200">
+                            <span className="inline-flex items-center gap-1 text-amber-300">
+                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                              {formatLiveRatingNumber(undefined, spotAnime.rating)}
+                            </span>
+                            {epCountLabel && (
+                              <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] text-zinc-100">
+                                {epCountLabel}
+                              </span>
+                            )}
+                            {spotAnime.releaseYear ? <span className="text-zinc-300">{spotAnime.releaseYear}</span> : null}
+                          </div>
+                          <p className="text-xs text-zinc-200/90 line-clamp-2 leading-relaxed">
+                            {spotAnime.synopsis ||
+                              'Stream crisp 1080p episodes with Hindi Dub, Fan Dub & Original Japanese Sub.'}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => onSelectDrama(spotAnime)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white text-xs font-black shadow-[0_6px_22px_rgba(139,92,246,0.45)] hover:brightness-110 active:scale-95 transition-all cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-white" />
+                              Watch Now
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTrailerDrama(spotAnime)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
+                            >
+                              <Film className="w-3.5 h-3.5 text-amber-300" />
+                              Trailer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onToggleWatchlist(spotAnime)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                                isWatchlisted(spotAnime.id)
+                                  ? 'bg-amber-400 text-black border-amber-200'
+                                  : 'bg-black/50 text-white border-white/20 hover:bg-white/15'
+                              }`}
+                            >
+                              {isWatchlisted(spotAnime.id) ? (
+                                <BookmarkCheck className="w-3.5 h-3.5" />
+                              ) : (
+                                <Bookmark className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="lg:col-span-4 p-2.5 flex flex-row lg:flex-col gap-2 overflow-x-auto lg:overflow-y-auto no-scrollbar bg-[#070812]/95 border-t lg:border-t-0 lg:border-l border-white/10">
+                        {spotPool.map((item, idx) => {
+                          const active = idx === safeIdx;
+                          return (
+                            <button
+                              key={`cat-spot-pill-${item.id}`}
+                              type="button"
+                              onClick={() => {
+                                setAnimeSpotlightPaused(true);
+                                setFeaturedAnimeIdx(idx);
+                              }}
+                              className={`flex items-center gap-2.5 p-1.5 rounded-xl border text-left transition-all cursor-pointer shrink-0 w-[180px] lg:w-full ${
+                                active
+                                  ? 'bg-gradient-to-r from-violet-600/35 to-cyan-600/25 border-cyan-300/60 shadow-[0_0_16px_rgba(34,211,238,0.22)]'
+                                  : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.09]'
+                              }`}
+                            >
+                              <img
+                                src={item.poster || item.thumbnailUrl || item.backdrop}
+                                alt={item.title}
+                                className="w-10 h-14 rounded-lg object-cover shrink-0 bg-zinc-900"
+                                loading="lazy"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[11px] font-black text-white line-clamp-2 leading-tight">
+                                  {item.title}
+                                </p>
+                                <span className="text-[9.5px] font-bold text-amber-300 inline-flex items-center gap-0.5 mt-0.5">
+                                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                                  {formatLiveRatingNumber(undefined, item.rating)}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Mood/Audio Filter Chips */}
+                  <div className="relative flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                    {([
+                      { id: 'all', label: 'All' },
+                      { id: 'hindi', label: 'Hindi Dub' },
+                      { id: 'fandub', label: 'Fan Dub' },
+                      { id: 'sub', label: 'Eng Sub' },
+                      { id: 'action', label: 'Action' },
+                      { id: 'romance', label: 'Romance' },
+                      { id: 'movies', label: 'Movies' },
+                    ] as const).map((sub) => {
+                      const activeSub = animeSubFilter === sub.id;
+                      return (
+                        <button
+                          key={`anime-sub-${sub.id}`}
+                          type="button"
+                          onClick={() => setAnimeSubFilter(sub.id)}
+                          className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                            activeSub
+                              ? 'bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white border-white/30 shadow-[0_0_16px_rgba(139,92,246,0.45)]'
+                              : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-200 border-white/10'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="relative flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                  {([
-                    { id: 'all', label: 'All Anime' },
-                    { id: 'hindi', label: '🎙️ Hindi Dubbed' },
-                    { id: 'fandub', label: '🔥 Fan Dubbed' },
-                    { id: 'sub', label: '🇯🇵 Sub / Original' },
-                    { id: 'action', label: '⚔️ Action & Shonen' },
-                    { id: 'isekai', label: '🌀 Isekai & Fantasy' },
-                    { id: 'romance', label: '💖 Romance' },
-                    { id: 'movies', label: '🎬 Anime Movies' },
-                  ] as const).map((sub) => {
-                    const activeSub = animeSubFilter === sub.id;
-                    return (
-                      <button
-                        key={`anime-sub-${sub.id}`}
-                        type="button"
-                        onClick={() => setAnimeSubFilter(sub.id)}
-                        className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
-                          activeSub
-                            ? 'bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white border-white/30 shadow-[0_0_16px_rgba(139,92,246,0.45)]'
-                            : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-200 border-white/10'
-                        }`}
-                      >
-                        {sub.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
+              );
+            })() : (
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="text-base sm:text-xl font-extrabold text-white truncate">
@@ -1507,38 +1694,100 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           />
 
           {animeList.length > 0 && (() => {
-            const safeIdx = Math.min(featuredAnimeIdx, Math.max(0, animeList.length - 1));
-            const spotAnime = animeList[safeIdx] || animeList[0];
+            const filteredHomeAnime =
+              animeSubFilter === 'all'
+                ? animeList
+                : animeList.filter((d) => {
+                    const hay = `${d.title} ${d.subCategory || ''} ${d.synopsis || ''} ${(d.tags || []).join(' ')} ${(d.hashtags || []).join(' ')}`.toLowerCase();
+                    if (animeSubFilter === 'hindi') {
+                      return (
+                        Boolean(d.telegramHindi) ||
+                        d.defaultAudio === 'Hindi Dubbed' ||
+                        (d.availableAudios || []).some((a) => a === 'Hindi Dubbed')
+                      );
+                    }
+                    if (animeSubFilter === 'fandub') {
+                      return (
+                        Boolean(d.telegramFanDub) ||
+                        d.defaultAudio === 'Hindi Fan Dubbed' ||
+                        d.defaultAudio === 'Fan Dubbed' ||
+                        (d.availableAudios || []).some((a) => a.toLowerCase().includes('fan'))
+                      );
+                    }
+                    if (animeSubFilter === 'sub') {
+                      return (
+                        Boolean(d.telegramOrig) ||
+                        d.defaultAudio === 'Original / Eng Sub' ||
+                        (d.availableAudios || []).some((a) => a.toLowerCase().includes('original') || a.toLowerCase().includes('eng'))
+                      );
+                    }
+                    if (animeSubFilter === 'action') return /action|shonen|shounen|fight|battle|demon|ninja|sword|hunter/i.test(hay);
+                    if (animeSubFilter === 'romance') return /romance|love|school|slice of life|comedy|rom-com/i.test(hay);
+                    if (animeSubFilter === 'movies') return Boolean(d.isMovie || /movie|film/i.test(d.subCategory || ''));
+                    return true;
+                  });
+            const spotPool = animeList.slice(0, 6);
+            const safeIdx = spotPool.length > 0 ? featuredAnimeIdx % spotPool.length : 0;
+            const spotAnime = spotPool[safeIdx] || animeList[0];
             const spotAge = getAgeRatingMeta(spotAnime.ageRating);
-            const spotAudioLabel =
-              spotAnime.defaultAudio === 'Hindi Dubbed'
-                ? '🔊 Hindi Dub'
-                : spotAnime.defaultAudio === 'Hindi Fan Dubbed' || spotAnime.defaultAudio === 'Fan Dubbed'
-                ? '🎙️ Fan Dub'
-                : '🌐 Original Sub';
+            const spotHasDub = Boolean(
+              spotAnime.telegramHindi ||
+                spotAnime.telegramFanDub ||
+                (spotAnime.availableAudios || []).some((a) => a.toLowerCase().includes('hindi') || a.toLowerCase().includes('fan'))
+            );
+            const spotHasSub = Boolean(
+              spotAnime.telegramOrig ||
+                (spotAnime.availableAudios || []).some((a) => a.toLowerCase().includes('orig') || a.toLowerCase().includes('eng'))
+            );
+            const spotEpLabel = isMovieContent(spotAnime)
+              ? 'Full Movie'
+              : spotAnime.totalEpisodes && spotAnime.totalEpisodes > 0
+              ? `${spotAnime.totalEpisodes} Eps`
+              : spotAnime.episodes?.length > 0
+              ? `${spotAnime.episodes.length} Eps`
+              : '';
             return (
               <section
                 id="app-sec-anime"
-                className="relative overflow-hidden mx-3 sm:mx-6 max-w-[1440px] lg:mx-auto rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#140928]/95 via-[#0f0c20]/95 to-[#061826]/95 p-3.5 sm:p-5 shadow-[0_0_32px_rgba(139,92,246,0.2)] space-y-3.5"
+                onMouseEnter={() => setAnimeSpotlightPaused(true)}
+                onMouseLeave={() => setAnimeSpotlightPaused(false)}
+                className="relative overflow-hidden mx-3 sm:mx-6 max-w-[1440px] lg:mx-auto rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#120726]/98 via-[#0a0b1d]/98 to-[#051824]/98 p-3.5 sm:p-5 shadow-[0_0_44px_rgba(139,92,246,0.22)] space-y-4"
               >
+                {/* Animated Aurora Glow Accents */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl animate-pulse"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-28 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl animate-pulse"
+                  style={{ animationDelay: '1.4s' }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-20 -right-24 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl animate-pulse"
+                  style={{ animationDelay: '2.6s' }}
+                />
+                {/* Manga Halftone + Diagonal Speed Lines */}
                 <div
                   className="absolute inset-0 pointer-events-none opacity-20"
                   style={{
                     backgroundImage:
                       'radial-gradient(rgba(192,132,252,0.45) 1px, transparent 1px), repeating-linear-gradient(-28deg, rgba(34,211,238,0.08) 0px, rgba(34,211,238,0.08) 2px, transparent 2px, transparent 14px)',
-                    backgroundSize: '16px 16px, 100% 100%',
+                    backgroundSize: '15px 15px, 100% 100%',
                   }}
                 />
                 <span
                   aria-hidden="true"
-                  className="absolute right-4 -top-2 text-[58px] sm:text-[84px] font-black tracking-widest text-white/[0.04] select-none pointer-events-none leading-none"
+                  className="absolute right-4 -top-2 text-[62px] sm:text-[94px] font-black tracking-widest text-white/[0.04] select-none pointer-events-none leading-none"
                 >
                   アニメ
                 </span>
 
+                {/* Header Row */}
                 <div className="relative flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-base sm:text-lg font-black tracking-tight bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent truncate">
+                    <h2 className="text-base sm:text-xl font-black tracking-tight bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent truncate">
                       ⚡ Anime Universe
                     </h2>
                     <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-violet-500/25 border border-violet-400/40 text-violet-100 shrink-0">
@@ -1557,182 +1806,258 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                   </button>
                 </div>
 
-                {animeList.length <= 6 ? (
-                  <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-                    {/* Left: Full-bleed Active Featured Anime Hero Card */}
-                    <div className="lg:col-span-7 relative min-h-[260px] sm:min-h-[320px] rounded-xl overflow-hidden border border-violet-400/35 bg-[#0a0814] group">
-                      <img
-                        src={
-                          spotAnime.backdrop ||
-                          spotAnime.heroBanner ||
-                          spotAnime.heroBanner2 ||
-                          spotAnime.thumbnailUrl ||
-                          spotAnime.poster
-                        }
-                        alt={spotAnime.title}
-                        className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        loading="lazy"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#090712] via-[#090712]/55 to-black/25" />
-                      <div className="absolute inset-0 bg-gradient-to-r from-[#090712]/90 via-[#090712]/35 to-transparent" />
+                {/* ALWAYS-VISIBLE Top Split Hero Spotlight (Works for 1, 8, or 100+ titles!) */}
+                <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+                  <div className="lg:col-span-8 relative min-h-[250px] sm:min-h-[320px] rounded-xl overflow-hidden border border-violet-400/30 bg-[#070812] group">
+                    <img
+                      key={`home-anime-spot-${spotAnime.id}`}
+                      src={
+                        spotAnime.backdrop ||
+                        spotAnime.heroBanner ||
+                        spotAnime.heroBanner2 ||
+                        spotAnime.thumbnailUrl ||
+                        spotAnime.poster
+                      }
+                      alt={spotAnime.title}
+                      className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                      loading="lazy"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#070812] via-[#070812]/55 to-black/20" />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#070812]/95 via-[#070812]/40 to-transparent" />
 
-                      <div className="relative z-10 h-full flex flex-col justify-between p-4 sm:p-5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded bg-gradient-to-r from-[#ff4d6d] to-[#8b5cf6] text-[9px] font-black uppercase tracking-wider text-white shadow">
-                            ⚡ Anime Universe
+                    <div className="relative z-10 h-full flex flex-col justify-between p-4 sm:p-5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-gradient-to-r from-[#e50914] to-[#8b5cf6] text-[9px] font-black uppercase tracking-wider text-white shadow">
+                          ⚡ Anime Universe
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/40 text-cyan-200 text-[9px] font-black uppercase">
+                          {spotHasDub && spotHasSub ? 'SUB | DUB' : spotHasDub ? 'DUB' : 'SUB'}
+                        </span>
+                        {spotAge.is18Plus && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#e50914] border border-red-300/60 text-white text-[9px] font-black leading-none">
+                            18+
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/40 text-cyan-200 text-[9px] font-black uppercase">
-                            Now Streaming
+                        )}
+                      </div>
+
+                      <div className="space-y-2 max-w-xl">
+                        <h3 className="text-xl sm:text-2xl lg:text-3xl font-black text-white leading-tight drop-shadow">
+                          {spotAnime.title}
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-zinc-200">
+                          <span className="inline-flex items-center gap-1 text-amber-300">
+                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                            {formatLiveRatingNumber(undefined, spotAnime.rating)}
                           </span>
-                          {spotAge.is18Plus && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#e50914] border border-red-300/60 text-white text-[9px] font-black leading-none">
-                              18+
+                          {spotEpLabel && (
+                            <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-extrabold text-zinc-100">
+                              {spotEpLabel}
                             </span>
                           )}
+                          {spotAnime.releaseYear ? (
+                            <span className="text-zinc-300">{spotAnime.releaseYear}</span>
+                          ) : null}
                         </div>
-
-                        <div className="space-y-2 max-w-xl">
-                          <h3 className="text-xl sm:text-2xl font-black text-white leading-tight drop-shadow">
-                            {spotAnime.title}
-                          </h3>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-zinc-200">
-                            <span className="inline-flex items-center gap-1 text-amber-300">
-                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                              {formatLiveRatingNumber(undefined, spotAnime.rating)}
-                            </span>
-                            <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-extrabold text-cyan-200">
-                              {spotAudioLabel}
-                            </span>
-                            {spotAnime.releaseYear ? (
-                              <span className="text-zinc-300">{spotAnime.releaseYear}</span>
-                            ) : null}
-                          </div>
-                          <p className="text-xs text-zinc-200/90 line-clamp-2 sm:line-clamp-3 leading-relaxed">
-                            {spotAnime.synopsis ||
-                              'Stream crisp 1080p episodes with Hindi Dub, Fan Dub & Original Japanese Sub on AsiaFlix Prime.'}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => onSelectDrama(spotAnime)}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white text-xs font-black shadow-[0_6px_22px_rgba(139,92,246,0.45)] hover:brightness-110 active:scale-95 transition-all cursor-pointer"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-white" />
-                              Watch Now
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onToggleWatchlist(spotAnime)}
-                              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black border transition-colors cursor-pointer ${
-                                isWatchlisted(spotAnime.id)
-                                  ? 'bg-amber-400 text-black border-amber-200'
-                                  : 'bg-black/55 text-white border-white/25 hover:bg-white/15'
-                              }`}
-                            >
-                              {isWatchlisted(spotAnime.id) ? (
-                                <BookmarkCheck className="w-3.5 h-3.5" />
-                              ) : (
-                                <Bookmark className="w-3.5 h-3.5" />
-                              )}
+                        <p className="text-xs text-zinc-200/90 line-clamp-2 sm:line-clamp-3 leading-relaxed">
+                          {spotAnime.synopsis ||
+                            'Stream crisp 1080p episodes with Hindi Dub, Fan Dub & Original Japanese Sub on AsiaFlix Prime.'}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => onSelectDrama(spotAnime)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white text-xs font-black shadow-[0_6px_22px_rgba(139,92,246,0.45)] hover:brightness-110 active:scale-95 transition-all cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-white" />
+                            Watch Now
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTrailerDrama(spotAnime)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
+                          >
+                            <Film className="w-3.5 h-3.5 text-amber-300" />
+                            Trailer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleWatchlist(spotAnime)}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black border transition-colors cursor-pointer ${
+                              isWatchlisted(spotAnime.id)
+                                ? 'bg-amber-400 text-black border-amber-200'
+                                : 'bg-black/55 text-white border-white/20 hover:bg-white/15'
+                            }`}
+                          >
+                            {isWatchlisted(spotAnime.id) ? (
+                              <BookmarkCheck className="w-3.5 h-3.5" />
+                            ) : (
+                              <Bookmark className="w-3.5 h-3.5" />
+                            )}
+                            <span className="hidden sm:inline">
                               {isWatchlisted(spotAnime.id) ? 'In My List' : '+ My List'}
-                            </button>
-                          </div>
+                            </span>
+                          </button>
                         </div>
-                      </div>
-                    </div>
-
-                    {/* Right: Sleek Vertical "Up Next in Anime" List */}
-                    <div className="lg:col-span-5 flex flex-col gap-2 justify-between bg-[#090814]/80 border border-white/10 rounded-xl p-3">
-                      <div className="flex items-center justify-between px-1">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-violet-200">
-                          Up Next in Anime
-                        </span>
-                        <span className="text-[10px] font-bold text-zinc-400">
-                          Tap to preview or play
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-2 flex-1 justify-start">
-                        {animeList.map((d, idx) => {
-                          const isActive = idx === safeIdx;
-                          const dAge = getAgeRatingMeta(d.ageRating);
-                          const audioTag =
-                            d.defaultAudio === 'Hindi Dubbed'
-                              ? 'Hindi Dub'
-                              : d.defaultAudio === 'Hindi Fan Dubbed' || d.defaultAudio === 'Fan Dubbed'
-                              ? 'Fan Dub'
-                              : 'Sub';
-                          return (
-                            <div
-                              key={`anime-bento-${d.id}`}
-                              onClick={() => {
-                                if (isActive) onSelectDrama(d);
-                                else setFeaturedAnimeIdx(idx);
-                              }}
-                              className={`flex items-center gap-3 p-2 rounded-xl border transition-all cursor-pointer ${
-                                isActive
-                                  ? 'bg-gradient-to-r from-violet-600/30 to-cyan-600/20 border-violet-400/60 shadow'
-                                  : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.09] hover:border-white/25'
-                              }`}
-                            >
-                              <div className="relative w-14 h-20 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
-                                <img
-                                  src={d.poster || d.thumbnailUrl || d.backdrop}
-                                  alt={d.title}
-                                  className="w-full h-full object-cover"
-                                  loading="lazy"
-                                />
-                                {dAge.is18Plus && (
-                                  <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-[#e50914] text-white text-[8px] font-black leading-none">
-                                    18+
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex-1 min-w-0 space-y-1">
-                                <h4 className="text-xs sm:text-sm font-black text-white line-clamp-2 leading-tight">
-                                  {d.title}
-                                </h4>
-                                <div className="flex items-center gap-1.5 text-[10px] font-bold">
-                                  <span className="inline-flex items-center gap-0.5 text-amber-300">
-                                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                                    {formatLiveRatingNumber(undefined, d.rating)}
-                                  </span>
-                                  <span className="px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-100 text-[9px] font-extrabold">
-                                    {audioTag}
-                                  </span>
-                                  {d.releaseYear ? (
-                                    <span className="text-zinc-400">{d.releaseYear}</span>
-                                  ) : null}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSelectDrama(d);
-                                }}
-                                aria-label={`Play ${d.title}`}
-                                className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#e50914] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-                              >
-                                <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
-                              </button>
-                            </div>
-                          );
-                        })}
                       </div>
                     </div>
                   </div>
+
+                  {/* Selectable Mini-Thumb Switcher */}
+                  <div className="lg:col-span-4 flex flex-col gap-2 bg-[#070812]/85 border border-white/10 rounded-xl p-2.5">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[10.5px] font-black uppercase tracking-wider text-violet-200">
+                        Featured Spotlight
+                      </span>
+                      <span className="text-[9.5px] font-bold text-cyan-300/90">
+                        {animeSpotlightPaused ? 'Paused' : 'Auto 8s'}
+                      </span>
+                    </div>
+                    <div className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-y-auto no-scrollbar pb-0.5 flex-1">
+                      {spotPool.map((d, idx) => {
+                        const isActive = idx === safeIdx;
+                        const dAge = getAgeRatingMeta(d.ageRating);
+                        const dHasDub = Boolean(
+                          d.telegramHindi ||
+                            d.telegramFanDub ||
+                            (d.availableAudios || []).some((a) => a.toLowerCase().includes('hindi') || a.toLowerCase().includes('fan'))
+                        );
+                        return (
+                          <button
+                            key={`anime-spot-btn-${d.id}`}
+                            type="button"
+                            onClick={() => {
+                              setAnimeSpotlightPaused(true);
+                              if (isActive) onSelectDrama(d);
+                              else setFeaturedAnimeIdx(idx);
+                            }}
+                            className={`flex items-center gap-2.5 p-1.5 rounded-xl border text-left transition-all cursor-pointer shrink-0 w-[188px] lg:w-full ${
+                              isActive
+                                ? 'bg-gradient-to-r from-violet-600/35 to-cyan-600/20 border-cyan-300/60 shadow-[0_0_16px_rgba(34,211,238,0.2)]'
+                                : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.09] hover:border-white/20'
+                            }`}
+                          >
+                            <div className="relative w-11 h-16 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                              <img
+                                src={d.poster || d.thumbnailUrl || d.backdrop}
+                                alt={d.title}
+                                className="w-full h-full object-cover"
+                                loading="lazy"
+                              />
+                              {dAge.is18Plus && (
+                                <span className="absolute bottom-0.5 right-0.5 px-1 py-0.5 rounded bg-[#e50914] text-white text-[7.5px] font-black leading-none">
+                                  18+
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0 space-y-0.5">
+                              <h4 className="text-[11px] font-black text-white line-clamp-2 leading-tight">
+                                {d.title}
+                              </h4>
+                              <div className="flex items-center gap-1.5 text-[9.5px] font-bold">
+                                <span className="inline-flex items-center gap-0.5 text-amber-300">
+                                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                                  {formatLiveRatingNumber(undefined, d.rating)}
+                                </span>
+                                <span className="px-1.5 py-0.2 rounded bg-violet-500/25 text-violet-100 text-[8.5px] font-extrabold uppercase">
+                                  {dHasDub ? 'DUB' : 'SUB'}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Mood/Audio Filter Chips */}
+                <div className="relative flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                  {([
+                    { id: 'all', label: 'All' },
+                    { id: 'hindi', label: 'Hindi Dub' },
+                    { id: 'fandub', label: 'Fan Dub' },
+                    { id: 'sub', label: 'Eng Sub' },
+                    { id: 'action', label: 'Action' },
+                    { id: 'romance', label: 'Romance' },
+                    { id: 'movies', label: 'Movies' },
+                  ] as const).map((chip) => {
+                    const active = animeSubFilter === chip.id;
+                    return (
+                      <button
+                        key={`home-anime-chip-${chip.id}`}
+                        type="button"
+                        onClick={() => setAnimeSubFilter(chip.id)}
+                        className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white border-white/30 shadow-[0_0_16px_rgba(139,92,246,0.45)]'
+                            : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-200 border-white/10'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Refined 2:3 Anime Poster Cards */}
+                {filteredHomeAnime.length === 0 ? (
+                  <div className="relative py-8 text-center rounded-xl bg-black/35 border border-white/10">
+                    <p className="text-xs font-bold text-zinc-300">No anime match this filter yet.</p>
+                  </div>
                 ) : (
                   <div className="relative flex items-stretch gap-2.5 sm:gap-3.5 overflow-x-auto no-scrollbar pb-1">
-                    {animeList.slice(0, 18).map((d) => (
-                      <div key={`anime-showcase-${d.id}`} className="w-[126px] sm:w-[154px] shrink-0">
-                        <AppPosterCard
-                          drama={d}
-                          onSelectDrama={onSelectDrama}
-                          onToggleWatchlist={onToggleWatchlist}
-                          isWatchlisted={isWatchlisted(d.id)}
-                        />
-                      </div>
-                    ))}
+                    {filteredHomeAnime.slice(0, 24).map((d) => {
+                      const dAge = getAgeRatingMeta(d.ageRating);
+                      const dHasDub = Boolean(
+                        d.telegramHindi ||
+                          d.telegramFanDub ||
+                          (d.availableAudios || []).some((a) => a.toLowerCase().includes('hindi') || a.toLowerCase().includes('fan'))
+                      );
+                      const dHasSub = Boolean(
+                        d.telegramOrig ||
+                          (d.availableAudios || []).some((a) => a.toLowerCase().includes('orig') || a.toLowerCase().includes('eng'))
+                      );
+                      const cardAudioPill = dHasDub && dHasSub ? 'DUB · SUB' : dHasDub ? 'DUB' : 'SUB';
+                      return (
+                        <article
+                          key={`anime-card-${d.id}`}
+                          onClick={() => onSelectDrama(d)}
+                          className="group w-[124px] sm:w-[152px] shrink-0 flex flex-col rounded-xl overflow-hidden bg-[#0a0b16] border border-white/10 hover:border-cyan-300/60 hover:shadow-[0_0_24px_rgba(139,92,246,0.38),0_0_12px_rgba(6,182,212,0.3)] transition-all duration-300 cursor-pointer"
+                        >
+                          <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-950">
+                            <img
+                              src={d.poster || d.thumbnailUrl || d.backdrop}
+                              alt={d.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              loading="lazy"
+                            />
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0a0b16] via-transparent to-black/25" />
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-cyan-300/35 text-cyan-200 text-[8.5px] font-black tracking-wide uppercase">
+                              {cardAudioPill}
+                            </span>
+                            <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-amber-300 text-[9px] font-bold shrink-0">
+                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                                {formatLiveRatingNumber(undefined, d.rating)}
+                              </span>
+                              {dAge.is18Plus && (
+                                <span className="shrink-0 inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-[#e50914] border border-red-300/60 text-white text-[8.5px] font-black leading-none">
+                                  18+
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="p-2 flex flex-col gap-0.5 min-w-0">
+                            <h3 className="text-[11.5px] sm:text-xs font-bold text-white line-clamp-2 leading-tight group-hover:text-cyan-200 transition-colors">
+                              {d.title}
+                            </h3>
+                            <p className="text-[9.5px] text-zinc-400 font-medium truncate">
+                              {d.releaseYear || 'Anime'}
+                            </p>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -1961,6 +2286,12 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           </div>
         </div>
       )}
+      <TrailerLightboxModal
+        drama={trailerDrama}
+        isOpen={Boolean(trailerDrama)}
+        onClose={() => setTrailerDrama(null)}
+        onStartWatching={(picked) => onSelectDrama(picked)}
+      />
     </div>
   );
 };

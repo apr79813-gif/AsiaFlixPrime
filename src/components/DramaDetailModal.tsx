@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
+import { TrailerLightboxModal } from './TrailerLightboxModal';
 import { DramaItem, EpisodeItem, AudioType, WatchlistStatus, SubtitleTrackItem, MusicVideoItem } from '../types/drama';
 import {
   X,
@@ -2791,6 +2792,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     videoUrl: string;
     audioUrl?: string;
   } | null>(null);
+  const [isTrailerModalOpen, setIsTrailerModalOpen] = useState(false);
+  const seekWatchdogTimerRef = useRef<number | null>(null);
   const [activeActorModal, setActiveActorModal] = useState<{
     name: string;
     roleLabel?: string;
@@ -4470,6 +4473,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Async Native Stream Extractor for Archive.org item URLs and OK.ru / VK video URLs (ZERO Iframe)
   useEffect(() => {
+    // True Zero-Data Offline Playback: short-circuit all network resolvers when saved offline
+    if (activeVaultKeyForEffect && matchedCachedVideoUrl) {
+      setAsyncResolvedStream({ key: '', status: 'idle', src: '' });
+      setIsVideoLoading(false);
+      return;
+    }
     const meta = resolvedPlayerSource?.asyncProvider;
     if (!asyncResolveKey || !meta) {
       setAsyncResolvedStream({ key: '', status: 'idle', src: '' });
@@ -4618,7 +4627,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [asyncResolveKey]);
+  }, [asyncResolveKey, activeVaultKeyForEffect, matchedCachedVideoUrl]);
 
   const activeOfflineKey =
     drama && activeStreamEp !== null ? makeOfflineVaultKey(drama.id, activeStreamEp, activeAudio) : '';
@@ -4688,6 +4697,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // Resolve external audio tracks (OK.ru, VK, Archive.org item/embed, or direct MP3/M4A/MP4 media URLs)
   useEffect(() => {
+    // True Zero-Data Offline Audio: skip external audio resolver when saved offline
+    if (activeVaultKeyForEffect && matchedCachedVideoUrl && matchedCachedAudioUrl) {
+      setResolvedExternalAudioSrc({ rawKey: trackCustomAudio || '', src: '', isHls: false, resolving: false });
+      return;
+    }
     if (!trackCustomAudio || forceBuiltinAudio) {
       setResolvedExternalAudioSrc({ rawKey: '', src: '', isHls: false, resolving: false });
       return;
@@ -4785,7 +4799,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [trackCustomAudio, forceBuiltinAudio, isFanDubActiveTrack]);
+  }, [trackCustomAudio, forceBuiltinAudio, isFanDubActiveTrack, activeVaultKeyForEffect, matchedCachedVideoUrl, matchedCachedAudioUrl]);
 
   // Attach HLS.js onto hidden <audio> element whenever an OK.ru/VK external audio track returns an HLS stream
   useEffect(() => {
@@ -4794,7 +4808,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       audioHlsInstanceRef.current = null;
     }
     const aud = audioRef.current;
-    if (!aud || !resolvedExternalAudioSrc.isHls || !resolvedExternalAudioSrc.src || forceBuiltinAudio) {
+    const isOfflineBlobAudio = Boolean(
+      activeVaultKeyForEffect &&
+        matchedCachedVideoUrl &&
+        matchedCachedAudioUrl
+    );
+    if (!aud || isOfflineBlobAudio || !resolvedExternalAudioSrc.isHls || !resolvedExternalAudioSrc.src || forceBuiltinAudio) {
       return;
     }
     if (Hls.isSupported()) {
@@ -4823,7 +4842,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     } else if (aud.canPlayType('application/vnd.apple.mpegurl')) {
       aud.src = resolvedExternalAudioSrc.src;
     }
-  }, [resolvedExternalAudioSrc.src, resolvedExternalAudioSrc.isHls, forceBuiltinAudio, isMobileView]);
+  }, [resolvedExternalAudioSrc.src, resolvedExternalAudioSrc.isHls, forceBuiltinAudio, isMobileView, activeVaultKeyForEffect, matchedCachedVideoUrl, matchedCachedAudioUrl]);
 
   const rawExternalAudioUrl =
     offlinePlayableUrls &&
@@ -8986,10 +9005,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
           {/* Visible Fan-Dub text watermark intentionally replaced by single Netflix-style stealth forensic trace inside active frame */}
 
-          {/* In-App Only Offline Fan-Dub Audio Pill */}
+          {/* In-App Only Offline Fan-Dub Audio Pill (ONLY shown when offline audio blob is actually saved!) */}
           {isFanDubActiveTrack &&
             isStreamUnlocked &&
-            Boolean(offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey) && (
+            Boolean(
+              offlinePlayableUrls &&
+                activeOfflineKey &&
+                offlinePlayableUrls.key === activeOfflineKey &&
+                offlinePlayableUrls.audioUrl
+            ) && (
               <div className="pointer-events-none absolute top-3 left-3 z-[39] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 border border-emerald-400/45 text-emerald-200 text-[10px] font-black shadow-lg backdrop-blur-md">
                 <span>🔒 Saved with Hindi Fan-Dub Audio · In-App Only</span>
               </div>
@@ -9347,13 +9371,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 key={`${effectiveVideoSrc || asyncResolveKey || resolvedPlayerSource.src}-${streamReloadNonce}`}
                 src={isHlsVideoSrc || (isOffline && !(effectiveVideoSrc || '').startsWith('blob:')) ? undefined : effectiveVideoSrc || undefined}
                 crossOrigin={
-                  (!isExternalAudioActive || isVoiceOnlyAdMode) &&
-                  (!(
-                    resolvedPlayerSource?.asyncProvider?.provider === 'telegram' ||
-                    /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id)=/i.test(effectiveVideoSrc || '')
-                  ) ||
-                    isVoiceOnlyAdMode) &&
-                  audibleCorsSupported
+                  (effectiveVideoSrc || '').startsWith('blob:')
+                    ? undefined
+                    : (!isExternalAudioActive || isVoiceOnlyAdMode) &&
+                      (!(
+                        resolvedPlayerSource?.asyncProvider?.provider === 'telegram' ||
+                        /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id)=/i.test(effectiveVideoSrc || '')
+                      ) ||
+                        isVoiceOnlyAdMode) &&
+                      audibleCorsSupported
                     ? 'anonymous'
                     : undefined
                 }
@@ -9366,9 +9392,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 onContextMenu={(e) => e.preventDefault()}
                 onDragStart={(e) => e.preventDefault()}
                 preload={
-                  Boolean(offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey) ||
-                  selectedQuality.includes('360') ||
-                  selectedQuality.includes('480')
+                  (effectiveVideoSrc || '').startsWith('blob:') ||
+                  Boolean(offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey)
+                    ? 'auto'
+                    : selectedQuality.includes('360') || selectedQuality.includes('480')
                     ? 'metadata'
                     : 'auto'
                 }
@@ -9399,8 +9426,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 onLoadedMetadata={(e) => {
                   const vid = e.currentTarget;
                   vid.playbackRate = effectivePlaybackRate;
-                  setLoadPercent((p) => Math.max(p, 42));
+                  setLoadPercent(100);
                   setIsVideoLoading(false);
+                  clearMidBufferTimer();
+                  setIsMidStreamBuffering(false);
                   if (Number.isFinite(vid.duration) && vid.duration > 0) {
                     setVideoDuration(vid.duration);
                   }
@@ -9763,6 +9792,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   const vid = videoRef.current;
                   clearMidBufferTimer();
                   setIsMidStreamBuffering(false);
+                  setIsVideoLoading(false);
+                  setLoadPercent(100);
+                  if (seekWatchdogTimerRef.current) {
+                    window.clearTimeout(seekWatchdogTimerRef.current);
+                    seekWatchdogTimerRef.current = null;
+                  }
                   if (vid) {
                     if (vid.readyState >= 2) {
                       setIsVideoFrameReady(true);
@@ -9770,6 +9805,43 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     vid.playbackRate = effectivePlaybackRate;
                     lastTimeCommitMsRef.current = Date.now();
                     setCurrentVideoTime(vid.currentTime || 0);
+                    const aud = audioRef.current;
+                    if (aud && isExternalAudioActive) {
+                      try {
+                        if (Math.abs((aud.currentTime || 0) - (vid.currentTime || 0)) > 0.25) {
+                          aud.currentTime = vid.currentTime || 0;
+                        }
+                      } catch {}
+                    }
+                    if (!userPausedRef.current && !isCinematicIntroPlayingRef.current) {
+                      if (vid.paused) {
+                        vid.play().catch(() => {});
+                      }
+                      if (aud && isExternalAudioActive && aud.paused) {
+                        aud.play().catch(() => {});
+                      }
+                      // 600ms anti-freeze watchdog after seek
+                      const seekTargetTime = vid.currentTime || 0;
+                      seekWatchdogTimerRef.current = window.setTimeout(() => {
+                        const vNow = videoRef.current;
+                        const aNow = audioRef.current;
+                        if (
+                          vNow &&
+                          !userPausedRef.current &&
+                          !isCinematicIntroPlayingRef.current &&
+                          !vNow.ended &&
+                          Math.abs((vNow.currentTime || 0) - seekTargetTime) < 0.08
+                        ) {
+                          if (aNow && isExternalAudioActive) {
+                            try {
+                              aNow.currentTime = vNow.currentTime || 0;
+                              aNow.play().catch(() => {});
+                            } catch {}
+                          }
+                          vNow.play().catch(() => {});
+                        }
+                      }, 600);
+                    }
                   }
                   syncAudioToVideo(!vid?.paused, true);
                   if (vid) {
@@ -10770,13 +10842,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <video
               ref={audioRef}
               key={`${activeAudio}-${activeStreamEp}-${activeExternalAudioUrl}`}
-              src={resolvedExternalAudioSrc.isHls ? undefined : activeExternalAudioUrl}
-              playsInline
-              preload={
-                Boolean(offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey)
-                  ? 'metadata'
-                  : 'auto'
+              src={
+                activeExternalAudioUrl.startsWith('blob:')
+                  ? activeExternalAudioUrl
+                  : resolvedExternalAudioSrc.isHls
+                  ? undefined
+                  : activeExternalAudioUrl
               }
+              crossOrigin={activeExternalAudioUrl.startsWith('blob:') ? undefined : undefined}
+              playsInline
+              preload="auto"
               controlsList="nodownload noplaybackrate noremoteplayback"
               disablePictureInPicture
               disableRemotePlayback
@@ -11720,7 +11795,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   : 'bg-white/10 hover:bg-white/20 border-white/15 text-zinc-100'
               }`}
             >
-              {downloadProgressMap[activeOfflineKey] !== undefined ? (
+              {activeTransferMap[activeOfflineKey]?.status === 'queued' ? (
+                <>
+                  <Clock className="w-3 h-3 text-amber-300" />
+                  <span>{activeTransferMap[activeOfflineKey]?.statusLabel || 'Queued'}</span>
+                </>
+              ) : downloadProgressMap[activeOfflineKey] !== undefined ? (
                 <>
                   <Loader2 className="w-3 h-3 animate-spin" />
                   <span>{downloadProgressMap[activeOfflineKey]}%</span>
@@ -15844,6 +15924,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           {isMovie ? 'Watch Full Movie' : `Play Episode ${heroStreamTarget.ep.epNum} (HD)`}
                         </span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsTrailerModalOpen(true)}
+                        className="w-full h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-md border border-amber-300/45 text-amber-100 font-black text-xs shadow-[0_0_20px_rgba(245,158,11,0.2)] flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.99]"
+                      >
+                        <Film className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>Watch Trailer</span>
+                      </button>
                       {appInstallEnabled && !effectiveInstalledApp && (
                         <a
                           href={buildAppDeepLink({
@@ -16482,6 +16570,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             : `Stream Online in HD (Ep ${heroStreamTarget.ep.epNum})`}
                         </span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsTrailerModalOpen(true)}
+                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.18] backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_22px_rgba(245,158,11,0.22)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                      >
+                        <Film className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Watch Trailer</span>
+                      </button>
                       {appInstallEnabled && !effectiveInstalledApp && (
                         <a
                           href={buildAppDeepLink({
@@ -16950,6 +17046,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         <>
           {desktopJsx}
           {renderVerifyFlowOverlay()}
+          <TrailerLightboxModal
+            drama={drama}
+            isOpen={isTrailerModalOpen}
+            onClose={() => setIsTrailerModalOpen(false)}
+            onStartWatching={() => {
+              if (heroStreamTarget) {
+                handleOpenStream(
+                  heroStreamTarget.ep.epNum,
+                  heroStreamTarget.track,
+                  heroStreamTarget.ep.episodeKey
+                );
+              }
+            }}
+          />
         </>,
         document.body
       )

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { createPortal } from 'react-dom';
 import { canStartAudioContext } from './services/audioGestureGate';
+import { sanitizeTrailerUrl } from './services/trailerService';
 import { DramaItem, DramaSeasonItem, EpisodeItem, ClipItem, MusicVideoItem, VipProfile, WatchlistEntry, WatchlistStatus, ReleaseNotification, SupportTicket, AudioType, DramaCategory, DramaStatus, WeekendSettings, HeroBannerSlide, TelegramBotSettings, MoodFilterType, SubtitleTrack, SubtitleTrackItem, AsiaFlixUseVideoItem, DownloadQualityLinks } from './types/drama';
 import { INITIAL_DRAMAS, INITIAL_NOTIFICATIONS, INITIAL_TICKETS, INITIAL_HERO_BANNERS } from './data/initialCatalog';
 import { SakuraCanvas, ParticleMode } from './components/SakuraCanvas';
@@ -1336,8 +1337,17 @@ function AppContent() {
       setFestivalGreetingDismissed(f ? isFestivalGreetingDismissed(f.id) : true);
       applyFestivalThemeToDocument(f);
     };
+    const intervalId = window.setInterval(syncFestival, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') syncFestival();
+    };
     window.addEventListener('asiaflix:festival-changed', syncFestival);
-    return () => window.removeEventListener('asiaflix:festival-changed', syncFestival);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('asiaflix:festival-changed', syncFestival);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
   const [watchTimestampsVersion, setWatchTimestampsVersion] = useState<number>(0);
   const [followedSeriesMap, setFollowedSeriesMap] = useState<Record<string, FollowedSeriesLocalEntry>>(() =>
@@ -4422,6 +4432,10 @@ function AppContent() {
         (h) => h === 'year' || h === 'release year' || h === 'released' || h === 'air year' || h === 'release date',
         (h) => h.includes('release year') || h.includes('air year') || /\byear\b/.test(h),
       ]);
+      const trailerIdx = findHeaderCol([
+        (h) => h === 'trailer' || h === 'trailer url' || h === 'trailer link',
+        (h) => h.includes('trailer'),
+      ]);
 
       // Telegram / Stream 1, 2, 3 indices (exclude terabox & filenext so T1 in TeraBox never collides with Telegram 1)
       const isNotExternalHostCol = (h: string) =>
@@ -4842,6 +4856,8 @@ function AppContent() {
         const tagsRaw = tagsIdx >= 0 ? row[tagsIdx]?.trim() || '' : '';
         const detailsRaw = detailsIdx >= 0 ? row[detailsIdx]?.trim() || '' : '';
         const scheduleRaw = scheduleIdx >= 0 ? row[scheduleIdx]?.trim() || '' : '';
+        const parsedTrailerUrl =
+          trailerIdx >= 0 ? sanitizeTrailerUrl(row[trailerIdx]?.trim() || '') : undefined;
         
         // STRICT HERO BANNER RULE: Only include if explicitly set to yes, true, 1, or valid image/http URL
         const rawBannerCell = bannerIdx >= 0 ? row[bannerIdx]?.trim() || '' : '';
@@ -5949,6 +5965,7 @@ function AppContent() {
               }
             });
           }
+          if (parsedTrailerUrl && !prev.trailerUrl) prev.trailerUrl = parsedTrailerUrl;
           if (resolvedMovieHindiStream && !prev.movieStreamLink) prev.movieStreamLink = resolvedMovieHindiStream;
           if (resolvedMoviePixelDrain && !prev.moviePixelDrainUrl) prev.moviePixelDrainUrl = resolvedMoviePixelDrain;
           if (resolvedMovieTeraBox && !prev.movieTeraBoxUrl) prev.movieTeraBoxUrl = resolvedMovieTeraBox;
@@ -6171,6 +6188,7 @@ function AppContent() {
           totalEpisodes: totalEpCount,
           qualityBadge: subCategory || '1080p FHD',
           telegramUrl: primaryLink,
+          trailerUrl: parsedTrailerUrl,
           movieStreamLink: resolvedMovieHindiStream,
           moviePixelDrainUrl: resolvedMoviePixelDrain,
           movieTeraBoxUrl: resolvedMovieTeraBox,
@@ -6520,6 +6538,7 @@ function AppContent() {
                 defaultAudio: computedAudios[0] || 'Hindi Dubbed',
                 episodes: safeEpisodes,
                 telegramUrl: '',
+                ...(d.trailerUrl ? { trailerUrl: sanitizeTrailerUrl(d.trailerUrl) } : {}),
                 ...(safeMovieStreamLink ? { movieStreamLink: safeMovieStreamLink } : {}),
                 ...(safeMovieEngSubStreamLink ? { movieEngSubStreamLink: safeMovieEngSubStreamLink } : {}),
                 movieDownloadLinks: safeMovieQ1080 ? { q1080: safeMovieQ1080 } : undefined,
@@ -6623,6 +6642,9 @@ function AppContent() {
                 }
                 if ((!existing.hashtags || existing.hashtags.length === 0) && coItem.hashtags && coItem.hashtags.length > 0) {
                   existing.hashtags = coItem.hashtags;
+                }
+                if (!existing.trailerUrl && coItem.trailerUrl) {
+                  existing.trailerUrl = coItem.trailerUrl;
                 }
                 if (!existing.movieStreamLink && coItem.movieStreamLink) {
                   existing.movieStreamLink = coItem.movieStreamLink;
@@ -8313,30 +8335,83 @@ function AppContent() {
             </div>
           )}
 
-          {/* Auto Indian & Global Festival Theme Greeting Pill (Dismissible) */}
-          {activeFestival && !festivalGreetingDismissed && !selectedDrama && (
-            <div className={`w-full px-3 sm:px-6 ${isInstalledApp ? 'pt-2' : 'pt-1'} max-w-[1440px] mx-auto`}>
-              <div
-                className={`flex items-center justify-between gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r ${activeFestival.pillGradient} border border-white/20 backdrop-blur-md shadow-lg text-white text-[11px] sm:text-xs font-bold`}
-              >
-                <div className="flex items-center gap-2 min-w-0 truncate">
-                  <span className="text-sm shrink-0">{activeFestival.emoji}</span>
-                  <span className="truncate">{activeFestival.greeting}</span>
+          {/* Auto Indian & Global Festival Obsidian Luxury Celebration Card (Strict Midnight IST Expiry) */}
+          {activeFestival && !festivalGreetingDismissed && !selectedDrama && (() => {
+            const borderGrad =
+              activeFestival.id === 'christmas'
+                ? 'from-amber-300/70 via-rose-500/65 to-amber-200/50'
+                : activeFestival.id === 'new_year'
+                ? 'from-amber-200/80 via-yellow-500/70 to-amber-300/55'
+                : activeFestival.id === 'republic_day' || activeFestival.id === 'independence_day'
+                ? 'from-orange-400/75 via-white/55 to-emerald-400/75'
+                : activeFestival.id === 'eid_ul_fitr' || activeFestival.id === 'eid_ul_adha'
+                ? 'from-emerald-400/70 via-amber-300/60 to-teal-400/55'
+                : activeFestival.id === 'valentine'
+                ? 'from-rose-400/75 via-amber-200/55 to-pink-400/65'
+                : activeFestival.id === 'holi'
+                ? 'from-fuchsia-400/65 via-amber-300/60 to-cyan-400/65'
+                : 'from-amber-300/80 via-amber-500/60 to-orange-400/55';
+            const kickerColor =
+              activeFestival.id === 'republic_day' || activeFestival.id === 'independence_day'
+                ? 'text-amber-200'
+                : activeFestival.id === 'eid_ul_fitr' || activeFestival.id === 'eid_ul_adha'
+                ? 'text-emerald-300'
+                : activeFestival.id === 'valentine'
+                ? 'text-rose-300'
+                : 'text-amber-300';
+            return (
+              <div className={`w-full px-3 sm:px-6 ${isInstalledApp ? 'pt-2.5' : 'pt-1.5'} max-w-[1440px] mx-auto`}>
+                <div className={`relative p-[1px] rounded-2xl bg-gradient-to-r ${borderGrad} shadow-[0_12px_36px_rgba(0,0,0,0.55)]`}>
+                  <div className="relative overflow-hidden flex items-center justify-between gap-3 px-3 sm:px-4 py-2 sm:py-2.5 rounded-[15px] bg-[#0d0f18]/90 backdrop-blur-xl">
+                    {/* Subtle radial corner aura */}
+                    <div
+                      className="pointer-events-none absolute -top-10 -left-10 w-36 h-36 rounded-full blur-2xl opacity-30"
+                      style={{ backgroundColor: activeFestival.accentHex }}
+                    />
+                    <div
+                      className="pointer-events-none absolute -bottom-10 -right-10 w-36 h-36 rounded-full blur-2xl opacity-20"
+                      style={{ backgroundColor: activeFestival.accentHex }}
+                    />
+                    {/* Slow diagonal glass shimmer sheen */}
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                      <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-festival-sheen" />
+                    </div>
+
+                    <div className="relative z-10 flex items-center gap-2.5 sm:gap-3 min-w-0">
+                      {/* Left frosted circular emblem badge with halo */}
+                      <div
+                        className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full shrink-0 flex items-center justify-center bg-white/[0.08] border border-white/15 shadow-inner"
+                        style={{ boxShadow: `0 0 18px ${activeFestival.accentHex}44` }}
+                      >
+                        <span className="text-base sm:text-lg leading-none select-none">{activeFestival.emoji}</span>
+                      </div>
+
+                      <div className="min-w-0 flex flex-col leading-tight">
+                        <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.18em] ${kickerColor} truncate`}>
+                          ✨ FESTIVE SPECIAL · ASIAFLIX PRIME
+                        </span>
+                        <span className="text-xs sm:text-sm font-extrabold tracking-tight text-white truncate mt-0.5">
+                          {activeFestival.greeting}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dismissFestivalGreeting(activeFestival.id);
+                        setFestivalGreetingDismissed(true);
+                      }}
+                      aria-label="Dismiss festival greeting"
+                      className="relative z-10 w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.07] hover:bg-white/[0.16] text-zinc-200 hover:text-white border border-white/10 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    dismissFestivalGreeting(activeFestival.id);
-                    setFestivalGreetingDismissed(true);
-                  }}
-                  aria-label="Dismiss festival greeting"
-                  className="p-0.5 rounded-full bg-black/25 hover:bg-black/50 text-white cursor-pointer shrink-0 transition-colors"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {isInstalledApp ? (
             <>

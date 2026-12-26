@@ -3088,7 +3088,9 @@ export interface OfflineDownloadProgressState {
   loadedBytes: number;
   totalBytes: number;
   speedBps: number;
-  status: 'downloading' | 'paused' | 'completed' | 'cancelled' | 'error';
+  status: 'queued' | 'downloading' | 'paused' | 'completed' | 'cancelled' | 'error';
+  queuePosition?: number;
+  statusLabel?: string;
 }
 
 export interface OfflineVaultItem {
@@ -3113,6 +3115,29 @@ const activeOfflineTransfers = new Map<
   { state: OfflineDownloadProgressState; controller: AbortController }
 >();
 
+type QueuedOfflineJob = {
+  key: string;
+  params: DownloadEpisodeOfflineParams;
+  resolve: (res: { ok: boolean; item?: OfflineVaultItem; error?: string }) => void;
+};
+
+const offlineDownloadQueue: QueuedOfflineJob[] = [];
+let isOfflineQueueRunning = false;
+
+function refreshQueuedPositions(): void {
+  offlineDownloadQueue.forEach((job, idx) => {
+    const entry = activeOfflineTransfers.get(job.key);
+    if (entry && entry.state.status === 'queued') {
+      const pos = idx + (isOfflineQueueRunning ? 2 : 1);
+      entry.state = {
+        ...entry.state,
+        queuePosition: pos,
+        statusLabel: `Queued (#${pos})`,
+      };
+    }
+  });
+}
+
 function broadcastActiveOfflineTransfers(): void {
   if (typeof window === 'undefined') return;
   const list = Array.from(activeOfflineTransfers.values()).map((v) => v.state);
@@ -3124,6 +3149,15 @@ export function getActiveOfflineTransfers(): OfflineDownloadProgressState[] {
 }
 
 export function cancelOfflineTransfer(key: string): void {
+  const qIdx = offlineDownloadQueue.findIndex((j) => j.key === key);
+  if (qIdx >= 0) {
+    const [removed] = offlineDownloadQueue.splice(qIdx, 1);
+    removed.resolve({ ok: false, error: 'Download cancelled' });
+    activeOfflineTransfers.delete(key);
+    refreshQueuedPositions();
+    broadcastActiveOfflineTransfers();
+    return;
+  }
   const entry = activeOfflineTransfers.get(key);
   if (entry) {
     entry.state = { ...entry.state, status: 'cancelled' };
@@ -3131,6 +3165,7 @@ export function cancelOfflineTransfer(key: string): void {
       entry.controller.abort();
     } catch {}
     activeOfflineTransfers.delete(key);
+    refreshQueuedPositions();
     broadcastActiveOfflineTransfers();
   }
 }
@@ -3587,7 +3622,7 @@ export function formatBytesReadable(bytes: number): string {
   return `${mb.toFixed(1)} MB`;
 }
 
-export async function downloadEpisodeToOfflineVault(params: {
+interface DownloadEpisodeOfflineParams {
   dramaId: string;
   dramaTitle: string;
   poster: string;
@@ -3601,7 +3636,88 @@ export async function downloadEpisodeToOfflineVault(params: {
   onProgress?: (pct: number) => void;
   onByteProgress?: (info: OfflineDownloadProgressState) => void;
   signal?: AbortSignal;
-}): Promise<{ ok: boolean; item?: OfflineVaultItem; error?: string }> {
+}
+
+async function pumpOfflineDownloadQueue(): Promise<void> {
+  if (isOfflineQueueRunning) return;
+  const nextJob = offlineDownloadQueue.shift();
+  if (!nextJob) return;
+  isOfflineQueueRunning = true;
+  refreshQueuedPositions();
+  broadcastActiveOfflineTransfers();
+  try {
+    const result = await executeOfflineEpisodeDownload(nextJob.params);
+    nextJob.resolve(result);
+  } catch (err) {
+    nextJob.resolve({ ok: false, error: err instanceof Error ? err.message : 'Download failed' });
+  } finally {
+    isOfflineQueueRunning = false;
+    refreshQueuedPositions();
+    broadcastActiveOfflineTransfers();
+    void pumpOfflineDownloadQueue();
+  }
+}
+
+export async function downloadEpisodeToOfflineVault(
+  params: DownloadEpisodeOfflineParams
+): Promise<{ ok: boolean; item?: OfflineVaultItem; error?: string }> {
+  const normalizedParams: DownloadEpisodeOfflineParams = {
+    ...params,
+    quality: params.quality || '480p Saver',
+  };
+  const key = makeOfflineVaultKey(normalizedParams.dramaId, normalizedParams.epNum, normalizedParams.track);
+
+  // If already queued, return its notice cleanly
+  if (offlineDownloadQueue.some((j) => j.key === key)) {
+    const pos = offlineDownloadQueue.findIndex((j) => j.key === key) + (isOfflineQueueRunning ? 2 : 1);
+    return { ok: false, error: `Already queued (#${pos}).` };
+  }
+
+  // If another download is actively running, enqueue FIFO (max 1 active download)
+  if (isOfflineQueueRunning) {
+    return new Promise((resolve) => {
+      const queuePosition = offlineDownloadQueue.length + 2;
+      const controller = new AbortController();
+      if (normalizedParams.signal) {
+        normalizedParams.signal.addEventListener(
+          'abort',
+          () => cancelOfflineTransfer(key),
+          { once: true }
+        );
+      }
+      const queuedState: OfflineDownloadProgressState = {
+        key,
+        dramaId: normalizedParams.dramaId,
+        dramaTitle: normalizedParams.dramaTitle,
+        poster: normalizedParams.poster,
+        epNum: normalizedParams.epNum,
+        track: normalizedParams.track,
+        quality: normalizedParams.quality,
+        pct: 0,
+        loadedBytes: 0,
+        totalBytes: 0,
+        speedBps: 0,
+        status: 'queued',
+        queuePosition,
+        statusLabel: `Queued (#${queuePosition})`,
+      };
+      activeOfflineTransfers.set(key, { state: queuedState, controller });
+      normalizedParams.onByteProgress?.(queuedState);
+      offlineDownloadQueue.push({ key, params: normalizedParams, resolve });
+      refreshQueuedPositions();
+      broadcastActiveOfflineTransfers();
+    });
+  }
+
+  return new Promise((resolve) => {
+    offlineDownloadQueue.push({ key, params: normalizedParams, resolve });
+    void pumpOfflineDownloadQueue();
+  });
+}
+
+async function executeOfflineEpisodeDownload(
+  params: DownloadEpisodeOfflineParams
+): Promise<{ ok: boolean; item?: OfflineVaultItem; error?: string }> {
   const { dramaId, dramaTitle, poster, epNum, track, quality, rawVideoUrl, rawAudioUrl, rawSubUrl, extraSubTracks, onProgress, onByteProgress, signal } = params;
   const key = makeOfflineVaultKey(dramaId, epNum, track);
   const controller = new AbortController();
@@ -3704,10 +3820,18 @@ export async function downloadEpisodeToOfflineVault(params: {
       return candidate;
     };
 
+    const isHlsUrl = (u?: string): boolean => {
+      if (!u) return false;
+      const unwrapped = unwrapProxyUrl(u);
+      return /\.m3u8(\?|$)/i.test(unwrapped) || /mpegurl/i.test(u);
+    };
+
     if (meta.asyncProvider?.provider === 'archive') {
       const multi = await resolveArchiveOrgMultiQualityStreams(meta.asyncProvider.id);
       if (multi.length > 0) {
-        const normalizedMulti = multi.map((s) => ({
+        const progressiveOnly = multi.filter((s) => !isHlsUrl(s.url));
+        const pool = progressiveOnly.length > 0 ? progressiveOnly : multi;
+        const normalizedMulti = pool.map((s) => ({
           ...s,
           height: s.height || inferHeightFromText(`${s.quality || ''} ${s.label || ''}`, s.url),
           bandwidth: s.sizeBytes || 0,
@@ -3721,14 +3845,25 @@ export async function downloadEpisodeToOfflineVault(params: {
     } else if (meta.asyncProvider?.provider === 'okru' || meta.asyncProvider?.provider === 'vk') {
       const extracted = await resolveOkRuOrVkNativeStream(meta.asyncProvider.rawUrl);
       if (extracted.ok && extracted.streams.length > 0) {
+        const progressiveOnly = extracted.streams.filter(
+          (s) => !isHlsUrl(s.proxiedUrl) && !isHlsUrl(s.url)
+        );
+        if (progressiveOnly.length === 0) {
+          activeOfflineTransfers.delete(key);
+          broadcastActiveOfflineTransfers();
+          return {
+            ok: false,
+            error: 'No direct MP4 stream available for offline save (HLS playlist cannot be saved as a single file).',
+          };
+        }
         const picked = pickStrictQuality(
-          extracted.streams.map((s) => ({
+          progressiveOnly.map((s) => ({
             ...s,
             height: s.height || inferHeightFromText(`${s.quality || ''} ${s.label || ''}`, s.url),
           }))
         );
         if (picked?.proxiedUrl) targetVideoUrl = picked.proxiedUrl;
-        else if (extracted.proxiedHlsUrl) targetVideoUrl = extracted.proxiedHlsUrl;
+        else if (picked?.url) targetVideoUrl = picked.url;
       }
     } else if (meta.type === 'video' && meta.src) {
       targetVideoUrl = meta.src;
@@ -3768,6 +3903,15 @@ export async function downloadEpisodeToOfflineVault(params: {
       } catch {
         // fallback to original m3u8
       }
+    }
+
+    if (isHlsUrl(targetVideoUrl)) {
+      activeOfflineTransfers.delete(key);
+      broadcastActiveOfflineTransfers();
+      return {
+        ok: false,
+        error: 'HLS playlist (.m3u8) cannot be saved offline directly. Please pick a direct MP4 source.',
+      };
     }
 
     if (!/^https?:\/\/|^\//i.test(targetVideoUrl)) {
@@ -3863,14 +4007,15 @@ export async function downloadEpisodeToOfflineVault(params: {
         lastPushAt = now;
         const pct =
           knownTotal > 0
-            ? Math.min(92, Math.max(9, 8 + Math.round((totalReceived / knownTotal) * 84)))
-            : Math.min(90, 12 + Math.round(totalReceived / (1024 * 1024)));
+            ? Math.min(rawAudioUrl ? 84 : 92, Math.max(9, 8 + Math.round((totalReceived / knownTotal) * (rawAudioUrl ? 76 : 84))))
+            : Math.min(rawAudioUrl ? 82 : 90, 12 + Math.round(totalReceived / (1024 * 1024)));
         pushState({
           pct,
           loadedBytes: totalReceived,
           totalBytes: knownTotal,
           speedBps: lastSpeedBps,
           status: 'downloading',
+          statusLabel: 'Saving video...',
         });
       }
     };
@@ -3885,7 +4030,7 @@ export async function downloadEpisodeToOfflineVault(params: {
 
     if (supportsParallelRanges && totalBytesKnown > 4 * 1024 * 1024 && !useSequentialForLargeMobile) {
       try {
-        const partCount = isMobileClientCheck ? 2 : 4;
+        const partCount = 4;
         const partSize = Math.ceil(totalBytesKnown / partCount);
         const ranges = Array.from({ length: partCount }, (_, idx) => {
           const start = idx * partSize;
@@ -3965,13 +4110,41 @@ export async function downloadEpisodeToOfflineVault(params: {
 
     const contentLength = Math.max(totalBytesKnown, finalSizeBytes);
 
-    pushState({ pct: 95, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
+    // Reject broken .m3u8 text, HTML error pages, or tiny (< 1 MB) payloads
+    const blobMime = (mergedBlob.type || detectedContentType || '').toLowerCase();
+    const isBadMime =
+      blobMime.includes('text/plain') ||
+      blobMime.includes('text/html') ||
+      blobMime.includes('mpegurl') ||
+      blobMime.includes('application/json');
+    let startsLikeM3u8 = false;
+    try {
+      const headText = await mergedBlob.slice(0, 16).text();
+      startsLikeM3u8 = headText.trimStart().startsWith('#EXTM3U');
+    } catch {}
+
+    if (isBadMime || startsLikeM3u8 || mergedBlob.size < 1024 * 1024) {
+      activeOfflineTransfers.delete(key);
+      broadcastActiveOfflineTransfers();
+      return {
+        ok: false,
+        error:
+          isBadMime || startsLikeM3u8
+            ? 'Invalid playlist/text response received instead of MP4 video. Offline save cancelled.'
+            : 'Downloaded file is too small (< 1 MB) to be a valid offline episode.',
+      };
+    }
+
+    pushState({
+      pct: rawAudioUrl ? 85 : 95,
+      loadedBytes: finalSizeBytes,
+      totalBytes: Math.max(contentLength, finalSizeBytes),
+      statusLabel: rawAudioUrl ? 'Saving Hindi Fan-Dub Audio...' : 'Finalizing video...',
+    });
     // Store single copy in IndexedDB ONLY (no duplicate CacheStorage write that doubles memory & stalls mobile at 90%+)
     await saveBlobToOfflineIdb(cacheSafeVideoUrl, mergedBlob);
 
-    pushState({ pct: 97, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
-
-    const fetchOptionalWithTimeout = async (url: string, timeoutMs = 8000): Promise<Blob | null> => {
+    const fetchOptionalWithTimeout = async (url: string, timeoutMs = 30000): Promise<Blob | null> => {
       const ac = new AbortController();
       const timer = window.setTimeout(() => {
         try {
@@ -3990,29 +4163,107 @@ export async function downloadEpisodeToOfflineVault(params: {
       }
     };
 
+    const fetchFullFanDubAudio = async (audioEndpoint: string): Promise<Blob | null> => {
+      const audioAc = new AbortController();
+      const onMainAbort = () => {
+        try {
+          audioAc.abort();
+        } catch {}
+      };
+      controller.signal.addEventListener('abort', onMainAbort, { once: true });
+      const tenMinTimer = window.setTimeout(() => {
+        try {
+          audioAc.abort();
+        } catch {}
+      }, 10 * 60 * 1000);
+      try {
+        const resp = await fetch(audioEndpoint, { signal: audioAc.signal });
+        if (!resp.ok) return null;
+        const aType = (resp.headers.get('content-type') || '').toLowerCase();
+        if (aType.includes('text/html') || aType.includes('mpegurl')) return null;
+        const aTotal = Number(resp.headers.get('content-length') || 0);
+        if (resp.body && typeof resp.body.getReader === 'function') {
+          const reader = resp.body.getReader();
+          const aChunks: Uint8Array[] = [];
+          let aGot = 0;
+          let lastAudPush = Date.now();
+          while (true) {
+            if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              aChunks.push(value);
+              aGot += value.byteLength;
+              const now = Date.now();
+              if (now - lastAudPush >= 180) {
+                lastAudPush = now;
+                const audPct =
+                  aTotal > 0
+                    ? Math.min(98, 85 + Math.round((aGot / aTotal) * 13))
+                    : Math.min(97, 86 + Math.round(aGot / (1024 * 1024)));
+                pushState({
+                  pct: audPct,
+                  loadedBytes: finalSizeBytes + aGot,
+                  totalBytes: Math.max(contentLength + aTotal, finalSizeBytes + aGot),
+                  status: 'downloading',
+                  statusLabel: 'Saving Hindi Fan-Dub Audio...',
+                });
+              }
+            }
+          }
+          const b = new Blob(aChunks as BlobPart[], { type: aType || 'audio/mp4' });
+          return b.size > 0 ? b : null;
+        }
+        const b = await resp.blob();
+        return b && b.size > 0 ? b : null;
+      } catch {
+        if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+        return null;
+      } finally {
+        window.clearTimeout(tenMinTimer);
+        controller.signal.removeEventListener('abort', onMainAbort);
+      }
+    };
+
     let cachedAudioUrl: string | undefined;
     if (rawAudioUrl && /^https?:\/\//i.test(rawAudioUrl)) {
+      pushState({
+        pct: 85,
+        loadedBytes: finalSizeBytes,
+        totalBytes: Math.max(contentLength, finalSizeBytes),
+        statusLabel: 'Saving Hindi Fan-Dub Audio...',
+      });
       try {
-        const audioRes = await Promise.race([
-          resolveExternalAudioStream(rawAudioUrl),
-          new Promise<{ ok: false; src: '' }>((r) =>
-            window.setTimeout(() => r({ ok: false, src: '' }), 8000)
-          ),
-        ]);
+        const audioRes = await resolveExternalAudioStream(rawAudioUrl);
         if (audioRes.ok && audioRes.src) {
-          const audBlob = await fetchOptionalWithTimeout(audioRes.src, 8000);
+          let audBlob = await fetchFullFanDubAudio(audioRes.src);
+          if (!audBlob) {
+            const proxiedAudioUrl = audioRes.src.includes('/api/okru-proxy')
+              ? audioRes.src
+              : `/api/okru-proxy?mode=download&url=${encodeURIComponent(audioRes.src)}`;
+            if (proxiedAudioUrl !== audioRes.src) {
+              audBlob = await fetchFullFanDubAudio(proxiedAudioUrl);
+            }
+          }
           if (audBlob && audBlob.size > 0) {
+            const offlineAudioIdbKey = `offline_audio::${key}`;
             finalSizeBytes += audBlob.size;
-            cachedAudioUrl = audioRes.src;
-            await saveBlobToOfflineIdb(cachedAudioUrl, audBlob);
+            cachedAudioUrl = offlineAudioIdbKey;
+            await saveBlobToOfflineIdb(offlineAudioIdbKey, audBlob);
           }
         }
-      } catch {
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
         // optional audio cache failure is non-fatal
       }
     }
 
-    pushState({ pct: 98, loadedBytes: finalSizeBytes, totalBytes: Math.max(contentLength, finalSizeBytes) });
+    pushState({
+      pct: 98,
+      loadedBytes: finalSizeBytes,
+      totalBytes: Math.max(contentLength, finalSizeBytes),
+      statusLabel: 'Saving subtitles...',
+    });
 
     let cachedSubUrl: string | undefined;
     const cachedSubTracks: Array<{ code: string; label: string; url: string }> = [];

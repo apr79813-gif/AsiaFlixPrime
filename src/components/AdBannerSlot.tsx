@@ -141,14 +141,18 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
         box-sizing: border-box !important;
       }
       @media (max-width: 639px) {
+        #${id} {
+          max-width: 300px !important;
+          margin: 0 auto !important;
+        }
         #${id} :is(div, ul):has(> a),
         #${id} :is(div, ul):has(> div > a) {
           display: flex !important;
           flex-direction: column !important;
           gap: 8px !important;
           width: 100% !important;
-          max-width: 100% !important;
-          margin: 0 !important;
+          max-width: 300px !important;
+          margin: 0 auto !important;
           padding: 0 !important;
           box-sizing: border-box !important;
         }
@@ -470,19 +474,27 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                 </div>
               )}
 
-              {/* Centered Scaled 728x90 Leaderboard Banner (Zero Mobile Clipping or Row Overlap) */}
-              <div className="w-full xl:w-auto min-w-0 overflow-hidden rounded-xl bg-black/40 border border-white/[0.07] shadow-inner flex items-center justify-center h-[44px] min-[375px]:h-[50px] min-[415px]:h-[54px] sm:h-[82px] md:h-[96px] px-0.5 sm:px-2">
+              {/* Centered Mobile-Optimized Strip (320px / min-h 50px) & Desktop 728x90 Leaderboard Banner */}
+              <div
+                className={`${
+                  isPhoneDevice
+                    ? 'w-full max-w-[320px] mx-auto min-h-[50px] h-[50px]'
+                    : 'w-full max-w-[320px] sm:max-w-none mx-auto xl:w-auto min-h-[50px] h-[50px] sm:h-[82px] md:h-[96px]'
+                } min-w-0 overflow-hidden rounded-xl bg-black/40 border border-white/[0.07] shadow-inner flex items-center justify-center px-0 sm:px-2`}
+              >
                 <iframe
                   key={`${slot}-${safeBannerKey}-${safeAdDomain}-${adConfig.customBannerHtml ? 'custom' : 'default'}`}
                   ref={iframeRef}
                   title={`ad-${slot}`}
                   scrolling="no"
                   frameBorder={0}
-                  sandbox="allow-scripts allow-same-origin"
+                  sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                   width={728}
                   height={90}
-                  className={`mx-auto w-[728px] h-[90px] shrink-0 relative z-10 border-0 bg-transparent block transform origin-center scale-[0.40] min-[375px]:scale-[0.46] min-[415px]:scale-[0.51] sm:scale-[0.82] md:scale-100 ${
-                    slot === 'modal' ? 'lg:scale-100' : 'lg:scale-105'
+                  className={`mx-auto w-[728px] h-[90px] shrink-0 relative z-10 border-0 bg-transparent block transform origin-center ${
+                    isPhoneDevice
+                      ? 'scale-[0.44]'
+                      : `scale-[0.44] sm:scale-[0.82] md:scale-100 ${slot === 'modal' ? 'lg:scale-100' : 'lg:scale-105'}`
                   }`}
                 />
               </div>
@@ -500,7 +512,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
               )}
             </div>
           ) : (
-            <div className="relative z-10 w-full flex items-center justify-center overflow-visible">
+            <div className={`relative z-10 w-full flex items-center justify-center overflow-visible ${isPhoneDevice ? 'max-w-[300px] mx-auto' : 'max-w-[300px] sm:max-w-none mx-auto'}`}>
               {customNativeUsesDocWrite ? (
                 <iframe
                   key={`footer-native-iframe-${safeNativeContainerId}`}
@@ -508,7 +520,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                   title={`ad-${slot}`}
                   scrolling="no"
                   frameBorder={0}
-                  sandbox="allow-scripts allow-same-origin"
+                  sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                   className="w-full min-h-[120px] border-0 bg-transparent overflow-visible relative z-10 block"
                 />
               ) : (

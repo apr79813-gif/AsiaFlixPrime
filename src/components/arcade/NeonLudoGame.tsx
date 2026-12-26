@@ -284,6 +284,10 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
   onlineSync,
 }) => {
   const [variant, setVariant] = useState<LudoVariant>('classic');
+  const [matchFormat, setMatchFormat] = useState<'single' | 'bo3'>('single');
+  const [roundNumber, setRoundNumber] = useState<number>(1);
+  const [roundWins, setRoundWins] = useState<number[]>([0, 0, 0, 0]);
+  const [roundOverWinner, setRoundOverWinner] = useState<number | null>(null);
   const [players, setPlayers] = useState<LudoPlayer[]>(() =>
     createPlayers(mode, 'classic', playerName, Boolean(onlineSync))
   );
@@ -330,7 +334,10 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
   }, []);
 
   const resetGame = useCallback(
-    (nextVariant: LudoVariant = variant) => {
+    (
+      nextVariant: LudoVariant = variant,
+      opts?: { keepTournament?: boolean; nextRound?: number }
+    ) => {
       clearHopTimers();
       const fresh = createPlayers(mode, nextVariant, playerName, Boolean(onlineSync));
       setPlayers(fresh);
@@ -341,17 +348,26 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
       setAnimating(false);
       setHopAnim(null);
       setWinner(null);
+      setRoundOverWinner(null);
+      if (!opts?.keepTournament) {
+        setRoundNumber(1);
+        setRoundWins([0, 0, 0, 0]);
+        finishedReportedRef.current = false;
+      } else if (opts.nextRound) {
+        setRoundNumber(opts.nextRound);
+      }
       setLastSixGlow(false);
       setTurnTimeLeft(TURN_LIMIT_SEC);
       setMsg(
         nextVariant === 'rush'
-          ? 'Quick Rush! 1 pawn already deployed — Roll!'
+          ? 'Quick Rush! 1 goti deployed — Roll!'
+          : opts?.keepTournament
+          ? `Round ${opts.nextRound || roundNumber} — Tap the die to roll!`
           : 'Tap the glowing die to begin!'
       );
-      finishedReportedRef.current = false;
       onlineSync?.sendState({ players: fresh, turn: 0, dice: null, winner: null, msg: 'New royal match started!' });
     },
-    [mode, variant, playerName, onlineSync, clearHopTimers]
+    [mode, variant, playerName, onlineSync, clearHopTimers, roundNumber]
   );
 
   useEffect(() => {
@@ -481,10 +497,37 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
 
         const allHome = mover.pieces.every((pc) => pc.steps === 56);
         if (allHome) {
-          const winMsg = `👑 ${mover.name} wins Royal Prime Ludo!`;
           getAudio()?.win();
           spawnFx(75, 75, mover.color, 'win');
           triggerArcadeHaptic(55);
+
+          if (!onlineSync && matchFormat === 'bo3') {
+            const nextWins = [...roundWins];
+            nextWins[playerIdx] = (nextWins[playerIdx] || 0) + 1;
+            setRoundWins(nextWins);
+
+            if (nextWins[playerIdx] >= 2) {
+              const winMsg = `${mover.name} wins the Best of 3 Tournament!`;
+              pushUpdate(nextPlayers, playerIdx, null, playerIdx, winMsg);
+              if (!finishedReportedRef.current) {
+                finishedReportedRef.current = true;
+                const won = playerIdx === 0;
+                onFinish({ won, score: won ? (variant === 'rush' ? 760 : 940) : 240 });
+              }
+            } else {
+              setRoundOverWinner(playerIdx);
+              pushUpdate(
+                nextPlayers,
+                playerIdx,
+                null,
+                null,
+                `${mover.name} takes Round ${roundNumber}!`
+              );
+            }
+            return;
+          }
+
+          const winMsg = `${mover.name} wins Classic Round Ludo!`;
           pushUpdate(nextPlayers, playerIdx, null, playerIdx, winMsg);
           if (!finishedReportedRef.current) {
             finishedReportedRef.current = true;
@@ -626,7 +669,7 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
   }, [winner, animating, rolling, onlineSync, currentPlayer, turn, players, rollDice, applyMove]);
 
   useEffect(() => {
-    if (winner !== null || onlineSync || animating || rolling) return;
+    if (winner !== null || roundOverWinner !== null || onlineSync || animating || rolling) return;
     const pl = players[turn];
     if (!pl || !pl.isAI) return;
     const t = window.setTimeout(() => {
@@ -714,6 +757,7 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
     return map;
   }, [players, hopAnim, turn, movableSet]);
 
+  // Glossy circular metallic-rimmed round Goti (zero teardrop cartoon pawns)
   const drawTeardropPawn = (
     x: number,
     y: number,
@@ -734,29 +778,27 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
     >
       {movable && (
         <>
-          <circle cx="0" cy="1.8" r="5.4" fill="none" stroke="#fde047" strokeWidth="1.2">
-            <animate attributeName="r" values="4.2;7.2;4.2" dur="0.95s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="1;0.15;1" dur="0.95s" repeatCount="indefinite" />
+          <circle cx="0" cy="0" r="5.6" fill="none" stroke="#fde047" strokeWidth="1.15">
+            <animate attributeName="r" values="4.4;7.2;4.4" dur="0.95s" repeatCount="indefinite" />
+            <animate attributeName="opacity" values="1;0.18;1" dur="0.95s" repeatCount="indefinite" />
           </circle>
-          <circle cx="0" cy="1.8" r="4.1" fill="#fde047" opacity="0.28" />
+          <circle cx="0" cy="0" r="4.5" fill="#fde047" opacity="0.22" />
         </>
       )}
-      <ellipse cx="0" cy="3.1" rx="3.4" ry="1.6" fill="rgba(15,23,42,0.52)" />
-      <ellipse cx="0" cy="2.2" rx="3.2" ry="1.5" fill={dark} stroke="#fef3c7" strokeWidth="0.45" />
-      <path
-        d="M -2.7 1.7 C -3.1 -0.6, -2.5 -3.6, 0 -6.1 C 2.5 -3.6, 3.1 -0.6, 2.7 1.7 Z"
-        fill={color}
-        stroke="#ffffff"
-        strokeWidth="0.65"
-      />
-      <path
-        d="M 0.6 -5.1 C 2.1 -2.9, 2.5 -0.4, 2.1 1.5 L 0.2 1.8 C 1.1 -0.3, 1.1 -2.9, 0.6 -5.1 Z"
-        fill={dark}
-        opacity="0.42"
-      />
-      <circle cx="0" cy="-3.2" r="2.2" fill={color} stroke="#ffffff" strokeWidth="0.55" />
-      <ellipse cx="-0.9" cy="-3.9" rx="0.85" ry="0.5" fill="#ffffff" opacity="0.88" transform="rotate(-28 -0.9 -3.9)" />
-      <path d="M -1.4 -0.4 C -1.5 -1.4, -1.1 -2.1, -0.6 -2.4" fill="none" stroke={light} strokeWidth="0.6" strokeLinecap="round" opacity="0.85" />
+      {/* Soft tabletop contact shadow */}
+      <ellipse cx="0.35" cy="1.75" rx="3.7" ry="2.2" fill="rgba(10,8,6,0.52)" />
+      {/* Brushed metallic gold outer rim */}
+      <circle cx="0" cy="0" r="3.6" fill="#d4a442" stroke="#fef3c7" strokeWidth="0.45" />
+      {/* Lower bevel shadow ring */}
+      <circle cx="0" cy="0.18" r="3.1" fill={dark} />
+      {/* Main glossy round goti enamel body */}
+      <circle cx="0" cy="-0.15" r="2.95" fill={color} stroke="rgba(255,255,255,0.72)" strokeWidth="0.45" />
+      {/* Concentric recessed lathe ring */}
+      <circle cx="0" cy="-0.15" r="1.85" fill="none" stroke={light} strokeWidth="0.4" opacity="0.82" />
+      {/* Center metallic stud */}
+      <circle cx="0" cy="-0.15" r="0.8" fill={dark} stroke={light} strokeWidth="0.3" />
+      {/* Crisp top specular bevel reflection */}
+      <ellipse cx="-1.05" cy="-1.25" rx="1.1" ry="0.58" fill="#ffffff" opacity="0.72" transform="rotate(-28 -1.05 -1.25)" />
     </g>
   );
 
@@ -795,8 +837,13 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-1">
               <span className="text-[11px] font-black text-white truncate">{pl.name}</span>
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-amber-300 shrink-0">
+              <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-300 shrink-0">
                 <Crown className="w-3 h-3" /> {homeCount}/4
+                {matchFormat === 'bo3' && !onlineSync && (
+                  <span className="ml-0.5 px-1 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[8.5px]">
+                    W:{roundWins[seatIdx] || 0}
+                  </span>
+                )}
               </span>
             </div>
             <div className="flex items-center justify-between gap-1 mt-0.5">
@@ -830,39 +877,80 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
     );
   };
 
-  const canRollNow = !rolling && !animating && dice === null && winner === null && canLocalAct && !currentPlayer.isAI;
+  const canRollNow =
+    !rolling && !animating && dice === null && winner === null && roundOverWinner === null && canLocalAct && !currentPlayer.isAI;
 
   return (
     <div className="flex flex-col items-center gap-3 w-full">
       <div className="w-full max-w-[min(92vw,600px)] flex flex-wrap items-center justify-between gap-2 px-2">
-        <div className="inline-flex items-center gap-1 rounded-xl bg-black/40 border border-white/15 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setVariant('classic');
-              resetGame('classic');
-            }}
-            className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 cursor-pointer transition-colors ${
-              variant === 'classic' ? 'bg-amber-400 text-black' : 'text-zinc-300 hover:bg-white/10'
-            }`}
-          >
-            <Crown className="w-3 h-3" /> Classic
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setVariant('rush');
-              resetGame('rush');
-            }}
-            className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 cursor-pointer transition-colors ${
-              variant === 'rush' ? 'bg-rose-500 text-white' : 'text-zinc-300 hover:bg-white/10'
-            }`}
-          >
-            <Zap className="w-3 h-3" /> Quick Rush
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex items-center gap-1 rounded-xl bg-black/45 border border-white/15 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setVariant('classic');
+                resetGame('classic');
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 cursor-pointer transition-colors ${
+                variant === 'classic' ? 'bg-amber-400 text-black' : 'text-zinc-300 hover:bg-white/10'
+              }`}
+            >
+              <Crown className="w-3 h-3" /> Classic
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setVariant('rush');
+                resetGame('rush');
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 cursor-pointer transition-colors ${
+                variant === 'rush' ? 'bg-rose-500 text-white' : 'text-zinc-300 hover:bg-white/10'
+              }`}
+            >
+              <Zap className="w-3 h-3" /> Quick Rush
+            </button>
+          </div>
+
+          {!onlineSync && (
+            <div className="inline-flex items-center gap-1 rounded-xl bg-black/45 border border-amber-400/25 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMatchFormat('single');
+                  setRoundNumber(1);
+                  setRoundWins([0, 0, 0, 0]);
+                  resetGame(variant);
+                }}
+                className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-colors ${
+                  matchFormat === 'single' ? 'bg-white text-black' : 'text-zinc-300 hover:bg-white/10'
+                }`}
+              >
+                Single
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMatchFormat('bo3');
+                  setRoundNumber(1);
+                  setRoundWins([0, 0, 0, 0]);
+                  resetGame(variant);
+                }}
+                className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-colors ${
+                  matchFormat === 'bo3' ? 'bg-gradient-to-r from-amber-300 to-amber-500 text-black' : 'text-zinc-300 hover:bg-white/10'
+                }`}
+              >
+                Best of 3
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
+          {matchFormat === 'bo3' && !onlineSync && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-black uppercase tracking-wide">
+              Round {roundNumber} / 3
+            </span>
+          )}
           <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-200 uppercase">
             <Users className="w-3 h-3" />
             {onlineSync ? 'Online Room' : mode === 'solo' ? 'Solo vs AI' : mode === 'duo' ? 'Duo 2P' : 'Squad 4P'}
@@ -883,18 +971,20 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
         {renderCornerPlayer(1)}
       </div>
 
+      {/* Mahogany & Obsidian Outer Tabletop Frame with Brushed Gold Trim */}
       <div
-        className={`relative w-full max-w-[min(88vw,560px)] aspect-square rounded-[22px] p-2 sm:p-2.5 shadow-[0_18px_50px_rgba(0,0,0,0.65)] transition-transform ${
-          captureFlash ? 'scale-[1.015]' : ''
+        className={`relative w-full max-w-[min(88vw,560px)] aspect-square rounded-[26px] p-2.5 sm:p-3 transition-transform ${
+          captureFlash ? 'scale-[1.012]' : ''
         }`}
         style={{
-          background: 'linear-gradient(145deg, #b4832b 0%, #5c3a0f 48%, #f5d782 100%)',
+          background: 'linear-gradient(145deg, #2a1810 0%, #160c07 48%, #341e12 100%)',
+          border: '2.5px solid #c99a3c',
           boxShadow: captureFlash
-            ? `0 0 42px ${captureFlash}, 0 20px 55px rgba(0,0,0,0.7)`
-            : '0 0 28px rgba(245,158,11,0.22), 0 20px 55px rgba(0,0,0,0.7)',
+            ? `0 0 42px ${captureFlash}, 0 24px 60px rgba(0,0,0,0.82)`
+            : 'inset 0 1px 0 rgba(254,243,199,0.35), 0 0 28px rgba(217,164,66,0.2), 0 24px 60px rgba(0,0,0,0.82)',
         }}
       >
-        <div className="w-full h-full rounded-[16px] overflow-hidden bg-[#1e120a] border border-amber-200/60 shadow-inner">
+        <div className="w-full h-full rounded-[16px] overflow-hidden bg-[#1e120a] border border-amber-300/65 shadow-inner">
           <svg
             viewBox="0 0 150 150"
             className="w-full h-full block select-none"
@@ -1017,21 +1107,29 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
                       <animate attributeName="opacity" values="1;0.35;1" dur="1.1s" repeatCount="indefinite" />
                     </rect>
                   )}
-                  <rect
-                    x={q.x + 9}
-                    y={q.y + 9}
-                    width={42}
-                    height={42}
-                    rx={6}
+                  {/* Classic large circular corner yard base with brushed gold rim */}
+                  <circle
+                    cx={q.x + 30}
+                    cy={q.y + 30}
+                    r={23.5}
                     fill="url(#yardGlow)"
-                    stroke="#eab308"
-                    strokeWidth="1"
+                    stroke="#c99a3c"
+                    strokeWidth="1.5"
+                  />
+                  <circle
+                    cx={q.x + 30}
+                    cy={q.y + 30}
+                    r={21.2}
+                    fill="none"
+                    stroke={q.accent}
+                    strokeWidth="0.65"
+                    opacity="0.35"
                   />
                   {BASE_CENTERS[q.idx].map(([px, py], pi) => (
                     <g key={pi}>
-                      <circle cx={px} cy={py} r={7.2} fill={q.accent} opacity="0.2" />
-                      <circle cx={px} cy={py} r={5.8} fill="#ffffff" stroke={q.accent} strokeWidth="1.2" />
-                      <circle cx={px} cy={py} r={3.6} fill={q.accent} opacity="0.16" />
+                      <circle cx={px} cy={py} r={6.9} fill={q.accent} opacity="0.16" />
+                      <circle cx={px} cy={py} r={5.6} fill="#fffdf8" stroke={q.accent} strokeWidth="1.15" />
+                      <circle cx={px} cy={py} r={3.8} fill="none" stroke="#c99a3c" strokeWidth="0.55" opacity="0.7" />
                     </g>
                   ))}
                   <text
@@ -1133,13 +1231,42 @@ export const NeonLudoGame: React.FC<NeonLudoGameProps> = ({
           </svg>
         </div>
 
+        {roundOverWinner !== null && winner === null && (
+          <div className="absolute inset-0 rounded-[24px] bg-black/72 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-4 text-center">
+            <Crown className="w-11 h-11 text-amber-300 drop-shadow-[0_0_18px_rgba(251,191,36,0.9)]" />
+            <div className="px-3 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-black uppercase tracking-wider">
+              Round {roundNumber} / 3 Podium
+            </div>
+            <h3 className="text-2xl font-black text-white tracking-wide">
+              {players[roundOverWinner]?.name} takes Round {roundNumber}!
+            </h3>
+            <p className="text-xs font-bold text-zinc-200">
+              {players.map((pl, idx) => `${pl.name}: ${roundWins[idx] || 0}`).join(' · ')}
+            </p>
+            <button
+              type="button"
+              onClick={() => resetGame(variant, { keepTournament: true, nextRound: roundNumber + 1 })}
+              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-300 to-amber-500 text-black text-xs font-black uppercase shadow-lg cursor-pointer hover:brightness-110"
+            >
+              Start Round {roundNumber + 1} →
+            </button>
+          </div>
+        )}
+
         {winner !== null && (
-          <div className="absolute inset-0 rounded-[22px] bg-black/68 flex flex-col items-center justify-center gap-3 p-4 text-center">
+          <div className="absolute inset-0 rounded-[24px] bg-black/75 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-4 text-center">
             <Crown className="w-12 h-12 text-amber-300 drop-shadow-[0_0_18px_rgba(251,191,36,0.9)]" />
+            <div className="px-3 py-0.5 rounded-full bg-amber-400 text-black text-[10px] font-black uppercase tracking-wider">
+              {matchFormat === 'bo3' && !onlineSync ? 'Best of 3 Tournament Champion' : 'Classic Round Ludo Winner'}
+            </div>
             <h3 className="text-2xl font-black text-white tracking-wide">
               {players[winner]?.name} Wins!
             </h3>
-            <p className="text-xs font-bold text-amber-200">Royal Prime Ludo Champion</p>
+            {matchFormat === 'bo3' && !onlineSync && (
+              <p className="text-xs font-bold text-amber-200">
+                Final Series: {players.map((pl, idx) => `${pl.name} (${roundWins[idx] || 0})`).join(' · ')}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => resetGame(variant)}

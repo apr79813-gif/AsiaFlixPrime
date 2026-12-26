@@ -45,8 +45,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#ef4444',
     pillGradient: 'from-red-700/80 via-emerald-800/80 to-amber-700/70',
     ranges: [
-      { start: '2026-12-23', end: '2026-12-26' },
-      { start: '2027-12-23', end: '2027-12-26' },
+      { start: '2026-12-24', end: '2026-12-25' },
+      { start: '2027-12-24', end: '2027-12-25' },
     ],
   },
   {
@@ -58,8 +58,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#f59e0b',
     pillGradient: 'from-amber-600/80 via-yellow-600/75 to-rose-700/80',
     ranges: [
-      { start: '2026-12-30', end: '2027-01-02' },
-      { start: '2027-12-30', end: '2028-01-02' },
+      { start: '2026-12-31', end: '2027-01-01' },
+      { start: '2027-12-31', end: '2028-01-01' },
     ],
   },
   {
@@ -71,8 +71,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#f97316',
     pillGradient: 'from-orange-600/80 via-amber-600/80 to-yellow-600/70',
     ranges: [
-      { start: '2026-01-13', end: '2026-01-15' },
-      { start: '2027-01-13', end: '2027-01-15' },
+      { start: '2026-01-13', end: '2026-01-14' },
+      { start: '2027-01-13', end: '2027-01-14' },
     ],
   },
   {
@@ -84,8 +84,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#ff9933',
     pillGradient: 'from-orange-600/85 via-slate-700/80 to-emerald-700/85',
     ranges: [
-      { start: '2026-01-25', end: '2026-01-27' },
-      { start: '2027-01-25', end: '2027-01-27' },
+      { start: '2026-01-26', end: '2026-01-26' },
+      { start: '2027-01-26', end: '2027-01-26' },
     ],
   },
   {
@@ -97,21 +97,21 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#eab308',
     pillGradient: 'from-yellow-600/80 via-amber-500/75 to-orange-600/75',
     ranges: [
-      { start: '2026-01-22', end: '2026-01-23' },
-      { start: '2027-02-10', end: '2027-02-11' },
+      { start: '2026-01-23', end: '2026-01-23' },
+      { start: '2027-02-11', end: '2027-02-11' },
     ],
   },
   {
     id: 'valentine',
     name: "Valentine's Day",
-    greeting: "Happy Valentine's Week! Binge the best romance dramas",
+    greeting: "Happy Valentine's Day! Binge the best romance dramas",
     emoji: '💖',
     particleMode: 'sakura',
     accentHex: '#ec4899',
     pillGradient: 'from-pink-600/80 via-rose-600/80 to-red-700/80',
     ranges: [
-      { start: '2026-02-13', end: '2026-02-15' },
-      { start: '2027-02-13', end: '2027-02-15' },
+      { start: '2026-02-14', end: '2026-02-14' },
+      { start: '2027-02-14', end: '2027-02-14' },
     ],
   },
   {
@@ -123,8 +123,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#a855f7',
     pillGradient: 'from-fuchsia-600/80 via-amber-500/80 to-cyan-600/80',
     ranges: [
-      { start: '2026-03-03', end: '2026-03-05' },
-      { start: '2027-03-21', end: '2027-03-23' },
+      { start: '2026-03-04', end: '2026-03-04' },
+      { start: '2027-03-21', end: '2027-03-22' },
     ],
   },
   {
@@ -136,8 +136,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#10b981',
     pillGradient: 'from-emerald-700/85 via-teal-700/80 to-amber-600/75',
     ranges: [
-      { start: '2026-03-19', end: '2026-03-22' },
-      { start: '2027-03-09', end: '2027-03-12' },
+      { start: '2026-03-20', end: '2026-03-21' },
+      { start: '2027-03-10', end: '2027-03-11' },
     ],
   },
   {
@@ -149,8 +149,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#f97316',
     pillGradient: 'from-orange-700/85 via-red-700/80 to-amber-600/80',
     ranges: [
-      { start: '2026-03-25', end: '2026-03-27' },
-      { start: '2027-04-14', end: '2027-04-16' },
+      { start: '2026-03-26', end: '2026-03-26' },
+      { start: '2027-04-15', end: '2027-04-15' },
     ],
   },
   {
@@ -162,8 +162,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#059669',
     pillGradient: 'from-emerald-800/85 via-cyan-800/80 to-amber-600/70',
     ranges: [
-      { start: '2026-05-26', end: '2026-05-28' },
-      { start: '2027-05-16', end: '2027-05-18' },
+      { start: '2026-05-27', end: '2026-05-27' },
+      { start: '2027-05-17', end: '2027-05-17' },
     ],
   },
   {
@@ -175,8 +175,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#ff9933',
     pillGradient: 'from-orange-600/85 via-slate-700/80 to-emerald-700/85',
     ranges: [
-      { start: '2026-08-14', end: '2026-08-16' },
-      { start: '2027-08-14', end: '2027-08-16' },
+      { start: '2026-08-15', end: '2026-08-15' },
+      { start: '2027-08-15', end: '2027-08-15' },
     ],
   },
   {
@@ -188,8 +188,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#f43f5e',
     pillGradient: 'from-rose-600/80 via-amber-600/75 to-pink-600/80',
     ranges: [
-      { start: '2026-08-27', end: '2026-08-29' },
-      { start: '2027-08-16', end: '2027-08-18' },
+      { start: '2026-08-28', end: '2026-08-28' },
+      { start: '2027-08-17', end: '2027-08-17' },
     ],
   },
   {
@@ -201,8 +201,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#06b6d4',
     pillGradient: 'from-indigo-700/85 via-cyan-700/80 to-emerald-700/75',
     ranges: [
-      { start: '2026-09-03', end: '2026-09-05' },
-      { start: '2027-08-24', end: '2027-08-26' },
+      { start: '2026-09-04', end: '2026-09-04' },
+      { start: '2027-08-25', end: '2027-08-25' },
     ],
   },
   {
@@ -214,8 +214,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#ea580c',
     pillGradient: 'from-orange-700/85 via-rose-700/80 to-amber-500/80',
     ranges: [
-      { start: '2026-09-13', end: '2026-09-15' },
-      { start: '2027-09-03', end: '2027-09-05' },
+      { start: '2026-09-14', end: '2026-09-14' },
+      { start: '2027-09-04', end: '2027-09-04' },
     ],
   },
   {
@@ -227,8 +227,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#dc2626',
     pillGradient: 'from-red-700/85 via-orange-600/80 to-amber-500/80',
     ranges: [
-      { start: '2026-10-18', end: '2026-10-21' },
-      { start: '2027-10-08', end: '2027-10-11' },
+      { start: '2026-10-20', end: '2026-10-20' },
+      { start: '2027-10-09', end: '2027-10-09' },
     ],
   },
   {
@@ -240,8 +240,8 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
     accentHex: '#f59e0b',
     pillGradient: 'from-amber-600/85 via-orange-600/85 to-rose-700/80',
     ranges: [
-      { start: '2026-11-06', end: '2026-11-11' },
-      { start: '2027-10-27', end: '2027-11-01' },
+      { start: '2026-11-08', end: '2026-11-08' },
+      { start: '2027-10-28', end: '2027-10-29' },
     ],
   },
 ];
@@ -337,12 +337,12 @@ export function detectActiveFestival(now: Date = new Date()): FestivalThemeConfi
         }
       }
     }
-    // Fallback check for recurring Christmas Dec 23-26 / New Year Dec 30-Jan 2
+    // Fallback check for recurring Christmas Dec 24-25 / New Year Dec 31-Jan 1
     const md = istDate.slice(5);
-    if (md >= '12-23' && md <= '12-26') {
+    if (md >= '12-24' && md <= '12-25') {
       return FESTIVAL_THEMES.find((f) => f.id === 'christmas') || null;
     }
-    if (md >= '12-30' || md <= '01-02') {
+    if (md === '12-31' || md === '01-01') {
       return FESTIVAL_THEMES.find((f) => f.id === 'new_year') || null;
     }
     return null;

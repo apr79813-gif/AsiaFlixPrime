@@ -476,3 +476,26 @@
   user-select: none !important;
   -webkit-user-drag: none !important;
 }
+
+/* Luxury Festival Celebration Card Diagonal Shimmer Sheen */
+@keyframes festivalSheen {
+  0% {
+    transform: translateX(-160%) skewX(-24deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.28;
+  }
+  52% {
+    transform: translateX(220%) skewX(-24deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+.animate-festival-sheen {
+  animation: festivalSheen 6.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}

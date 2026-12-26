@@ -608,7 +608,7 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 {
                   id: 'ludo',
                   title: 'AsiaFlix Prime Ludo',
-                  desc: 'Royal 15×15 board, glossy teardrop pawns, 3D dice, Classic & Quick Rush.',
+                  desc: 'Classic mahogany & gold board, round metallic goti, Single & Best of 3 Tournament.',
                   tag: 'Board',
                   players: '1–4P',
                   matchKey: 'Ludo',
@@ -649,7 +649,7 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 {
                   id: 'nitro',
                   title: 'AsiaFlix Prime Nitro',
-                  desc: 'Pseudo-3D curving highway, twin Nitro flames, skyline & near-miss combos.',
+                  desc: '4 tracks, 5 modes (Circuit, Time Trial Ghost, KO, Drift, Police), Drift-Nitro & Dual Cam.',
                   tag: 'Racer',
                   players: '1P',
                   matchKey: 'Nitro',

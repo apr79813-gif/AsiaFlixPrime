@@ -52,10 +52,13 @@ import {
   PRIMEX_WEAPONS,
   PrimeXMapId,
   PrimeXModeId,
+  PrimeXTeamSize,
   PrimeXVaultSlot,
   getHeroById,
+  getMapById,
   getPetById,
   getWeaponById,
+  normalizeMapId,
 } from './primeXCatalog';
 import { createPrimeXTexturePack, PrimeXTexturePack } from './primeXTextures';
 import {
@@ -130,7 +133,23 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
   const [spinDeg, setSpinDeg] = useState(0);
   const [spinning, setSpinning] = useState(false);
   const [callout, setCallout] = useState<string | null>(null);
+  const [teamSize, setTeamSize] = useState<PrimeXTeamSize>(() => {
+    try {
+      const saved = localStorage.getItem('primex_br_team_size');
+      if (saved === 'solo' || saved === 'duo' || saved === 'squad') return saved;
+    } catch {}
+    return 'squad';
+  });
 
+  const handleSetTeamSize = (ts: PrimeXTeamSize) => {
+    setTeamSize(ts);
+    try {
+      localStorage.setItem('primex_br_team_size', ts);
+    } catch {}
+  };
+
+  const activeMap = getMapById(selectedMap);
+  const normMapId = normalizeMapId(selectedMap);
   const festival = detectActiveFestival();
   const equippedHero = getHeroById(profile.primeX.equippedHeroId);
   const equippedPet = getPetById(profile.primeX.equippedPetId);
@@ -1039,21 +1058,60 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
           <select
             value={selectedMode}
             onChange={(e) => onSelectMode(e.target.value as PrimeXModeId)}
-            className="w-full px-2 py-1.5 rounded-lg bg-black/70 border border-white/20 text-[10px] font-black text-white uppercase cursor-pointer"
+            className="w-full px-2 py-1.5 rounded-lg bg-black/75 border border-white/20 text-[10px] font-black text-white uppercase cursor-pointer"
           >
-            <option value="br">Battle Royale (24–30)</option>
-            <option value="clash">4v4 Clash Arena</option>
+            <option value="br">Battle Royale (50P)</option>
+            <option value="clash">4v4 Clash Squad</option>
+            <option value="lone_wolf">1v1 Lone Wolf</option>
             <option value="training">Training Ground</option>
           </select>
-          <select
-            value={selectedMap}
-            onChange={(e) => onSelectMap(e.target.value as PrimeXMapId)}
-            className="w-full px-2 py-1.5 rounded-lg bg-black/70 border border-white/20 text-[10px] font-bold text-cyan-200 cursor-pointer"
-          >
-            {PRIMEX_MAPS.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </select>
+
+          {selectedMode === 'br' && (
+            <div className="grid grid-cols-3 gap-1">
+              {(['solo', 'duo', 'squad'] as PrimeXTeamSize[]).map((ts) => (
+                <button
+                  key={ts}
+                  type="button"
+                  onClick={() => handleSetTeamSize(ts)}
+                  className={`py-1 rounded text-[9px] font-black uppercase border cursor-pointer ${
+                    teamSize === ts
+                      ? 'bg-amber-400 text-black border-amber-200'
+                      : 'bg-white/10 text-zinc-300 border-white/10'
+                  }`}
+                >
+                  {ts}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 6 Selectable 420m Maps */}
+          <div className="grid grid-cols-2 gap-1 max-h-[112px] overflow-y-auto pr-0.5">
+            {PRIMEX_MAPS.map((m) => {
+              const active = normMapId === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onSelectMap(m.id)}
+                  className={`px-1.5 py-1 rounded-md border text-left transition cursor-pointer ${
+                    active
+                      ? 'bg-[#12203b] border-cyan-400 text-white'
+                      : 'bg-black/55 border-white/10 text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: m.accentHex }} />
+                    <span className="text-[8.5px] font-black truncate">{m.name.replace('Prime ', '')}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-[8px] font-bold text-cyan-200/90 leading-tight px-0.5 truncate" title={activeMap.subtitle}>
+            {activeMap.tagline}
+          </div>
+
           <button
             type="button"
             onClick={onStartMatch}

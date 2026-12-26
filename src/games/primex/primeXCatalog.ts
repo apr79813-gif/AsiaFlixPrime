@@ -87,13 +87,36 @@ export interface PrimeXWeaponDef {
   }>;
 }
 
-export type PrimeXMapId = 'prime_island' | 'neo_city' | 'canyon_outpost';
-export type PrimeXModeId = 'br' | 'clash' | 'training';
+export type PrimeXMapId =
+  | 'prime_bermuda'
+  | 'prime_purgatory'
+  | 'prime_kalahari'
+  | 'prime_alpine'
+  | 'prime_nextera'
+  | 'prime_solara'
+  // Legacy aliases kept for external caller compatibility
+  | 'prime_island'
+  | 'neo_city'
+  | 'canyon_outpost';
+
+export type PrimeXBiome = 'tropical' | 'valley' | 'desert' | 'snow' | 'scifi' | 'coastal';
+export type PrimeXModeId = 'br' | 'clash' | 'lone_wolf' | 'training';
+export type PrimeXTeamSize = 'solo' | 'duo' | 'squad';
+
+export interface PrimeXMapPoi {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  tier: 'hot' | 'safe' | 'landmark';
+}
 
 export interface PrimeXMapDef {
   id: PrimeXMapId;
   name: string;
+  tagline: string;
   subtitle: string;
+  biome: PrimeXBiome;
   skyTopHex: string;
   skyBottomHex: string;
   fogHex: string;
@@ -102,6 +125,34 @@ export interface PrimeXMapDef {
   sunHex: string;
   size: number;
   buildingCount: number;
+  pois: PrimeXMapPoi[];
+  hasRiver?: boolean;
+  hasZiplines?: boolean;
+  hasRail?: boolean;
+  hasPortals?: boolean;
+  hasLowG?: boolean;
+  hasSlideTrack?: boolean;
+  hasHarbor?: boolean;
+  hasTents?: boolean;
+}
+
+export interface PrimeXVendingItem {
+  id: string;
+  name: string;
+  cost: number;
+  desc: string;
+  kind: 'weapon' | 'gloo' | 'vest3' | 'helmet3' | 'medkit' | 'inhaler' | 'revive' | 'ammo';
+  weaponId?: string;
+  amount: number;
+  accent: string;
+}
+
+export interface PrimeXLoneWolfPreset {
+  id: string;
+  name: string;
+  primaryId: string;
+  secondaryId: string;
+  desc: string;
 }
 
 export interface PrimeXRoyalePrize {
@@ -346,42 +397,34 @@ export const PRIMEX_HEROES: PrimeXHeroDef[] = [
 ];
 
 export const PRIMEX_VAULT_ITEMS: PrimeXVaultItem[] = [
-  // Headgear
   { id: 'hg_default', name: 'Operator Hair', slot: 'headgear', rarity: 'Rare', primaryHex: '#18181b', accentHex: '#ef4444', priceCoins: 0, priceGems: 0, desc: 'Standard tactical cut.' },
   { id: 'hg_phantom', name: 'Phantom Mask', slot: 'headgear', rarity: 'Epic', primaryHex: '#111827', accentHex: '#06b6d4', priceCoins: 120, priceGems: 0, desc: 'Carbon respirator with neon vents.' },
   { id: 'hg_samurai', name: 'Crimson Kabuto', slot: 'headgear', rarity: 'Legendary', primaryHex: '#7f1d1d', accentHex: '#facc15', priceCoins: 280, priceGems: 0, desc: 'Reinforced samurai tactical helm.' },
   { id: 'hg_arctic', name: 'Arctic Ghost Hood', slot: 'headgear', rarity: 'Epic', primaryHex: '#e2e8f0', accentHex: '#38bdf8', priceCoins: 200, priceGems: 0, desc: 'Zero-visibility snow camo cowl.' },
 
-  // Visors
   { id: 'vs_none', name: 'Clear Optics', slot: 'visor', rarity: 'Rare', primaryHex: '#0f172a', accentHex: '#38bdf8', priceCoins: 0, priceGems: 0, desc: 'Clean unobstructed field of view.' },
   { id: 'vs_neon', name: 'CyberHUD Visor', slot: 'visor', rarity: 'Epic', primaryHex: '#06b6d4', accentHex: '#a855f7', priceCoins: 110, priceGems: 0, desc: 'Holographic targeting lens.' },
   { id: 'vs_crimson', name: 'Overlord Shades', slot: 'visor', rarity: 'Legendary', primaryHex: '#ef4444', accentHex: '#fbbf24', priceCoins: 220, priceGems: 0, desc: 'Crimson thermal polarized shades.' },
 
-  // Jackets
   { id: 'jk_default', name: 'Prime Field Coat', slot: 'jacket', rarity: 'Rare', primaryHex: '#1e293b', accentHex: '#ef4444', priceCoins: 0, priceGems: 0, desc: 'Ballistic nylon armored jacket.' },
   { id: 'jk_cyber', name: 'Cyber Overlord Trench', slot: 'jacket', rarity: 'Mythic', primaryHex: '#09090b', accentHex: '#06b6d4', priceCoins: 0, priceGems: 55, desc: 'Long emissive techwear trench coat.' },
   { id: 'jk_samurai', name: 'Crimson Armor Plate', slot: 'jacket', rarity: 'Legendary', primaryHex: '#991b1b', accentHex: '#f59e0b', priceCoins: 320, priceGems: 0, desc: 'Layered composite samurai vest.' },
   { id: 'jk_arctic', name: 'Arctic Stealth Parka', slot: 'jacket', rarity: 'Epic', primaryHex: '#cbd5e1', accentHex: '#0ea5e9', priceCoins: 210, priceGems: 0, desc: 'Insulated high-contrast field coat.' },
 
-  // Pants
   { id: 'pt_default', name: 'Tactical Cargos', slot: 'pants', rarity: 'Rare', primaryHex: '#1f2937', accentHex: '#475569', priceCoins: 0, priceGems: 0, desc: 'Reinforced knee-pad trousers.' },
   { id: 'pt_shadow', name: 'Shadow Greaves', slot: 'pants', rarity: 'Epic', primaryHex: '#09090b', accentHex: '#a855f7', priceCoins: 130, priceGems: 0, desc: 'Stealth polymer leg plates.' },
   { id: 'pt_gold', name: 'Royal Gold Pants', slot: 'pants', rarity: 'Legendary', primaryHex: '#292524', accentHex: '#f59e0b', priceCoins: 240, priceGems: 0, desc: 'Trimmed championship combat pants.' },
 
-  // Boots
   { id: 'bt_default', name: 'Combat Boots', slot: 'boots', rarity: 'Rare', primaryHex: '#111827', accentHex: '#334155', priceCoins: 0, priceGems: 0, desc: 'All-terrain shock-absorbing boots.' },
   { id: 'bt_neon', name: 'Volt Striders', slot: 'boots', rarity: 'Epic', primaryHex: '#0f172a', accentHex: '#22d3ee', priceCoins: 100, priceGems: 0, desc: 'Lightweight glowing tactical soles.' },
 
-  // Backpacks
   { id: 'bp_default', name: 'Compact Rig Pack', slot: 'backpack', rarity: 'Rare', primaryHex: '#334155', accentHex: '#ef4444', priceCoins: 0, priceGems: 0, desc: 'Standard ammo & medkit carrier.' },
   { id: 'bp_wings', name: 'Cyber Thruster Pack', slot: 'backpack', rarity: 'Mythic', primaryHex: '#0f172a', accentHex: '#38bdf8', priceCoins: 300, priceGems: 20, desc: 'Dual glowing kinetic thruster fins.' },
   { id: 'bp_katana', name: 'Samurai Twin Rack', slot: 'backpack', rarity: 'Legendary', primaryHex: '#450a0a', accentHex: '#facc15', priceCoins: 250, priceGems: 0, desc: 'Decorative crossed energy blades.' },
 
-  // Parachutes
   { id: 'pc_default', name: 'Prime Wing Chute', slot: 'parachute', rarity: 'Rare', primaryHex: '#ef4444', accentHex: '#111827', priceCoins: 0, priceGems: 0, desc: 'Classic AsiaFlix sky-drop canopy.' },
   { id: 'pc_galaxy', name: 'Neon Galaxy Wing', slot: 'parachute', rarity: 'Epic', primaryHex: '#7c3aed', accentHex: '#06b6d4', priceCoins: 160, priceGems: 0, desc: 'Luminous plasma drop glider.' },
 
-  // Full Bundles
   {
     id: 'bd_overlord',
     name: 'Cyber Overlord Bundle',
@@ -449,7 +492,7 @@ export const PRIMEX_WEAPONS: PrimeXWeaponDef[] = [
     fireRateMs: 110,
     magSize: 30,
     reloadMs: 1550,
-    range: 145,
+    range: 155,
     spread: 0.018,
     priceClash: 0,
     baseHex: '#1e293b',
@@ -467,7 +510,7 @@ export const PRIMEX_WEAPONS: PrimeXWeaponDef[] = [
     fireRateMs: 145,
     magSize: 28,
     reloadMs: 1750,
-    range: 135,
+    range: 145,
     spread: 0.025,
     priceClash: 1400,
     baseHex: '#27272a',
@@ -485,7 +528,7 @@ export const PRIMEX_WEAPONS: PrimeXWeaponDef[] = [
     fireRateMs: 75,
     magSize: 38,
     reloadMs: 1250,
-    range: 90,
+    range: 95,
     spread: 0.028,
     priceClash: 900,
     baseHex: '#0f172a',
@@ -499,11 +542,11 @@ export const PRIMEX_WEAPONS: PrimeXWeaponDef[] = [
     id: 'phantom_awm',
     name: 'Phantom-AWM',
     class: 'SR',
-    damage: 115,
-    fireRateMs: 950,
+    damage: 118,
+    fireRateMs: 920,
     magSize: 6,
-    reloadMs: 2100,
-    range: 240,
+    reloadMs: 2050,
+    range: 260,
     spread: 0.004,
     priceClash: 2400,
     baseHex: '#1c1917',
@@ -517,11 +560,11 @@ export const PRIMEX_WEAPONS: PrimeXWeaponDef[] = [
     id: 'titan_m1887',
     name: 'Titan-M1887',
     class: 'SG',
-    damage: 92,
-    fireRateMs: 680,
+    damage: 94,
+    fireRateMs: 650,
     magSize: 4,
-    reloadMs: 1650,
-    range: 36,
+    reloadMs: 1600,
+    range: 38,
     spread: 0.09,
     priceClash: 1600,
     baseHex: '#292524',
@@ -539,7 +582,7 @@ export const PRIMEX_WEAPONS: PrimeXWeaponDef[] = [
     fireRateMs: 420,
     magSize: 1,
     reloadMs: 100,
-    range: 5.8,
+    range: 6.2,
     spread: 0.0,
     priceClash: 500,
     baseHex: '#18181b',
@@ -553,44 +596,176 @@ export const PRIMEX_WEAPONS: PrimeXWeaponDef[] = [
 
 export const PRIMEX_MAPS: PrimeXMapDef[] = [
   {
-    id: 'prime_island',
-    name: 'Prime Island',
-    subtitle: 'Golden-hour coastal ridge, compounds & lush groves',
-    skyTopHex: '#1b2845',
-    skyBottomHex: '#e69d6c',
-    fogHex: '#b88464',
-    groundHex: '#4b5d3b',
+    id: 'prime_bermuda',
+    name: 'Prime Bermuda',
+    tagline: 'Tropical Island • Hot Drops & Jungle Cover',
+    subtitle: 'Central Prime Peak & Clock Spire, coastal villages, jungle groves & asphalt road loop',
+    biome: 'tropical',
+    skyTopHex: '#1b3556',
+    skyBottomHex: '#ebb17e',
+    fogHex: '#b89472',
+    groundHex: '#4b6339',
     accentHex: '#f59e0b',
-    sunHex: '#ffd8a8',
-    size: 260,
-    buildingCount: 14,
+    sunHex: '#ffe0b3',
+    size: 420,
+    buildingCount: 16,
+    hasZiplines: true,
+    pois: [
+      { id: 'peak', name: 'Prime Peak', x: 0, z: -8, tier: 'hot' },
+      { id: 'clock', name: 'Clock Spire', x: 54, z: -38, tier: 'hot' },
+      { id: 'factory', name: 'Steel Mill', x: -64, z: 32, tier: 'hot' },
+      { id: 'bima', name: 'Palm Strip', x: -48, z: -92, tier: 'landmark' },
+      { id: 'cape', name: 'Coral Village', x: 112, z: 64, tier: 'safe' },
+      { id: 'rim', name: 'Sunset Bay', x: -116, z: -44, tier: 'safe' },
+      { id: 'grove', name: 'Bamboo Grove', x: 26, z: 108, tier: 'landmark' },
+    ],
   },
   {
-    id: 'neo_city',
-    name: 'Neo City',
-    subtitle: 'Amber-violet twilight towers, plazas & bridges',
-    skyTopHex: '#0d1329',
-    skyBottomHex: '#593a61',
-    fogHex: '#2f2442',
-    groundHex: '#2b303c',
-    accentHex: '#f43f5e',
-    sunHex: '#f5b895',
-    size: 240,
-    buildingCount: 18,
+    id: 'prime_purgatory',
+    name: 'Prime Purgatory',
+    tagline: 'River Valley • Bridges & Ziplines',
+    subtitle: 'Wide river splitting 3 zones connected by tactical bridges, ziplines & rolling farmhouses',
+    biome: 'valley',
+    skyTopHex: '#233c5d',
+    skyBottomHex: '#dfae84',
+    fogHex: '#a99b86',
+    groundHex: '#5a6e42',
+    accentHex: '#22c55e',
+    sunHex: '#ffe3be',
+    size: 420,
+    buildingCount: 16,
+    hasRiver: true,
+    hasZiplines: true,
+    pois: [
+      { id: 'brasilia', name: 'Valley Plaza', x: 0, z: -78, tier: 'hot' },
+      { id: 'bridge_c', name: 'Central Bridge', x: 0, z: 0, tier: 'hot' },
+      { id: 'bridge_w', name: 'West Span', x: -96, z: 2, tier: 'landmark' },
+      { id: 'bridge_e', name: 'East Span', x: 96, z: -2, tier: 'landmark' },
+      { id: 'golf', name: 'Meadow Estate', x: -92, z: -96, tier: 'safe' },
+      { id: 'marble', name: 'Stone Works', x: 92, z: 92, tier: 'hot' },
+      { id: 'farm', name: 'Orchard Farms', x: -82, z: 104, tier: 'safe' },
+    ],
   },
   {
-    id: 'canyon_outpost',
-    name: 'Canyon Outpost',
-    subtitle: 'Sunset desert mesas, fuel depot & radar base',
-    skyTopHex: '#2a3454',
-    skyBottomHex: '#e39a5f',
-    fogHex: '#c28658',
-    groundHex: '#946d49',
+    id: 'prime_kalahari',
+    name: 'Prime Kalahari',
+    tagline: 'Desert Canyons • High-Ground Sniper Ridges',
+    subtitle: 'Open red-rock dunes, canyon choke points, radar outposts & military field tents',
+    biome: 'desert',
+    skyTopHex: '#2c3d62',
+    skyBottomHex: '#f0a667',
+    fogHex: '#c98e5c',
+    groundHex: '#a6764c',
     accentHex: '#fb923c',
-    sunHex: '#ffcf8f',
-    size: 250,
-    buildingCount: 12,
+    sunHex: '#ffd396',
+    size: 420,
+    buildingCount: 14,
+    hasZiplines: true,
+    hasTents: true,
+    pois: [
+      { id: 'refinery', name: 'Red Refinery', x: 0, z: -12, tier: 'hot' },
+      { id: 'bones', name: 'Canyon Crest', x: 78, z: -64, tier: 'hot' },
+      { id: 'radar', name: 'Radar Outpost', x: -82, z: -58, tier: 'landmark' },
+      { id: 'command', name: 'Dust Command', x: -74, z: 86, tier: 'safe' },
+      { id: 'sub', name: 'Dune Depot', x: 98, z: 74, tier: 'safe' },
+      { id: 'shrine', name: 'Sun Ridge', x: 12, z: 118, tier: 'landmark' },
+    ],
   },
+  {
+    id: 'prime_alpine',
+    name: 'Prime Alpine',
+    tagline: 'Snow Mountains • Pine Forests & Railcars',
+    subtitle: 'Snow-capped ridges, dense pine woods, train tracks with railcars & chalet compounds',
+    biome: 'snow',
+    skyTopHex: '#1b2e4d',
+    skyBottomHex: '#a8cbe0',
+    fogHex: '#b4c9d9',
+    groundHex: '#d5e2eb',
+    accentHex: '#38bdf8',
+    sunHex: '#eef8ff',
+    size: 420,
+    buildingCount: 16,
+    hasRail: true,
+    hasZiplines: true,
+    pois: [
+      { id: 'snowfall', name: 'Alpine Summit', x: 0, z: -18, tier: 'hot' },
+      { id: 'rail', name: 'Railcar Yard', x: 0, z: 76, tier: 'hot' },
+      { id: 'dock', name: 'Frost Lodge', x: -102, z: -58, tier: 'safe' },
+      { id: 'militia', name: 'Pine Watch', x: 102, z: -68, tier: 'hot' },
+      { id: 'sunnyside', name: 'Chalet Row', x: -94, z: 84, tier: 'safe' },
+      { id: 'garrison', name: 'North Depot', x: 104, z: 62, tier: 'landmark' },
+    ],
+  },
+  {
+    id: 'prime_nextera',
+    name: 'Prime Nextera',
+    tagline: 'Sci-Fi City • Low-G Zones & Warp Portals',
+    subtitle: 'High-tech plazas, glowing Anti-Gravity jump zones & 2-way Teleport Portals across POIs',
+    biome: 'scifi',
+    skyTopHex: '#0b1228',
+    skyBottomHex: '#4f3870',
+    fogHex: '#282347',
+    groundHex: '#2a3142',
+    accentHex: '#22d3ee',
+    sunHex: '#a5f3fc',
+    size: 420,
+    buildingCount: 16,
+    hasPortals: true,
+    hasLowG: true,
+    pois: [
+      { id: 'core', name: 'Intellect Plaza', x: 0, z: 0, tier: 'hot' },
+      { id: 'grav', name: 'Zero-G Dome', x: -86, z: -54, tier: 'hot' },
+      { id: 'portal_n', name: 'Gate Alpha', x: 86, z: -62, tier: 'landmark' },
+      { id: 'portal_s', name: 'Gate Beta', x: -84, z: 84, tier: 'landmark' },
+      { id: 'turbine', name: 'Quantum Deck', x: 96, z: 74, tier: 'safe' },
+      { id: 'labs', name: 'Aero Labs', x: 10, z: -112, tier: 'safe' },
+    ],
+  },
+  {
+    id: 'prime_solara',
+    name: 'Prime Solara',
+    tagline: 'Coastal Port • Container Maze & Fast Slide-Track',
+    subtitle: 'Harbor coastline, shipping container maze & glowing elevated Fast Slide-Track rail',
+    biome: 'coastal',
+    skyTopHex: '#123e5e',
+    skyBottomHex: '#f7c58f',
+    fogHex: '#9ac2d1',
+    groundHex: '#c8b48e',
+    accentHex: '#06b6d4',
+    sunHex: '#fff0c8',
+    size: 420,
+    buildingCount: 14,
+    hasHarbor: true,
+    hasSlideTrack: true,
+    hasZiplines: true,
+    pois: [
+      { id: 'dockyard', name: 'Container Maze', x: 0, z: 18, tier: 'hot' },
+      { id: 'pier', name: 'Solara Pier', x: 0, z: -108, tier: 'landmark' },
+      { id: 'slide', name: 'Sky Slide Rail', x: 92, z: -8, tier: 'hot' },
+      { id: 'lighthouse', name: 'Azure Beacon', x: -106, z: -64, tier: 'safe' },
+      { id: 'bazaar', name: 'Port Bazaar', x: -94, z: 78, tier: 'safe' },
+      { id: 'crane', name: 'Cargo Overpass', x: 98, z: 88, tier: 'landmark' },
+    ],
+  },
+];
+
+export const PRIMEX_VENDING_ITEMS: PrimeXVendingItem[] = [
+  { id: 'v_awm', name: 'Phantom-AWM', cost: 4, desc: 'One-shot sniper rifle', kind: 'weapon', weaponId: 'phantom_awm', amount: 1, accent: '#10b981' },
+  { id: 'v_ak', name: 'Viper-AK Evo', cost: 3, desc: 'Heavy damage assault rifle', kind: 'weapon', weaponId: 'viper_ak', amount: 1, accent: '#f43f5e' },
+  { id: 'v_gloo', name: 'Gloo Wall x3', cost: 2, desc: '+3 instant holo cover walls', kind: 'gloo', amount: 3, accent: '#06b6d4' },
+  { id: 'v_vest3', name: 'Lv.3 Tactical Vest', cost: 3, desc: 'Max armor +100 Shield', kind: 'vest3', amount: 1, accent: '#38bdf8' },
+  { id: 'v_helm3', name: 'Lv.3 Combat Helmet', cost: 2, desc: 'Headshot mitigation +35%', kind: 'helmet3', amount: 1, accent: '#a855f7' },
+  { id: 'v_medkit', name: 'Medkit x2', cost: 1, desc: 'Channel full HP heal', kind: 'medkit', amount: 2, accent: '#10b981' },
+  { id: 'v_inhaler', name: 'Inhaler x3', cost: 2, desc: 'Quick moving HP + EP boost', kind: 'inhaler', amount: 3, accent: '#facc15' },
+  { id: 'v_revive', name: 'Squad Revive Card', cost: 4, desc: 'Revive downed ally / +75 HP+Shield', kind: 'revive', amount: 1, accent: '#fb923c' },
+];
+
+export const PRIMEX_LONE_WOLF_PRESETS: PrimeXLoneWolfPreset[] = [
+  { id: 'lw_sg', name: 'One-Tap SG', primaryId: 'titan_m1887', secondaryId: 'nova_mp5', desc: 'M1887 + MP5 close duel' },
+  { id: 'lw_awm', name: 'Sniper Clash', primaryId: 'phantom_awm', secondaryId: 'prime_m4a1', desc: 'AWM quick-scope duel' },
+  { id: 'lw_ak', name: 'AR Precision', primaryId: 'viper_ak', secondaryId: 'titan_m1887', desc: 'Viper-AK head-level duel' },
+  { id: 'lw_smg', name: 'SMG Rush', primaryId: 'nova_mp5', secondaryId: 'prime_katana', desc: 'Ultra-fast MP5 spray' },
+  { id: 'lw_m4', name: 'Classic M4', primaryId: 'prime_m4a1', secondaryId: 'prime_katana', desc: 'Balanced M4A1 duel' },
 ];
 
 export const PRIMEX_ROYALE_PRIZES: PrimeXRoyalePrize[] = [
@@ -634,6 +809,14 @@ export function getWeaponById(id: string): PrimeXWeaponDef {
   return PRIMEX_WEAPONS.find((w) => w.id === id) || PRIMEX_WEAPONS[0];
 }
 
+export function normalizeMapId(id: PrimeXMapId): PrimeXMapId {
+  if (id === 'prime_island') return 'prime_bermuda';
+  if (id === 'neo_city') return 'prime_nextera';
+  if (id === 'canyon_outpost') return 'prime_kalahari';
+  return id;
+}
+
 export function getMapById(id: PrimeXMapId): PrimeXMapDef {
-  return PRIMEX_MAPS.find((m) => m.id === id) || PRIMEX_MAPS[0];
+  const norm = normalizeMapId(id);
+  return PRIMEX_MAPS.find((m) => m.id === norm) || PRIMEX_MAPS[0];
 }

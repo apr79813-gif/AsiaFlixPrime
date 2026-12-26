@@ -6,6 +6,14 @@ export interface PrimeXTexturePack {
   roadMarkedMap: THREE.CanvasTexture;
   grassMap: THREE.CanvasTexture;
   sandMap: THREE.CanvasTexture;
+  snowMap: THREE.CanvasTexture;
+  redRockMap: THREE.CanvasTexture;
+  sciFiPlazaMap: THREE.CanvasTexture;
+  tileFloorMap: THREE.CanvasTexture;
+  harborWoodMap: THREE.CanvasTexture;
+  waterMap: THREE.CanvasTexture;
+  containerMap: THREE.CanvasTexture;
+  railTrackMap: THREE.CanvasTexture;
   concreteMap: THREE.CanvasTexture;
   concreteRough: THREE.CanvasTexture;
   stuccoMap: THREE.CanvasTexture;
@@ -15,6 +23,7 @@ export interface PrimeXTexturePack {
   barkMap: THREE.CanvasTexture;
   woodCrateMap: THREE.CanvasTexture;
   foliageMap: THREE.CanvasTexture;
+  pineFoliageMap: THREE.CanvasTexture;
   floorGridMap: THREE.CanvasTexture;
   contactShadowMap: THREE.CanvasTexture;
   reticleMap: THREE.CanvasTexture;
@@ -31,7 +40,7 @@ function makeCanvas(size = 256): [HTMLCanvasElement, CanvasRenderingContext2D] {
 
 function configureTexture(
   canvas: HTMLCanvasElement,
-  opts: { srgb?: boolean; repeat?: number; anisotropy?: number; clamp?: boolean } = {}
+  opts: { srgb?: boolean; repeat?: number; repeatX?: number; repeatY?: number; anisotropy?: number; clamp?: boolean } = {}
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = opts.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -41,8 +50,9 @@ function configureTexture(
   } else {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    const rep = opts.repeat ?? 1;
-    tex.repeat.set(rep, rep);
+    const rx = opts.repeatX ?? opts.repeat ?? 1;
+    const ry = opts.repeatY ?? opts.repeat ?? 1;
+    tex.repeat.set(rx, ry);
   }
   tex.anisotropy = Math.max(1, opts.anisotropy ?? 4);
   tex.needsUpdate = true;
@@ -69,7 +79,7 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
   aCtx.fillRect(0, 0, 256, 256);
   arCtx.fillStyle = '#c8c8c8';
   arCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4500; i++) {
+  for (let i = 0; i < 4200; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
     const v = 34 + Math.floor(rand() * 34);
@@ -86,8 +96,8 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
   aCtx.lineTo(118, 108);
   aCtx.lineTo(256, 96);
   aCtx.stroke();
-  const asphaltMap = reg(configureTexture(aC, { srgb: true, repeat: 8, anisotropy: maxAnisotropy }));
-  const asphaltRough = reg(configureTexture(arC, { srgb: false, repeat: 8, anisotropy: maxAnisotropy }));
+  const asphaltMap = reg(configureTexture(aC, { srgb: true, repeat: 12, anisotropy: maxAnisotropy }));
+  const asphaltRough = reg(configureTexture(arC, { srgb: false, repeat: 12, anisotropy: maxAnisotropy }));
 
   // Marked tactical road with dashed yellow center line & white shoulders
   const [rmC, rmCtx] = makeCanvas(256);
@@ -99,37 +109,139 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
   for (let y = 10; y < 256; y += 52) {
     rmCtx.fillRect(124, y, 8, 28);
   }
-  const roadMarkedMap = reg(configureTexture(rmC, { srgb: true, repeat: 10, anisotropy: maxAnisotropy }));
+  const roadMarkedMap = reg(configureTexture(rmC, { srgb: true, repeatX: 1, repeatY: 16, anisotropy: maxAnisotropy }));
 
-  // Grass / Terrain albedo (richer olive-earth mix)
+  // Grass / Terrain albedo (lush tropical olive-earth mix)
   const [gC, gCtx] = makeCanvas(256);
-  gCtx.fillStyle = '#4e623f';
+  gCtx.fillStyle = '#4e653e';
   gCtx.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 4200; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
     const shade = rand();
     gCtx.fillStyle =
-      shade > 0.72 ? '#68794c' : shade > 0.42 ? '#445738' : shade > 0.16 ? '#5e563c' : '#35452e';
+      shade > 0.72 ? '#68804c' : shade > 0.42 ? '#445937' : shade > 0.16 ? '#5e583b' : '#35482e';
     gCtx.fillRect(x, y, 2 + rand() * 2.5, 2.5 + rand() * 2.5);
   }
-  const grassMap = reg(configureTexture(gC, { srgb: true, repeat: 22, anisotropy: maxAnisotropy }));
+  const grassMap = reg(configureTexture(gC, { srgb: true, repeat: 32, anisotropy: maxAnisotropy }));
 
   // Desert Canyon Sand
   const [sC, sCtx] = makeCanvas(256);
-  sCtx.fillStyle = '#a47d54';
+  sCtx.fillStyle = '#b48356';
   sCtx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y += 6) {
-    sCtx.fillStyle = y % 12 === 0 ? 'rgba(222,184,132,0.22)' : 'rgba(98,66,38,0.18)';
+    sCtx.fillStyle = y % 12 === 0 ? 'rgba(232,190,136,0.25)' : 'rgba(104,64,34,0.2)';
     sCtx.fillRect(0, y, 256, 4);
   }
-  for (let i = 0; i < 2600; i++) {
-    const x = rand() * 256;
-    const y = rand() * 256;
-    sCtx.fillStyle = rand() > 0.5 ? 'rgba(235,205,156,0.32)' : 'rgba(84,54,32,0.28)';
-    sCtx.fillRect(x, y, 2, 2);
+  for (let i = 0; i < 2400; i++) {
+    sCtx.fillStyle = rand() > 0.5 ? 'rgba(240,210,164,0.32)' : 'rgba(92,54,30,0.28)';
+    sCtx.fillRect(rand() * 256, rand() * 256, 2, 2);
   }
-  const sandMap = reg(configureTexture(sC, { srgb: true, repeat: 20, anisotropy: maxAnisotropy }));
+  const sandMap = reg(configureTexture(sC, { srgb: true, repeat: 30, anisotropy: maxAnisotropy }));
+
+  // Alpine Snow Pack
+  const [snC, snCtx] = makeCanvas(256);
+  snCtx.fillStyle = '#dce8f2';
+  snCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) {
+    const shade = rand();
+    snCtx.fillStyle = shade > 0.55 ? 'rgba(255,255,255,0.65)' : shade > 0.2 ? 'rgba(176,200,224,0.38)' : 'rgba(130,158,184,0.24)';
+    snCtx.fillRect(rand() * 256, rand() * 256, 3 + rand() * 4, 2 + rand() * 3);
+  }
+  const snowMap = reg(configureTexture(snC, { srgb: true, repeat: 28, anisotropy: maxAnisotropy }));
+
+  // Red Rock Canyon Cliff
+  const [rrC, rrCtx] = makeCanvas(256);
+  rrCtx.fillStyle = '#9c563a';
+  rrCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 8) {
+    rrCtx.fillStyle = y % 16 === 0 ? 'rgba(196,118,74,0.35)' : 'rgba(84,38,24,0.32)';
+    rrCtx.fillRect(0, y, 256, 6);
+  }
+  for (let i = 0; i < 1600; i++) {
+    rrCtx.fillStyle = rand() > 0.5 ? 'rgba(232,162,116,0.18)' : 'rgba(58,24,14,0.22)';
+    rrCtx.fillRect(rand() * 256, rand() * 256, 3, 2);
+  }
+  const redRockMap = reg(configureTexture(rrC, { srgb: true, repeat: 2, anisotropy: maxAnisotropy }));
+
+  // Sci-Fi Nextera Plaza
+  const [sfC, sfCtx] = makeCanvas(256);
+  sfCtx.fillStyle = '#252c3f';
+  sfCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 64) {
+    for (let x = 0; x < 256; x += 64) {
+      sfCtx.fillStyle = (x + y) % 128 === 0 ? '#2e3852' : '#262f45';
+      sfCtx.fillRect(x + 2, y + 2, 60, 60);
+      sfCtx.strokeStyle = 'rgba(34,211,238,0.28)';
+      sfCtx.lineWidth = 1.5;
+      sfCtx.strokeRect(x + 1, y + 1, 62, 62);
+    }
+  }
+  const sciFiPlazaMap = reg(configureTexture(sfC, { srgb: true, repeat: 24, anisotropy: maxAnisotropy }));
+
+  // House Interior Tiled Floor
+  const [tfC, tfCtx] = makeCanvas(256);
+  tfCtx.fillStyle = '#b4ab9c';
+  tfCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 32) {
+    for (let x = 0; x < 256; x += 32) {
+      tfCtx.fillStyle = (x / 32 + y / 32) % 2 === 0 ? '#cfc7b9' : '#bfb6a6';
+      tfCtx.fillRect(x + 1, y + 1, 30, 30);
+    }
+  }
+  const tileFloorMap = reg(configureTexture(tfC, { srgb: true, repeat: 3, anisotropy: maxAnisotropy }));
+
+  // Coastal Harbor Wood Deck
+  const [hwC, hwCtx] = makeCanvas(256);
+  hwCtx.fillStyle = '#7d5b3e';
+  hwCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 24) {
+    hwCtx.fillStyle = y % 48 === 0 ? 'rgba(255,228,196,0.12)' : 'rgba(40,26,14,0.18)';
+    hwCtx.fillRect(0, y, 256, 22);
+    hwCtx.fillStyle = '#3c2a1b';
+    hwCtx.fillRect(0, y + 22, 256, 2);
+  }
+  const harborWoodMap = reg(configureTexture(hwC, { srgb: true, repeat: 6, anisotropy: maxAnisotropy }));
+
+  // Water Shimmer Surface (River & Harbor)
+  const [wtC, wtCtx] = makeCanvas(256);
+  wtCtx.fillStyle = '#1b6d8a';
+  wtCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 60; i++) {
+    wtCtx.fillStyle = i % 2 === 0 ? 'rgba(130,224,250,0.22)' : 'rgba(14,72,102,0.26)';
+    wtCtx.beginPath();
+    wtCtx.ellipse(rand() * 256, rand() * 256, 18 + rand() * 26, 3 + rand() * 5, 0, 0, Math.PI * 2);
+    wtCtx.fill();
+  }
+  const waterMap = reg(configureTexture(wtC, { srgb: true, repeatX: 10, repeatY: 4, anisotropy: maxAnisotropy }));
+
+  // Corrugated Shipping Container
+  const [ctC, ctCtx] = makeCanvas(256);
+  ctCtx.fillStyle = '#d4d8dc';
+  ctCtx.fillRect(0, 0, 256, 256);
+  for (let x = 0; x < 256; x += 12) {
+    ctCtx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctCtx.fillRect(x, 0, 5, 256);
+    ctCtx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctCtx.fillRect(x + 5, 0, 4, 256);
+  }
+  ctCtx.strokeStyle = 'rgba(0,0,0,0.28)';
+  ctCtx.lineWidth = 8;
+  ctCtx.strokeRect(4, 4, 248, 248);
+  const containerMap = reg(configureTexture(ctC, { srgb: true, clamp: true, anisotropy: maxAnisotropy }));
+
+  // Alpine Railroad Ties & Rails
+  const [rtC, rtCtx] = makeCanvas(256);
+  rtCtx.fillStyle = '#5c6670';
+  rtCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 28) {
+    rtCtx.fillStyle = '#4a3525';
+    rtCtx.fillRect(28, y, 200, 12);
+  }
+  rtCtx.fillStyle = '#a4b0bc';
+  rtCtx.fillRect(58, 0, 14, 256);
+  rtCtx.fillRect(184, 0, 14, 256);
+  const railTrackMap = reg(configureTexture(rtC, { srgb: true, repeatX: 1, repeatY: 20, anisotropy: maxAnisotropy }));
 
   // Concrete panels
   const [cC, cCtx] = makeCanvas(256);
@@ -148,7 +260,7 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
       cCtx.strokeRect(x + 1, y + 1, 62, 62);
     }
   }
-  for (let i = 0; i < 1800; i++) {
+  for (let i = 0; i < 1600; i++) {
     cCtx.fillStyle = rand() > 0.5 ? 'rgba(255,245,230,0.06)' : 'rgba(20,16,12,0.09)';
     cCtx.fillRect(rand() * 256, rand() * 256, 3, 2);
     const rv = 175 + Math.floor(rand() * 68);
@@ -158,24 +270,24 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
   const concreteMap = reg(configureTexture(cC, { srgb: true, repeat: 2, anisotropy: maxAnisotropy }));
   const concreteRough = reg(configureTexture(crC, { srgb: false, repeat: 2, anisotropy: maxAnisotropy }));
 
-  // Weathered stucco / tactical plaster walls with subtle vertical rain grime
+  // Weathered stucco / tactical plaster walls
   const [stC, stCtx] = makeCanvas(256);
-  stCtx.fillStyle = '#c5beb2';
+  stCtx.fillStyle = '#c8c0b4';
   stCtx.fillRect(0, 0, 256, 256);
   const grime = stCtx.createLinearGradient(0, 0, 0, 256);
-  grime.addColorStop(0, 'rgba(30,24,20,0.22)');
-  grime.addColorStop(0.25, 'rgba(0,0,0,0)');
+  grime.addColorStop(0, 'rgba(30,24,20,0.2)');
+  grime.addColorStop(0.28, 'rgba(0,0,0,0)');
   grime.addColorStop(0.8, 'rgba(40,34,26,0.08)');
-  grime.addColorStop(1, 'rgba(28,22,16,0.34)');
+  grime.addColorStop(1, 'rgba(28,22,16,0.32)');
   stCtx.fillStyle = grime;
   stCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 3200; i++) {
+  for (let i = 0; i < 2800; i++) {
     stCtx.fillStyle = rand() > 0.5 ? 'rgba(255,250,240,0.09)' : 'rgba(50,42,34,0.1)';
     stCtx.fillRect(rand() * 256, rand() * 256, 2 + rand() * 2, 2);
   }
   const stuccoMap = reg(configureTexture(stC, { srgb: true, repeat: 2, anisotropy: maxAnisotropy }));
 
-  // Brushed Gunmetal + Carbon sheen
+  // Brushed Gunmetal
   const [mC, mCtx] = makeCanvas(256);
   const [mrC, mrCtx] = makeCanvas(256);
   mCtx.fillStyle = '#2d3442';
@@ -214,13 +326,13 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
     bCtx.fillStyle = `rgb(${76 + d},${56 + d},${38 + d})`;
     bCtx.fillRect(x, 0, 3 + rand() * 2, 128);
   }
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 380; i++) {
     bCtx.fillStyle = rand() > 0.5 ? 'rgba(30,20,12,0.45)' : 'rgba(120,96,70,0.22)';
     bCtx.fillRect(rand() * 128, rand() * 128, 2, 6 + rand() * 10);
   }
   const barkMap = reg(configureTexture(bC, { srgb: true, repeat: 2, anisotropy: maxAnisotropy }));
 
-  // Wooden military ammo crate with iron corner straps
+  // Wooden military ammo crate
   const [wC, wCtx] = makeCanvas(256);
   wCtx.fillStyle = '#7c5634';
   wCtx.fillRect(0, 0, 256, 256);
@@ -230,7 +342,6 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
     wCtx.fillStyle = '#3c2918';
     wCtx.fillRect(0, y + 30, 256, 2);
   }
-  // Iron frame border + diagonal brace
   wCtx.strokeStyle = '#27292e';
   wCtx.lineWidth = 18;
   wCtx.strokeRect(9, 9, 238, 238);
@@ -240,11 +351,11 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
   wCtx.stroke();
   const woodCrateMap = reg(configureTexture(wC, { srgb: true, clamp: true, anisotropy: maxAnisotropy }));
 
-  // Mottled organic foliage grain
+  // Mottled organic foliage
   const [foC, foCtx] = makeCanvas(128);
   foCtx.fillStyle = '#3f5f35';
   foCtx.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 820; i++) {
     foCtx.fillStyle =
       rand() > 0.65 ? '#5c7c42' : rand() > 0.35 ? '#35522c' : rand() > 0.1 ? '#6e7c44' : '#243a1f';
     foCtx.beginPath();
@@ -253,7 +364,18 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
   }
   const foliageMap = reg(configureTexture(foC, { srgb: true, repeat: 2, anisotropy: maxAnisotropy }));
 
-  // Glossy Reflective Hangar Lobby Floor Grid (warm amber + cyan esports vibe)
+  // Alpine frosted pine foliage
+  const [pfC, pfCtx] = makeCanvas(128);
+  pfCtx.fillStyle = '#24423a';
+  pfCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 700; i++) {
+    const r = rand();
+    pfCtx.fillStyle = r > 0.72 ? '#e2eef5' : r > 0.35 ? '#2f594c' : '#1b352d';
+    pfCtx.fillRect(rand() * 128, rand() * 128, 3, 2);
+  }
+  const pineFoliageMap = reg(configureTexture(pfC, { srgb: true, repeat: 2, anisotropy: maxAnisotropy }));
+
+  // Glossy Reflective Hangar Lobby Floor Grid
   const [flC, flCtx] = makeCanvas(512);
   const grad = flCtx.createRadialGradient(256, 256, 18, 256, 256, 256);
   grad.addColorStop(0, '#27314a');
@@ -311,6 +433,14 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
     roadMarkedMap,
     grassMap,
     sandMap,
+    snowMap,
+    redRockMap,
+    sciFiPlazaMap,
+    tileFloorMap,
+    harborWoodMap,
+    waterMap,
+    containerMap,
+    railTrackMap,
     concreteMap,
     concreteRough,
     stuccoMap,
@@ -320,6 +450,7 @@ export function createPrimeXTexturePack(maxAnisotropy = 4): PrimeXTexturePack {
     barkMap,
     woodCrateMap,
     foliageMap,
+    pineFoliageMap,
     floorGridMap,
     contactShadowMap,
     reticleMap,

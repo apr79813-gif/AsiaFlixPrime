@@ -191,6 +191,7 @@ export interface DramaItem {
   clips?: ClipItem[];
   musicVideos?: MusicVideoItem[];
   telegramUrl: string; // Direct Telegram post URL (primary)
+  trailerUrl?: string; // Optional official trailer URL from Google Sheet
   movieStreamLink?: string;
   moviePixelDrainUrl?: string;
   movieTeraBoxUrl?: string;

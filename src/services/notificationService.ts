@@ -1154,7 +1154,7 @@ function buildTopGenresLine(payload: BrandedEpisodePostPayload): string {
 export function formatSpacedTitle(rawTitle: string, releaseYear?: number | string): string {
   const titled = formatTitleWithUniqueYear(rawTitle, releaseYear).toUpperCase();
   const words = titled.split(/\s+/).filter(Boolean);
-  return words.map((w) => w.split('').join(' ')).join('   ');
+  return words.map((w) => w.split('').join('\u202F')).join('   ');
 }
 
 export function formatSpacedLabel(text: string): string {
@@ -1162,7 +1162,7 @@ export function formatSpacedLabel(text: string): string {
   if (!clean) return '';
   return clean
     .split(' ')
-    .map((word) => (/^\d+(?:[-–]\d+)?$/.test(word) ? word : word.split('').join(' ')))
+    .map((word) => (/^\d+(?:[-–]\d+)?$/.test(word) ? word : word.split('').join('\u202F')))
     .join('  ');
 }
 
@@ -1277,13 +1277,16 @@ function formatTopCastNames(cast?: string[], maxCount = 2): string {
   const expanded = cast.flatMap((entry) =>
     String(entry || '')
       .replace(/^(?:starring|lead cast|cast)\s*[:\-]\s*/i, '')
+      .replace(/\([^)]*\)/g, '')
+      .replace(/\([^)]*$/g, '')
+      .replace(/\[[^\]]*\]/g, '')
       .split(/[,;|•\n/]+/)
   );
   const seen = new Set<string>();
   const cleaned: string[] = [];
   for (const rawItem of expanded) {
     const clean = rawItem
-      .replace(/\([^)]*\)/g, '')
+      .replace(/[()[\]]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (!clean || clean.length < 2 || INVALID_CAST_PLACEHOLDERS.has(clean.toLowerCase())) continue;

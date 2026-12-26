@@ -9,6 +9,7 @@ interface TrailerResult {
   embedUrl: string;
   watchUrl: string;
   title: string;
+  channelName?: string;
   source: 'tmdb' | 'youtube';
 }
 
@@ -314,7 +315,7 @@ async function resolveViaYouTubeSearch(
     collectVideoRenderers(initialData, renderers);
     if (renderers.length === 0) return null;
 
-    let best: { videoId: string; title: string; score: number } | null = null;
+    let best: { videoId: string; title: string; channelName?: string; score: number } | null = null;
     for (const vr of renderers) {
       const videoId = typeof vr.videoId === 'string' ? vr.videoId.trim() : '';
       if (!/^[A-Za-z0-9_-]{8,15}$/.test(videoId)) continue;
@@ -341,7 +342,12 @@ async function resolveViaYouTubeSearch(
       });
 
       if (score > 10 && (!best || score > best.score)) {
-        best = { videoId, title: vidTitle || `${title} Official Trailer`, score };
+        best = {
+          videoId,
+          title: vidTitle || `${title} Official Trailer`,
+          channelName: chanName ? chanName.trim() : undefined,
+          score,
+        };
       }
     }
 
@@ -352,6 +358,7 @@ async function resolveViaYouTubeSearch(
       embedUrl: buildEmbedUrl(best.videoId),
       watchUrl: `https://www.youtube.com/watch?v=${best.videoId}`,
       title: best.title,
+      ...(best.channelName ? { channelName: best.channelName } : {}),
       source: 'youtube',
     };
   } catch {

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
-import { X, Play, ExternalLink, Star, Film, Loader2 } from 'lucide-react';
+import { X, Play, Star, Film, Loader2 } from 'lucide-react';
 import { DramaItem } from '../types/drama';
 import {
   ResolvedTrailer,
@@ -27,7 +27,6 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [trailer, setTrailer] = useState<ResolvedTrailer | null>(null);
   const [okRuStream, setOkRuStream] = useState<NativeOkRuTrailerStream | null>(null);
-  const [fallbackSearchUrl, setFallbackSearchUrl] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -49,9 +48,8 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
     })
       .then(async (res) => {
         if (cancelled) return;
-        setFallbackSearchUrl(res.fallbackSearchUrl);
         if (!res.trailer) {
-          setErrorText('No official embedded trailer found right now.');
+          setErrorText('No AsiaFlix trailer added for this title yet.');
           return;
         }
         if (res.trailer.kind === 'okru') {
@@ -65,7 +63,9 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
           }
           return;
         }
-        setTrailer(res.trailer);
+        if (res.trailer.kind === 'mp4') {
+          setTrailer(res.trailer);
+        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -80,21 +80,29 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
     };
   }, [isOpen, drama]);
 
-  // Attach HLS.js if OK.ru returns an HLS playlist
+  // Attach HLS.js if OK.ru or direct media URL is an HLS playlist
   useEffect(() => {
-    if (!isOpen || !okRuStream || !okRuStream.isHls) return;
+    if (!isOpen) return;
     const videoEl = videoRef.current;
     if (!videoEl) return;
 
+    const hlsUrl =
+      trailer?.kind === 'okru' && okRuStream?.isHls
+        ? okRuStream.url
+        : trailer?.kind === 'mp4' && trailer.embedUrl && /\.m3u8(\?|$|#)/i.test(trailer.embedUrl)
+        ? trailer.embedUrl
+        : null;
+    if (!hlsUrl) return;
+
     if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-      videoEl.src = okRuStream.url;
+      videoEl.src = hlsUrl;
       videoEl.play().catch(() => {});
       return;
     }
 
     if (Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
-      hls.loadSource(okRuStream.url);
+      hls.loadSource(hlsUrl);
       hls.attachMedia(videoEl);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         videoEl.play().catch(() => {});
@@ -103,7 +111,7 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
         hls.destroy();
       };
     }
-  }, [isOpen, okRuStream]);
+  }, [isOpen, okRuStream, trailer]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -117,21 +125,15 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
   if (!isOpen || !drama || typeof document === 'undefined') return null;
 
   const isMov = isMovieContent(drama);
-  const watchUrl =
-    trailer?.watchUrl ||
-    fallbackSearchUrl ||
-    `https://www.youtube.com/results?search_query=${encodeURIComponent(
-      `${drama.title} ${drama.releaseYear || ''} official trailer`.trim()
-    )}`;
   const isOkRuNative = trailer?.kind === 'okru' && Boolean(okRuStream?.url);
-
-  const isSheetOrOkRu = isOkRuNative || trailer?.source === 'sheet';
+  const isDirectMp4 = trailer?.kind === 'mp4' && Boolean(trailer.embedUrl);
+  const isDirectHls = isDirectMp4 && Boolean(trailer?.embedUrl && /\.m3u8(\?|$|#)/i.test(trailer.embedUrl));
 
   const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`${drama.title} Official Trailer`}
+      aria-label={`${drama.title} AsiaFlix Prime Trailer`}
       onClick={(e) => {
         e.stopPropagation();
         onClose();
@@ -158,17 +160,12 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
               ) : null}
               <span className="text-zinc-500">·</span>
               <span className="inline-flex items-center gap-1.5 text-zinc-200">
-                {isSheetOrOkRu ? (
-                  <>
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#e50914]" />
-                    <span>AsiaFlix Prime Trailer</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                    <span>{trailer?.channelName ? `Official Trailer · ${trailer.channelName}` : 'Official Trailer'}</span>
-                  </>
-                )}
+                <span className="w-1.5 h-1.5 rounded-full bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.9)]" />
+                <span className="font-extrabold">AsiaFlix</span>
+                <span className="px-1 py-[1px] rounded bg-[#e50914] text-white text-[8px] font-black uppercase tracking-wider leading-tight">
+                  PRIME
+                </span>
+                <span className="text-white/85">Trailer</span>
               </span>
             </div>
           </div>
@@ -183,7 +180,7 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
           </button>
         </div>
 
-        {/* Pure 16:9 Cinema Stage */}
+        {/* Pure 16:9 Native Video Cinema Stage */}
         <div className="relative w-full aspect-video bg-black flex items-center justify-center">
           {loading ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black">
@@ -202,23 +199,15 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
               playsInline
               className="w-full h-full object-contain bg-black"
             />
-          ) : trailer?.kind === 'mp4' && trailer.embedUrl ? (
+          ) : isDirectMp4 && trailer?.embedUrl ? (
             <video
-              src={trailer.embedUrl}
+              ref={videoRef}
+              src={isDirectHls ? undefined : trailer.embedUrl}
               poster={drama.backdrop || drama.heroBanner || drama.poster || undefined}
               controls
               autoPlay
               playsInline
               className="w-full h-full object-contain bg-black"
-            />
-          ) : trailer?.embedUrl && trailer.kind !== 'okru' ? (
-            <iframe
-              src={trailer.embedUrl}
-              title={trailer.title}
-              className="w-full h-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
             />
           ) : (
             <div className="relative w-full h-full flex flex-col items-center justify-center text-center p-6 bg-black">
@@ -234,23 +223,14 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
                 <p className="text-base font-bold text-white">
                   {errorText || 'Trailer preview unavailable'}
                 </p>
-                <a
-                  href={watchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open on YouTube</span>
-                </a>
               </div>
             </div>
           )}
         </div>
 
         {/* Minimal Bottom Action Bar */}
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 bg-[#050507] border-t border-white/10">
-          {onStartWatching ? (
+        {onStartWatching && (
+          <div className="flex items-center justify-start gap-3 px-4 sm:px-5 py-3 bg-[#050507] border-t border-white/10">
             <button
               type="button"
               onClick={() => {
@@ -262,22 +242,8 @@ export const TrailerLightboxModal: React.FC<TrailerLightboxModalProps> = ({
               <Play className="w-3.5 h-3.5 fill-black" />
               <span>{isMov ? 'Watch Full Movie' : 'Watch Episode 1'}</span>
             </button>
-          ) : (
-            <div />
-          )}
-
-          {!isOkRuNative && trailer?.kind === 'youtube' && (
-            <a
-              href={watchUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400 hover:text-white transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Open on YouTube</span>
-            </a>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

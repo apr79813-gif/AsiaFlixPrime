@@ -5,9 +5,9 @@ import { TrailerLightboxModal } from './TrailerLightboxModal';
 import {
   ResolvedTrailer,
   NativeOkRuTrailerStream,
+  hasManualTrailer,
   resolveSeriesTrailer,
   resolveOkRuTrailerNativeUrl,
-  buildHeroYouTubeEmbedUrl,
 } from '../services/trailerService';
 import { DramaItem, EpisodeItem, AudioType, WatchlistStatus, SubtitleTrackItem, MusicVideoItem } from '../types/drama';
 import {
@@ -2805,45 +2805,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [isHeroTrailerMuted, setIsHeroTrailerMuted] = useState<boolean>(true);
   const [isHeroTrailerDismissed, setIsHeroTrailerDismissed] = useState<boolean>(false);
   const heroTrailerVideoRef = useRef<HTMLVideoElement | null>(null);
-  const heroTrailerIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const heroBannerRef = useRef<HTMLDivElement | null>(null);
-  const [heroBannerNode, setHeroBannerNode] = useState<HTMLDivElement | null>(null);
-  const [heroBannerSize, setHeroBannerSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const seekWatchdogTimerRef = useRef<number | null>(null);
+  const hasManualSeriesTrailer = hasManualTrailer(drama?.trailerUrl);
 
-  // Measure active hero banner (mobile or desktop) so YouTube iframe renders true object-cover with zero sidebars
-  useEffect(() => {
-    const el = heroBannerNode;
-    heroBannerRef.current = el;
-    if (!el) return;
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setHeroBannerSize((prev) =>
-          Math.abs(prev.w - rect.width) > 1 || Math.abs(prev.h - rect.height) > 1
-            ? { w: rect.width, h: rect.height }
-            : prev
-        );
-      }
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-    };
-  }, [heroBannerNode]);
-
-  // Auto-resolve inline hero trailer (muted by default) whenever series modal opens
+  // Auto-resolve ONLY manual OK.ru / direct MP4 inline hero trailer (muted by default)
   useEffect(() => {
     if (!drama) return;
-    let cancelled = false;
     setHeroTrailer(null);
     setHeroOkRuStream(null);
     setIsHeroTrailerMuted(true);
     setIsHeroTrailerDismissed(false);
 
+    if (!hasManualSeriesTrailer) return;
+
+    let cancelled = false;
     const dramaIsMovie = isMovieContent(drama);
     resolveSeriesTrailer({
       title: drama.title,
@@ -2861,7 +2836,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           setHeroTrailer(res.trailer);
           return;
         }
-        if (res.trailer.kind === 'youtube' || res.trailer.kind === 'mp4') {
+        if (res.trailer.kind === 'mp4') {
           setHeroTrailer(res.trailer);
         }
       })
@@ -2872,7 +2847,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [drama?.id, drama?.trailerUrl, drama?.title, drama?.releaseYear, drama?.category, drama]);
+  }, [drama?.id, drama?.trailerUrl, drama?.title, drama?.releaseYear, drama?.category, drama, hasManualSeriesTrailer]);
 
   const shouldShowInlineHeroTrailer =
     !isStreamUnlocked &&
@@ -2883,8 +2858,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     Boolean(
       heroTrailer &&
         ((heroTrailer.kind === 'okru' && heroOkRuStream?.url) ||
-          (heroTrailer.kind === 'mp4' && heroTrailer.embedUrl) ||
-          (heroTrailer.kind === 'youtube' && heroTrailer.videoId))
+          (heroTrailer.kind === 'mp4' && heroTrailer.embedUrl))
     );
 
   // Pause & release native hero trailer immediately when unlocking stream / opening full player / lightbox
@@ -2902,20 +2876,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [shouldShowInlineHeroTrailer, isHeroTrailerMuted]);
 
-  // Attach HLS.js if OK.ru trailer returns an HLS playlist
+  // Attach HLS.js if OK.ru or direct media URL returns an HLS playlist
   useEffect(() => {
-    if (!shouldShowInlineHeroTrailer || heroTrailer?.kind !== 'okru' || !heroOkRuStream?.isHls) return;
+    if (!shouldShowInlineHeroTrailer) return;
     const videoEl = heroTrailerVideoRef.current;
     if (!videoEl) return;
+
+    const hlsUrl =
+      heroTrailer?.kind === 'okru' && heroOkRuStream?.isHls
+        ? heroOkRuStream.url
+        : heroTrailer?.kind === 'mp4' && heroTrailer.embedUrl && /\.m3u8(\?|$|#)/i.test(heroTrailer.embedUrl)
+        ? heroTrailer.embedUrl
+        : null;
+    if (!hlsUrl) return;
+
     if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-      videoEl.src = heroOkRuStream.url;
+      videoEl.src = hlsUrl;
       videoEl.muted = isHeroTrailerMuted;
       videoEl.play().catch(() => {});
       return;
     }
     if (Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
-      hls.loadSource(heroOkRuStream.url);
+      hls.loadSource(hlsUrl);
       hls.attachMedia(videoEl);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         videoEl.muted = isHeroTrailerMuted;
@@ -2925,30 +2908,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         hls.destroy();
       };
     }
-  }, [shouldShowInlineHeroTrailer, heroTrailer?.kind, heroOkRuStream, isHeroTrailerMuted]);
+  }, [shouldShowInlineHeroTrailer, heroTrailer, heroOkRuStream, isHeroTrailerMuted]);
 
   const toggleHeroTrailerMute = () => {
     const nextMuted = !isHeroTrailerMuted;
     setIsHeroTrailerMuted(nextMuted);
-
-    if (heroTrailer?.kind === 'youtube') {
-      const cw = heroTrailerIframeRef.current?.contentWindow;
-      if (cw) {
-        try {
-          cw.postMessage(
-            JSON.stringify({ event: 'command', func: nextMuted ? 'mute' : 'unMute', args: '' }),
-            '*'
-          );
-          if (!nextMuted) {
-            cw.postMessage(
-              JSON.stringify({ event: 'command', func: 'playVideo', args: '' }),
-              '*'
-            );
-          }
-        } catch {}
-      }
-      return;
-    }
 
     const vid = heroTrailerVideoRef.current;
     if (vid) {
@@ -2959,14 +2923,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   };
 
-  const isHeroSheetOrOkRuTrailer = heroTrailer?.kind === 'okru' || heroTrailer?.source === 'sheet';
-
   const renderInlineHeroTrailerOverlay = () => {
-    if (!drama || !heroTrailer) return null;
+    if (!drama || !heroTrailer || !hasManualSeriesTrailer) return null;
     const hasPlayableTrailer =
       (heroTrailer.kind === 'okru' && Boolean(heroOkRuStream?.url)) ||
-      (heroTrailer.kind === 'mp4' && Boolean(heroTrailer.embedUrl)) ||
-      (heroTrailer.kind === 'youtube' && Boolean(heroTrailer.videoId));
+      (heroTrailer.kind === 'mp4' && Boolean(heroTrailer.embedUrl));
     if (!hasPlayableTrailer || isStreamUnlocked || activeStreamEp !== null || isMiniPlayer) return null;
 
     if (isHeroTrailerDismissed) {
@@ -3006,7 +2967,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             ) : heroTrailer.kind === 'mp4' && heroTrailer.embedUrl ? (
               <video
                 ref={heroTrailerVideoRef}
-                src={heroTrailer.embedUrl}
+                src={/\.m3u8(\?|$|#)/i.test(heroTrailer.embedUrl) ? undefined : heroTrailer.embedUrl}
                 poster={activeHeroArtworkSrc || undefined}
                 autoPlay
                 muted={isHeroTrailerMuted}
@@ -3014,27 +2975,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 playsInline
                 className="w-full h-full object-cover"
               />
-            ) : heroTrailer.kind === 'youtube' && heroTrailer.videoId ? (
-              (() => {
-                const bw = heroBannerSize.w || 1280;
-                const bh = heroBannerSize.h || 460;
-                const ytCoverStyle: React.CSSProperties =
-                  bw / Math.max(1, bh) > 16 / 9
-                    ? { width: bw * 1.05, height: (bw * 1.05 * 9) / 16 }
-                    : { width: (bh * 1.05 * 16) / 9, height: bh * 1.05 };
-                return (
-                  <iframe
-                    ref={heroTrailerIframeRef}
-                    key={`hero-yt-${drama.id}-${heroTrailer.videoId}`}
-                    src={buildHeroYouTubeEmbedUrl(heroTrailer.videoId)}
-                    title={`${drama.title} Official Trailer`}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    referrerPolicy="strict-origin-when-cross-origin"
-                    style={ytCoverStyle}
-                    className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 max-w-none max-h-none border-0 pointer-events-none"
-                  />
-                );
-              })()
             ) : null}
           </div>
         )}
@@ -3042,30 +2982,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {/* Bottom gradient veil so pills and metadata always read crisply */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 z-10 bg-gradient-to-t from-[#07070c] via-[#07070c]/55 to-transparent" />
 
-        {/* Sleek obsidian glass bottom-left trailer lockup */}
-        <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[60%] px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-xl border border-white/15 shadow-lg flex items-center gap-2 text-[10px] sm:text-[10.5px] font-bold tracking-wide text-white/95">
-          {isHeroSheetOrOkRuTrailer ? (
-            <>
-              <span className="w-1.5 h-1.5 rounded-full bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.9)] shrink-0" />
-              <span className="truncate flex items-center gap-1.5">
-                <span className="font-extrabold">AsiaFlix</span>
-                <span className="px-1 py-[1px] rounded bg-[#e50914] text-white text-[8px] font-black uppercase tracking-wider leading-tight">
-                  PRIME
-                </span>
-                <span className="text-white/80 font-semibold">Trailer</span>
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] shrink-0" />
-              <span className="truncate">
-                <span className="font-black uppercase tracking-[0.12em] text-white">Official Trailer</span>
-                {heroTrailer?.channelName ? (
-                  <span className="text-zinc-300/85 font-semibold"> · {heroTrailer.channelName}</span>
-                ) : null}
-              </span>
-            </>
-          )}
+        {/* Sleek obsidian glass bottom-left AsiaFlix PRIME Trailer lockup */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[60%] px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-xl border border-white/15 shadow-lg flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-bold tracking-wide text-white/95">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.9)] shrink-0" />
+          <span className="truncate flex items-center gap-1.5">
+            <span className="font-extrabold">AsiaFlix</span>
+            <span className="px-1 py-[1px] rounded bg-[#e50914] text-white text-[8px] font-black uppercase tracking-wider leading-tight">
+              PRIME
+            </span>
+            <span className="text-white/80 font-semibold">Trailer</span>
+          </span>
         </div>
 
         {/* Sleek bottom-right floating control pill: Sound On/Off, Fullscreen, Poster */}
@@ -16055,7 +15981,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
             {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
-            <div ref={setHeroBannerNode} className="relative aspect-video w-full overflow-hidden bg-[#0a0a12] shrink-0">
+            <div className="relative aspect-video w-full overflow-hidden bg-[#0a0a12] shrink-0">
               {activeHeroArtworkSrc ? (
                 <img
                   src={activeHeroArtworkSrc}
@@ -16236,6 +16162,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     );
                   }
                   if (!heroStreamTarget) {
+                    if (!hasManualSeriesTrailer) return null;
                     return (
                       <button
                         type="button"
@@ -16266,14 +16193,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           {isMovie ? 'Watch Full Movie' : `Play Episode ${heroStreamTarget.ep.epNum} (HD)`}
                         </span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsTrailerModalOpen(true)}
-                        className="w-full h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-md border border-amber-300/45 text-amber-100 font-black text-xs shadow-[0_0_20px_rgba(245,158,11,0.2)] flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.99]"
-                      >
-                        <Film className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        <span>Watch Trailer</span>
-                      </button>
+                      {hasManualSeriesTrailer && (
+                        <button
+                          type="button"
+                          onClick={() => setIsTrailerModalOpen(true)}
+                          className="w-full h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-md border border-amber-300/45 text-amber-100 font-black text-xs shadow-[0_0_20px_rgba(245,158,11,0.2)] flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.99]"
+                        >
+                          <Film className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                          <span>Watch Trailer</span>
+                        </button>
+                      )}
                       {appInstallEnabled && !effectiveInstalledApp && (
                         <a
                           href={buildAppDeepLink({
@@ -16702,7 +16631,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {/* Desktop Pre-Playback Uncovered Banner + Metadata & Actions Cleanly Below */}
         {!isPlayerActive && !isMiniPlayer && (
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
-            <div ref={setHeroBannerNode} className="relative aspect-video min-h-[260px] max-h-[460px] w-full overflow-hidden bg-[#0a0a12] sm:rounded-b-2xl shrink-0">
+            <div className="relative aspect-video min-h-[260px] max-h-[460px] w-full overflow-hidden bg-[#0a0a12] sm:rounded-b-2xl shrink-0">
               {activeHeroArtworkSrc ? (
                 <img
                   src={activeHeroArtworkSrc}
@@ -16908,6 +16837,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     );
                   }
                   if (!heroStreamTarget) {
+                    if (!hasManualSeriesTrailer) return null;
                     return (
                       <button
                         type="button"
@@ -16940,14 +16870,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             : `Stream Online in HD (Ep ${heroStreamTarget.ep.epNum})`}
                         </span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsTrailerModalOpen(true)}
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.18] backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_22px_rgba(245,158,11,0.22)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                      >
-                        <Film className="w-3.5 h-3.5 text-amber-300" />
-                        <span>Watch Trailer</span>
-                      </button>
+                      {hasManualSeriesTrailer && (
+                        <button
+                          type="button"
+                          onClick={() => setIsTrailerModalOpen(true)}
+                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.18] backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_22px_rgba(245,158,11,0.22)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                        >
+                          <Film className="w-3.5 h-3.5 text-amber-300" />
+                          <span>Watch Trailer</span>
+                        </button>
+                      )}
                       {appInstallEnabled && !effectiveInstalledApp && (
                         <a
                           href={buildAppDeepLink({

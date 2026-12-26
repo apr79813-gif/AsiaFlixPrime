@@ -18,6 +18,7 @@ import {
   Film,
 } from 'lucide-react';
 import { TrailerLightboxModal } from './TrailerLightboxModal';
+import { hasManualTrailer } from '../services/trailerService';
 import { WeekendMegaLineupSection } from './WeekendMegaLineupSection';
 import { getAgeRatingMeta } from '../services/ageRatingHelper';
 import {
@@ -1070,14 +1071,16 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                               <Play className="w-3.5 h-3.5 fill-white" />
                               Watch Now
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setTrailerDrama(spotAnime)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
-                            >
-                              <Film className="w-3.5 h-3.5 text-amber-300" />
-                              Trailer
-                            </button>
+                            {hasManualTrailer(spotAnime?.trailerUrl) && (
+                              <button
+                                type="button"
+                                onClick={() => setTrailerDrama(spotAnime)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
+                              >
+                                <Film className="w-3.5 h-3.5 text-amber-300" />
+                                Trailer
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => onToggleWatchlist(spotAnime)}
@@ -1871,14 +1874,16 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                             <Play className="w-3.5 h-3.5 fill-white" />
                             Watch Now
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setTrailerDrama(spotAnime)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
-                          >
-                            <Film className="w-3.5 h-3.5 text-amber-300" />
-                            Trailer
-                          </button>
+                          {hasManualTrailer(spotAnime?.trailerUrl) && (
+                            <button
+                              type="button"
+                              onClick={() => setTrailerDrama(spotAnime)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
+                            >
+                              <Film className="w-3.5 h-3.5 text-amber-300" />
+                              Trailer
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onToggleWatchlist(spotAnime)}

@@ -655,17 +655,9 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
-  if (!Number.isFinite(durationSeconds) || durationSeconds < 60) return [];
-  if (durationSeconds < 75 * 60) {
-    // Under 75 minutes: 2 breaks at 33% and 66%
-    return [0.33, 0.66];
-  }
-  if (durationSeconds <= 145 * 60) {
-    // 75 to 145 minutes: 3 breaks at 25%, 50%, and 75%
-    return [0.25, 0.5, 0.75];
-  }
-  // Over 145 minutes: 4 breaks at 20%, 40%, 60%, and 80%
-  return [0.2, 0.4, 0.6, 0.8];
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 90) return [];
+  // Strictly 1 single skippable Mid-Roll Ad break per episode/movie at 35% progress
+  return [0.35];
 }
 
 function normalizeAdConfig(raw: any): AdConfig {

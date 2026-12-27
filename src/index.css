@@ -517,3 +517,173 @@
   }
 }
 
+/* =========================================================================
+   ASIAFLIX ANIME — GPU-ACCELERATED CYBER-SAKURA STAGE (60fps, transform/opacity only)
+   ========================================================================= */
+@keyframes afpAnimeBeam {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(210%, 0, 0);
+  }
+}
+
+@keyframes afpAnimePetal {
+  0% {
+    transform: translate3d(0, -14px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.78;
+  }
+  82% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(-68px, 340px, 0) rotate(290deg);
+    opacity: 0;
+  }
+}
+
+@keyframes afpAnimeSpark {
+  0% {
+    transform: translate3d(0, 26px, 0) scale(0.75);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(24px, -210px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes afpAnimeKenBurns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.08) translate3d(-1.5%, -1%, 0);
+  }
+}
+
+@keyframes afpAnimeSpotProgress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes afpCinemaRingSpin {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes afpCinemaHaloPulse {
+  0%, 100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.afp-anime-beam {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 48%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #ff2a85, #a855f7, #22d3ee, transparent);
+  will-change: transform;
+  animation: afpAnimeBeam 4.8s linear infinite;
+  pointer-events: none;
+}
+
+.afp-anime-petal {
+  position: absolute;
+  border-radius: 75% 0 75% 0;
+  background: linear-gradient(135deg, #ff7ab8 0%, #ff2a85 55%, #c084fc 100%);
+  box-shadow: 0 0 8px rgba(255, 42, 133, 0.55);
+  will-change: transform, opacity;
+  animation: afpAnimePetal linear infinite;
+  pointer-events: none;
+}
+
+.afp-anime-spark {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, #a5f3fc 0%, #22d3ee 50%, transparent 100%);
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.65);
+  will-change: transform, opacity;
+  animation: afpAnimeSpark ease-in-out infinite;
+  pointer-events: none;
+}
+
+.afp-anime-speedlines {
+  background-image:
+    radial-gradient(rgba(192, 132, 252, 0.34) 1px, transparent 1px),
+    repeating-linear-gradient(
+      -28deg,
+      rgba(34, 211, 238, 0.085) 0px,
+      rgba(34, 211, 238, 0.085) 1.5px,
+      transparent 1.5px,
+      transparent 15px
+    );
+  background-size: 16px 16px, 100% 100%;
+}
+
+.afp-anime-kenburns {
+  will-change: transform;
+  animation: afpAnimeKenBurns 9s ease-out forwards;
+}
+
+.afp-anime-progress {
+  transform-origin: left center;
+  will-change: transform;
+  animation: afpAnimeSpotProgress 8s linear forwards;
+}
+
+.afp-anime-card-sheen {
+  transform: translate3d(-145%, 0, 0) skewX(-22deg);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
+  will-change: transform;
+}
+.group:hover .afp-anime-card-sheen {
+  transform: translate3d(220%, 0, 0) skewX(-22deg);
+}
+
+.afp-cinema-halo {
+  will-change: opacity;
+  animation: afpCinemaHaloPulse 5.5s ease-in-out infinite;
+}
+
+.afp-cinema-ring-reverse {
+  will-change: transform;
+  animation: afpCinemaRingSpin 1.15s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .afp-anime-beam,
+  .afp-anime-petal,
+  .afp-anime-spark,
+  .afp-anime-kenburns,
+  .afp-anime-progress,
+  .afp-cinema-halo,
+  .afp-cinema-ring-reverse {
+    animation: none !important;
+  }
+}
+
+

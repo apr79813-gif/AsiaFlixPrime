@@ -37,6 +37,143 @@ import { SmartImage } from './SmartImage';
 import { AdBannerSlot } from './AdBannerSlot';
 import { AdConfig } from '../services/supabaseService';
 
+export const AsiaFlixAnimeLogo: React.FC<{
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
+}> = ({ size = 'md', className = '' }) => {
+  const iconSize = size === 'sm' ? 'w-6 h-6' : size === 'lg' ? 'w-10 h-10' : 'w-8 h-8 sm:w-9 sm:h-9';
+  const titleSize =
+    size === 'sm'
+      ? 'text-sm sm:text-base'
+      : size === 'lg'
+      ? 'text-xl sm:text-3xl'
+      : 'text-base sm:text-xl';
+  const subSize = size === 'sm' ? 'text-[7.5px]' : 'text-[8.5px] sm:text-[9px]';
+  const gradId = `afp-anime-logo-grad-${size}`;
+  const cutId = `afp-anime-cut-grad-${size}`;
+
+  return (
+    <div className={`inline-flex items-center gap-2 sm:gap-2.5 min-w-0 select-none ${className}`}>
+      <svg
+        viewBox="0 0 40 40"
+        className={`${iconSize} shrink-0 drop-shadow-[0_0_14px_rgba(255,42,133,0.45)]`}
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="50%" stopColor="#F0ABFC" />
+            <stop offset="100%" stopColor="#22D3EE" />
+          </linearGradient>
+          <linearGradient id={cutId} x1="6" y1="30" x2="34" y2="10" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#FF2A85" />
+            <stop offset="52%" stopColor="#A855F7" />
+            <stop offset="100%" stopColor="#22D3EE" />
+          </linearGradient>
+        </defs>
+        <rect
+          x="1.5"
+          y="1.5"
+          width="37"
+          height="37"
+          rx="10"
+          fill="#0F071E"
+          stroke={`url(#${cutId})`}
+          strokeWidth="1.6"
+        />
+        {/* Sleek origami/katana-wing geometric A */}
+        <path
+          d="M20 7.2L30.8 31.4h-5.3L20 18.2l-5.5 13.2H9.2L20 7.2Z"
+          fill={`url(#${gradId})`}
+        />
+        {/* Kinetic katana energy slash */}
+        <path
+          d="M7.5 26.8L33 15.6l-1.3 2.9L9.4 28.4l-1.9-1.6Z"
+          fill={`url(#${cutId})`}
+        />
+        <polygon points="20,21.5 23.2,28.5 16.8,28.5" fill="#0F071E" opacity="0.92" />
+      </svg>
+      <div className="flex flex-col leading-none min-w-0">
+        <div className={`flex items-baseline gap-1.5 ${titleSize} truncate`}>
+          <span className="font-black tracking-tight text-white">AsiaFlix</span>
+          <span className="font-extrabold tracking-tight bg-gradient-to-r from-[#ff2a85] via-[#a855f7] to-[#22d3ee] bg-clip-text text-transparent">
+            Anime
+          </span>
+        </div>
+        <span className={`${subSize} font-extrabold tracking-[0.2em] uppercase text-cyan-300/85 mt-0.5 truncate`}>
+          アニメ · ANIME EDITION
+        </span>
+      </div>
+    </div>
+  );
+};
+
+const ANIME_PETAL_CONFIG = [
+  { left: '8%', top: '-4%', w: 9, h: 6, dur: '9.5s', delay: '0s' },
+  { left: '24%', top: '-6%', w: 7, h: 5, dur: '11.2s', delay: '2.1s' },
+  { left: '46%', top: '-5%', w: 10, h: 6, dur: '8.8s', delay: '1.2s' },
+  { left: '68%', top: '-6%', w: 8, h: 5, dur: '10.6s', delay: '3.4s' },
+  { left: '86%', top: '-4%', w: 9, h: 6, dur: '9.9s', delay: '0.7s' },
+] as const;
+
+const ANIME_SPARK_CONFIG = [
+  { left: '15%', bottom: '12%', s: 4, dur: '6.2s', delay: '0.4s' },
+  { left: '38%', bottom: '8%', s: 3, dur: '7.4s', delay: '2.3s' },
+  { left: '61%', bottom: '14%', s: 4, dur: '5.8s', delay: '1.1s' },
+  { left: '79%', bottom: '10%', s: 3, dur: '6.9s', delay: '3.2s' },
+] as const;
+
+export const AnimeCyberSakuraBackdrop: React.FC = () => (
+  <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
+    {/* Moving neon energy top border sweep */}
+    <span className="afp-anime-beam" />
+    {/* Ambient non-blurred radial glows */}
+    <div
+      className="absolute inset-0 opacity-70"
+      style={{
+        backgroundImage:
+          'radial-gradient(circle at 8% 10%, rgba(255, 42, 133, 0.16), transparent 42%), radial-gradient(circle at 92% 8%, rgba(34, 211, 238, 0.16), transparent 40%), radial-gradient(circle at 52% 96%, rgba(168, 85, 247, 0.16), transparent 46%)',
+      }}
+    />
+    {/* Diagonal manga speedlines & halftone */}
+    <div className="afp-anime-speedlines absolute inset-0 opacity-20" />
+    {/* Faint katakana watermark */}
+    <span className="absolute right-3 sm:right-6 -top-2 text-[68px] sm:text-[106px] font-black tracking-widest text-white/[0.045] select-none leading-none">
+      アニメ
+    </span>
+    {/* Floating glowing sakura petals */}
+    {ANIME_PETAL_CONFIG.map((p, idx) => (
+      <span
+        key={`petal-${idx}`}
+        className="afp-anime-petal"
+        style={{
+          left: p.left,
+          top: p.top,
+          width: `${p.w}px`,
+          height: `${p.h}px`,
+          animationDuration: p.dur,
+          animationDelay: p.delay,
+        }}
+      />
+    ))}
+    {/* Rising cyan energy sparks */}
+    {ANIME_SPARK_CONFIG.map((s, idx) => (
+      <span
+        key={`spark-${idx}`}
+        className="afp-anime-spark"
+        style={{
+          left: s.left,
+          bottom: s.bottom,
+          width: `${s.s}px`,
+          height: `${s.s}px`,
+          animationDuration: s.dur,
+          animationDelay: s.delay,
+        }}
+      />
+    ))}
+  </div>
+);
+
 interface AppPosterCardProps {
   drama: DramaItem;
   onSelectDrama: (drama: DramaItem) => void;
@@ -791,7 +928,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     { id: 'all', label: `🏠 ${t('home')}` },
     { id: 'K-Drama', label: `🎬 ${t('kdramas')}` },
     { id: 'C-Drama', label: `📺 ${t('cdramas')}` },
-    { id: 'Anime', label: `⚡ ${t('anime')}` },
+    { id: 'Anime', label: '⚡ AsiaFlix Anime' },
     { id: 'Asian Movies', label: t('asianMovies') },
     { id: 'Hindi Dubbed', label: `🎧 ${t('hindiDubbed')}` },
   ];
@@ -954,48 +1091,21 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 <div
                   onMouseEnter={() => setAnimeSpotlightPaused(true)}
                   onMouseLeave={() => setAnimeSpotlightPaused(false)}
-                  className="relative overflow-hidden rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#120726]/98 via-[#0a0b1d]/98 to-[#051824]/98 p-4 sm:p-5 shadow-[0_0_44px_rgba(139,92,246,0.22)] space-y-4"
+                  className="relative overflow-hidden rounded-3xl border border-fuchsia-500/30 bg-gradient-to-br from-[#0e071a] via-[#130a24] to-[#081221] p-4 sm:p-5 shadow-[0_0_50px_rgba(168,85,247,0.22)] space-y-4"
                 >
-                  {/* Animated Aurora Accents */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -bottom-24 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-20 -right-20 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl"
-                  />
-                  {/* Manga halftone dot grid + diagonal lines */}
-                  <div
-                    className="absolute inset-0 pointer-events-none opacity-20"
-                    style={{
-                      backgroundImage:
-                        'radial-gradient(rgba(192,132,252,0.45) 1px, transparent 1px), repeating-linear-gradient(-28deg, rgba(34,211,238,0.08) 0px, rgba(34,211,238,0.08) 2px, transparent 2px, transparent 14px)',
-                      backgroundSize: '14px 14px, 100% 100%',
-                    }}
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute -right-2 -top-4 text-[76px] sm:text-[108px] font-black tracking-widest text-white/[0.04] select-none pointer-events-none leading-none"
-                  >
-                    アニメ
-                  </span>
+                  <AnimeCyberSakuraBackdrop />
 
                   <div className="relative flex items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-cyan-300">
-                        <span>⚡ ANIME UNIVERSE</span>
-                        <span className="px-1.5 py-0.5 rounded bg-violet-500/25 border border-violet-400/40 text-violet-200 text-[9px]">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <AsiaFlixAnimeLogo size="lg" />
+                        <span className="px-2 py-0.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-100 text-[10px] font-black">
                           {filteredDramas.length === 1 ? '1 Title' : `${filteredDramas.length} Titles`}
                         </span>
                       </div>
-                      <h2 className="text-lg sm:text-2xl font-black bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent">
-                        Stream Anime in Hindi Dub, Fan Dub &amp; Sub
-                      </h2>
+                      <p className="text-xs sm:text-sm font-bold text-zinc-200/90">
+                        Stream Anime in Hindi Dub, Fan Dub &amp; Original Japanese Sub
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -1003,7 +1113,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                         setAnimeSubFilter('all');
                         onResetFilters();
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-xs font-bold text-cyan-300 border border-white/15 cursor-pointer shrink-0"
+                      className="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-xs font-bold text-cyan-300 border border-white/15 cursor-pointer shrink-0 transition-colors"
                     >
                       Reset
                     </button>
@@ -1011,7 +1121,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
                   {/* Top Split Hero Spotlight on Anime Category Page */}
                   {spotAnime && (
-                    <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-3 rounded-xl overflow-hidden border border-white/12 bg-[#070812]/90">
+                    <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-3 rounded-2xl overflow-hidden border border-fuchsia-400/25 bg-[#070812]/90">
                       <div className="lg:col-span-8 relative min-h-[220px] sm:min-h-[280px] overflow-hidden group">
                         <img
                           key={`cat-anime-spot-${spotAnime.id}`}
@@ -1025,17 +1135,17 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                           alt={spotAnime.title}
                           loading="lazy"
                           decoding="async"
-                          className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                          className="absolute inset-0 w-full h-full object-cover object-center afp-anime-kenburns"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-[#070812] via-[#070812]/55 to-black/20" />
                         <div className="absolute inset-0 bg-gradient-to-r from-[#070812]/95 via-[#070812]/45 to-transparent" />
                         <div className="relative z-10 h-full flex flex-col justify-end p-4 sm:p-5 space-y-2 max-w-xl">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="px-2 py-0.5 rounded bg-gradient-to-r from-[#e50914] to-[#8b5cf6] text-[9px] font-black uppercase tracking-wider text-white">
-                              ⚡ Anime Universe
+                            <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#ff2a85] via-[#a855f7] to-[#22d3ee] text-[9px] font-black uppercase tracking-wider text-white">
+                              AsiaFlix Anime
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/40 text-cyan-200 text-[9px] font-black uppercase">
-                              {hasDub && hasSub ? 'SUB | DUB' : hasDub ? 'DUB' : 'SUB'}
+                            <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-300/40 text-cyan-200 text-[9px] font-black uppercase">
+                              {hasDub && hasSub ? 'SUB | HINDI DUB | FAN DUB' : hasDub ? 'HINDI DUB' : 'SUB'}
                             </span>
                             {spotAge?.is18Plus && (
                               <span className="px-1.5 py-0.5 rounded bg-[#e50914] border border-red-300/60 text-white text-[9px] font-black leading-none">
@@ -1755,44 +1865,15 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 id="app-sec-anime"
                 onMouseEnter={() => setAnimeSpotlightPaused(true)}
                 onMouseLeave={() => setAnimeSpotlightPaused(false)}
-                className="relative overflow-hidden mx-3 sm:mx-6 max-w-[1440px] lg:mx-auto rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#120726]/98 via-[#0a0b1d]/98 to-[#051824]/98 p-3.5 sm:p-5 shadow-[0_0_44px_rgba(139,92,246,0.22)] space-y-4"
+                className="relative overflow-hidden mx-3 sm:mx-6 max-w-[1440px] lg:mx-auto rounded-3xl border border-fuchsia-500/30 bg-gradient-to-br from-[#0e071a] via-[#130a24] to-[#081221] p-3.5 sm:p-5 shadow-[0_0_50px_rgba(168,85,247,0.22)] space-y-4"
               >
-                {/* Animated Aurora Glow Accents */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#e50914]/20 blur-3xl"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-28 left-1/3 w-80 h-80 rounded-full bg-[#8b5cf6]/25 blur-3xl"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-20 -right-24 w-72 h-72 rounded-full bg-[#06b6d4]/20 blur-3xl"
-                />
-                {/* Manga Halftone + Diagonal Speed Lines */}
-                <div
-                  className="absolute inset-0 pointer-events-none opacity-20"
-                  style={{
-                    backgroundImage:
-                      'radial-gradient(rgba(192,132,252,0.45) 1px, transparent 1px), repeating-linear-gradient(-28deg, rgba(34,211,238,0.08) 0px, rgba(34,211,238,0.08) 2px, transparent 2px, transparent 14px)',
-                    backgroundSize: '15px 15px, 100% 100%',
-                  }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="absolute right-4 -top-2 text-[62px] sm:text-[94px] font-black tracking-widest text-white/[0.04] select-none pointer-events-none leading-none"
-                >
-                  アニメ
-                </span>
+                <AnimeCyberSakuraBackdrop />
 
                 {/* Header Row */}
                 <div className="relative flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-base sm:text-xl font-black tracking-tight bg-gradient-to-r from-[#ff4d6d] via-[#c084fc] to-[#22d3ee] bg-clip-text text-transparent truncate">
-                      ⚡ Anime Universe
-                    </h2>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-violet-500/25 border border-violet-400/40 text-violet-100 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <AsiaFlixAnimeLogo size="md" />
+                    <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10px] font-black bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-100 shrink-0">
                       {animeList.length === 1 ? '1 Title' : `${animeList.length} Titles`}
                     </span>
                   </div>
@@ -1810,7 +1891,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
                 {/* ALWAYS-VISIBLE Top Split Hero Spotlight (Works for 1, 8, or 100+ titles!) */}
                 <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-                  <div className="lg:col-span-8 relative min-h-[250px] sm:min-h-[320px] rounded-xl overflow-hidden border border-violet-400/30 bg-[#070812] group">
+                  <div className="lg:col-span-8 relative min-h-[250px] sm:min-h-[320px] rounded-2xl overflow-hidden border border-fuchsia-400/30 bg-[#070812] group">
                     <img
                       key={`home-anime-spot-${spotAnime.id}`}
                       src={
@@ -1821,7 +1902,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                         spotAnime.poster
                       }
                       alt={spotAnime.title}
-                      className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                      className="absolute inset-0 w-full h-full object-cover object-center afp-anime-kenburns"
                       loading="lazy"
                       decoding="async"
                     />
@@ -1830,11 +1911,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
                     <div className="relative z-10 h-full flex flex-col justify-between p-4 sm:p-5">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded bg-gradient-to-r from-[#e50914] to-[#8b5cf6] text-[9px] font-black uppercase tracking-wider text-white shadow">
-                          ⚡ Anime Universe
+                        <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#ff2a85] via-[#a855f7] to-[#22d3ee] text-[9px] font-black uppercase tracking-wider text-white shadow">
+                          AsiaFlix Anime
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-300/40 text-cyan-200 text-[9px] font-black uppercase">
-                          {spotHasDub && spotHasSub ? 'SUB | DUB' : spotHasDub ? 'DUB' : 'SUB'}
+                        <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-300/40 text-cyan-200 text-[9px] font-black uppercase">
+                          {spotHasDub && spotHasSub ? 'SUB | HINDI DUB | FAN DUB' : spotHasDub ? 'HINDI DUB' : 'SUB'}
                         </span>
                         {spotAge.is18Plus && (
                           <span className="px-1.5 py-0.5 rounded bg-[#e50914] border border-red-300/60 text-white text-[9px] font-black leading-none">
@@ -1935,12 +2016,18 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                               if (isActive) onSelectDrama(d);
                               else setFeaturedAnimeIdx(idx);
                             }}
-                            className={`flex items-center gap-2.5 p-1.5 rounded-xl border text-left transition-all cursor-pointer shrink-0 w-[188px] lg:w-full ${
+                            className={`relative overflow-hidden flex items-center gap-2.5 p-1.5 rounded-xl border text-left transition-all cursor-pointer shrink-0 w-[188px] lg:w-full ${
                               isActive
-                                ? 'bg-gradient-to-r from-violet-600/35 to-cyan-600/20 border-cyan-300/60 shadow-[0_0_16px_rgba(34,211,238,0.2)]'
+                                ? 'bg-gradient-to-r from-fuchsia-600/30 via-violet-600/25 to-cyan-600/20 border-cyan-300/65 shadow-[0_0_16px_rgba(34,211,238,0.22)]'
                                 : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.09] hover:border-white/20'
                             }`}
                           >
+                            {isActive && !animeSpotlightPaused && (
+                              <span
+                                key={`spot-prog-${spotAnime.id}`}
+                                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-gradient-to-r from-[#ff2a85] via-[#a855f7] to-[#22d3ee] afp-anime-progress"
+                              />
+                            )}
                             <div className="relative w-11 h-16 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
                               <img
                                 src={d.poster || d.thumbnailUrl || d.backdrop}
@@ -2028,7 +2115,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                         <article
                           key={`anime-card-${d.id}`}
                           onClick={() => onSelectDrama(d)}
-                          className="group w-[124px] sm:w-[152px] shrink-0 flex flex-col rounded-xl overflow-hidden bg-[#0a0b16] border border-white/10 hover:border-cyan-300/60 hover:shadow-[0_0_24px_rgba(139,92,246,0.38),0_0_12px_rgba(6,182,212,0.3)] transition-all duration-300 cursor-pointer"
+                          className="group relative w-[124px] sm:w-[152px] shrink-0 flex flex-col rounded-xl overflow-hidden bg-[#0a0b16] border border-white/10 hover:border-fuchsia-400/60 hover:-translate-y-1.5 hover:shadow-[0_12px_28px_rgba(168,85,247,0.34),0_0_12px_rgba(34,211,238,0.25)] transition-transform transition-colors duration-300 cursor-pointer will-change-transform"
                         >
                           <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-950">
                             <img
@@ -2038,8 +2125,13 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                               loading="lazy"
                               decoding="async"
                             />
+                            {/* Diagonal holographic sheen sweep on hover (GPU transform only) */}
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/20 to-transparent afp-anime-card-sheen"
+                            />
                             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0a0b16] via-transparent to-black/25" />
-                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-cyan-300/35 text-cyan-200 text-[8.5px] font-black tracking-wide uppercase">
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/85 border border-cyan-300/35 text-cyan-200 text-[8.5px] font-black tracking-wide uppercase">
                               {cardAudioPill}
                             </span>
                             <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">

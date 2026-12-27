@@ -7,6 +7,7 @@ import {
   triggerArcadeHaptic,
 } from '../services/arcadeService';
 import { LUDO_BOARD_THEMES, NITRO_CAR_SKINS } from './primex/primeXCatalog';
+import { AdConfig } from '../services/supabaseService';
 import { NeonLudoGame, LudoMode } from '../components/arcade/NeonLudoGame';
 import { TurboHighwayGame } from '../components/arcade/TurboHighwayGame';
 import { CyberBladeDuelGame } from '../components/arcade/CyberBladeDuelGame';
@@ -18,6 +19,8 @@ export const AsiaFlixPrimeLudo: React.FC<{
   onFinish: (r: { won: boolean; score: number }) => void;
   onlineSync?: React.ComponentProps<typeof NeonLudoGame>['onlineSync'];
   onToast?: (msg: string) => void;
+  adConfig?: AdConfig;
+  isPhoneDevice?: boolean;
 }> = ({ profile, onProfileChange, mode, onFinish, onlineSync, onToast }) => {
   const [emote, setEmote] = useState<string | null>(null);
   const activeTheme =
@@ -97,6 +100,8 @@ export const AsiaFlixPrimeNitro: React.FC<{
   onProfileChange: (next: ArcadeProfile) => void;
   onFinish: (r: { won: boolean; score: number }) => void;
   onToast?: (msg: string) => void;
+  adConfig?: AdConfig;
+  isPhoneDevice?: boolean;
 }> = ({ profile, onProfileChange, onFinish, onToast }) => {
   const activeSkin =
     NITRO_CAR_SKINS.find((s) => s.id === profile.primeX.equippedNitroSkin) || NITRO_CAR_SKINS[0];
@@ -147,6 +152,8 @@ export const AsiaFlixPrimeStrike: React.FC<{
   skinPrimary: string;
   onFinish: (r: { won: boolean; score: number }) => void;
   onlineSync?: React.ComponentProps<typeof CyberBladeDuelGame>['onlineSync'];
+  adConfig?: AdConfig;
+  isPhoneDevice?: boolean;
 }> = ({ twoPlayerLocal, skinPrimary, onFinish, onlineSync }) => (
   <div className="space-y-2">
     <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300 text-center">

@@ -36,7 +36,11 @@ import { LiveToastNotification } from './components/LiveToastNotification';
 import { AdBannerSlot } from './components/AdBannerSlot';
 import { FloatingPopupAd } from './components/FloatingPopupAd';
 import { AppNavigationDrawer } from './components/AppNavigationDrawer';
-import { AppHomeFeed } from './components/AppHomeFeed';
+import {
+  AppHomeFeed,
+  AsiaFlixAnimeLogo,
+  AnimeCyberSakuraBackdrop,
+} from './components/AppHomeFeed';
 import { AsiaFlixUseModal } from './components/AsiaFlixUseModal';
 import { NovaBoyAvatar } from './components/AsiaFlixAiChatModal';
 
@@ -160,7 +164,12 @@ import {
   syncDeviceCaptureQuotaToCloud,
   checkAndRecordDailyDeviceSignup,
 } from './services/supabaseService';
-import { supabase, ADMIN_EMAILS, isOwnerAdminEmail } from './lib/supabase';
+import {
+  supabase,
+  ADMIN_EMAILS,
+  isOwnerAdminEmail,
+  hydrateAuthStorageFromIdb,
+} from './lib/supabase';
 import {
   isAppInstallEnabled,
   useAppInstallEnabled,
@@ -1298,6 +1307,8 @@ function AppContent() {
   const [vipProfile, setVipProfile] = useState<VipProfile | null>(() => loadVipProfile());
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
+  const [isAuthSessionHydrated, setIsAuthSessionHydrated] = useState<boolean>(false);
+  const persistRestoreSnapshotRef = useRef<() => void>(() => {});
   const [isClipsOpen, setIsClipsOpen] = useState<boolean>(false);
   const [initialClipId, setInitialClipId] = useState<string | null>(null);
   const [isAsiaFlixUseOpen, setIsAsiaFlixUseOpen] = useState<boolean>(false);
@@ -1783,14 +1794,23 @@ function AppContent() {
 
   useEffect(() => {
     // STRICT APP-ONLY RULE: Mandatory profile gate inside standalone app (never on web browser or /install)
-    if (!isInstalledApp || checkIsInstallRoute() || showAppSplash || vipProfile || appLockState.isLocked) return;
+    if (
+      !isAuthSessionHydrated ||
+      !isInstalledApp ||
+      checkIsInstallRoute() ||
+      showAppSplash ||
+      vipProfile ||
+      appLockState.isLocked
+    ) {
+      return;
+    }
     const gateTimer = window.setTimeout(() => {
       if (!loadVipProfile()) {
         setIsFirstTimeProfileGateOpen(true);
       }
     }, 450);
     return () => window.clearTimeout(gateTimer);
-  }, [isInstalledApp, showAppSplash, vipProfile, appLockState.isLocked]);
+  }, [isAuthSessionHydrated, isInstalledApp, showAppSplash, vipProfile, appLockState.isLocked]);
 
   useEffect(() => {
     // Preload & pre-key Official Channel Logo so first-click 8s Cinema Intro & Watermark render at 0ms
@@ -2214,19 +2234,18 @@ function AppContent() {
     setDeepLinkTrack(null);
     setSelectedDrama(null);
     try {
-      safeSessionSet(
-        'afp_restore_state_v1',
-        JSON.stringify({
-          dramaId: null,
-          epNum: null,
-          track: null,
-          timeSec: 0,
-          selectedCategory,
-          activeAppTab,
-          scrollY: restoreY,
-          ts: Date.now(),
-        })
-      );
+      const closedSnapshot = JSON.stringify({
+        dramaId: null,
+        epNum: null,
+        track: null,
+        timeSec: 0,
+        selectedCategory,
+        activeAppTab,
+        scrollY: restoreY,
+        ts: Date.now(),
+      });
+      safeSessionSet('afp_restore_state_v1', closedSnapshot);
+      safeStorageSet('afp_restore_state_v1', closedSnapshot);
     } catch {}
     updateClientShareMetaTags(null, null);
     if (!checkIsInstallRoute() && !isHandlingPopStateRef.current && (window.location.pathname !== '/' || window.location.search)) {
@@ -2341,7 +2360,11 @@ function AppContent() {
       const realAvatar = String(meta.avatar_url || meta.picture || '').trim();
       const normalizedEmail = authUser.email.trim().toLowerCase();
 
-      if (!isOwnerAdminEmail(normalizedEmail)) {
+      const existing = loadVipProfile();
+      const existingMatchesEmail =
+        Boolean(existing) && (existing?.contact || '').trim().toLowerCase() === normalizedEmail;
+
+      if (!isOwnerAdminEmail(normalizedEmail) && !existingMatchesEmail) {
         try {
           const quotaRes = await checkAndRecordDailyDeviceSignup(normalizedEmail);
           if (cancelled) return;
@@ -2360,22 +2383,22 @@ function AppContent() {
       }
 
       if (cancelled) return;
-      const existing = loadVipProfile();
+      const latestExisting = loadVipProfile();
       const nextProfile: VipProfile = {
-        id: existing?.id || authUser.id,
-        name: realName || existing?.name || 'AsiaFlix Member',
-        username: existing?.username || normalizedEmail.split('@')[0] || 'member',
+        id: latestExisting?.id || authUser.id,
+        name: realName || latestExisting?.name || 'AsiaFlix Member',
+        username: latestExisting?.username || normalizedEmail.split('@')[0] || 'member',
         contact: normalizedEmail,
-        pinOrPassword: existing?.pinOrPassword,
-        avatar: realAvatar || existing?.avatar || 'crown',
-        dob: existing?.dob,
-        coverBannerUrl: existing?.coverBannerUrl,
-        defaultAudio: existing?.defaultAudio || 'Hindi Dubbed',
-        preferredSubLang: existing?.preferredSubLang,
-        autoPlayNext: existing?.autoPlayNext,
-        autoSkipIntro: existing?.autoSkipIntro,
-        dataSaverDefault: existing?.dataSaverDefault,
-        createdAt: existing?.createdAt || Date.now(),
+        pinOrPassword: latestExisting?.pinOrPassword,
+        avatar: realAvatar || latestExisting?.avatar || 'crown',
+        dob: latestExisting?.dob,
+        coverBannerUrl: latestExisting?.coverBannerUrl,
+        defaultAudio: latestExisting?.defaultAudio || 'Hindi Dubbed',
+        preferredSubLang: latestExisting?.preferredSubLang,
+        autoPlayNext: latestExisting?.autoPlayNext,
+        autoSkipIntro: latestExisting?.autoSkipIntro,
+        dataSaverDefault: latestExisting?.dataSaverDefault,
+        createdAt: latestExisting?.createdAt || Date.now(),
         updatedAt: Date.now(),
       };
       saveVipProfile(nextProfile);
@@ -2383,19 +2406,40 @@ function AppContent() {
       setIsFirstTimeProfileGateOpen(false);
     };
 
-    void supabase.auth
-      .getSession()
-      .then(({ data }) => {
-        if (!cancelled && data?.session?.user) {
-          void applySupabaseAuthUser(data.session.user);
+    const bootHydrateAuth = async () => {
+      try {
+        await hydrateAuthStorageFromIdb();
+        if (cancelled) return;
+        const restoredProfile = loadVipProfile();
+        if (restoredProfile) {
+          setVipProfile((prev) => prev || restoredProfile);
+          setIsFirstTimeProfileGateOpen(false);
         }
-      })
-      .catch(() => {});
+        const { data } = await supabase.auth.getSession();
+        if (!cancelled && data?.session?.user) {
+          await applySupabaseAuthUser(data.session.user);
+        }
+      } catch {
+        // fail-safe
+      } finally {
+        if (!cancelled) {
+          setIsAuthSessionHydrated(true);
+        }
+      }
+    };
+
+    void bootHydrateAuth();
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
+      if (
+        (event === 'INITIAL_SESSION' ||
+          event === 'SIGNED_IN' ||
+          event === 'TOKEN_REFRESHED' ||
+          event === 'USER_UPDATED') &&
+        session?.user
+      ) {
         const provider = String(session.user.app_metadata?.provider || '');
-        if (provider === 'google' || event === 'SIGNED_IN') {
+        if (provider === 'google' || event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
           void applySupabaseAuthUser(session.user);
         }
       }
@@ -2737,6 +2781,9 @@ function AppContent() {
       safeSessionSet('afp_smart_click_count', String(count + 1));
       safeSessionSet('afp_smart_click_idx', String((idx + 1) % rotatingDirectAdUrls.length));
 
+      try {
+        persistRestoreSnapshotRef.current();
+      } catch {}
       try {
         window.open(nextUrl, '_blank', 'noopener,noreferrer');
       } catch {
@@ -3705,12 +3752,12 @@ function AppContent() {
     };
   }, []);
 
-  // Part 4: Persist & restore navigation/playback state across quick tab switches / reloads (30-min TTL)
+  // Part 4: Persist & restore navigation/playback state across ad tab switches / reloads (60-min TTL)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const saveRestoreSnapshot = () => {
       try {
-        const snapshot = {
+        const snapshot = JSON.stringify({
           dramaId: selectedDrama?.id || null,
           epNum: deepLinkEpisode ?? null,
           track: deepLinkTrack ?? null,
@@ -3719,17 +3766,22 @@ function AppContent() {
           activeAppTab,
           scrollY: window.scrollY || 0,
           ts: Date.now(),
-        };
-        safeSessionSet('afp_restore_state_v1', JSON.stringify(snapshot));
+        });
+        safeSessionSet('afp_restore_state_v1', snapshot);
+        safeStorageSet('afp_restore_state_v1', snapshot);
       } catch {}
     };
+    persistRestoreSnapshotRef.current = saveRestoreSnapshot;
+    saveRestoreSnapshot();
     const onVisChange = () => {
       if (document.visibilityState === 'hidden') saveRestoreSnapshot();
     };
     window.addEventListener('pagehide', saveRestoreSnapshot);
+    window.addEventListener('blur', saveRestoreSnapshot);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       window.removeEventListener('pagehide', saveRestoreSnapshot);
+      window.removeEventListener('blur', saveRestoreSnapshot);
       document.removeEventListener('visibilitychange', onVisChange);
     };
   }, [selectedDrama?.id, deepLinkEpisode, deepLinkTrack, deepLinkTime, selectedCategory, activeAppTab]);
@@ -3744,7 +3796,7 @@ function AppContent() {
           window.location.search.includes('drama=')
       );
       if (hasExplicitDeepLink) return;
-      const raw = safeSessionGet('afp_restore_state_v1');
+      const raw = safeSessionGet('afp_restore_state_v1') || safeStorageGet('afp_restore_state_v1');
       if (!raw) return;
       const parsed = JSON.parse(raw) as {
         dramaId?: string | null;
@@ -3756,7 +3808,7 @@ function AppContent() {
         scrollY?: number;
         ts?: number;
       };
-      if (!parsed || typeof parsed.ts !== 'number' || Date.now() - parsed.ts > 30 * 60 * 1000) {
+      if (!parsed || typeof parsed.ts !== 'number' || Date.now() - parsed.ts > 60 * 60 * 1000) {
         return;
       }
       if (parsed.activeAppTab) setActiveAppTab(parsed.activeAppTab);
@@ -3765,8 +3817,11 @@ function AppContent() {
       }
       if (parsed.dramaId) {
         const match = dramas.find((d) => d.id === parsed.dramaId);
-        if (match && (isInstalledApp || allowInAppWebPlayer)) {
+        if (match) {
           setDeepLinkEpisode(typeof parsed.epNum === 'number' ? parsed.epNum : null);
+          if (parsed.track) {
+            setDeepLinkTrack(parsed.track as AudioType);
+          }
           if (typeof parsed.timeSec === 'number' && parsed.timeSec > 0) {
             setDeepLinkTime(parsed.timeSec);
           }
@@ -3782,7 +3837,7 @@ function AppContent() {
         }, 120);
       }
     } catch {}
-  }, [dramas, isInstalledApp, allowInAppWebPlayer]);
+  }, [dramas]);
 
   // Auto-trigger on-screen toast queue & native phone push notification for un-alerted notifications
   useEffect(() => {
@@ -9485,20 +9540,31 @@ function AppContent() {
               isWebPortal={true}
             />
 
-            {/* ⚡ Anime Universe (Hindi Dubbed, Fan Dubbed & Sub) */}
+            {/* AsiaFlix Anime (Hindi Dubbed, Fan Dubbed & Sub) */}
             {animeList.length > 0 && (
-              <DramaRow
-                id="sec-anime-universe"
-                title="⚡ Anime Universe (Hindi Dubbed & Sub)"
-                subtitle="Epic shonen, isekai, fantasy, romance & anime movies in 1080p"
-                icon="⚡"
-                dramas={animeList}
-                onSelectDrama={handleOpenDrama}
-                onToggleWatchlist={handleToggleWatchlist}
-                isWatchlisted={isDramaWatchlisted}
-                isPhoneDevice={isPhoneDevice}
-                isWebPortal={true}
-              />
+              <div className="relative overflow-hidden mx-2 sm:mx-6 max-w-[1600px] xl:mx-auto rounded-3xl border border-fuchsia-500/30 bg-gradient-to-br from-[#0e071a] via-[#130a24] to-[#081221] shadow-[0_0_48px_rgba(168,85,247,0.2)] pt-4 pb-1">
+                <AnimeCyberSakuraBackdrop />
+                <div className="relative z-10 px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 pb-1">
+                  <AsiaFlixAnimeLogo size="lg" />
+                  <span className="px-2.5 py-1 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-100 text-[10.5px] font-black uppercase tracking-wider">
+                    Hindi Dub · Fan Dub · Sub
+                  </span>
+                </div>
+                <div className="relative z-10">
+                  <DramaRow
+                    id="sec-anime-universe"
+                    title="AsiaFlix Anime"
+                    subtitle="Epic shonen, isekai, fantasy, romance & anime movies in 1080p"
+                    icon="⚡"
+                    dramas={animeList}
+                    onSelectDrama={handleOpenDrama}
+                    onToggleWatchlist={handleToggleWatchlist}
+                    isWatchlisted={isDramaWatchlisted}
+                    isPhoneDevice={isPhoneDevice}
+                    isWebPortal={true}
+                  />
+                </div>
+              </div>
             )}
 
             {/* 🌐 Other Series (J-Drama, T-Drama & More) */}
@@ -9646,6 +9712,8 @@ function AppContent() {
             onClose={() => setIsArcadeOpen(false)}
             dramas={dramas}
             onSelectDrama={handleOpenDrama}
+            adConfig={adConfig}
+            isPhoneDevice={isPhoneDevice}
           />
         </Suspense>
       )}
@@ -9831,7 +9899,7 @@ function AppContent() {
                 { id: 'Original / Eng Sub', label: 'Original / Eng Sub', icon: '💬' },
                 { id: 'K-Drama', label: 'K-Drama', icon: '🇰🇷' },
                 { id: 'C-Drama', label: 'C-Drama', icon: '🇨🇳' },
-                { id: 'Anime', label: 'Anime', icon: '⚡' },
+                { id: 'Anime', label: 'AsiaFlix Anime', icon: '⚡' },
                 { id: 'Other Series', label: 'Other Series', icon: '🌐' },
                 { id: 'Asian Movies', label: 'Asian Movies', icon: '🎬' },
               ] as const).map((pill) => (

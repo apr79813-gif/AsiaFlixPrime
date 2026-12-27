@@ -21,10 +21,17 @@ import {
   Shield,
   Play,
   Users,
+  Film,
+  Volume2,
+  VolumeX,
+  ExternalLink,
 } from 'lucide-react';
+import Hls from 'hls.js';
 import { DramaItem } from '../types/drama';
 import { recordQuizWinGamification } from '../services/vipPlayerHelper';
 import { getTodayIstDateString } from '../services/festivalThemeService';
+import { AdConfig } from '../services/supabaseService';
+import { AdBannerSlot } from './AdBannerSlot';
 import {
   ArcadeBroadcastEvent,
   ArcadeLeaderboardEntry,
@@ -41,6 +48,7 @@ import {
   joinArcadeRealtimeRoom,
   loadArcadeProfile,
   recordArcadeMatch,
+  saveArcadeProfile,
   triggerArcadeHaptic,
   updateArcadePlayerName,
 } from '../services/arcadeService';
@@ -51,11 +59,520 @@ import type { PrimeXModeId } from '../games/primex/primeXCatalog';
 // Lazy-load Three.js / PrimeX 3D engine so main streaming startup stays ultra-fast
 const LazyPrimeXEntry = React.lazy(() => import('../games/primex/PrimeXEntry'));
 
+const REWARDED_AD_QUOTA_KEY = 'afp_rewarded_ad_quota_v1';
+const REWARDED_AD_DAILY_MAX = 5;
+const REWARDED_AD_COOLDOWN_MS = 120_000;
+const REWARDED_FREE_COINS = 150;
+
+interface RewardedAdQuota {
+  date: string;
+  count: number;
+  lastAt: number;
+}
+
+function readRewardedAdQuota(): RewardedAdQuota {
+  const today = getTodayIstDateString();
+  try {
+    const raw = localStorage.getItem(REWARDED_AD_QUOTA_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<RewardedAdQuota>;
+      if (parsed.date === today) {
+        return {
+          date: today,
+          count: Math.max(0, Number(parsed.count) || 0),
+          lastAt: Math.max(0, Number(parsed.lastAt) || 0),
+        };
+      }
+    }
+  } catch {}
+  return { date: today, count: 0, lastAt: 0 };
+}
+
+function writeRewardedAdQuota(q: RewardedAdQuota): void {
+  try {
+    localStorage.setItem(REWARDED_AD_QUOTA_KEY, JSON.stringify(q));
+  } catch {}
+}
+
+function addArcadeCoinsLocal(amount: number): ArcadeProfile {
+  const prof = loadArcadeProfile();
+  prof.coins = Math.max(0, Math.round((prof.coins || 0) + Math.max(0, amount)));
+  saveArcadeProfile(prof);
+  return prof;
+}
+
+function hasConfiguredRewardedVideoAd(adConfig?: AdConfig): boolean {
+  if (!adConfig || !adConfig.enabled || adConfig.showVideoAds === false) return false;
+  if (adConfig.vastTagUrl && /^https?:\/\//i.test(adConfig.vastTagUrl.trim())) return true;
+  if (
+    Array.isArray(adConfig.videoAdUrls) &&
+    adConfig.videoAdUrls.some((u) => /^https?:\/\//i.test((u || '').trim()))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+interface RewardedVastTracking {
+  impression: string[];
+  start: string[];
+  firstQuartile: string[];
+  midpoint: string[];
+  thirdQuartile: string[];
+  complete: string[];
+  clickTracking: string[];
+}
+
+interface RewardedCreative {
+  videoUrl: string;
+  isHls: boolean;
+  clickThroughUrl: string;
+  durationSec: number;
+  tracking: RewardedVastTracking;
+}
+
+function fireRewardedBeacons(urls?: string[]): void {
+  if (!Array.isArray(urls) || urls.length === 0 || typeof window === 'undefined') return;
+  for (const rawUrl of urls) {
+    const clean = (rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(clean)) continue;
+    try {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = clean;
+    } catch {}
+  }
+}
+
+async function fetchRewardedVastXml(tagUrl: string): Promise<string | null> {
+  const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(tagUrl)}`;
+  for (const endpoint of [proxyUrl, tagUrl]) {
+    const controller = new AbortController();
+    const tid = window.setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(endpoint, { signal: controller.signal });
+      window.clearTimeout(tid);
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.includes('<')) return text;
+      }
+    } catch {
+      window.clearTimeout(tid);
+    }
+  }
+  return null;
+}
+
+function parseRewardedVastDuration(raw?: string | null): number {
+  if (!raw) return 15;
+  const trimmed = raw.trim();
+  const parts = trimmed.split(':').map((p) => Number(p));
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    return Math.max(10, Math.min(15, Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2])));
+  }
+  const num = Number(trimmed);
+  if (Number.isFinite(num) && num > 0) return Math.max(10, Math.min(15, Math.round(num)));
+  return 15;
+}
+
+async function resolveRewardedVideoCreative(adConfig?: AdConfig): Promise<RewardedCreative | null> {
+  if (!adConfig || !adConfig.enabled || adConfig.showVideoAds === false) return null;
+  const fallbackClick = (adConfig.videoAdClickUrl || '').trim();
+  const vastUrl = (adConfig.vastTagUrl || '').trim();
+  const emptyTracking = (): RewardedVastTracking => ({
+    impression: [],
+    start: [],
+    firstQuartile: [],
+    midpoint: [],
+    thirdQuartile: [],
+    complete: [],
+    clickTracking: [],
+  });
+
+  if (vastUrl && /^https?:\/\//i.test(vastUrl) && typeof DOMParser !== 'undefined') {
+    try {
+      const tracking = emptyTracking();
+      let currentUrl = vastUrl;
+      const visited = new Set<string>();
+      for (let hop = 0; hop < 3; hop++) {
+        if (!currentUrl || visited.has(currentUrl) || !/^https?:\/\//i.test(currentUrl)) break;
+        visited.add(currentUrl);
+        const xmlText = await fetchRewardedVastXml(currentUrl);
+        if (!xmlText) break;
+        const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+        for (const el of Array.from(doc.querySelectorAll('Impression'))) {
+          const u = (el.textContent || '').trim();
+          if (/^https?:\/\//i.test(u) && !tracking.impression.includes(u)) tracking.impression.push(u);
+        }
+        for (const el of Array.from(doc.querySelectorAll('Tracking'))) {
+          const evt = (el.getAttribute('event') || '').trim();
+          const u = (el.textContent || '').trim();
+          if (!/^https?:\/\//i.test(u)) continue;
+          if (evt === 'start' && !tracking.start.includes(u)) tracking.start.push(u);
+          else if (evt === 'firstQuartile' && !tracking.firstQuartile.includes(u)) tracking.firstQuartile.push(u);
+          else if (evt === 'midpoint' && !tracking.midpoint.includes(u)) tracking.midpoint.push(u);
+          else if (evt === 'thirdQuartile' && !tracking.thirdQuartile.includes(u)) tracking.thirdQuartile.push(u);
+          else if (evt === 'complete' && !tracking.complete.includes(u)) tracking.complete.push(u);
+        }
+        for (const el of Array.from(doc.querySelectorAll('VideoClicks > ClickTracking, ClickTracking'))) {
+          const u = (el.textContent || '').trim();
+          if (/^https?:\/\//i.test(u) && !tracking.clickTracking.includes(u)) tracking.clickTracking.push(u);
+        }
+        const mediaFiles = Array.from(doc.querySelectorAll('MediaFile'))
+          .map((el) => ({
+            url: (el.textContent || '').trim(),
+            type: (el.getAttribute('type') || '').toLowerCase(),
+          }))
+          .filter((m) => /^https?:\/\//i.test(m.url));
+        const picked =
+          mediaFiles.find((m) => /mp4|video\/mp4/i.test(m.type) || /\.mp4(\?|$)/i.test(m.url)) ||
+          mediaFiles.find((m) => /mpegurl|m3u8/i.test(m.type) || /\.m3u8(\?|$)/i.test(m.url)) ||
+          mediaFiles[0];
+        if (picked) {
+          const clickThrough =
+            (doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent || '').trim() ||
+            fallbackClick;
+          const durText = doc.querySelector('Linear > Duration, Duration')?.textContent;
+          return {
+            videoUrl: picked.url,
+            isHls: /\.m3u8(\?|$)/i.test(picked.url) || /mpegurl/i.test(picked.type),
+            clickThroughUrl: /^https?:\/\//i.test(clickThrough) ? clickThrough : '',
+            durationSec: parseRewardedVastDuration(durText),
+            tracking,
+          };
+        }
+        const nextTag = (doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent || '').trim();
+        if (nextTag && /^https?:\/\//i.test(nextTag)) {
+          currentUrl = nextTag;
+          continue;
+        }
+        break;
+      }
+    } catch {}
+  }
+
+  const directUrls = Array.isArray(adConfig.videoAdUrls)
+    ? adConfig.videoAdUrls.map((u) => (u || '').trim()).filter((u) => /^https?:\/\//i.test(u))
+    : [];
+  if (directUrls.length > 0) {
+    const chosen = directUrls[Math.floor(Math.random() * directUrls.length)];
+    return {
+      videoUrl: chosen,
+      isHls: /\.m3u8(\?|$)/i.test(chosen),
+      clickThroughUrl: /^https?:\/\//i.test(fallbackClick) ? fallbackClick : '',
+      durationSec: 12,
+      tracking: emptyTracking(),
+    };
+  }
+  return null;
+}
+
+export const RewardedVideoAdModal: React.FC<{
+  open: boolean;
+  adConfig?: AdConfig;
+  rewardCoins: number;
+  titleLabel: string;
+  onClose: () => void;
+  onClaimReward: () => void;
+}> = ({ open, adConfig, rewardCoins, titleLabel, onClose, onClaimReward }) => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const firedRef = useRef<Set<string>>(new Set());
+  const [status, setStatus] = useState<'loading' | 'playing' | 'ready' | 'error'>('loading');
+  const [creative, setCreative] = useState<RewardedCreative | null>(null);
+  const [targetSec, setTargetSec] = useState(12);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [muted, setMuted] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    firedRef.current = new Set();
+    setStatus('loading');
+    setCreative(null);
+    setElapsedSec(0);
+    setTargetSec(12);
+    setMuted(false);
+
+    void resolveRewardedVideoCreative(adConfig).then((res) => {
+      if (cancelled) return;
+      if (!res || !res.videoUrl) {
+        setStatus('error');
+        return;
+      }
+      setCreative(res);
+      setTargetSec(Math.max(10, Math.min(15, res.durationSec || 12)));
+      setStatus('playing');
+    });
+
+    return () => {
+      cancelled = true;
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {}
+        hlsRef.current = null;
+      }
+    };
+  }, [open, adConfig]);
+
+  useEffect(() => {
+    if (!open || status !== 'playing' || !creative?.videoUrl) return;
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {}
+      hlsRef.current = null;
+    }
+    let cancelled = false;
+    const startPlay = () => {
+      if (cancelled) return;
+      vid.play().catch(() => {
+        if (cancelled) return;
+        vid.muted = true;
+        setMuted(true);
+        vid.play().catch(() => {
+          if (!cancelled) setStatus('error');
+        });
+      });
+    };
+    if (creative.isHls && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true });
+      hlsRef.current = hls;
+      hls.loadSource(creative.videoUrl);
+      hls.attachMedia(vid);
+      hls.on(Hls.Events.MANIFEST_PARSED, startPlay);
+      hls.on(Hls.Events.ERROR, (_e, data) => {
+        if (data?.fatal && !cancelled) setStatus('error');
+      });
+    } else {
+      vid.src = creative.videoUrl;
+      startPlay();
+    }
+
+    const failTimer = window.setTimeout(() => {
+      if (!cancelled && vid.readyState < 2 && vid.currentTime <= 0.05) {
+        setStatus('error');
+      }
+    }, 5500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(failTimer);
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {}
+        hlsRef.current = null;
+      }
+    };
+  }, [open, status, creative]);
+
+  if (!open) return null;
+
+  const remainingSec = Math.max(0, Math.ceil(targetSec - elapsedSec));
+  const progressPct = Math.min(100, Math.max(0, (elapsedSec / Math.max(1, targetSec)) * 100));
+
+  return (
+    <div
+      className="fixed inset-0 z-[1200] bg-black/92 flex items-center justify-center p-3 sm:p-6 select-none"
+      role="dialog"
+      aria-label="Watch Sponsored Video for Bonus Coins"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="w-full max-w-2xl rounded-2xl overflow-hidden bg-[#0a0d16] border border-amber-400/35 shadow-2xl">
+        <div className="px-4 py-2.5 bg-[#121626] border-b border-white/10 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Film className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="text-xs sm:text-sm font-black text-white truncate">{titleLabel}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {status === 'playing' && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-[10px] font-black text-amber-300 tabular-nums">
+                Reward in {remainingSec}s
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close ad"
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-rose-600 text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="relative aspect-video w-full bg-black flex items-center justify-center overflow-hidden">
+          {status === 'loading' && (
+            <div className="flex flex-col items-center gap-2 text-zinc-300">
+              <div className="w-9 h-9 rounded-full border-2 border-amber-400/30 border-t-amber-400 animate-spin" />
+              <span className="text-xs font-bold">Loading sponsored video...</span>
+            </div>
+          )}
+
+          {status === 'error' && (
+            <div className="p-6 text-center space-y-3">
+              <p className="text-sm font-black text-white">Sponsored video unavailable right now</p>
+              <p className="text-xs text-zinc-400">
+                No ad clip loaded. Please try again in a moment to earn your free Coins.
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer"
+              >
+                Back to Games
+              </button>
+            </div>
+          )}
+
+          {(status === 'playing' || status === 'ready') && creative && (
+            <>
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted={muted}
+                controlsList="nodownload noplaybackrate noremoteplayback"
+                disablePictureInPicture
+                onLoadedMetadata={(e) => {
+                  const dur = e.currentTarget.duration;
+                  if (Number.isFinite(dur) && dur >= 3) {
+                    setTargetSec(Math.min(15, Math.max(Math.min(10, Math.round(dur)), Math.round(dur))));
+                  }
+                }}
+                onPlaying={() => {
+                  if (!firedRef.current.has('impression')) {
+                    firedRef.current.add('impression');
+                    fireRewardedBeacons(creative.tracking.impression);
+                  }
+                  if (!firedRef.current.has('start')) {
+                    firedRef.current.add('start');
+                    fireRewardedBeacons(creative.tracking.start);
+                  }
+                }}
+                onTimeUpdate={(e) => {
+                  const el = e.currentTarget;
+                  if (!Number.isFinite(el.duration) || el.duration < 1) return;
+                  const ratio = el.currentTime / el.duration;
+                  if (ratio >= 0.25 && !firedRef.current.has('firstQuartile')) {
+                    firedRef.current.add('firstQuartile');
+                    fireRewardedBeacons(creative.tracking.firstQuartile);
+                  }
+                  if (ratio >= 0.5 && !firedRef.current.has('midpoint')) {
+                    firedRef.current.add('midpoint');
+                    fireRewardedBeacons(creative.tracking.midpoint);
+                  }
+                  if (ratio >= 0.75 && !firedRef.current.has('thirdQuartile')) {
+                    firedRef.current.add('thirdQuartile');
+                    fireRewardedBeacons(creative.tracking.thirdQuartile);
+                  }
+                  const elap = el.currentTime;
+                  setElapsedSec(elap);
+                  if (elap >= targetSec) {
+                    setStatus('ready');
+                  }
+                }}
+                onEnded={() => {
+                  if (!firedRef.current.has('complete')) {
+                    firedRef.current.add('complete');
+                    fireRewardedBeacons(creative.tracking.complete);
+                  }
+                  setElapsedSec(targetSec);
+                  setStatus('ready');
+                }}
+                onError={() => {
+                  if (status !== 'ready') setStatus('error');
+                }}
+                onClick={() => {
+                  if (creative.tracking.clickTracking.length) {
+                    fireRewardedBeacons(creative.tracking.clickTracking);
+                  }
+                  if (creative.clickThroughUrl) {
+                    window.open(creative.clickThroughUrl, '_blank', 'noopener,noreferrer');
+                  }
+                }}
+                className={`w-full h-full object-contain bg-black ${creative.clickThroughUrl ? 'cursor-pointer' : ''}`}
+              />
+
+              <div className="absolute top-2.5 right-2.5 flex items-center gap-2">
+                {creative.clickThroughUrl && (
+                  <a
+                    href={creative.clickThroughUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (creative.tracking.clickTracking.length) {
+                        fireRewardedBeacons(creative.tracking.clickTracking);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/90 hover:bg-amber-400 text-black text-[10px] font-black"
+                  >
+                    <span>Visit Sponsor</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !muted;
+                    setMuted(next);
+                    if (videoRef.current) videoRef.current.muted = next;
+                  }}
+                  aria-label={muted ? 'Unmute video ad' : 'Mute video ad'}
+                  className="p-1.5 rounded-full bg-black/75 text-white border border-white/20 cursor-pointer"
+                >
+                  {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              </div>
+
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/15">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="px-4 py-3 bg-[#0f1320] flex items-center justify-between gap-3">
+          <span className="text-[11px] font-bold text-zinc-400">
+            {status === 'ready'
+              ? `Complete! Tap below to claim +${rewardCoins} Free Coins.`
+              : status === 'playing'
+              ? `Watch ${remainingSec}s to unlock +${rewardCoins} Coins`
+              : 'Sponsored Reward • Policy-safe optional bonus'}
+          </span>
+          <button
+            type="button"
+            disabled={status !== 'ready'}
+            onClick={onClaimReward}
+            className={`px-4 py-2 rounded-full text-xs font-black transition-all shrink-0 ${
+              status === 'ready'
+                ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-black hover:brightness-110 shadow-[0_0_20px_rgba(251,191,36,0.4)] cursor-pointer'
+                : 'bg-white/10 text-zinc-500 cursor-not-allowed'
+            }`}
+          >
+            {status === 'ready' ? `Claim +${rewardCoins} Coins` : `Watch (${remainingSec}s)`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface ArcadeHubModalProps {
   isOpen: boolean;
   onClose: () => void;
   dramas: DramaItem[];
   onSelectDrama?: (drama: DramaItem) => void;
+  adConfig?: AdConfig;
+  isPhoneDevice?: boolean;
 }
 
 type HubSection = 'offline' | 'online' | 'missions' | 'leaderboard';
@@ -106,8 +623,24 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
   isOpen,
   onClose,
   dramas,
+  adConfig,
+  isPhoneDevice = false,
 }) => {
   const [profile, setProfile] = useState<ArcadeProfile>(() => loadArcadeProfile());
+  const [rewardedQuota, setRewardedQuota] = useState<RewardedAdQuota>(() => readRewardedAdQuota());
+  const [rewardedModalState, setRewardedModalState] = useState<{
+    open: boolean;
+    rewardCoins: number;
+    titleLabel: string;
+    isMatchDouble: boolean;
+  }>({ open: false, rewardCoins: REWARDED_FREE_COINS, titleLabel: 'Watch Ad for +150 Free Coins', isMatchDouble: false });
+  const [lastMatchOffer, setLastMatchOffer] = useState<{
+    gameName: string;
+    coinsEarned: number;
+    won: boolean;
+    doubled: boolean;
+  } | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [section, setSection] = useState<HubSection>('offline');
   const [offlineGame, setOfflineGame] = useState<OfflineGameId>('hub');
   const [primeXLaunch, setPrimeXLaunch] = useState<{
@@ -244,20 +777,132 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
   const rankTier = getRankTier(profile.level, profile.totalWins);
   const dailyClaimedToday = profile.dailyRewardClaimedDate === getTodayIstDateString();
 
+  const canWatchRewarded = hasConfiguredRewardedVideoAd(adConfig);
+  const cooldownRemainingSec = Math.max(
+    0,
+    Math.ceil((rewardedQuota.lastAt + REWARDED_AD_COOLDOWN_MS - nowTick) / 1000)
+  );
+  const dailyRewardsLeft = Math.max(0, REWARDED_AD_DAILY_MAX - rewardedQuota.count);
+  const isPlayingActiveGame =
+    primeXLaunch.active ||
+    (section === 'offline' && offlineGame !== 'hub' && offlineGame !== 'trivia') ||
+    (section === 'online' && Boolean(activeRoomCode) && onlineGame !== 'primex');
+
+  // Keep cooldown clock fresh & mark fullscreen game active to pause background banner refreshes
+  useEffect(() => {
+    if (!isOpen) {
+      if (typeof document !== 'undefined') delete document.documentElement.dataset.afpGameFullscreen;
+      return;
+    }
+    if (typeof document !== 'undefined') {
+      if (isPlayingActiveGame) {
+        document.documentElement.dataset.afpGameFullscreen = 'true';
+      } else {
+        delete document.documentElement.dataset.afpGameFullscreen;
+      }
+    }
+    return () => {
+      if (typeof document !== 'undefined') delete document.documentElement.dataset.afpGameFullscreen;
+    };
+  }, [isOpen, isPlayingActiveGame]);
+
+  useEffect(() => {
+    if (!isOpen || cooldownRemainingSec <= 0) return;
+    const tid = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(tid);
+  }, [isOpen, cooldownRemainingSec]);
+
+  const openFreeCoinsRewardedAd = useCallback(() => {
+    if (!canWatchRewarded) {
+      showToast('No rewarded video ad available right now');
+      return;
+    }
+    const fresh = readRewardedAdQuota();
+    setRewardedQuota(fresh);
+    if (fresh.count >= REWARDED_AD_DAILY_MAX) {
+      showToast(`Daily limit reached (${REWARDED_AD_DAILY_MAX}/${REWARDED_AD_DAILY_MAX}). Come back tomorrow!`);
+      return;
+    }
+    const cd = Math.ceil((fresh.lastAt + REWARDED_AD_COOLDOWN_MS - Date.now()) / 1000);
+    if (cd > 0) {
+      showToast(`Please wait ${cd}s before watching the next free coin ad`);
+      return;
+    }
+    setRewardedModalState({
+      open: true,
+      rewardCoins: REWARDED_FREE_COINS,
+      titleLabel: `Watch Short Ad • +${REWARDED_FREE_COINS} Free Coins`,
+      isMatchDouble: false,
+    });
+  }, [canWatchRewarded, showToast]);
+
+  const openDoubleCoinsRewardedAd = useCallback(() => {
+    if (!canWatchRewarded || !lastMatchOffer || lastMatchOffer.doubled || lastMatchOffer.coinsEarned <= 0) return;
+    setRewardedModalState({
+      open: true,
+      rewardCoins: lastMatchOffer.coinsEarned,
+      titleLabel: `2x Match Coins • +${lastMatchOffer.coinsEarned} Bonus Coins`,
+      isMatchDouble: true,
+    });
+  }, [canWatchRewarded, lastMatchOffer]);
+
+  // Share adConfig + rewarded trigger bridge with PrimeXLobby (without modifying PrimeXEntry.tsx)
+  useEffect(() => {
+    if (!isOpen) return;
+    (window as any).__afpGameAdBridge = {
+      adConfig,
+      isPhoneDevice,
+      canWatchRewarded,
+      dailyRewardsLeft,
+      cooldownRemainingSec,
+    };
+    const onOpenRewarded = () => openFreeCoinsRewardedAd();
+    window.addEventListener('afp-open-rewarded-ad', onOpenRewarded);
+    return () => {
+      window.removeEventListener('afp-open-rewarded-ad', onOpenRewarded);
+    };
+  }, [isOpen, adConfig, isPhoneDevice, canWatchRewarded, dailyRewardsLeft, cooldownRemainingSec, openFreeCoinsRewardedAd]);
+
+  const handleRewardedAdClaim = useCallback(() => {
+    const coinsToAdd = rewardedModalState.rewardCoins;
+    const isDouble = rewardedModalState.isMatchDouble;
+    const nextProf = addArcadeCoinsLocal(coinsToAdd);
+    setProfile(nextProf);
+    if (isDouble) {
+      setLastMatchOffer((prev) => (prev ? { ...prev, doubled: true } : prev));
+    } else {
+      const fresh = readRewardedAdQuota();
+      const updatedQuota: RewardedAdQuota = {
+        date: getTodayIstDateString(),
+        count: fresh.count + 1,
+        lastAt: Date.now(),
+      };
+      writeRewardedAdQuota(updatedQuota);
+      setRewardedQuota(updatedQuota);
+      setNowTick(Date.now());
+    }
+    setRewardedModalState((s) => ({ ...s, open: false }));
+    triggerArcadeHaptic(30);
+    showToast(`+${coinsToAdd} Free Coins added to your balance!`);
+  }, [rewardedModalState, showToast]);
+
   const handleFinishMatch = useCallback(
     async (gameName: string, res: { won: boolean; score: number; quizGoodRun?: boolean }) => {
+      const prevCoins = loadArcadeProfile().coins;
       const { profile: updated, leveledUp } = await recordArcadeMatch({
         game: gameName,
         score: res.score,
         won: res.won,
         quizGoodRun: res.quizGoodRun,
       });
+      const coinsEarned = Math.max(20, updated.coins - prevCoins);
       setProfile(updated);
+      setLastMatchOffer({ gameName, coinsEarned, won: res.won, doubled: false });
       if (res.won) {
         recordQuizWinGamification();
-        showToast(leveledUp ? `Level Up! Lv.${updated.level} • Victory!` : `Victory! +Coins, +Gems & XP`);
+        showToast(leveledUp ? `Level Up! Lv.${updated.level} • Victory!` : `Victory! +${coinsEarned} Coins, +Gems & XP`);
       } else {
-        showToast(`Match recorded! +XP & Coins earned`);
+        showToast(`Match recorded! +${coinsEarned} Coins & XP earned`);
       }
     },
     [showToast]
@@ -416,6 +1061,14 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
             }}
           />
         </Suspense>
+        <RewardedVideoAdModal
+          open={rewardedModalState.open}
+          adConfig={adConfig}
+          rewardCoins={rewardedModalState.rewardCoins}
+          titleLabel={rewardedModalState.titleLabel}
+          onClose={() => setRewardedModalState((s) => ({ ...s, open: false }))}
+          onClaimReward={handleRewardedAdClaim}
+        />
       </div>
     );
   }
@@ -487,6 +1140,28 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {canWatchRewarded && (
+            <button
+              type="button"
+              onClick={openFreeCoinsRewardedAd}
+              disabled={dailyRewardsLeft <= 0 || cooldownRemainingSec > 0}
+              className={`px-3 py-1.5 rounded-xl text-[10px] font-black inline-flex items-center gap-1.5 border transition-all ${
+                dailyRewardsLeft <= 0 || cooldownRemainingSec > 0
+                  ? 'bg-white/5 text-zinc-400 border-white/10 cursor-not-allowed'
+                  : 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-black border-emerald-200 hover:brightness-110 cursor-pointer shadow-[0_0_14px_rgba(52,211,153,0.3)]'
+              }`}
+              title={`Watch 1 short ad to earn +${REWARDED_FREE_COINS} Coins (${dailyRewardsLeft}/${REWARDED_AD_DAILY_MAX} left today)`}
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>
+                {dailyRewardsLeft <= 0
+                  ? '5/5 Today'
+                  : cooldownRemainingSec > 0
+                  ? `${cooldownRemainingSec}s`
+                  : `+${REWARDED_FREE_COINS} Free Coins`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -548,6 +1223,38 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
           <div className="px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center gap-2">
             <Sparkles className="w-4 h-4 shrink-0" />
             <span>{toast}</span>
+          </div>
+        )}
+
+        {/* Post-Match Result / Victory Banner: Watch Ad for 2x Coins */}
+        {lastMatchOffer && !lastMatchOffer.doubled && canWatchRewarded && (
+          <div className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500/18 via-orange-500/12 to-cyan-500/15 border border-amber-400/40 flex flex-wrap items-center justify-between gap-2.5 shadow-lg">
+            <div className="min-w-0">
+              <div className="text-xs font-black text-amber-300">
+                {lastMatchOffer.won ? '🏆 Victory Bonus Available!' : '⚡ Match Complete Bonus'}
+              </div>
+              <div className="text-[11px] font-bold text-zinc-200 truncate">
+                {lastMatchOffer.gameName} • Earned +{lastMatchOffer.coinsEarned} Coins
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={openDoubleCoinsRewardedAd}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:brightness-110 text-black text-[11px] font-black shadow cursor-pointer"
+              >
+                <Film className="w-3.5 h-3.5" />
+                <span>Watch Ad for 2x Coins (+{lastMatchOffer.coinsEarned})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastMatchOffer(null)}
+                aria-label="Dismiss match bonus"
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-300 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -791,6 +1498,18 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 );
               })}
             </div>
+
+            {adConfig && (
+              <div className="pt-2">
+                <AdBannerSlot
+                  slot="home"
+                  adConfig={adConfig}
+                  isPhoneDevice={isPhoneDevice}
+                  paused={isPlayingActiveGame}
+                  compact
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -854,6 +1573,8 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 mode={ludoMode}
                 onFinish={(r) => handleFinishMatch(`AsiaFlix Prime Ludo (${ludoMode})`, r)}
                 onToast={showToast}
+                adConfig={adConfig}
+                isPhoneDevice={isPhoneDevice}
               />
             )}
             {offlineGame === 'nitro' && (
@@ -862,6 +1583,8 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 onProfileChange={setProfile}
                 onFinish={(r) => handleFinishMatch('AsiaFlix Prime Nitro', r)}
                 onToast={showToast}
+                adConfig={adConfig}
+                isPhoneDevice={isPhoneDevice}
               />
             )}
             {offlineGame === 'strike' && (
@@ -869,6 +1592,8 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 twoPlayerLocal={strikeTwoPlayer}
                 skinPrimary={activeSkin.primary}
                 onFinish={(r) => handleFinishMatch('AsiaFlix Prime Strike', r)}
+                adConfig={adConfig}
+                isPhoneDevice={isPhoneDevice}
               />
             )}
             {offlineGame === 'trivia' && (
@@ -918,6 +1643,23 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                     >
                       <RotateCcw className="w-4 h-4" /> Play Again
                     </button>
+                    {lastMatchOffer && !lastMatchOffer.doubled && canWatchRewarded && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={openDoubleCoinsRewardedAd}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-black text-xs font-black cursor-pointer"
+                        >
+                          <Film className="w-3.5 h-3.5" />
+                          <span>Watch Ad for 2x Coins</span>
+                        </button>
+                      </div>
+                    )}
+                    {adConfig && (
+                      <div className="pt-2">
+                        <AdBannerSlot slot="home" adConfig={adConfig} isPhoneDevice={isPhoneDevice} compact />
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1200,7 +1942,29 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
             )}
           </div>
         )}
+
+        {/* Non-Intrusive Bottom Banner for Online Lobby Directory (never shown during active gameplay) */}
+        {section === 'online' && !activeRoomCode && adConfig && (
+          <div className="pt-2">
+            <AdBannerSlot
+              slot="home"
+              adConfig={adConfig}
+              isPhoneDevice={isPhoneDevice}
+              paused={isPlayingActiveGame}
+              compact
+            />
+          </div>
+        )}
       </main>
+
+      <RewardedVideoAdModal
+        open={rewardedModalState.open}
+        adConfig={adConfig}
+        rewardCoins={rewardedModalState.rewardCoins}
+        titleLabel={rewardedModalState.titleLabel}
+        onClose={() => setRewardedModalState((s) => ({ ...s, open: false }))}
+        onClaimReward={handleRewardedAdClaim}
+      />
     </div>
   );
 };

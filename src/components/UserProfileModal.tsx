@@ -79,6 +79,7 @@ import {
   deleteOfflineDownload,
   formatBytesReadable,
   formatTimeSeconds,
+  APP_STORAGE_MAX_MB,
   getActiveOfflineTransfers,
   getAppStorageBreakdown,
   getAutoSkipIntroPref,
@@ -128,7 +129,14 @@ import {
   getScreenTimeChartData,
   getScreenTimeStatus,
 } from '../services/screenTimeService';
-import { supabase, ADMIN_EMAIL, ADMIN_EMAILS, isOwnerAdminEmail } from '../lib/supabase';
+import {
+  supabase,
+  ADMIN_EMAIL,
+  ADMIN_EMAILS,
+  isOwnerAdminEmail,
+  mirrorAuthVaultKey,
+  removeAuthVaultKey,
+} from '../lib/supabase';
 import {
   loginWithSupabaseAuth,
   signOutFromSupabase,
@@ -413,6 +421,7 @@ export function saveVipProfile(profile: VipProfile): void {
         nativeBridge.flushSessionStorage();
       }
     } catch {}
+    void mirrorAuthVaultKey(VIP_PROFILE_STORAGE_KEY, serialized);
     if (safeProfile.contact) {
       const regRaw = localStorage.getItem(VIP_ACCOUNTS_REGISTRY_KEY);
       const reg = regRaw ? (JSON.parse(regRaw) as Record<string, VipProfile>) : {};
@@ -428,19 +437,23 @@ export function saveVipProfile(profile: VipProfile): void {
   }
 }
 
-export function clearVipProfile(): void {
+export function clearVipProfile(options?: { clearPersistentBackup?: boolean }): void {
   if (typeof window === 'undefined') return;
+  const clearBackup = options?.clearPersistentBackup !== false;
   try {
     try {
       localStorage.removeItem(VIP_PROFILE_STORAGE_KEY);
     } catch {}
-    try {
-      const nativeBridge = (window as any).AsiaFlixNative;
-      delete (window as any).__ASIAFLIX_NATIVE_PROFILE__;
-      if (typeof nativeBridge?.clearPersistentProfile === 'function') {
-        nativeBridge.clearPersistentProfile();
-      }
-    } catch {}
+    if (clearBackup) {
+      try {
+        const nativeBridge = (window as any).AsiaFlixNative;
+        delete (window as any).__ASIAFLIX_NATIVE_PROFILE__;
+        if (typeof nativeBridge?.clearPersistentProfile === 'function') {
+          nativeBridge.clearPersistentProfile();
+        }
+      } catch {}
+      void removeAuthVaultKey(VIP_PROFILE_STORAGE_KEY);
+    }
     window.dispatchEvent(new CustomEvent(VIP_PROFILE_UPDATED_EVENT, { detail: null }));
   } catch {
     // ignore
@@ -2051,7 +2064,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const handleSignOutClick = () => {
     void signOutFromSupabase();
-    clearVipProfile();
+    clearVipProfile({ clearPersistentBackup: true });
     onSignOut?.();
     setSubView('main');
   };
@@ -3605,7 +3618,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </span>
               </button>
 
-              {/* SECTION 3B: REALISTIC 30 GB APP STORAGE & NETWORK DATA MONITOR */}
+              {/* SECTION 3B: REALISTIC 1 TB (1024 GB) APP STORAGE & NETWORK DATA MONITOR */}
               <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/15 shadow-lg space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -3623,12 +3636,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         <h3 className="text-sm font-black text-white">App Storage</h3>
                         {storageBreakdown.isNearLimit && (
                           <span className="px-2 py-0.5 rounded-full bg-red-500/20 border border-red-400/50 text-red-300 text-[10px] font-black">
-                            Near 30 GB Limit
+                            Near 1 TB Limit
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] font-bold text-zinc-300 tabular-nums">
-                        {storageBreakdown.usedGB.toFixed(2)} GB / 30.00 GB Used ({storageBreakdown.usedPercent}%)
+                        {storageBreakdown.usedGB >= 1024
+                          ? `${(storageBreakdown.usedGB / 1024).toFixed(2)} TB`
+                          : `${storageBreakdown.usedGB.toFixed(2)} GB`}{' '}
+                        / 1.00 TB Used ({storageBreakdown.usedPercent}%)
                       </p>
                     </div>
                   </div>
@@ -3651,21 +3667,21 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <div className="h-2.5 w-full rounded-full bg-slate-900 border border-white/10 overflow-hidden flex">
                   <div
                     style={{
-                      width: `${Math.min(100, (storageBreakdown.downloadsMB / 30720) * 100)}%`,
+                      width: `${Math.min(100, (storageBreakdown.downloadsMB / APP_STORAGE_MAX_MB) * 100)}%`,
                     }}
                     className="h-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] transition-all duration-300"
                     title="Offline Video Downloads"
                   />
                   <div
                     style={{
-                      width: `${Math.min(100, (storageBreakdown.streamCacheMB / 30720) * 100)}%`,
+                      width: `${Math.min(100, (storageBreakdown.streamCacheMB / APP_STORAGE_MAX_MB) * 100)}%`,
                     }}
                     className="h-full bg-[#ff7a00] transition-all duration-300"
                     title="Stream Cache & Network Data"
                   />
                   <div
                     style={{
-                      width: `${Math.min(100, (storageBreakdown.audioVaultMB / 30720) * 100)}%`,
+                      width: `${Math.min(100, (storageBreakdown.audioVaultMB / APP_STORAGE_MAX_MB) * 100)}%`,
                     }}
                     className="h-full bg-emerald-400 transition-all duration-300"
                     title="Fan-Dub Audio Cache"
@@ -3676,7 +3692,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10.5px] text-zinc-300 tabular-nums">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-[#ff1e56] shrink-0" />
-                    <span className="truncate">Downloads: {(storageBreakdown.downloadsMB / 1024).toFixed(2)} GB</span>
+                    <span className="truncate">
+                      Downloads:{' '}
+                      {storageBreakdown.downloadsMB / 1024 >= 1024
+                        ? `${(storageBreakdown.downloadsMB / (1024 * 1024)).toFixed(2)} TB`
+                        : `${(storageBreakdown.downloadsMB / 1024).toFixed(2)} GB`}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-[#ff7a00] shrink-0" />
@@ -3688,7 +3709,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </div>
                   <div className="flex items-center gap-1.5 justify-end font-bold text-zinc-200">
                     <span className="w-2 h-2 rounded-full bg-slate-600 shrink-0" />
-                    <span>Free: {storageBreakdown.freeGB.toFixed(2)} GB</span>
+                    <span>
+                      Free:{' '}
+                      {storageBreakdown.freeGB >= 1024
+                        ? `${(storageBreakdown.freeGB / 1024).toFixed(2)} TB`
+                        : `${storageBreakdown.freeGB.toFixed(2)} GB`}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -3788,7 +3814,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                             </span>
                           </div>
                           <p className="text-[11px] text-zinc-400">
-                            Resets all 30.00 GB app storage (Offline Downloads, Fan-Dub audio, and stream cache).
+                            Resets all 1.00 TB app storage (Offline Downloads, Fan-Dub audio, and stream cache).
                           </p>
                         </button>
                       </div>

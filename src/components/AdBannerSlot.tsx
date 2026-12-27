@@ -6,6 +6,8 @@ interface AdBannerSlotProps {
   slot: 'home' | 'modal' | 'footer' | 'mid_1' | 'mid_2';
   adConfig: AdConfig;
   isPhoneDevice?: boolean;
+  paused?: boolean;
+  compact?: boolean;
 }
 
 function sanitizeHttpUrl(rawUrl?: string): string | null {
@@ -25,13 +27,20 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   slot,
   adConfig,
   isPhoneDevice = false,
+  paused = false,
+  compact = false,
 }) => {
+  const sectionRef = useRef<HTMLElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const nativeIframeRef = useRef<HTMLIFrameElement>(null);
   const nativeContainerRef = useRef<HTMLDivElement>(null);
   const [adUnavailable, setAdUnavailable] = useState(false);
   const [hasPopulatedAd, setHasPopulatedAd] = useState(false);
   const [isBannerClosed, setIsBannerClosed] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [isInViewport, setIsInViewport] = useState(false);
+  const lastLoadAtRef = useRef<number>(Date.now());
+  const refreshCountRef = useRef<number>(0);
 
   const isSlotVisible = useMemo(() => {
     if (isBannerClosed) return false;
@@ -258,6 +267,9 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
   useEffect(() => {
     setAdUnavailable(false);
     setHasPopulatedAd(false);
+    lastLoadAtRef.current = Date.now();
+    refreshCountRef.current = 0;
+    setRefreshNonce(0);
   }, [
     slot,
     adConfig?.enabled,
@@ -269,6 +281,63 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     adConfig?.customNativeHtml,
   ]);
 
+  // Track whether this banner slot is actively visible in the viewport for policy-safe refresh
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsInViewport(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        setIsInViewport(Boolean(entry && entry.isIntersecting && entry.intersectionRatio >= 0.25));
+      },
+      { threshold: [0, 0.25, 0.5] }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [isSlotVisible, hasPopulatedAd]);
+
+  // Safe Active Viewable Auto-Refresh:
+  // Only refreshes when tab is visible, banner is in viewport, >= 80s elapsed, max 6 refreshes/session,
+  // and paused completely whenever video player or fullscreen game is active.
+  useEffect(() => {
+    if (!isSlotVisible || adUnavailable || isBannerClosed || paused) return;
+
+    const ACTIVE_REFRESH_MS = 80_000;
+    const MAX_SESSION_REFRESHES = 6;
+
+    const checkAndRefresh = () => {
+      if (refreshCountRef.current >= MAX_SESSION_REFRESHES) return;
+      if (document.visibilityState !== 'visible') return;
+      if (!isInViewport) return;
+      if (
+        document.documentElement.dataset.afpPlayerActive === 'true' ||
+        document.documentElement.dataset.afpGameFullscreen === 'true'
+      ) {
+        return;
+      }
+      if (Date.now() - lastLoadAtRef.current >= ACTIVE_REFRESH_MS) {
+        refreshCountRef.current += 1;
+        lastLoadAtRef.current = Date.now();
+        setRefreshNonce((n) => n + 1);
+      }
+    };
+
+    const intervalId = window.setInterval(checkAndRefresh, 10_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkAndRefresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isSlotVisible, adUnavailable, isBannerClosed, paused, isInViewport]);
+
   // Execute 728x90 Leaderboard inside iframe via contentWindow.document.write (preserves real site origin)
   useEffect(() => {
     if (!isSlotVisible || adUnavailable || !isLeaderboardBannerSlot) return;
@@ -277,10 +346,11 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     const doc = iframe?.contentWindow?.document;
     if (!doc) return;
 
+    lastLoadAtRef.current = Date.now();
     doc.open();
     doc.write(adHtmlString);
     doc.close();
-  }, [isSlotVisible, adUnavailable, isLeaderboardBannerSlot, adHtmlString]);
+  }, [isSlotVisible, adUnavailable, isLeaderboardBannerSlot, adHtmlString, refreshNonce]);
 
   // Execute Footer NativeBanner (with document.write iframe fallback if custom HTML uses document.write)
   useEffect(() => {
@@ -342,6 +412,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
     customNativeHtmlString,
     safeNativeScriptSrc,
     safeNativeContainerId,
+    refreshNonce,
   ]);
 
   // Auto-hide empty/adblocked boxes: stay collapsed until real ad DOM populates, collapse permanently after 4.2s if empty
@@ -412,18 +483,20 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
 
   const wrapperClass = !hasPopulatedAd
     ? 'h-0 overflow-hidden m-0 p-0 border-0 opacity-0 pointer-events-none'
+    : compact
+    ? 'w-full my-1.5'
     : slot === 'modal'
     ? 'w-full my-3'
     : 'max-w-[1600px] mx-auto my-3 sm:my-5 px-2.5 sm:px-6 lg:px-8 w-full';
 
   return (
-    <section className={wrapperClass} aria-label={`Sponsored ${slot} slot`}>
+    <section ref={sectionRef} className={wrapperClass} aria-label={`Sponsored ${slot} slot`}>
       {slot === 'footer' && <style>{nativeGridCustomCss}</style>}
 
       {/* Multi-layered Glowing Gradient Border */}
       <div className="p-[1.5px] rounded-2xl bg-gradient-to-r from-[#e50914] via-[#a855f7] to-[#f59e0b] shadow-[0_0_35px_rgba(229,9,20,0.22)]">
         {/* Inner Dark Velvet Glass Container */}
-        <div className="bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] p-2 sm:p-4 relative overflow-hidden">
+        <div className={`bg-[#0b0c14]/95 backdrop-blur-xl rounded-[15px] relative overflow-hidden ${compact ? 'p-1.5 sm:p-2' : 'p-2 sm:p-4'}`}>
           {/* Subtle Animated Radial Neon Glow Orbs in Corners */}
           <div className="pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full bg-radial from-[#e50914]/25 via-[#a855f7]/10 to-transparent blur-2xl animate-pulse" />
           <div className="pointer-events-none absolute -bottom-16 -right-16 w-52 h-52 rounded-full bg-radial from-[#f59e0b]/25 via-[#a855f7]/15 to-transparent blur-2xl animate-pulse" />
@@ -483,7 +556,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
                 } min-w-0 overflow-hidden rounded-xl bg-black/40 border border-white/[0.07] shadow-inner flex items-center justify-center px-0 sm:px-2`}
               >
                 <iframe
-                  key={`${slot}-${safeBannerKey}-${safeAdDomain}-${adConfig.customBannerHtml ? 'custom' : 'default'}`}
+                  key={`${slot}-${safeBannerKey}-${safeAdDomain}-${adConfig.customBannerHtml ? 'custom' : 'default'}-${refreshNonce}`}
                   ref={iframeRef}
                   title={`ad-${slot}`}
                   scrolling="no"
@@ -515,7 +588,7 @@ export const AdBannerSlot: React.FC<AdBannerSlotProps> = ({
             <div className={`relative z-10 w-full flex items-center justify-center overflow-visible ${isPhoneDevice ? 'max-w-[300px] mx-auto' : 'max-w-[300px] sm:max-w-none mx-auto'}`}>
               {customNativeUsesDocWrite ? (
                 <iframe
-                  key={`footer-native-iframe-${safeNativeContainerId}`}
+                  key={`footer-native-iframe-${safeNativeContainerId}-${refreshNonce}`}
                   ref={nativeIframeRef}
                   title={`ad-${slot}`}
                   scrolling="no"

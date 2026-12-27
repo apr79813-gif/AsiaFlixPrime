@@ -3138,10 +3138,34 @@ function refreshQueuedPositions(): void {
   });
 }
 
-function broadcastActiveOfflineTransfers(): void {
+let lastOfflineBroadcastAt = 0;
+let offlineBroadcastTimer: number | null = null;
+
+function flushOfflineTransfersBroadcast(): void {
   if (typeof window === 'undefined') return;
+  lastOfflineBroadcastAt = Date.now();
   const list = Array.from(activeOfflineTransfers.values()).map((v) => v.state);
   window.dispatchEvent(new CustomEvent(OFFLINE_ACTIVE_PROGRESS_EVENT, { detail: list }));
+}
+
+function broadcastActiveOfflineTransfers(immediate = false): void {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  const elapsed = now - lastOfflineBroadcastAt;
+  if (immediate || elapsed >= 250) {
+    if (offlineBroadcastTimer !== null) {
+      window.clearTimeout(offlineBroadcastTimer);
+      offlineBroadcastTimer = null;
+    }
+    flushOfflineTransfersBroadcast();
+    return;
+  }
+  if (offlineBroadcastTimer === null) {
+    offlineBroadcastTimer = window.setTimeout(() => {
+      offlineBroadcastTimer = null;
+      flushOfflineTransfersBroadcast();
+    }, Math.max(20, 250 - elapsed));
+  }
 }
 
 export function getActiveOfflineTransfers(): OfflineDownloadProgressState[] {
@@ -3155,7 +3179,7 @@ export function cancelOfflineTransfer(key: string): void {
     removed.resolve({ ok: false, error: 'Download cancelled' });
     activeOfflineTransfers.delete(key);
     refreshQueuedPositions();
-    broadcastActiveOfflineTransfers();
+    broadcastActiveOfflineTransfers(true);
     return;
   }
   const entry = activeOfflineTransfers.get(key);
@@ -3166,7 +3190,7 @@ export function cancelOfflineTransfer(key: string): void {
     } catch {}
     activeOfflineTransfers.delete(key);
     refreshQueuedPositions();
-    broadcastActiveOfflineTransfers();
+    broadcastActiveOfflineTransfers(true);
   }
 }
 
@@ -3419,12 +3443,30 @@ export async function clearAllOfflineDownloads(): Promise<OfflineVaultItem[]> {
 }
 
 // =========================================================================
-// 1B. REALISTIC 30 GB APP STORAGE & NETWORK DATA TRACKER
+// 1B. REALISTIC 1 TB (1024 GB) APP STORAGE & NETWORK DATA TRACKER
 // =========================================================================
 
 export const APP_STORAGE_KEY = 'asiaflix_user_storage_v1';
 export const APP_STORAGE_UPDATED_EVENT = 'asiaflix-app-storage-updated';
-export const APP_STORAGE_MAX_MB = 30720; // 30.00 GB limit (30 * 1024 MB)
+export const APP_STORAGE_MAX_MB = 1048576; // 1.00 TB limit (1024 * 1024 MB)
+
+let persistentStorageRequested = false;
+export function requestPersistentAppStorageSilently(): void {
+  if (persistentStorageRequested || typeof navigator === 'undefined') return;
+  persistentStorageRequested = true;
+  try {
+    const persistFn = (navigator.storage as StorageManager | undefined)?.persist;
+    if (typeof persistFn === 'function') {
+      void persistFn.call(navigator.storage).catch(() => {});
+    }
+  } catch {
+    // ignore unsupported browsers
+  }
+}
+
+if (typeof window !== 'undefined') {
+  requestPersistentAppStorageSilently();
+}
 
 export interface AppStorageUsageRecord {
   streamCacheMB: number;
@@ -3441,7 +3483,7 @@ export interface AppStorageBreakdown {
   freeGB: number;
   maxGB: number;
   usedPercent: number;
-  isNearLimit: boolean; // >= 27 GB (>= 90%)
+  isNearLimit: boolean; // >= 921.6 GB (>= 90% of 1 TB)
 }
 
 function readAppStorageUsageRecord(): AppStorageUsageRecord {
@@ -3502,7 +3544,7 @@ export function getAppStorageBreakdown(offlineItems?: OfflineVaultItem[]): AppSt
   const rec = readAppStorageUsageRecord();
   const rawUsedMB = downloadsMB + rec.streamCacheMB + rec.audioVaultMB;
   const usedMB = Math.min(APP_STORAGE_MAX_MB, Math.max(0, rawUsedMB));
-  const maxGB = 30.0;
+  const maxGB = 1024.0;
   const usedGB = usedMB / 1024;
   const freeGB = Math.max(0, maxGB - usedGB);
   const usedPercent = Math.min(100, Math.round((usedMB / APP_STORAGE_MAX_MB) * 100));
@@ -3515,7 +3557,7 @@ export function getAppStorageBreakdown(offlineItems?: OfflineVaultItem[]): AppSt
     freeGB,
     maxGB,
     usedPercent,
-    isNearLimit: usedGB >= 27.0,
+    isNearLimit: usedGB >= 921.6,
   };
 }
 
@@ -3749,6 +3791,7 @@ async function executeOfflineEpisodeDownload(
   };
 
   try {
+    requestPersistentAppStorageSilently();
     pushState({ pct: 1, status: 'downloading' });
     // Upfront quota check to avoid hanging at 90%+ when phone storage is full
     if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
@@ -3758,7 +3801,7 @@ async function executeOfflineEpisodeDownload(
         const usage = typeof est.usage === 'number' ? est.usage : 0;
         if (quota > 0 && quota - usage < 50 * 1024 * 1024) {
           activeOfflineTransfers.delete(key);
-          broadcastActiveOfflineTransfers();
+          broadcastActiveOfflineTransfers(true);
           return {
             ok: false,
             error: 'Low device storage space (less than 50 MB available). Clear old downloads or cache and try again.',
@@ -3947,38 +3990,58 @@ async function executeOfflineEpisodeDownload(
       throw lastErr instanceof Error ? lastErr : new Error('Failed to fetch stream');
     };
 
-    // Resolve fastest responsive URL (direct vs download proxy) + check Byte-Range support for parallel chunking
+    // Race direct vs download proxy probe cleanly (fast 3s timeout) + check Byte-Range support for parallel chunking
     let bestVideoEndpoint = cacheSafeVideoUrl;
     let totalBytesKnown = 0;
     let supportsParallelRanges = false;
     let detectedContentType = 'video/mp4';
 
-    for (const candidate of Array.from(new Set([cacheSafeVideoUrl, downloadProxyUrl]))) {
-      if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+    const probeCandidates = Array.from(new Set([cacheSafeVideoUrl, downloadProxyUrl])).filter(Boolean);
+    const probeControllers: AbortController[] = [];
+    const runProbe = async (candidate: string) => {
+      const pCtrl = new AbortController();
+      probeControllers.push(pCtrl);
+      const onOuterAbort = () => pCtrl.abort();
+      controller.signal.addEventListener('abort', onOuterAbort, { once: true });
+      const timeoutId = window.setTimeout(() => pCtrl.abort(), 3000);
       try {
         const probeRes = await fetch(candidate, {
           headers: { Range: 'bytes=0-0' },
-          signal: controller.signal,
+          signal: pCtrl.signal,
         });
-        if (probeRes.status === 206 || probeRes.ok) {
-          bestVideoEndpoint = candidate;
-          detectedContentType = probeRes.headers.get('content-type') || detectedContentType;
-          const cr = probeRes.headers.get('content-range') || '';
-          const totalMatch = cr.match(/\/(\d+)$/);
-          if (totalMatch?.[1]) {
-            totalBytesKnown = Number(totalMatch[1]) || 0;
-            supportsParallelRanges = probeRes.status === 206 && totalBytesKnown > 4 * 1024 * 1024;
-          } else {
-            totalBytesKnown = Number(probeRes.headers.get('content-length') || 0);
-          }
-          try {
-            await probeRes.body?.cancel();
-          } catch {}
-          break;
+        if (!(probeRes.status === 206 || probeRes.ok)) {
+          throw new Error(`Probe HTTP ${probeRes.status}`);
         }
-      } catch (err) {
-        if (controller.signal.aborted) throw err;
+        const ct = probeRes.headers.get('content-type') || 'video/mp4';
+        const cr = probeRes.headers.get('content-range') || '';
+        const totalMatch = cr.match(/\/(\d+)$/);
+        const known = totalMatch?.[1]
+          ? Number(totalMatch[1]) || 0
+          : Number(probeRes.headers.get('content-length') || 0);
+        const parallelOk = probeRes.status === 206 && known > 4 * 1024 * 1024;
+        try {
+          await probeRes.body?.cancel();
+        } catch {}
+        return { candidate, ct, known, parallelOk };
+      } finally {
+        window.clearTimeout(timeoutId);
+        controller.signal.removeEventListener('abort', onOuterAbort);
       }
+    };
+
+    try {
+      const winner = await Promise.any(probeCandidates.map((c) => runProbe(c)));
+      bestVideoEndpoint = winner.candidate;
+      detectedContentType = winner.ct;
+      totalBytesKnown = winner.known;
+      supportsParallelRanges = winner.parallelOk;
+      probeControllers.forEach((p) => {
+        try {
+          p.abort();
+        } catch {}
+      });
+    } catch {
+      if (controller.signal.aborted) throw new Error('Download paused/cancelled');
     }
 
     let finalSizeBytes = 0;
@@ -4000,10 +4063,10 @@ async function executeOfflineEpisodeDownload(
         lastSpeedBps = Math.max(1024, Math.round(windowBytes / windowElapsedSec));
         windowBytes = 0;
         windowStartMs = now;
-      } else if (now - lastPushAt >= 120 && totalReceived > 0 && lastSpeedBps <= 0) {
+      } else if (now - lastPushAt >= 200 && totalReceived > 0 && lastSpeedBps <= 0) {
         lastSpeedBps = Math.round(totalReceived / Math.max(0.25, (now - windowStartMs) / 1000));
       }
-      if (force || now - lastPushAt >= 140) {
+      if (force || now - lastPushAt >= 250) {
         lastPushAt = now;
         const pct =
           knownTotal > 0
@@ -4026,50 +4089,107 @@ async function executeOfflineEpisodeDownload(
     const isMobileClientCheck =
       typeof window !== 'undefined' &&
       (window.innerWidth < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
-    const useSequentialForLargeMobile = isMobileClientCheck && totalBytesKnown > 150 * 1024 * 1024;
 
-    if (supportsParallelRanges && totalBytesKnown > 4 * 1024 * 1024 && !useSequentialForLargeMobile) {
+    if (supportsParallelRanges && totalBytesKnown > 4 * 1024 * 1024) {
       try {
-        const partCount = 4;
-        const partSize = Math.ceil(totalBytesKnown / partCount);
-        const ranges = Array.from({ length: partCount }, (_, idx) => {
-          const start = idx * partSize;
-          const end = Math.min(totalBytesKnown - 1, (idx + 1) * partSize - 1);
-          return { idx, start, end };
-        }).filter((r) => r.start <= r.end);
+        const netConn = (typeof navigator !== 'undefined' ? (navigator as any).connection : undefined) as
+          | { downlink?: number; effectiveType?: string; saveData?: boolean }
+          | undefined;
+        const isSaveData = Boolean(netConn?.saveData);
+        const effType = String(netConn?.effectiveType || '').toLowerCase();
+        const downlink = Number(netConn?.downlink || 0);
+        const workerCount =
+          isSaveData || effType === '3g' || effType === '2g' || effType === 'slow-2g'
+            ? 2
+            : downlink >= 8 || !isMobileClientCheck
+            ? 6
+            : 4;
+
+        // Sliding 4 MB chunk queue: converts each completed slice to a Blob and drops raw Uint8Arrays immediately
+        const CHUNK_SIZE = 4 * 1024 * 1024;
+        const ranges: Array<{ idx: number; start: number; end: number }> = [];
+        for (let start = 0, idx = 0; start < totalBytesKnown; start += CHUNK_SIZE, idx += 1) {
+          ranges.push({
+            idx,
+            start,
+            end: Math.min(totalBytesKnown - 1, start + CHUNK_SIZE - 1),
+          });
+        }
 
         const partResults = new Array<Blob>(ranges.length);
-        await Promise.all(
-          ranges.map(async (r) => {
-            const resp = await fetch(bestVideoEndpoint, {
-              headers: { Range: `bytes=${r.start}-${r.end}` },
-              signal: controller.signal,
-            });
-            if (!resp.ok && resp.status !== 206) {
-              throw new Error(`Chunk ${r.idx} HTTP ${resp.status}`);
-            }
-            if (resp.body && typeof resp.body.getReader === 'function') {
-              const reader = resp.body.getReader();
-              const subChunks: Uint8Array[] = [];
-              while (true) {
-                if (controller.signal.aborted) throw new Error('Download paused/cancelled');
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (value && value.byteLength > 0) {
-                  subChunks.push(value);
-                  recordProgressSample(value.byteLength, totalBytesKnown);
-                }
+        let nextRangeIndex = 0;
+
+        const fetchChunkWithRetry = async (r: { idx: number; start: number; end: number }): Promise<Blob> => {
+          let lastChunkErr: unknown;
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+            try {
+              const resp = await fetch(bestVideoEndpoint, {
+                headers: { Range: `bytes=${r.start}-${r.end}` },
+                signal: controller.signal,
+              });
+              if (!resp.ok && resp.status !== 206) {
+                throw new Error(`Chunk ${r.idx} HTTP ${resp.status}`);
               }
-              partResults[r.idx] = new Blob(subChunks as BlobPart[], { type: detectedContentType });
-            } else {
-              const b = await resp.blob();
-              recordProgressSample(b.size, totalBytesKnown, true);
-              partResults[r.idx] = b;
+              if (resp.body && typeof resp.body.getReader === 'function') {
+                const reader = resp.body.getReader();
+                const subChunks: Uint8Array[] = [];
+                let chunkReceived = 0;
+                try {
+                  while (true) {
+                    if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (value && value.byteLength > 0) {
+                      subChunks.push(value);
+                      chunkReceived += value.byteLength;
+                      recordProgressSample(value.byteLength, totalBytesKnown);
+                    }
+                  }
+                  const sliceBlob = new Blob(subChunks as BlobPart[], { type: detectedContentType });
+                  subChunks.length = 0;
+                  return sliceBlob;
+                } catch (readErr) {
+                  if (chunkReceived > 0) {
+                    totalReceived = Math.max(0, totalReceived - chunkReceived);
+                  }
+                  throw readErr;
+                }
+              } else {
+                const b = await resp.blob();
+                recordProgressSample(b.size, totalBytesKnown, false);
+                return b;
+              }
+            } catch (err) {
+              if (controller.signal.aborted) throw err;
+              lastChunkErr = err;
+            }
+          }
+          throw lastChunkErr instanceof Error ? lastChunkErr : new Error(`Chunk ${r.idx} failed`);
+        };
+
+        const activeWorkers = Math.min(workerCount, ranges.length);
+        await Promise.all(
+          Array.from({ length: activeWorkers }, async () => {
+            while (true) {
+              if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+              const myIdx = nextRangeIndex;
+              nextRangeIndex += 1;
+              if (myIdx >= ranges.length) break;
+              const rangeItem = ranges[myIdx];
+              partResults[rangeItem.idx] = await fetchChunkWithRetry(rangeItem);
             }
           })
         );
+
         parallelBlobs = partResults;
-        parallelSucceeded = parallelBlobs.length === ranges.length && totalReceived > 0;
+        parallelSucceeded =
+          parallelBlobs.length === ranges.length &&
+          parallelBlobs.every((b) => b instanceof Blob) &&
+          totalReceived > 0;
+        if (parallelSucceeded) {
+          recordProgressSample(0, totalBytesKnown, true);
+        }
       } catch (err) {
         if (controller.signal.aborted) throw err;
         parallelSucceeded = false;

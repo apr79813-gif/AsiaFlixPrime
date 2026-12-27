@@ -22,7 +22,10 @@ import {
   Trophy,
   Wifi,
   WifiOff,
+  Film,
 } from 'lucide-react';
+import { AdConfig } from '../../services/supabaseService';
+import { AdBannerSlot } from '../../components/AdBannerSlot';
 import { detectActiveFestival } from '../../services/festivalThemeService';
 import {
   ArcadeProfile,
@@ -83,6 +86,8 @@ interface PrimeXLobbyProps {
   onStartMatch: () => void;
   onExit: () => void;
   roomCode?: string | null;
+  adConfig?: AdConfig;
+  isPhoneDevice?: boolean;
 }
 
 type LobbyTab = 'HOME' | 'CHARACTERS' | 'VAULT' | 'PETS' | 'ARMORY' | 'EVENTS' | 'MISSIONS' | 'PROFILE';
@@ -110,7 +115,34 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
   onStartMatch,
   onExit,
   roomCode,
+  adConfig: adConfigProp,
+  isPhoneDevice: isPhoneDeviceProp,
 }) => {
+  const bridge =
+    typeof window !== 'undefined'
+      ? ((window as any).__afpGameAdBridge as
+          | {
+              adConfig?: AdConfig;
+              isPhoneDevice?: boolean;
+              canWatchRewarded?: boolean;
+              dailyRewardsLeft?: number;
+              cooldownRemainingSec?: number;
+            }
+          | undefined)
+      : undefined;
+  const effectiveAdConfig = adConfigProp ?? bridge?.adConfig;
+  const effectiveIsPhone = isPhoneDeviceProp ?? bridge?.isPhoneDevice ?? false;
+  const canWatchRewarded = Boolean(
+    bridge?.canWatchRewarded ??
+      (effectiveAdConfig?.enabled &&
+        effectiveAdConfig.showVideoAds !== false &&
+        ((effectiveAdConfig.vastTagUrl && /^https?:\/\//i.test(effectiveAdConfig.vastTagUrl.trim())) ||
+          (Array.isArray(effectiveAdConfig.videoAdUrls) &&
+            effectiveAdConfig.videoAdUrls.some((u) => /^https?:\/\//i.test((u || '').trim())))))
+  );
+  const rewardsLeft = bridge?.dailyRewardsLeft ?? 5;
+  const cooldownSec = bridge?.cooldownRemainingSec ?? 0;
+
   const stageRef = useRef<HTMLDivElement | null>(null);
   const yawRef = useRef(0.28);
   const targetYawRef = useRef(0.28);
@@ -520,8 +552,26 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
           </div>
         </div>
 
-        {/* Bold Metallic Top-Right Branding */}
+        {/* Bold Metallic Top-Right Branding + Optional Rewarded Free Coins */}
         <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+          {canWatchRewarded && (
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('afp-open-rewarded-ad'))}
+              disabled={rewardsLeft <= 0 || cooldownSec > 0}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-black inline-flex items-center gap-1 border cursor-pointer transition-all ${
+                rewardsLeft <= 0 || cooldownSec > 0
+                  ? 'bg-white/10 text-zinc-400 border-white/15 cursor-not-allowed'
+                  : 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-black border-emerald-200 hover:brightness-110 shadow-[0_0_12px_rgba(52,211,153,0.35)]'
+              }`}
+              title={`Watch short ad for +150 Free Coins (${rewardsLeft}/5 left today)`}
+            >
+              <Film className="w-3 h-3" />
+              <span>
+                {rewardsLeft <= 0 ? '5/5' : cooldownSec > 0 ? `${cooldownSec}s` : '+150 Free Coins'}
+              </span>
+            </button>
+          )}
           <div className="text-right hidden md:block">
             <div className="text-sm font-black tracking-widest bg-gradient-to-r from-white via-cyan-200 to-amber-300 bg-clip-text text-transparent">
               ASIAFLIX PRIMEX
@@ -1157,6 +1207,13 @@ export const PrimeXLobby: React.FC<PrimeXLobbyProps> = ({
         <span className="text-cyan-300">{equippedWeapon.name}</span>
         <span className="text-zinc-400 hidden sm:inline">Drag 360°</span>
       </div>
+
+      {/* Unobtrusive Compact Lobby Banner (desktop/tablet Lobby Home only — never covers 3D hero or START) */}
+      {tab === 'HOME' && effectiveAdConfig && !effectiveIsPhone && (
+        <div className="hidden lg:block absolute bottom-10 left-[128px] right-[230px] z-10 max-w-[740px] mx-auto pointer-events-auto">
+          <AdBannerSlot slot="home" adConfig={effectiveAdConfig} isPhoneDevice={effectiveIsPhone} compact />
+        </div>
+      )}
 
       <PrimeXSettingsModal
         open={settingsOpen}

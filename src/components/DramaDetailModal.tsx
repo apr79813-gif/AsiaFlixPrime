@@ -771,17 +771,50 @@ function parseVastTimeToSeconds(raw?: string | null): number {
   return 15;
 }
 
+function normalizeVastUrl(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const withProto = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  return /^https?:\/\//i.test(withProto) ? withProto : '';
+}
+
+function isPlayableVastMedia(url: string, type: string): boolean {
+  if (/javascript|ecmascript|flash|shockwave|vpaid/i.test(type)) return false;
+  if (/\.(js|mjs|swf|flv)(\?|$)/i.test(url)) return false;
+  return true;
+}
+
 async function fetchVastXmlWithProxy(tagUrl: string): Promise<string | null> {
-  const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(tagUrl)}`;
-  for (const endpoint of [proxyUrl, tagUrl]) {
+  const directUrl = normalizeVastUrl(tagUrl);
+  if (!directUrl) return null;
+  const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(directUrl)}`;
+  const attempts: Array<{ endpoint: string; init: RequestInit }> = [
+    {
+      endpoint: directUrl,
+      init: {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'no-store',
+      },
+    },
+    {
+      endpoint: proxyUrl,
+      init: {
+        method: 'GET',
+        cache: 'no-store',
+      },
+    },
+  ];
+  for (const attempt of attempts) {
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+    const timeoutId = window.setTimeout(() => controller.abort(), 6500);
     try {
-      const res = await fetch(endpoint, { signal: controller.signal });
+      const res = await fetch(attempt.endpoint, { ...attempt.init, signal: controller.signal });
       window.clearTimeout(timeoutId);
       if (res.ok) {
         const text = await res.text();
-        if (text && text.includes('<')) return text;
+        if (text && /<(?:MediaFile|VASTAdTagURI)\b/i.test(text)) return text;
       }
     } catch {
       window.clearTimeout(timeoutId);
@@ -795,10 +828,10 @@ async function resolveVideoMidRollCreative(
   breakIdx: number
 ): Promise<ResolvedVideoAdCreative | null> {
   if (!adConfig || !adConfig.enabled || adConfig.showVideoAds === false) return null;
-  const fallbackClickUrl = (adConfig.videoAdClickUrl || '').trim();
-  const vastUrl = (adConfig.vastTagUrl || '').trim();
+  const fallbackClickUrl = normalizeVastUrl(adConfig.videoAdClickUrl);
+  const vastUrl = normalizeVastUrl(adConfig.vastTagUrl);
 
-  if (vastUrl && /^https?:\/\//i.test(vastUrl) && typeof DOMParser !== 'undefined') {
+  if (vastUrl && typeof DOMParser !== 'undefined') {
     try {
       const trackingEvents: VastTrackingEvents = {
         impression: [],
@@ -812,8 +845,8 @@ async function resolveVideoMidRollCreative(
       let currentUrl = vastUrl;
       const visited = new Set<string>();
 
-      for (let hop = 0; hop < 3; hop++) {
-        if (!currentUrl || visited.has(currentUrl) || !/^https?:\/\//i.test(currentUrl)) break;
+      for (let hop = 0; hop < 5; hop++) {
+        if (!currentUrl || visited.has(currentUrl)) break;
         visited.add(currentUrl);
 
         const xmlText = await fetchVastXmlWithProxy(currentUrl);
@@ -822,16 +855,16 @@ async function resolveVideoMidRollCreative(
         const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
 
         for (const impEl of Array.from(doc.querySelectorAll('Impression'))) {
-          const impUrl = (impEl.textContent || '').trim();
-          if (/^https?:\/\//i.test(impUrl) && !trackingEvents.impression.includes(impUrl)) {
+          const impUrl = normalizeVastUrl(impEl.textContent);
+          if (impUrl && !trackingEvents.impression.includes(impUrl)) {
             trackingEvents.impression.push(impUrl);
           }
         }
 
         for (const trkEl of Array.from(doc.querySelectorAll('Tracking'))) {
           const evt = (trkEl.getAttribute('event') || '').trim();
-          const trkUrl = (trkEl.textContent || '').trim();
-          if (!/^https?:\/\//i.test(trkUrl)) continue;
+          const trkUrl = normalizeVastUrl(trkEl.textContent);
+          if (!trkUrl) continue;
           if (evt === 'start' && !trackingEvents.start.includes(trkUrl)) {
             trackingEvents.start.push(trkUrl);
           } else if (evt === 'firstQuartile' && !trackingEvents.firstQuartile.includes(trkUrl)) {
@@ -846,42 +879,43 @@ async function resolveVideoMidRollCreative(
         }
 
         for (const clkEl of Array.from(doc.querySelectorAll('VideoClicks > ClickTracking, ClickTracking'))) {
-          const clkUrl = (clkEl.textContent || '').trim();
-          if (/^https?:\/\//i.test(clkUrl) && !trackingEvents.clickTracking.includes(clkUrl)) {
+          const clkUrl = normalizeVastUrl(clkEl.textContent);
+          if (clkUrl && !trackingEvents.clickTracking.includes(clkUrl)) {
             trackingEvents.clickTracking.push(clkUrl);
           }
         }
 
         const mediaFiles = Array.from(doc.querySelectorAll('MediaFile'))
           .map((el) => ({
-            url: (el.textContent || '').trim(),
+            url: normalizeVastUrl(el.textContent),
             type: (el.getAttribute('type') || '').toLowerCase(),
           }))
-          .filter((m) => /^https?:\/\//i.test(m.url));
+          .filter((m) => m.url && isPlayableVastMedia(m.url, m.type));
 
         const preferredMedia =
-          mediaFiles.find((m) => /mp4|video\/mp4/i.test(m.type) || /\.mp4(\?|$)/i.test(m.url)) ||
+          mediaFiles.find((m) => /mp4|webm|video\/mp4|video\/webm/i.test(m.type) || /\.(mp4|webm)(\?|$)/i.test(m.url)) ||
           mediaFiles.find((m) => /mpegurl|m3u8/i.test(m.type) || /\.m3u8(\?|$)/i.test(m.url)) ||
+          mediaFiles.find((m) => m.type.startsWith('video/') || /\.(mov|m4v|ogv)(\?|$)/i.test(m.url)) ||
           mediaFiles[0];
 
         if (preferredMedia) {
           const clickThrough =
-            (doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent || '').trim() ||
+            normalizeVastUrl(doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent) ||
             fallbackClickUrl;
           const durationText = doc.querySelector('Linear > Duration, Duration')?.textContent;
           return {
             videoUrl: preferredMedia.url,
             isHls: /\.m3u8(\?|$)/i.test(preferredMedia.url) || /mpegurl/i.test(preferredMedia.type),
-            clickThroughUrl: /^https?:\/\//i.test(clickThrough) ? clickThrough : '',
+            clickThroughUrl: clickThrough,
             durationSec: parseVastTimeToSeconds(durationText),
             trackingEvents,
           };
         }
 
-        const wrapperUri = (
-          doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent || ''
-        ).trim();
-        if (wrapperUri && /^https?:\/\//i.test(wrapperUri)) {
+        const wrapperUri = normalizeVastUrl(
+          doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent
+        );
+        if (wrapperUri) {
           currentUrl = wrapperUri;
           continue;
         }
@@ -893,14 +927,14 @@ async function resolveVideoMidRollCreative(
   }
 
   const directUrls = Array.isArray(adConfig.videoAdUrls)
-    ? adConfig.videoAdUrls.map((u) => u.trim()).filter((u) => /^https?:\/\//i.test(u))
+    ? adConfig.videoAdUrls.map((u) => normalizeVastUrl(u)).filter(Boolean)
     : [];
   if (directUrls.length > 0) {
     const chosenUrl = directUrls[Math.abs(breakIdx) % directUrls.length];
     return {
       videoUrl: chosenUrl,
       isHls: /\.m3u8(\?|$)/i.test(chosenUrl),
-      clickThroughUrl: /^https?:\/\//i.test(fallbackClickUrl) ? fallbackClickUrl : '',
+      clickThroughUrl: fallbackClickUrl,
       durationSec: 15,
     };
   }

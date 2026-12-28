@@ -144,17 +144,50 @@ function fireRewardedBeacons(urls?: string[]): void {
   }
 }
 
+function normalizeVastUrl(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const withProto = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  return /^https?:\/\//i.test(withProto) ? withProto : '';
+}
+
+function isPlayableVastMedia(url: string, type: string): boolean {
+  if (/javascript|ecmascript|flash|shockwave|vpaid/i.test(type)) return false;
+  if (/\.(js|mjs|swf|flv)(\?|$)/i.test(url)) return false;
+  return true;
+}
+
 async function fetchRewardedVastXml(tagUrl: string): Promise<string | null> {
-  const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(tagUrl)}`;
-  for (const endpoint of [proxyUrl, tagUrl]) {
+  const directUrl = normalizeVastUrl(tagUrl);
+  if (!directUrl) return null;
+  const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(directUrl)}`;
+  const attempts: Array<{ endpoint: string; init: RequestInit }> = [
+    {
+      endpoint: directUrl,
+      init: {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'no-store',
+      },
+    },
+    {
+      endpoint: proxyUrl,
+      init: {
+        method: 'GET',
+        cache: 'no-store',
+      },
+    },
+  ];
+  for (const attempt of attempts) {
     const controller = new AbortController();
-    const tid = window.setTimeout(() => controller.abort(), 3500);
+    const tid = window.setTimeout(() => controller.abort(), 6500);
     try {
-      const res = await fetch(endpoint, { signal: controller.signal });
+      const res = await fetch(attempt.endpoint, { ...attempt.init, signal: controller.signal });
       window.clearTimeout(tid);
       if (res.ok) {
         const text = await res.text();
-        if (text && text.includes('<')) return text;
+        if (text && /<(?:MediaFile|VASTAdTagURI)\b/i.test(text)) return text;
       }
     } catch {
       window.clearTimeout(tid);
@@ -177,8 +210,8 @@ function parseRewardedVastDuration(raw?: string | null): number {
 
 async function resolveRewardedVideoCreative(adConfig?: AdConfig): Promise<RewardedCreative | null> {
   if (!adConfig || !adConfig.enabled || adConfig.showVideoAds === false) return null;
-  const fallbackClick = (adConfig.videoAdClickUrl || '').trim();
-  const vastUrl = (adConfig.vastTagUrl || '').trim();
+  const fallbackClick = normalizeVastUrl(adConfig.videoAdClickUrl);
+  const vastUrl = normalizeVastUrl(adConfig.vastTagUrl);
   const emptyTracking = (): RewardedVastTracking => ({
     impression: [],
     start: [],
@@ -189,25 +222,25 @@ async function resolveRewardedVideoCreative(adConfig?: AdConfig): Promise<Reward
     clickTracking: [],
   });
 
-  if (vastUrl && /^https?:\/\//i.test(vastUrl) && typeof DOMParser !== 'undefined') {
+  if (vastUrl && typeof DOMParser !== 'undefined') {
     try {
       const tracking = emptyTracking();
       let currentUrl = vastUrl;
       const visited = new Set<string>();
-      for (let hop = 0; hop < 3; hop++) {
-        if (!currentUrl || visited.has(currentUrl) || !/^https?:\/\//i.test(currentUrl)) break;
+      for (let hop = 0; hop < 5; hop++) {
+        if (!currentUrl || visited.has(currentUrl)) break;
         visited.add(currentUrl);
         const xmlText = await fetchRewardedVastXml(currentUrl);
         if (!xmlText) break;
         const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
         for (const el of Array.from(doc.querySelectorAll('Impression'))) {
-          const u = (el.textContent || '').trim();
-          if (/^https?:\/\//i.test(u) && !tracking.impression.includes(u)) tracking.impression.push(u);
+          const u = normalizeVastUrl(el.textContent);
+          if (u && !tracking.impression.includes(u)) tracking.impression.push(u);
         }
         for (const el of Array.from(doc.querySelectorAll('Tracking'))) {
           const evt = (el.getAttribute('event') || '').trim();
-          const u = (el.textContent || '').trim();
-          if (!/^https?:\/\//i.test(u)) continue;
+          const u = normalizeVastUrl(el.textContent);
+          if (!u) continue;
           if (evt === 'start' && !tracking.start.includes(u)) tracking.start.push(u);
           else if (evt === 'firstQuartile' && !tracking.firstQuartile.includes(u)) tracking.firstQuartile.push(u);
           else if (evt === 'midpoint' && !tracking.midpoint.includes(u)) tracking.midpoint.push(u);
@@ -215,34 +248,35 @@ async function resolveRewardedVideoCreative(adConfig?: AdConfig): Promise<Reward
           else if (evt === 'complete' && !tracking.complete.includes(u)) tracking.complete.push(u);
         }
         for (const el of Array.from(doc.querySelectorAll('VideoClicks > ClickTracking, ClickTracking'))) {
-          const u = (el.textContent || '').trim();
-          if (/^https?:\/\//i.test(u) && !tracking.clickTracking.includes(u)) tracking.clickTracking.push(u);
+          const u = normalizeVastUrl(el.textContent);
+          if (u && !tracking.clickTracking.includes(u)) tracking.clickTracking.push(u);
         }
         const mediaFiles = Array.from(doc.querySelectorAll('MediaFile'))
           .map((el) => ({
-            url: (el.textContent || '').trim(),
+            url: normalizeVastUrl(el.textContent),
             type: (el.getAttribute('type') || '').toLowerCase(),
           }))
-          .filter((m) => /^https?:\/\//i.test(m.url));
+          .filter((m) => m.url && isPlayableVastMedia(m.url, m.type));
         const picked =
-          mediaFiles.find((m) => /mp4|video\/mp4/i.test(m.type) || /\.mp4(\?|$)/i.test(m.url)) ||
+          mediaFiles.find((m) => /mp4|webm|video\/mp4|video\/webm/i.test(m.type) || /\.(mp4|webm)(\?|$)/i.test(m.url)) ||
           mediaFiles.find((m) => /mpegurl|m3u8/i.test(m.type) || /\.m3u8(\?|$)/i.test(m.url)) ||
+          mediaFiles.find((m) => m.type.startsWith('video/') || /\.(mov|m4v|ogv)(\?|$)/i.test(m.url)) ||
           mediaFiles[0];
         if (picked) {
           const clickThrough =
-            (doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent || '').trim() ||
+            normalizeVastUrl(doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent) ||
             fallbackClick;
           const durText = doc.querySelector('Linear > Duration, Duration')?.textContent;
           return {
             videoUrl: picked.url,
             isHls: /\.m3u8(\?|$)/i.test(picked.url) || /mpegurl/i.test(picked.type),
-            clickThroughUrl: /^https?:\/\//i.test(clickThrough) ? clickThrough : '',
+            clickThroughUrl: clickThrough,
             durationSec: parseRewardedVastDuration(durText),
             tracking,
           };
         }
-        const nextTag = (doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent || '').trim();
-        if (nextTag && /^https?:\/\//i.test(nextTag)) {
+        const nextTag = normalizeVastUrl(doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent);
+        if (nextTag) {
           currentUrl = nextTag;
           continue;
         }
@@ -252,14 +286,14 @@ async function resolveRewardedVideoCreative(adConfig?: AdConfig): Promise<Reward
   }
 
   const directUrls = Array.isArray(adConfig.videoAdUrls)
-    ? adConfig.videoAdUrls.map((u) => (u || '').trim()).filter((u) => /^https?:\/\//i.test(u))
+    ? adConfig.videoAdUrls.map((u) => normalizeVastUrl(u)).filter(Boolean)
     : [];
   if (directUrls.length > 0) {
     const chosen = directUrls[Math.floor(Math.random() * directUrls.length)];
     return {
       videoUrl: chosen,
       isHls: /\.m3u8(\?|$)/i.test(chosen),
-      clickThroughUrl: /^https?:\/\//i.test(fallbackClick) ? fallbackClick : '',
+      clickThroughUrl: fallbackClick,
       durationSec: 12,
       tracking: emptyTracking(),
     };
@@ -283,6 +317,7 @@ export const RewardedVideoAdModal: React.FC<{
   const [targetSec, setTargetSec] = useState(12);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -314,7 +349,7 @@ export const RewardedVideoAdModal: React.FC<{
         hlsRef.current = null;
       }
     };
-  }, [open, adConfig]);
+  }, [open, adConfig, retryCount]);
 
   useEffect(() => {
     if (!open || status !== 'playing' || !creative?.videoUrl) return;
@@ -356,7 +391,7 @@ export const RewardedVideoAdModal: React.FC<{
       if (!cancelled && vid.readyState < 2 && vid.currentTime <= 0.05) {
         setStatus('error');
       }
-    }, 5500);
+    }, 9000);
 
     return () => {
       cancelled = true;
@@ -419,13 +454,22 @@ export const RewardedVideoAdModal: React.FC<{
               <p className="text-xs text-zinc-400">
                 No ad clip loaded. Please try again in a moment to earn your free Coins.
               </p>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer"
-              >
-                Back to Games
-              </button>
+              <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setRetryCount((c) => c + 1)}
+                  className="px-5 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-black text-xs font-black cursor-pointer"
+                >
+                  Try Again
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer"
+                >
+                  Back to Games
+                </button>
+              </div>
             </div>
           )}
 

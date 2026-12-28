@@ -82,14 +82,24 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
+    const upstreamHeaders: Record<string, string> = {
+      Accept: 'application/xml, text/xml, application/xhtml+xml, */*;q=0.8',
+      Referer: context.request.headers.get('referer') || 'https://asiaflixprime.pages.dev/',
+      'User-Agent':
+        context.request.headers.get('user-agent') ||
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      'Accept-Language':
+        context.request.headers.get('accept-language') || 'en-IN,en;q=0.9,hi;q=0.8',
+    };
+    const clientIp = (context.request.headers.get('cf-connecting-ip') || '').trim();
+    if (clientIp) {
+      upstreamHeaders['X-Forwarded-For'] = clientIp;
+    }
+
     const upstream = await fetch(parsed.toString(), {
       method: 'GET',
       redirect: 'follow',
-      headers: {
-        Accept: 'application/xml, text/xml, application/xhtml+xml, */*;q=0.8',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-      },
+      headers: upstreamHeaders,
       signal: controller.signal,
     });
 

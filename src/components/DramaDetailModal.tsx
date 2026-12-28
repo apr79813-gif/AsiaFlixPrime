@@ -785,8 +785,10 @@ function isPlayableVastMedia(url: string, type: string): boolean {
 }
 
 async function fetchVastXmlWithProxy(tagUrl: string): Promise<string | null> {
-  const directUrl = normalizeVastUrl(tagUrl);
-  if (!directUrl) return null;
+  const normalized = normalizeVastUrl(tagUrl);
+  if (!normalized) return null;
+  const cbVal = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const directUrl = `${normalized}${normalized.includes('?') ? '&' : '?'}cb=${encodeURIComponent(cbVal)}`;
   const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(directUrl)}`;
   const attempts: Array<{ endpoint: string; init: RequestInit }> = [
     {
@@ -1562,6 +1564,26 @@ const PrimeEmbedFrame = React.memo<PrimeEmbedFrameProps>(
     prev.reloadNonce === next.reloadNonce &&
     prev.errorMessage === next.errorMessage
 );
+
+const ReleaseCountdownBadge = React.memo(({ schedText }: { schedText?: string }) => {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!schedText || !schedText.trim()) return;
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [schedText]);
+  if (!schedText || !schedText.trim()) return null;
+  const nextDrop = getNextEpisodeDropDate(schedText, new Date(nowMs));
+  const countdown = formatDropCountdown(nextDrop, nowMs);
+  if (!countdown) return null;
+  return (
+    <div className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-[11px] font-black text-amber-200 tabular-nums">
+      ⏳ Next Ep in {countdown.formatted}
+    </div>
+  );
+});
 
 export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   drama,
@@ -3127,7 +3149,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [wikiLoading, setWikiLoading] = useState<boolean>(false);
   const [castPhotoMap, setCastPhotoMap] = useState<Record<string, string | null>>({});
   const [isReminded, setIsReminded] = useState<boolean>(() => (drama ? isDramaReminded(drama.id) : false));
-  const [countdownTickMs, setCountdownTickMs] = useState<number>(() => Date.now());
   const [miniPlayerOffset, setMiniPlayerOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const miniDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
@@ -4158,18 +4179,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     window.addEventListener(EPISODE_REMINDERS_UPDATED_EVENT, syncRem);
     return () => window.removeEventListener(EPISODE_REMINDERS_UPDATED_EVENT, syncRem);
   }, [drama?.id]);
-
-  useEffect(() => {
-    if (!drama) return;
-    if (activeStreamEp !== null && isVideoPlaying) return;
-    const schedStr =
-      drama.activeTrackSchedules?.[0]?.scheduleText || drama.schedule || '';
-    if (!schedStr.trim()) return;
-    const intervalId = window.setInterval(() => {
-      setCountdownTickMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(intervalId);
-  }, [drama?.id, drama?.schedule, drama?.activeTrackSchedules, activeStreamEp, isVideoPlaying]);
 
   // Reset Mini-Player drag position when returning to full cinema mode
   useEffect(() => {
@@ -8171,12 +8180,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const pool = seasonScoped.length > 0 ? seasonScoped : drama.episodes;
 
     const directMatches = pool.filter((ep) => {
+      const hasAnyDownloadLink =
+        Boolean(sanitizeHttpUrl(ep.fileNextUrl)) ||
+        Boolean(sanitizeHttpUrl(ep.teraBoxUrl)) ||
+        Boolean(sanitizeHttpUrl(ep.pixelDrainUrl)) ||
+        Boolean(
+          ep.downloadLinks &&
+            (sanitizeHttpUrl(ep.downloadLinks.q480) ||
+              sanitizeHttpUrl(ep.downloadLinks.q720) ||
+              sanitizeHttpUrl(ep.downloadLinks.q1080))
+        );
       if (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed') {
         const hasRealFanLink =
           Boolean(ep.hindiFanDubStreamLink && /^https?:\/\//i.test(ep.hindiFanDubStreamLink)) ||
           Boolean(ep.fanDubCustomAudioLink && /^https?:\/\//i.test(ep.fanDubCustomAudioLink));
         return (ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed')
-          ? hasRealFanLink || Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl))
+          ? hasRealFanLink || hasAnyDownloadLink || Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl))
           : hasRealFanLink;
       }
       return ep.audio === activeAudio;
@@ -8189,7 +8208,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     episodesForActiveAudio.some(
       (ep) =>
         Boolean(getStreamLinkForTrack(ep, activeAudio, drama)?.startsWith('http')) ||
-        Boolean(activeAudio === 'Hindi Dubbed' && ep.pixelDrainUrl?.startsWith('http')) ||
+        Boolean(sanitizeHttpUrl(ep.pixelDrainUrl)) ||
+        Boolean(sanitizeHttpUrl(ep.teraBoxUrl)) ||
+        Boolean(sanitizeHttpUrl(ep.fileNextUrl)) ||
+        Boolean(
+          ep.downloadLinks &&
+            (sanitizeHttpUrl(ep.downloadLinks.q480) ||
+              sanitizeHttpUrl(ep.downloadLinks.q720) ||
+              sanitizeHttpUrl(ep.downloadLinks.q1080))
+        ) ||
         typeof ep.episodeNumber === 'number'
     );
 
@@ -8217,15 +8244,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     )
   );
   const hasMovieHostDownloads = Boolean(
-    activeAudio === 'Hindi Dubbed' &&
-      (sanitizeHttpUrl(drama.moviePixelDrainUrl) ||
-        sanitizeHttpUrl(drama.movieTeraBoxUrl) ||
-        sanitizeHttpUrl(drama.movieFileNextUrl))
+    hasEpisodeDownloadLinks ||
+      (isMovie &&
+        (sanitizeHttpUrl(drama.moviePixelDrainUrl) ||
+          sanitizeHttpUrl(drama.movieTeraBoxUrl) ||
+          sanitizeHttpUrl(drama.movieFileNextUrl)))
   );
   const hasAnyHindiDownloadCenterData =
     hasEpisodeDownloadLinks ||
-    (activeAudio === 'Hindi Dubbed' &&
-      (hasCompleteZipDownloads || (isMovie && (hasMovieDownloadLinks || hasMovieHostDownloads))));
+    (isMovie && hasMovieHostDownloads) ||
+    (activeAudio === 'Hindi Dubbed' && (hasCompleteZipDownloads || (isMovie && hasMovieDownloadLinks)));
 
   const hasHindiWatchableStreams = episodesForActiveAudio.some(
     (ep) =>
@@ -14811,17 +14839,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   </button>
                 )}
               </div>
-              {(() => {
-                const schedText = drama.activeTrackSchedules?.[0]?.scheduleText || drama.schedule;
-                const nextDrop = getNextEpisodeDropDate(schedText, new Date(countdownTickMs));
-                const countdown = formatDropCountdown(nextDrop, countdownTickMs);
-                if (!countdown) return null;
-                return (
-                  <div className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-[11px] font-black text-amber-200 tabular-nums">
-                    ⏳ Next Ep in {countdown.formatted}
-                  </div>
-                );
-              })()}
+              <ReleaseCountdownBadge
+                schedText={drama.activeTrackSchedules?.[0]?.scheduleText || drama.schedule}
+              />
               {drama.schedule && drama.schedule.trim() ? (
                 <p className="text-xs font-black text-amber-300">🗓️ Drops: {drama.schedule}</p>
               ) : (
@@ -15174,23 +15194,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
           {hasAnyHindiDownloadCenterData && (
             <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl w-full sm:w-fit">
-              <button
-                type="button"
-                onClick={() => setEpisodeSectionMode('watch')}
-                className={`flex-1 sm:flex-none px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                  episodeSectionMode === 'watch'
-                    ? 'bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] text-white shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
-                }`}
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Stream</span>
-              </button>
+              {hasHindiWatchableStreams && (
+                <button
+                  type="button"
+                  onClick={() => setEpisodeSectionMode('watch')}
+                  className={`flex-1 sm:flex-none px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    episodeSectionMode === 'watch'
+                      ? 'bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] text-white shadow-[0_0_16px_rgba(229,9,20,0.45)]'
+                      : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Stream</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setEpisodeSectionMode('download')}
                 className={`flex-1 sm:flex-none px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                  episodeSectionMode === 'download'
+                  episodeSectionMode === 'download' || !hasHindiWatchableStreams
                     ? 'bg-gradient-to-r from-[#e50914] via-[#dc2626] to-[#be123c] text-white shadow-[0_0_16px_rgba(229,9,20,0.45)]'
                     : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
                 }`}
@@ -15261,9 +15283,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         title: drama.title,
                         thumbUrls: [drama.thumbnailUrl, drama.heroBanner2, drama.backdrop, drama.poster],
                         buttons: makeBtns(
-                          episodesForActiveAudio[0]?.pixelDrainUrl || (isHindiMainTrack ? drama.moviePixelDrainUrl : undefined),
-                          episodesForActiveAudio[0]?.teraBoxUrl || (isHindiMainTrack ? drama.movieTeraBoxUrl : undefined),
-                          episodesForActiveAudio[0]?.fileNextUrl || (isHindiMainTrack ? drama.movieFileNextUrl : undefined),
+                          episodesForActiveAudio[0]?.pixelDrainUrl || (isHindiMainTrack ? drama.moviePixelDrainUrl : undefined) || drama.moviePixelDrainUrl,
+                          episodesForActiveAudio[0]?.teraBoxUrl || (isHindiMainTrack ? drama.movieTeraBoxUrl : undefined) || drama.movieTeraBoxUrl,
+                          episodesForActiveAudio[0]?.fileNextUrl || (isHindiMainTrack ? drama.movieFileNextUrl : undefined) || drama.movieFileNextUrl,
                           episodesForActiveAudio[0]?.downloadLinks?.q1080 || (isHindiMainTrack ? (drama.movieDownloadLinks?.q1080 || drama.completeZipDownloads?.q1080) : undefined),
                           episodesForActiveAudio[0]?.downloadLinks?.q720 || (isHindiMainTrack ? (drama.movieDownloadLinks?.q720 || drama.completeZipDownloads?.q720) : undefined),
                           episodesForActiveAudio[0]?.downloadLinks?.q480 || (isHindiMainTrack ? (drama.movieDownloadLinks?.q480 || drama.completeZipDownloads?.q480) : undefined)
@@ -15572,8 +15594,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           ) : (
             <div className="p-4 rounded-xl bg-white/[0.05] backdrop-blur-xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-black text-white">{drama.title} · {activeAudio} Master Stream</p>
-                <p className="text-xs text-emerald-400 font-semibold">1080p FHD Full Stream Ready</p>
+                <p className="text-sm font-black text-white">
+                  {drama.title} · {activeAudio}
+                  {activeTrackStreamables.length > 0 ? ' Master Stream' : ''}
+                </p>
+                <p
+                  className={`text-xs font-semibold ${
+                    activeTrackStreamables.length > 0
+                      ? 'text-emerald-400'
+                      : hasAnyHindiDownloadCenterData
+                      ? 'text-sky-300'
+                      : 'text-zinc-400'
+                  }`}
+                >
+                  {activeTrackStreamables.length > 0
+                    ? '1080p FHD Full Stream Ready'
+                    : hasAnyHindiDownloadCenterData
+                    ? 'Cloud Download Links Available'
+                    : 'Episodes / Download Links Coming Soon'}
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {activeTrackStreamables.length > 0 && (
@@ -15586,6 +15625,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   >
                     <Play className="w-3.5 h-3.5 fill-white" />
                     <span>Stream HD</span>
+                  </button>
+                )}
+                {activeTrackStreamables.length === 0 && hasAnyHindiDownloadCenterData && (
+                  <button
+                    type="button"
+                    onClick={() => setEpisodeSectionMode('download')}
+                    className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#0284c7] to-[#2563eb] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <DownloadCloud className="w-3.5 h-3.5" />
+                    <span>Open Downloads</span>
                   </button>
                 )}
                 {currentAudioLink && (

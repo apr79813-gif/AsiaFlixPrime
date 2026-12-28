@@ -6674,7 +6674,23 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           const rangeMatch = rawEpInput.match(/^(\d+)\s*[-–to]+\s*(\d+)$/i);
                           const singleEpMatch = rawEpInput.match(/(\d+)/);
 
-                          const checkEpisodeHasAudioStream = (epNumToCheck: number): boolean => {
+                          const isHttpLink = (u?: string) => Boolean(u && /^https?:\/\//i.test(u.trim()));
+                          const epHasAnyDownload = (ep: (typeof target.episodes)[number]) =>
+                            isHttpLink(ep.fileNextUrl) ||
+                            isHttpLink(ep.teraBoxUrl) ||
+                            isHttpLink(ep.pixelDrainUrl) ||
+                            isHttpLink(ep.downloadLinks?.q1080) ||
+                            isHttpLink(ep.downloadLinks?.q720) ||
+                            isHttpLink(ep.downloadLinks?.q480);
+
+                          const epMatchesAudioTrack = (ep: (typeof target.episodes)[number]) => {
+                            if (tgControllerAudio === 'Hindi Fan Dubbed' || tgControllerAudio === 'Fan Dubbed') {
+                              return ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed';
+                            }
+                            return ep.audio === tgControllerAudio;
+                          };
+
+                          const checkEpisodeHasPlayableStream = (epNumToCheck: number): boolean => {
                             const matchingEps = target.episodes.filter((ep) => {
                               const n =
                                 typeof ep.episodeNumber === 'number'
@@ -6685,70 +6701,106 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             if (matchingEps.length === 0) return false;
                             return matchingEps.some((ep) => {
                               if (tgControllerAudio === 'Hindi Dubbed') {
-                                return Boolean(
-                                  (ep.streamLink && /^https?:\/\//i.test(ep.streamLink)) ||
-                                    (ep.pixelDrainUrl && /^https?:\/\//i.test(ep.pixelDrainUrl)) ||
-                                    (ep.hindiCustomAudioLink && /^https?:\/\//i.test(ep.hindiCustomAudioLink))
-                                );
+                                return isHttpLink(ep.streamLink) || isHttpLink(ep.hindiCustomAudioLink);
                               }
                               if (tgControllerAudio === 'Hindi Fan Dubbed' || tgControllerAudio === 'Fan Dubbed') {
-                                const hasSubOrFanUrl = Boolean(
-                                  (ep.hindiFanDubStreamLink && /^https?:\/\//i.test(ep.hindiFanDubStreamLink)) ||
-                                    (ep.fanDubCustomAudioLink && /^https?:\/\//i.test(ep.fanDubCustomAudioLink)) ||
-                                    (ep.subtitleTracks && ep.subtitleTracks.length > 0) ||
-                                    (ep.subtitles && Object.keys(ep.subtitles).length > 0)
+                                return (
+                                  isHttpLink(ep.hindiFanDubStreamLink) ||
+                                  (epMatchesAudioTrack(ep) &&
+                                    (isHttpLink(ep.fanDubCustomAudioLink) || isHttpLink(ep.streamLink)))
                                 );
-                                return hasSubOrFanUrl && Boolean(ep.hindiFanDubStreamLink || ep.engSubStreamLink || ep.streamLink);
                               }
-                              return Boolean(
-                                (ep.engSubStreamLink && /^https?:\/\//i.test(ep.engSubStreamLink)) ||
-                                  (ep.origCustomAudioLink && /^https?:\/\//i.test(ep.origCustomAudioLink))
-                              );
+                              return isHttpLink(ep.engSubStreamLink) || isHttpLink(ep.origCustomAudioLink);
                             });
                           };
 
-                          const checkEpisodeHasPixelDrain = (epNumToCheck: number): boolean => {
-                            if (tgControllerAudio !== 'Hindi Dubbed') return false;
+                          const checkEpisodeHasAudioStream = (epNumToCheck: number): boolean => {
+                            const matchingEps = target.episodes.filter((ep) => {
+                              const n =
+                                typeof ep.episodeNumber === 'number'
+                                  ? ep.episodeNumber
+                                  : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
+                              return n === epNumToCheck;
+                            });
+                            if (matchingEps.length === 0) return false;
+                            return matchingEps.some((ep) => {
+                              if (checkEpisodeHasPlayableStream(epNumToCheck)) return true;
+                              return epMatchesAudioTrack(ep) && epHasAnyDownload(ep);
+                            });
+                          };
+
+                          const checkEpisodeHasHost = (
+                            epNumToCheck: number,
+                            field: 'pixelDrainUrl' | 'teraBoxUrl' | 'fileNextUrl'
+                          ): boolean => {
                             return target.episodes.some((ep) => {
                               const n =
                                 typeof ep.episodeNumber === 'number'
                                   ? ep.episodeNumber
                                   : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
-                              return n === epNumToCheck && Boolean(ep.pixelDrainUrl && /^https?:\/\//i.test(ep.pixelDrainUrl));
+                              return n === epNumToCheck && epMatchesAudioTrack(ep) && isHttpLink(ep[field]);
                             });
                           };
 
                           let isVerifiedAvailable = false;
                           let resolvedDeepLinkEp: number | string = 1;
+                          let selectionHasPlayableStream = false;
                           let selectionHasPixelDrain = false;
+                          let selectionHasTeraBox = false;
+                          let selectionHasFileNext = false;
+
+                          const movieHasHostLinks =
+                            isHttpLink(target.movieFileNextUrl) ||
+                            isHttpLink(target.movieTeraBoxUrl) ||
+                            isHttpLink(target.moviePixelDrainUrl) ||
+                            isHttpLink(target.movieDownloadLinks?.q1080) ||
+                            isHttpLink(target.movieDownloadLinks?.q720) ||
+                            isHttpLink(target.movieDownloadLinks?.q480);
 
                           if (isFilmMode) {
-                            const directMovieUrl =
+                            const directMovieStreamUrl =
                               tgControllerAudio === 'Hindi Dubbed'
-                                ? target.movieStreamLink || target.moviePixelDrainUrl
+                                ? target.movieStreamLink
                                 : tgControllerAudio === 'Hindi Fan Dubbed' || tgControllerAudio === 'Fan Dubbed'
                                 ? target.movieFanDubStreamLink
                                 : target.movieEngSubStreamLink;
-                            isVerifiedAvailable =
-                              Boolean(directMovieUrl && /^https?:\/\//i.test(directMovieUrl)) ||
-                              checkEpisodeHasAudioStream(1);
+                            selectionHasPlayableStream =
+                              isHttpLink(directMovieStreamUrl) || checkEpisodeHasPlayableStream(1);
                             selectionHasPixelDrain =
-                              tgControllerAudio === 'Hindi Dubbed' &&
-                              (Boolean(target.moviePixelDrainUrl && /^https?:\/\//i.test(target.moviePixelDrainUrl)) ||
-                                checkEpisodeHasPixelDrain(1));
+                              isHttpLink(target.moviePixelDrainUrl) || checkEpisodeHasHost(1, 'pixelDrainUrl');
+                            selectionHasTeraBox =
+                              isHttpLink(target.movieTeraBoxUrl) || checkEpisodeHasHost(1, 'teraBoxUrl');
+                            selectionHasFileNext =
+                              isHttpLink(target.movieFileNextUrl) || checkEpisodeHasHost(1, 'fileNextUrl');
+                            isVerifiedAvailable =
+                              selectionHasPlayableStream ||
+                              movieHasHostLinks ||
+                              checkEpisodeHasAudioStream(1);
                             resolvedDeepLinkEp = 1;
                           } else if (isCompleteMode) {
-                            const allAudioStreamable = target.episodes.some((ep) => {
-                              const n =
+                            const epNums = target.episodes
+                              .map((ep) =>
                                 typeof ep.episodeNumber === 'number'
                                   ? ep.episodeNumber
-                                  : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
-                              return n > 0 && checkEpisodeHasAudioStream(n);
-                            });
-                            isVerifiedAvailable = allAudioStreamable;
+                                  : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10)
+                              )
+                              .filter((n) => n > 0);
+                            selectionHasPlayableStream = epNums.some((n) => checkEpisodeHasPlayableStream(n));
                             selectionHasPixelDrain =
-                              tgControllerAudio === 'Hindi Dubbed' &&
-                              target.episodes.some((ep) => Boolean(ep.pixelDrainUrl && /^https?:\/\//i.test(ep.pixelDrainUrl)));
+                              isHttpLink(target.moviePixelDrainUrl) ||
+                              epNums.some((n) => checkEpisodeHasHost(n, 'pixelDrainUrl'));
+                            selectionHasTeraBox =
+                              isHttpLink(target.movieTeraBoxUrl) ||
+                              epNums.some((n) => checkEpisodeHasHost(n, 'teraBoxUrl'));
+                            selectionHasFileNext =
+                              isHttpLink(target.movieFileNextUrl) ||
+                              epNums.some((n) => checkEpisodeHasHost(n, 'fileNextUrl'));
+                            isVerifiedAvailable =
+                              epNums.some((n) => checkEpisodeHasAudioStream(n)) ||
+                              selectionHasPixelDrain ||
+                              selectionHasTeraBox ||
+                              selectionHasFileNext ||
+                              movieHasHostLinks;
                             resolvedDeepLinkEp = 1;
                           } else if (rangeMatch) {
                             const startEp = Math.max(1, parseInt(rangeMatch[1], 10));
@@ -6759,14 +6811,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                 allPresent = false;
                                 break;
                               }
-                              if (checkEpisodeHasPixelDrain(eNum)) selectionHasPixelDrain = true;
+                              if (checkEpisodeHasPlayableStream(eNum)) selectionHasPlayableStream = true;
+                              if (checkEpisodeHasHost(eNum, 'pixelDrainUrl')) selectionHasPixelDrain = true;
+                              if (checkEpisodeHasHost(eNum, 'teraBoxUrl')) selectionHasTeraBox = true;
+                              if (checkEpisodeHasHost(eNum, 'fileNextUrl')) selectionHasFileNext = true;
                             }
                             isVerifiedAvailable = allPresent;
                             resolvedDeepLinkEp = startEp;
                           } else if (singleEpMatch) {
                             const targetEpNum = Math.max(1, parseInt(singleEpMatch[1], 10));
                             isVerifiedAvailable = checkEpisodeHasAudioStream(targetEpNum);
-                            selectionHasPixelDrain = checkEpisodeHasPixelDrain(targetEpNum);
+                            selectionHasPlayableStream = checkEpisodeHasPlayableStream(targetEpNum);
+                            selectionHasPixelDrain = checkEpisodeHasHost(targetEpNum, 'pixelDrainUrl');
+                            selectionHasTeraBox = checkEpisodeHasHost(targetEpNum, 'teraBoxUrl');
+                            selectionHasFileNext = checkEpisodeHasHost(targetEpNum, 'fileNextUrl');
                             resolvedDeepLinkEp = targetEpNum;
                           }
 
@@ -6774,7 +6832,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             setTgControllerFeedback({
                               type: 'error',
                               message:
-                                '❌ Episode not added in this audio yet! Add the stream or PixelDrain link in Google Sheet first.',
+                                '❌ Episode not added in this audio yet! Add a Stream, FileNext, TeraBox, or PixelDrain link first.',
                             });
                             return;
                           }
@@ -6817,18 +6875,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             target.poster;
 
                           const firstMatchedEp = (() => {
-                            if (isFilmMode) return target.episodes[0] || null;
+                            const trackEps = target.episodes.filter((ep) => epMatchesAudioTrack(ep));
+                            const pool = trackEps.length > 0 ? trackEps : target.episodes;
+                            if (isFilmMode) return pool[0] || null;
                             const targetNum = typeof resolvedDeepLinkEp === 'number'
                               ? resolvedDeepLinkEp
                               : parseInt(String(resolvedDeepLinkEp).match(/(\d+)/)?.[1] || '1', 10);
                             return (
-                              target.episodes.find((ep) => {
+                              pool.find((ep) => {
                                 const n =
                                   typeof ep.episodeNumber === 'number'
                                     ? ep.episodeNumber
                                     : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
                                 return n === targetNum;
-                              }) || target.episodes[0] || null
+                              }) || pool[0] || null
                             );
                           })();
                           const resolvedPxUrl =
@@ -6837,15 +6897,17 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             (isFilmMode ? target.movieTeraBoxUrl : undefined) || firstMatchedEp?.teraBoxUrl || undefined;
                           const resolvedFnUrl =
                             (isFilmMode ? target.movieFileNextUrl : undefined) || firstMatchedEp?.fileNextUrl || undefined;
-                          const finalHasStream = tgControllerMultiHosts.autoAll ? selectedHasStream : tgControllerMultiHosts.stream;
+                          const finalHasStream = tgControllerMultiHosts.autoAll
+                            ? selectionHasPlayableStream
+                            : tgControllerMultiHosts.stream && selectionHasPlayableStream;
                           const finalHasPixelDrain = tgControllerMultiHosts.autoAll
-                            ? Boolean(resolvedPxUrl || selectionHasPixelDrain || selectedHasPixelDrain)
+                            ? Boolean(resolvedPxUrl || selectionHasPixelDrain)
                             : tgControllerMultiHosts.pixeldrain;
                           const finalHasTeraBox = tgControllerMultiHosts.autoAll
-                            ? Boolean(resolvedTbUrl || selectedHasTeraBox)
+                            ? Boolean(resolvedTbUrl || selectionHasTeraBox)
                             : tgControllerMultiHosts.terabox;
                           const finalHasFileNext = tgControllerMultiHosts.autoAll
-                            ? Boolean(resolvedFnUrl || selectedHasFileNext)
+                            ? Boolean(resolvedFnUrl || selectionHasFileNext)
                             : tgControllerMultiHosts.filenext;
 
                           const res = await sendVegaStyleTelegramReleasePost(destToken, destChat, {

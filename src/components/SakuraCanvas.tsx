@@ -81,7 +81,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1.0 : 2);
+      const dpr = 1;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -93,8 +93,8 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
     window.addEventListener('resize', resize);
 
     const isMobileViewport = width < 768;
-    // Cap to <=8 crisp particles on mobile for steady 60fps UI scroll
-    const count = isMobileViewport ? 8 : mode === 'rainy_cafe' ? 28 : 20;
+    const desktopCount = mode === 'rainy_cafe' ? 28 : 20;
+    const count = isMobileViewport ? Math.max(4, Math.round(desktopCount * 0.4)) : desktopCount;
     const particles: FallingParticle[] = Array.from({ length: count }).map((_, i) => {
       let size = 4;
       let vy = 0.65 + Math.random() * 0.85;
@@ -431,8 +431,10 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
       let isTouchScrolling = false;
       let touchResumeTimer: number | null = null;
       const minIntervalMs = isMobileViewport ? 33 : 0; // ~30fps cap on mobile
+      const hasOpenModal = () =>
+        typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'));
       const loop = (now: number) => {
-        if (document.hidden || isTouchScrolling) {
+        if (document.hidden || isTouchScrolling || hasOpenModal()) {
           animationId = 0;
           return;
         }
@@ -443,7 +445,7 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
         animationId = requestAnimationFrame(loop);
       };
       const resumeLoop = () => {
-        if (!document.hidden && !isTouchScrolling && !animationId) {
+        if (!document.hidden && !isTouchScrolling && !hasOpenModal() && !animationId) {
           lastFrameTime = 0;
           animationId = requestAnimationFrame(loop);
         }
@@ -471,6 +473,15 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
           resumeLoop();
         }
       };
+      let modalCheckTimer: number | null = null;
+      const modalObserver = new MutationObserver(() => {
+        if (animationId || modalCheckTimer !== null) return;
+        modalCheckTimer = window.setTimeout(() => {
+          modalCheckTimer = null;
+          resumeLoop();
+        }, 200);
+      });
+      modalObserver.observe(document.body, { childList: true, subtree: true });
       document.addEventListener('visibilitychange', handleVisibilityChange);
       window.addEventListener('touchmove', pauseForTouch, { passive: true });
       window.addEventListener('touchend', pauseForTouch, { passive: true });
@@ -478,6 +489,8 @@ export const SakuraCanvas: React.FC<SakuraCanvasProps> = ({
 
       return () => {
         window.removeEventListener('resize', resize);
+        modalObserver.disconnect();
+        if (modalCheckTimer !== null) window.clearTimeout(modalCheckTimer);
         document.removeEventListener('visibilitychange', handleVisibilityChange);
         window.removeEventListener('touchmove', pauseForTouch);
         window.removeEventListener('touchend', pauseForTouch);

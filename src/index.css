@@ -501,19 +501,19 @@
 }
 
 /* 60fps off-screen row virtualization for horizontal catalog shelves */
-.afp-cv-row {
+.afp-cv-row,
+.afp-home-section {
   content-visibility: auto;
-  contain-intrinsic-size: auto 280px;
+  contain-intrinsic-size: 320px;
 }
 
-/* Tone down heavy stacked backdrop-filter blur radii on mobile sticky bars for smoother scrolling */
-@media (max-width: 767px) {
-  .glass-surface,
-  .glass-card,
+/* Disable heavy stacked backdrop-blur filters on mobile for butter-smooth 60fps scroll */
+@media (max-width: 768px) {
+  .backdrop-blur-xl,
   .backdrop-blur-2xl,
-  .backdrop-blur-xl {
-    backdrop-filter: blur(8px) !important;
-    -webkit-backdrop-filter: blur(8px) !important;
+  .backdrop-blur-md {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }
 

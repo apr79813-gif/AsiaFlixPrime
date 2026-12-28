@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Upload,
@@ -889,8 +890,22 @@ const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
     setErrorMsg(null);
   };
 
-  return (
-    <div className="fixed inset-0 z-[100050] bg-[#090a10] text-white flex flex-col overflow-hidden">
+  useEffect(() => {
+    if (!onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        stopTransport();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, stopTransport]);
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div className="fixed inset-0 w-screen h-[100dvh] z-[100050] bg-[#090a10] text-white flex flex-col overflow-hidden">
       {/* 1. TOP STUDIO TOOLBAR */}
       <header className="shrink-0 h-14 px-3 sm:px-5 bg-[#0e1019] border-b border-white/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1358,7 +1373,7 @@ const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
           </div>
 
           {/* 5. BOTTOM INSPECTOR DOCK */}
-          <div className="flex-1 min-h-[210px] flex flex-col bg-[#0b0d14]">
+          <div className="flex-1 min-h-[240px] flex flex-col bg-[#0b0d14]">
             <div className="shrink-0 flex items-center gap-1 px-3 py-1.5 bg-[#0e1019] border-b border-white/10 overflow-x-auto no-scrollbar">
               {([
                 { id: 'missing', label: `Missing Dialogues (${missingGaps.length})` },
@@ -1745,7 +1760,8 @@ const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
           </div>
         </main>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };
 

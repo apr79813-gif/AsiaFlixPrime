@@ -1551,7 +1551,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           {/* 1B. Followed Series New Episode Drops */}
           {followedNewDropDramas.length > 0 && (
-            <section id="app-sec-followed-drops" className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full space-y-2.5">
+            <section id="app-sec-followed-drops" className="afp-home-section px-3 sm:px-6 max-w-[1440px] mx-auto w-full space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight flex items-center gap-2">
                   <span>🔔 New Episodes Dropped for You</span>
@@ -1601,7 +1601,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           {/* 2. Continue Watching Featured Card + See All */}
           {primaryContinueDrama && (
-            <section id="app-sec-continue" className="px-3 sm:px-6 max-w-[1440px] mx-auto w-full space-y-2.5">
+            <section id="app-sec-continue" className="afp-home-section px-3 sm:px-6 max-w-[1440px] mx-auto w-full space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
                   {t('continueWatching')}
@@ -1699,7 +1699,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
           {/* 4. Top 10 Trending Spotlight Strip */}
           {top10Spotlight.length > 0 && (
-            <section id="app-sec-trending" className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-2.5">
+            <section id="app-sec-trending" className="afp-home-section max-w-[1440px] mx-auto px-3 sm:px-6 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-1 h-5 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0 shadow-[0_0_10px_rgba(255,30,86,0.5)]" />

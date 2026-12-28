@@ -158,8 +158,10 @@ function isPlayableVastMedia(url: string, type: string): boolean {
 }
 
 async function fetchRewardedVastXml(tagUrl: string): Promise<string | null> {
-  const directUrl = normalizeVastUrl(tagUrl);
-  if (!directUrl) return null;
+  const normalized = normalizeVastUrl(tagUrl);
+  if (!normalized) return null;
+  const cbVal = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const directUrl = `${normalized}${normalized.includes('?') ? '&' : '?'}cb=${encodeURIComponent(cbVal)}`;
   const proxyUrl = `/api/vast-proxy?url=${encodeURIComponent(directUrl)}`;
   const attempts: Array<{ endpoint: string; init: RequestInit }> = [
     {
@@ -181,7 +183,7 @@ async function fetchRewardedVastXml(tagUrl: string): Promise<string | null> {
   ];
   for (const attempt of attempts) {
     const controller = new AbortController();
-    const tid = window.setTimeout(() => controller.abort(), 6500);
+    const tid = window.setTimeout(() => controller.abort(), 6000);
     try {
       const res = await fetch(attempt.endpoint, { ...attempt.init, signal: controller.signal });
       window.clearTimeout(tid);
@@ -312,12 +314,15 @@ export const RewardedVideoAdModal: React.FC<{
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const firedRef = useRef<Set<string>>(new Set());
-  const [status, setStatus] = useState<'loading' | 'playing' | 'ready' | 'error'>('loading');
+  const [status, setStatus] = useState<'loading' | 'playing' | 'partner' | 'ready'>('loading');
   const [creative, setCreative] = useState<RewardedCreative | null>(null);
   const [targetSec, setTargetSec] = useState(12);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [isPartnerMode, setIsPartnerMode] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+
+  const sponsorFallbackUrl = normalizeVastUrl(adConfig?.directAdLinkUrl || adConfig?.videoAdClickUrl);
 
   useEffect(() => {
     if (!open) return;
@@ -328,11 +333,15 @@ export const RewardedVideoAdModal: React.FC<{
     setElapsedSec(0);
     setTargetSec(12);
     setMuted(false);
+    setIsPartnerMode(false);
 
     void resolveRewardedVideoCreative(adConfig).then((res) => {
       if (cancelled) return;
       if (!res || !res.videoUrl) {
-        setStatus('error');
+        setIsPartnerMode(true);
+        setTargetSec(10);
+        setElapsedSec(0);
+        setStatus('partner');
         return;
       }
       setCreative(res);
@@ -351,6 +360,23 @@ export const RewardedVideoAdModal: React.FC<{
     };
   }, [open, adConfig, retryCount]);
 
+  // 10-second live countdown for graceful Sponsored Partner fallback
+  useEffect(() => {
+    if (!open || status !== 'partner') return;
+    const startMs = Date.now();
+    const timer = window.setInterval(() => {
+      const elap = (Date.now() - startMs) / 1000;
+      if (elap >= 10) {
+        setElapsedSec(10);
+        setStatus('ready');
+        window.clearInterval(timer);
+      } else {
+        setElapsedSec(elap);
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [open, status]);
+
   useEffect(() => {
     if (!open || status !== 'playing' || !creative?.videoUrl) return;
     const vid = videoRef.current;
@@ -362,15 +388,20 @@ export const RewardedVideoAdModal: React.FC<{
       hlsRef.current = null;
     }
     let cancelled = false;
+    const switchToPartnerFallback = () => {
+      if (cancelled) return;
+      setIsPartnerMode(true);
+      setTargetSec(10);
+      setElapsedSec(0);
+      setStatus('partner');
+    };
     const startPlay = () => {
       if (cancelled) return;
       vid.play().catch(() => {
         if (cancelled) return;
         vid.muted = true;
         setMuted(true);
-        vid.play().catch(() => {
-          if (!cancelled) setStatus('error');
-        });
+        vid.play().catch(switchToPartnerFallback);
       });
     };
     if (creative.isHls && Hls.isSupported()) {
@@ -380,7 +411,7 @@ export const RewardedVideoAdModal: React.FC<{
       hls.attachMedia(vid);
       hls.on(Hls.Events.MANIFEST_PARSED, startPlay);
       hls.on(Hls.Events.ERROR, (_e, data) => {
-        if (data?.fatal && !cancelled) setStatus('error');
+        if (data?.fatal && !cancelled) switchToPartnerFallback();
       });
     } else {
       vid.src = creative.videoUrl;
@@ -389,7 +420,7 @@ export const RewardedVideoAdModal: React.FC<{
 
     const failTimer = window.setTimeout(() => {
       if (!cancelled && vid.readyState < 2 && vid.currentTime <= 0.05) {
-        setStatus('error');
+        switchToPartnerFallback();
       }
     }, 9000);
 
@@ -424,7 +455,7 @@ export const RewardedVideoAdModal: React.FC<{
             <span className="text-xs sm:text-sm font-black text-white truncate">{titleLabel}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {status === 'playing' && (
+            {(status === 'playing' || status === 'partner') && (
               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-[10px] font-black text-amber-300 tabular-nums">
                 Reward in {remainingSec}s
               </span>
@@ -448,27 +479,55 @@ export const RewardedVideoAdModal: React.FC<{
             </div>
           )}
 
-          {status === 'error' && (
-            <div className="p-6 text-center space-y-3">
-              <p className="text-sm font-black text-white">Sponsored video unavailable right now</p>
-              <p className="text-xs text-zinc-400">
-                No ad clip loaded. Please try again in a moment to earn your free Coins.
-              </p>
-              <div className="flex items-center justify-center gap-2.5 flex-wrap">
+          {(status === 'partner' || (status === 'ready' && isPartnerMode)) && (
+            <div className="relative w-full h-full bg-gradient-to-br from-[#0f172a] via-[#121024] to-[#1e1218] flex flex-col items-center justify-between p-4 sm:p-5 text-center">
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider">
+                  Sponsored Partner
+                </span>
                 <button
                   type="button"
                   onClick={() => setRetryCount((c) => c + 1)}
-                  className="px-5 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-black text-xs font-black cursor-pointer"
+                  className="text-[10px] font-bold text-zinc-400 hover:text-white underline cursor-pointer"
                 >
-                  Try Again
+                  Retry Video
                 </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer"
-                >
-                  Back to Games
-                </button>
+              </div>
+
+              <div className="w-full max-w-md flex-1 flex flex-col items-center justify-center gap-2.5 min-h-0">
+                {adConfig?.enabled ? (
+                  <div className="w-full overflow-hidden rounded-xl border border-white/10 bg-black/40 p-1">
+                    <AdBannerSlot slot="modal" adConfig={adConfig} compact />
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <p className="text-sm sm:text-base font-black text-white">
+                      Thanks for supporting AsiaFlix Prime!
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Wait {remainingSec}s to unlock your +{rewardCoins} Free Coins bonus.
+                    </p>
+                  </div>
+                )}
+
+                {sponsorFallbackUrl && (
+                  <a
+                    href={sponsorFallbackUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-500/90 hover:bg-amber-400 text-black text-xs font-black transition-all"
+                  >
+                    <span>Visit Sponsor</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+
+              <div className="pointer-events-none w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 transition-all duration-150"
+                  style={{ width: `${progressPct}%` }}
+                />
               </div>
             </div>
           )}
@@ -529,7 +588,12 @@ export const RewardedVideoAdModal: React.FC<{
                   setStatus('ready');
                 }}
                 onError={() => {
-                  if (status !== 'ready') setStatus('error');
+                  if (status !== 'ready') {
+                    setIsPartnerMode(true);
+                    setTargetSec(10);
+                    setElapsedSec(0);
+                    setStatus('partner');
+                  }
                 }}
                 onClick={() => {
                   if (creative.tracking.clickTracking.length) {
@@ -588,8 +652,8 @@ export const RewardedVideoAdModal: React.FC<{
           <span className="text-[11px] font-bold text-zinc-400">
             {status === 'ready'
               ? `Complete! Tap below to claim +${rewardCoins} Free Coins.`
-              : status === 'playing'
-              ? `Watch ${remainingSec}s to unlock +${rewardCoins} Coins`
+              : status === 'playing' || status === 'partner'
+              ? `Wait ${remainingSec}s to unlock +${rewardCoins} Coins`
               : 'Sponsored Reward • Policy-safe optional bonus'}
           </span>
           <button
@@ -602,7 +666,7 @@ export const RewardedVideoAdModal: React.FC<{
                 : 'bg-white/10 text-zinc-500 cursor-not-allowed'
             }`}
           >
-            {status === 'ready' ? `Claim +${rewardCoins} Coins` : `Watch (${remainingSec}s)`}
+            {status === 'ready' ? `🎁 Claim +${rewardCoins} Free Coins` : `Claim in ${remainingSec}s`}
           </button>
         </div>
       </div>

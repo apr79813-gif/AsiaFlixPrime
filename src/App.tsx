@@ -1704,8 +1704,20 @@ function AppContent() {
 
   // --- EXACT 24-HOUR LOCAL BIRTHDAY CELEBRATION ENGINE (00:00:00 -> 23:59:59) ---
   useEffect(() => {
-    const tick = () => setBirthdayClockTick(Date.now());
-    const interval = window.setInterval(tick, 30000);
+    const getDateKey = (ms: number) => {
+      const d = new Date(ms);
+      return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    };
+    let lastDateKey = getDateKey(Date.now());
+    const tick = () => {
+      const now = Date.now();
+      const nextKey = getDateKey(now);
+      if (nextKey !== lastDateKey) {
+        lastDateKey = nextKey;
+        setBirthdayClockTick(now);
+      }
+    };
+    const interval = window.setInterval(tick, 15 * 60 * 1000);
     window.addEventListener('focus', tick);
     return () => {
       window.clearInterval(interval);
@@ -5223,6 +5235,23 @@ function AppContent() {
         sortTrackEpisodes(fanEpisodes);
         sortTrackEpisodes(origEpisodes);
 
+        // Detect row's default audio track for neutral numbered markers (F1=, FN1=, T1=, TB1=, Px1=, PD1=, Ep 1=, bare movie URL)
+        const rawAudioCellLower = (rawAudioCell || '').toLowerCase();
+        const hasFanAudioLabel =
+          /\bfan[\s-]*dub(?:bed)?\b|\bfandub\b|\bfan\b/.test(rawAudioCellLower) &&
+          !/official\s*hindi/.test(rawAudioCellLower);
+        const hasOrigAudioLabel =
+          /\b(?:orig(?:inal)?|eng(?:lish)?\s*sub)\b/.test(rawAudioCellLower) &&
+          !/hindi|fan/.test(rawAudioCellLower);
+        const hasRowFanLinks = fanEpisodes.length > 0 || hasFanDubHttp || isFanDubComingSoon;
+        const hasRowHindiLinks = hindiEpisodes.length > 0 || hasHindiHttp || isHindiComingSoon;
+        const defaultRowTrack: 'fan' | 'orig' | 'hindi' =
+          hasFanAudioLabel || (hasRowFanLinks && !hasRowHindiLinks)
+            ? 'fan'
+            : hasOrigAudioLabel && !hasRowHindiLinks && !hasRowFanLinks
+            ? 'orig'
+            : 'hindi';
+
         // Unified HD1/FD1/OD1 (+ backward-compatible Px1/PD1/T1/TB1/F1/FN1/Ep/Fan/Orig) parser for PixelDrain, TeraBox & FileNext
         const parseUnifiedHostCell = (
           rawCell: string,
@@ -5237,6 +5266,8 @@ function AppContent() {
           if (!rawCell) {
             return { hindiMap, fanMap, origMap, movieUrl, movieFanUrl, movieOrigUrl };
           }
+          const neutralTargetMap =
+            defaultRowTrack === 'fan' ? fanMap : defaultRowTrack === 'orig' ? origMap : hindiMap;
           let rem = rawCell;
           const collect = (
             regex: RegExp,
@@ -5256,24 +5287,29 @@ function AppContent() {
             rem = rem.replace(regex, ' ');
           };
 
-          // 1. Fan Dubbed numbered markers: FD1=, Fan 1=, Fan Px1=, Fan PD1=, Fan T1=, Fan F1=, Fan TeraBox 1=, Fan FileNext 1=
+          // 1. Fan Dubbed numbered markers (ALWAYS fanMap)
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*(?:px|pd|pixel\s*drain)|fan\s*t(?:b|erabox)?|fan\s*f(?:n|ilenext)?|fan\s*dub(?:bed)?|fan)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*dub(?:bed)?|fan\s*file\s*next|file\s*next\s*fan|fn\s*fan|fan\s*fn|fan\s*f|fan\s*tera\s*box|tera\s*box\s*fan|tb\s*fan|fan\s*tb|fan\s*t|fan\s*pixel\s*drain|pixel\s*drain\s*fan|fan\s*px|fan\s*pd|fan)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
             fanMap
           );
-          // 2. Original / Eng Sub numbered markers: OD1=, OS1=, Orig Px1=, Orig PD1=, Orig 1=, Original 1=, Eng 1=
+          // 2. Original / Eng Sub numbered markers (ALWAYS origMap)
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:od|os|orig(?:inal)?\s*(?:px|pd|pixel\s*drain)?|eng(?:lish)?\s*sub)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:od|os|orig(?:inal)?\s*(?:px|pd|pixel\s*drain|tb|terabox|fn|filenext)?|eng(?:lish)?\s*sub)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
             origMap
           );
-          // 3. Hindi Dubbed numbered markers: HD1=, Px1=, PD1=, PixelDrain 1=, T1=, TB1=, TeraBox 1=, F1=, FN1=, FileNext 1=, Ep 1=
+          // 3. Explicit Hindi Dubbed numbered markers (ALWAYS hindiMap)
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:hd|px|pd|pixel\s*drain|tb|t|terabox|tera\s*box|fn|f|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:hd|hindi\s*(?:px|pd|pixel\s*drain|tb|terabox|fn|filenext)?)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
             hindiMap
           );
+          // 4. Neutral numbered markers -> route based on defaultRowTrack
+          collect(
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:px|pd|pixel\s*drain|tb|t|terabox|tera\s*box|fn|f|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            neutralTargetMap
+          );
 
-          // 4. Unnumbered movie-level markers: FD=, OD=, HD=
-          const movieFanMatch = rem.match(/\b(?:fd|fan)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          // 5. Unnumbered movie-level markers: FD=, OD=, HD=, and neutral host prefixes
+          const movieFanMatch = rem.match(/\b(?:fd|fan\s*dub(?:bed)?|fan)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
           if (movieFanMatch) {
             movieFanUrl = sanitizeHttpUrl(movieFanMatch[1]) || undefined;
             rem = rem.replace(movieFanMatch[0], ' ');
@@ -5283,13 +5319,23 @@ function AppContent() {
             movieOrigUrl = sanitizeHttpUrl(movieOrigMatch[1]) || undefined;
             rem = rem.replace(movieOrigMatch[0], ' ');
           }
-          const movieHindiMatch = rem.match(/\b(?:hd|px|pd|pixel\s*drain|tb|t|fn|f)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
-          if (movieHindiMatch) {
-            movieUrl = sanitizeHttpUrl(movieHindiMatch[1]) || undefined;
-            rem = rem.replace(movieHindiMatch[0], ' ');
+          const movieHindiExplicit = rem.match(/\bhd\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (movieHindiExplicit) {
+            movieUrl = sanitizeHttpUrl(movieHindiExplicit[1]) || undefined;
+            rem = rem.replace(movieHindiExplicit[0], ' ');
+          }
+          const movieNeutralMatch = rem.match(/\b(?:px|pd|pixel\s*drain|tb|t|terabox|fn|f|filenext)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          if (movieNeutralMatch) {
+            const safeNeutral = sanitizeHttpUrl(movieNeutralMatch[1]) || undefined;
+            if (safeNeutral) {
+              if (defaultRowTrack === 'fan' && !movieFanUrl) movieFanUrl = safeNeutral;
+              else if (defaultRowTrack === 'orig' && !movieOrigUrl) movieOrigUrl = safeNeutral;
+              else if (!movieUrl) movieUrl = safeNeutral;
+            }
+            rem = rem.replace(movieNeutralMatch[0], ' ');
           }
 
-          // 5. Bare URL fallback for single-movie rows
+          // 6. Bare URL fallback for single-movie rows -> route based on defaultRowTrack
           const bareMatch = rem.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
           const isKnownFnHost = (u: string) => /(?:filenext\.(?:in|com|net)|openfile\.one)/i.test(u);
           const isKnownTbHost = (u: string) => /(?:terabox|1024tera|1024terabox|terasharelink|nephobox|mirrobox|momerybox|tibibox|freeterabox)/i.test(u);
@@ -5305,13 +5351,25 @@ function AppContent() {
                 Boolean(opts.isPixelDrainColumn) ||
                 isKnownPxHost(safeBare))
             ) {
-              if (!movieUrl) movieUrl = safeBare;
+              if (defaultRowTrack === 'fan' && !movieFanUrl) movieFanUrl = safeBare;
+              else if (defaultRowTrack === 'orig' && !movieOrigUrl) movieOrigUrl = safeBare;
+              else if (!movieUrl) movieUrl = safeBare;
             }
           }
           if (!movieUrl && isFilm && hindiMap.has(`${rowSeasonNumber}:1`)) {
             movieUrl = hindiMap.get(`${rowSeasonNumber}:1`)?.url;
           } else if (!movieUrl && isFilm && hindiMap.size === 1) {
             movieUrl = Array.from(hindiMap.values())[0]?.url;
+          }
+          if (!movieFanUrl && isFilm && fanMap.has(`${rowSeasonNumber}:1`)) {
+            movieFanUrl = fanMap.get(`${rowSeasonNumber}:1`)?.url;
+          } else if (!movieFanUrl && isFilm && fanMap.size === 1) {
+            movieFanUrl = Array.from(fanMap.values())[0]?.url;
+          }
+          if (!movieOrigUrl && isFilm && origMap.has(`${rowSeasonNumber}:1`)) {
+            movieOrigUrl = origMap.get(`${rowSeasonNumber}:1`)?.url;
+          } else if (!movieOrigUrl && isFilm && origMap.size === 1) {
+            movieOrigUrl = Array.from(origMap.values())[0]?.url;
           }
           return { hindiMap, fanMap, origMap, movieUrl, movieFanUrl, movieOrigUrl };
         };

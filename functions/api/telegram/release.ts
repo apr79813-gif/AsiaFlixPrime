@@ -351,11 +351,13 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
   const channelUrl = OFFICIAL_TELEGRAM_CHANNEL_URL;
   const backupChannelUrl = OFFICIAL_TELEGRAM_VIP_GROUP_URL;
 
-  const isPixelDrainPost = Boolean(payload.isPixelDrainPost || payload.hasPixelDrain);
-  const hasStream = payload.hasStream !== undefined ? Boolean(payload.hasStream) : !isPixelDrainPost || true;
   const hasPixelDrain = Boolean(payload.hasPixelDrain || payload.isPixelDrainPost);
   const hasTeraBox = Boolean(payload.hasTeraBox);
   const hasFileNext = Boolean(payload.hasFileNext);
+  const hasAnyDownloadHost = hasPixelDrain || hasTeraBox || hasFileNext;
+  const hasStream =
+    payload.hasStream !== undefined ? Boolean(payload.hasStream) : !hasAnyDownloadHost;
+  const isDownloadOnly = !hasStream && hasAnyDownloadHost;
 
   const availParts: string[] = [];
   if (hasStream) availParts.push('Stream');
@@ -380,7 +382,7 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
     `👥 ${escapeTelegramHtml(leadCastMax3)}`,
     ...(availableOptionsLine ? [escapeTelegramHtml(availableOptionsLine)] : []),
     '',
-    ` 📌W A T C H  N O W !`,
+    isDownloadOnly ? ` 📥 D O W N L O A D  N O W !` : ` 📌W A T C H  N O W !`,
     `  👉 <a href="${escapeTelegramHtml(watchInAppUrl)}">Click here...</a>`,
     '         ',
     `📲 <a href="${escapeTelegramHtml(installUrl)}">Install Official App</a>`,
@@ -391,7 +393,14 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
   ].join('\n');
 
   const keyboardRows: Array<Array<{ text: string; url: string }>> = [];
-  if (hasStream || (!hasPixelDrain && !hasTeraBox && !hasFileNext)) {
+  if (isDownloadOnly) {
+    keyboardRows.push([
+      {
+        text: '📥 Open Downloads in App',
+        url: watchInAppUrl,
+      },
+    ]);
+  } else {
     keyboardRows.push([
       {
         text: isMoviePost
@@ -402,10 +411,10 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
     ]);
   }
   const hostButtons: Array<{ text: string; url: string }> = [];
-  if (hasPixelDrain) {
+  if (hasFileNext) {
     hostButtons.push({
-      text: '🔥 PixelDrain HD',
-      url: isSafeHttpUrl(payload.pixelDrainUrl) ? payload.pixelDrainUrl.trim() : watchInAppUrl,
+      text: '📂 FileNext Cloud',
+      url: isSafeHttpUrl(payload.fileNextUrl) ? payload.fileNextUrl.trim() : watchInAppUrl,
     });
   }
   if (hasTeraBox) {
@@ -414,10 +423,10 @@ const buildSpacedReleaseCaptionAndMarkup = (payload: StructuredReleaseFields): {
       url: isSafeHttpUrl(payload.teraBoxUrl) ? payload.teraBoxUrl.trim() : watchInAppUrl,
     });
   }
-  if (hasFileNext) {
+  if (hasPixelDrain) {
     hostButtons.push({
-      text: '📂 FileNext Cloud',
-      url: isSafeHttpUrl(payload.fileNextUrl) ? payload.fileNextUrl.trim() : watchInAppUrl,
+      text: '🔥 PixelDrain HD',
+      url: isSafeHttpUrl(payload.pixelDrainUrl) ? payload.pixelDrainUrl.trim() : watchInAppUrl,
     });
   }
   for (let i = 0; i < hostButtons.length; i += 2) {

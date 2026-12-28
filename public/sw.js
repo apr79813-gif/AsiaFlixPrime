@@ -1,7 +1,7 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-v4.5.0';
+const CACHE_NAME = 'asiaflix-prime-v5.0.0';
 const IMAGE_CACHE_NAME = 'asiaflix-img-cache-v1';
 const IMAGE_CACHE_MAX_ENTRIES = 220;
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
@@ -338,9 +338,15 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (
-    url.pathname.startsWith('/api/image-proxy') ||
-    url.pathname.startsWith('/api/okru-proxy') ||
-    url.pathname.startsWith('/api/okru-stream') ||
+    url.pathname.startsWith('/api/') ||
+    matchesBypassDomain('nautical-hand.com') ||
+    matchesBypassDomain('bancadeltempoidea.org') ||
+    matchesBypassDomain('hilltopads.com') ||
+    matchesBypassDomain('hilltopads.net') ||
+    matchesBypassDomain('adsterra.com') ||
+    matchesBypassDomain('highperformanceformat.com') ||
+    matchesBypassDomain('effectivegatecpm.com') ||
+    matchesBypassDomain('profitablegatecpm.com') ||
     matchesBypassDomain('ok.ru') ||
     matchesBypassDomain('odnoklassniki.ru') ||
     matchesBypassDomain('vk.com') ||

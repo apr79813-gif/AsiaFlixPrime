@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, Suspense } from 'react';
+const VoiceStudioModal = React.lazy(() => import('./VoiceStudioModal'));
 import { 
   X, 
   Lock, 
@@ -181,7 +182,8 @@ interface AdminStudioModalProps {
     | 'sheets'
     | 'supabase'
     | 'ads'
-    | 'security';
+    | 'security'
+    | 'voice_studio';
   onAuthSuccess?: (role?: 'owner' | 'co_admin', coAdmin?: CoAdminAccount | null) => void;
   onAuthLogout?: () => void;
   isAuthenticatedParent?: boolean;
@@ -251,14 +253,15 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const canAccessTab = (tabId: string): boolean => {
     if (isOwnerRole) return true;
     if (tabId === 'menu') return true;
-    if (tabId === 'install_controller' || tabId === 'app_lock' || tabId === 'security' || tabId === 'supabase' || tabId === 'sheets' || tabId === 'migrator') {
+    if (tabId === 'install_controller' || tabId === 'app_lock' || tabId === 'security' || tabId === 'supabase' || tabId === 'sheets' || tabId === 'migrator' || tabId === 'voice_studio') {
       return false;
     }
     if (tabId === 'ads') return coPerms.canManageAds;
     if (tabId === 'banners' || tabId === 'trending' || tabId === 'weekend') return coPerms.canManageBanners;
     if (tabId === 'new_drama') return coPerms.canManageCatalog;
     if (tabId === 'subtitles' || tabId === 'edits') return coPerms.canManageCatalog || coPerms.canManageDownloads;
-    if (tabId === 'broadcast' || tabId === 'users') return false;
+    if (tabId === 'broadcast') return coPerms.canManageCatalog || coPerms.canManageDownloads;
+    if (tabId === 'users') return false;
     return false;
   };
   const [authMethod, setAuthMethod] = useState<'pin' | 'password'>('password');
@@ -285,6 +288,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     | 'supabase'
     | 'ads'
     | 'security'
+    | 'voice_studio'
   >(initialTab || 'menu');
 
   const appInstallEnabled = useAppInstallEnabled();
@@ -624,7 +628,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [tgControllerFeedback, setTgControllerFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [editingTgMessageId, setEditingTgMessageId] = useState<number | null>(null);
   const [editingTgText, setEditingTgText] = useState('');
-  const [tgControllerStreamFilter, setTgControllerStreamFilter] = useState<'stream' | 'non_stream'>('stream');
+  const [tgControllerStreamFilter, setTgControllerStreamFilter] = useState<'all' | 'stream' | 'non_stream'>('all');
   const [tgControllerSeriesSearch, setTgControllerSeriesSearch] = useState<string>('');
   const [selectedControllerSeriesId, setSelectedControllerSeriesId] = useState<string>(() => dramas[0]?.id || '');
   const [tgControllerEpInput, setTgControllerEpInput] = useState<string>(() =>
@@ -3304,6 +3308,18 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       badge: 'DUBBER PRO',
                       badgeColor: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
                     },
+                    ...(isOwnerRole
+                      ? [
+                          {
+                            id: 'voice_studio' as const,
+                            icon: '🎛️',
+                            title: 'Voice Studio',
+                            desc: 'Multi-Part Dub Auto-Sync, Missing Dialogue Auto-Fill, Crackle Repair & Original Song Preserver',
+                            badge: 'CREATOR PRO',
+                            badgeColor: 'bg-gradient-to-r from-[#ff1e56]/25 to-amber-500/20 text-rose-200 border-[#ff1e56]/55',
+                          },
+                        ]
+                      : []),
                     {
                       id: 'users' as const,
                       icon: '👥',
@@ -6153,6 +6169,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         Send new 16:9 poster announcements or custom HTML posts, toggle Auto-Broadcast, and edit, pin, or delete sent group messages right here.
                       </p>
                     </div>
+                    {isOwnerRole && (
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
@@ -6193,6 +6210,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         {autoBroadcastTg ? '🟢 Auto-Broadcast: ON' : '⚪ Auto-Broadcast: OFF'}
                       </button>
                     </div>
+                    )}
                   </div>
 
                   {tgControllerFeedback && (
@@ -6207,8 +6225,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
-                  {/* One-Click Cloud-Synced Sheet Telegram Link Visibility Toggle */}
-                  {(() => {
+                  {/* One-Click Cloud-Synced Sheet Telegram Link Visibility Toggle (Owner Only) */}
+                  {isOwnerRole && (() => {
                     const isSheetTgHidden = adDraft.hideTelegramSeriesLinks !== false;
                     return (
                       <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2.5">
@@ -6288,9 +6306,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                         <option value={OFFICIAL_STREAM_GROUP_ID}>
                           AsiaFlix Backup Channel ({OFFICIAL_STREAM_GROUP_ID})
                         </option>
-                        <option value="CUSTOM">
-                          Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
-                        </option>
+                        {isOwnerRole && (
+                          <option value="CUSTOM">
+                            Custom Config ({botDraft.streamReleaseChatId || DEFAULT_STREAM_RELEASE_ID})
+                          </option>
+                        )}
                       </select>
                     </div>
                   </div>
@@ -6301,12 +6321,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       Boolean(
                         (d.movieStreamLink && /^https?:\/\//i.test(d.movieStreamLink)) ||
                           (d.moviePixelDrainUrl && /^https?:\/\//i.test(d.moviePixelDrainUrl)) ||
+                          (d.movieTeraBoxUrl && /^https?:\/\//i.test(d.movieTeraBoxUrl)) ||
+                          (d.movieFileNextUrl && /^https?:\/\//i.test(d.movieFileNextUrl)) ||
                           (d.movieFanDubStreamLink && /^https?:\/\//i.test(d.movieFanDubStreamLink)) ||
                           (d.movieEngSubStreamLink && /^https?:\/\//i.test(d.movieEngSubStreamLink)) ||
                           (d.episodes || []).some(
                             (ep) =>
                               (ep.streamLink && /^https?:\/\//i.test(ep.streamLink)) ||
                               (ep.pixelDrainUrl && /^https?:\/\//i.test(ep.pixelDrainUrl)) ||
+                              (ep.teraBoxUrl && /^https?:\/\//i.test(ep.teraBoxUrl)) ||
+                              (ep.fileNextUrl && /^https?:\/\//i.test(ep.fileNextUrl)) ||
                               (ep.hindiFanDubStreamLink && /^https?:\/\//i.test(ep.hindiFanDubStreamLink)) ||
                               (ep.engSubStreamLink && /^https?:\/\//i.test(ep.engSubStreamLink))
                           )
@@ -6314,7 +6338,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     const streamSeriesList = localDramas.filter(isStreamCapableSeries);
                     const nonStreamSeriesList = localDramas.filter((d) => !isStreamCapableSeries(d));
                     const baseControllerDramas =
-                      tgControllerStreamFilter === 'stream' ? streamSeriesList : nonStreamSeriesList;
+                      tgControllerStreamFilter === 'all'
+                        ? localDramas
+                        : tgControllerStreamFilter === 'stream'
+                        ? streamSeriesList
+                        : nonStreamSeriesList;
                     const searchNeedle = tgControllerSeriesSearch.trim().toLowerCase();
                     const filteredControllerDramas = searchNeedle
                       ? baseControllerDramas.filter(
@@ -6379,7 +6407,29 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           ? 'All Official Groups/Channels'
                           : getEffectiveTelegramTargets(tgTargetScope)}
                       </span>
-                      <div className="grid grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto">
+                      <div className="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTgControllerStreamFilter('all');
+                            const firstAny = localDramas[0];
+                            if (firstAny) {
+                              setSelectedControllerSeriesId(firstAny.id);
+                              setTgControllerEpInput(
+                                firstAny.isMovie
+                                  ? 'Full Movie'
+                                  : String(firstAny.episodes?.length || 1)
+                              );
+                            }
+                          }}
+                          className={`min-h-[44px] sm:min-h-0 px-2.5 py-2 sm:py-1 rounded-xl sm:rounded-lg text-[11px] sm:text-[10px] font-black transition-all cursor-pointer ${
+                            tgControllerStreamFilter === 'all'
+                              ? 'bg-[#e50914] text-white shadow-sm'
+                              : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14]'
+                          }`}
+                        >
+                          🌐 All Series ({localDramas.length})
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -6893,7 +6943,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     );
                   })()}
 
-                  {/* Custom Group Post Composer */}
+                  {/* Custom Group Post Composer (Owner Only) */}
+                  {isOwnerRole && (
                   <div className="p-3 rounded-xl bg-white/[0.05] border border-white/10 space-y-2.5">
                     <span className="text-[11px] font-black text-sky-300 block">
                       ✍️ Compose Custom Group Post ({tgTargetScope === 'ALL_OFFICIAL' ? 'All Official Channels' : getEffectiveTelegramTargets(tgTargetScope)})
@@ -7011,6 +7062,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       </button>
                     </div>
                   </div>
+                  )}
 
                   {/* Sent History List with Inline Edit, Pin, Delete */}
                   <div className="space-y-2">
@@ -9840,6 +9892,19 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                   window.setTimeout(() => setSuccessMessage(null), 3500);
                 }}
               />
+            )}
+            {/* TAB: VOICE STUDIO (STRICTLY OWNER-ONLY, LAZY-LOADED) */}
+            {activeTab === 'voice_studio' && isOwnerRole && (
+              <Suspense
+                fallback={
+                  <div className="py-16 flex flex-col items-center justify-center gap-3 text-zinc-300 text-xs font-bold">
+                    <Loader2 className="w-6 h-6 animate-spin text-[#ff1e56]" />
+                    <span>Loading Voice Studio DSP Engine...</span>
+                  </div>
+                }
+              >
+                <VoiceStudioModal onClose={() => setActiveTab('menu')} />
+              </Suspense>
             )}
           </div>
         )}

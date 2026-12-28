@@ -5594,44 +5594,51 @@ export interface VideoEngagementMetrics {
   viewsCount: number;
 }
 
-const ENGAGEMENT_EPOCH_KEY = 'asiaflix_link_added_epoch_v2';
-export const EXISTING_CATALOG_DEFAULT_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const ENGAGEMENT_EPOCH_KEY = 'asiaflix_ep_stream_epoch_v3';
+export const EXISTING_CATALOG_DEFAULT_AGE_MS = 0;
+
+function resolveEpochStorageKey(itemId: string, streamUrlKey?: string): string {
+  const cleanUrl = (streamUrlKey || '').trim();
+  return cleanUrl ? `${itemId}::${hashMetricSeed(cleanUrl)}` : itemId;
+}
 
 export function getOrInitLinkAddedTimestamp(
   itemId: string,
   explicitAddedAtMs?: number,
-  hasStreamLink = true
+  hasStreamLink = true,
+  streamUrlKey?: string
 ): number | null {
   if (!hasStreamLink || !itemId) return null;
   const now = Date.now();
   if (explicitAddedAtMs && Number.isFinite(explicitAddedAtMs) && explicitAddedAtMs > 0) {
     return Math.min(now, explicitAddedAtMs);
   }
-  const defaultOldTs = now - EXISTING_CATALOG_DEFAULT_AGE_MS;
+  const storageKey = resolveEpochStorageKey(itemId, streamUrlKey);
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem(ENGAGEMENT_EPOCH_KEY);
       const map: Record<string, number> = raw ? JSON.parse(raw) : {};
-      const existing = Number(map[itemId]);
+      const existing = Number(map[storageKey]);
       if (Number.isFinite(existing) && existing > 0 && existing <= now) {
         return existing;
       }
-      map[itemId] = defaultOldTs;
+      map[storageKey] = now;
       localStorage.setItem(ENGAGEMENT_EPOCH_KEY, JSON.stringify(map));
-      return defaultOldTs;
+      return now;
     } catch {
       // ignore storage quota errors
     }
   }
-  return defaultOldTs;
+  return now;
 }
 
 function resolveReleaseAgeHours(
   itemId: string,
   releasedAtMs?: number,
-  hasStreamLink = true
+  hasStreamLink = true,
+  streamUrlKey?: string
 ): number {
-  const anchorMs = getOrInitLinkAddedTimestamp(itemId, releasedAtMs, hasStreamLink);
+  const anchorMs = getOrInitLinkAddedTimestamp(itemId, releasedAtMs, hasStreamLink, streamUrlKey);
   if (!anchorMs) return 0;
   return Math.max(0, (Date.now() - anchorMs) / 3_600_000);
 }
@@ -5643,6 +5650,7 @@ export function getDynamicVideoEngagement(params: {
   titleSeed?: string;
   isShortClip?: boolean;
   hasStreamLink?: boolean;
+  streamUrlKey?: string;
 }): VideoEngagementMetrics {
   const hasStream = params.hasStreamLink !== false;
   if (!hasStream) {
@@ -5658,7 +5666,7 @@ export function getDynamicVideoEngagement(params: {
 
   const seed = hashMetricSeed(`${params.itemId}|${params.titleSeed || ''}`);
   const jitter = (offset: number) => ((seed >> offset) % 1000) / 1000;
-  const ageHours = resolveReleaseAgeHours(params.itemId, params.releasedAtMs, hasStream);
+  const ageHours = resolveReleaseAgeHours(params.itemId, params.releasedAtMs, hasStream, params.streamUrlKey);
   const ageMinutes = ageHours * 60;
   const rating = typeof params.rating === 'number' && Number.isFinite(params.rating) ? params.rating : 8.8;
 
@@ -5947,9 +5955,10 @@ function buildAllSeededVideoComments(params: {
   hasStreamLink?: boolean;
   dramaMeta?: VideoCommentDramaMeta;
   maxRegularCount?: number;
+  streamUrlKey?: string;
 }): { pinnedComment: VideoCommentEntry | null; regularComments: VideoCommentEntry[] } {
   const hasStream = params.hasStreamLink !== false;
-  const anchorMs = getOrInitLinkAddedTimestamp(params.itemId, params.releasedAtMs, hasStream);
+  const anchorMs = getOrInitLinkAddedTimestamp(params.itemId, params.releasedAtMs, hasStream, params.streamUrlKey);
   if (!anchorMs) {
     return { pinnedComment: null, regularComments: [] };
   }
@@ -6097,6 +6106,7 @@ export function getSeededVideoComments(params: {
   hasStreamLink?: boolean;
   dramaMeta?: VideoCommentDramaMeta;
   limit?: number;
+  streamUrlKey?: string;
 }): VideoCommentEntry[] {
   const maxRegular = Math.max(25, params.limit || 25);
   const { pinnedComment, regularComments } = buildAllSeededVideoComments({
@@ -6133,9 +6143,10 @@ export function getVideoCommentsHasMore(params: {
   loadedRegularCount: number;
   releasedAtMs?: number;
   hasStreamLink?: boolean;
+  streamUrlKey?: string;
 }): boolean {
   const hasStream = params.hasStreamLink !== false;
-  const anchorMs = getOrInitLinkAddedTimestamp(params.itemId, params.releasedAtMs, hasStream);
+  const anchorMs = getOrInitLinkAddedTimestamp(params.itemId, params.releasedAtMs, hasStream, params.streamUrlKey);
   if (!anchorMs) return false;
   const ageMinutes = Math.max(0, (Date.now() - anchorMs) / 60_000);
   const maxAvailable = Math.min(

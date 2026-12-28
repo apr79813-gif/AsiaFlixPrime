@@ -34,6 +34,7 @@ export interface ScreenTimeStatus {
   passesRemaining: number;
   maxPassesPerMonth: number;
   isLimitReached: boolean;
+  isUnlimitedDay?: boolean;
 }
 
 interface StoredScreenTimeData {
@@ -197,8 +198,7 @@ export function getScreenTimeStatus(
   const todaySeconds = Math.max(0, store.dailySeconds[dateKey] || 0);
   const todayMinutes = todaySeconds / 60;
 
-  const { limitMinutes, ageYears, ageGroupLabel } = getDailyLimitForDob(dob);
-  const holiday = isUnlimitedWatchHoliday(now);
+  const { ageYears } = getDailyLimitForDob(dob);
   const holidayName = getHolidayName(now);
   const nextHolidayLabel = getNextUnlimitedHolidayLabel(now);
 
@@ -207,23 +207,24 @@ export function getScreenTimeStatus(
   const isPassUnlockedToday = Array.isArray(monthEntry.unlockedDates) && monthEntry.unlockedDates.includes(dateKey);
   const passesRemaining = Math.max(0, MAX_PASSES_PER_MONTH - passesUsedThisMonth);
 
-  const isLimitReached = !holiday && !isPassUnlockedToday && todayMinutes >= limitMinutes;
+  const isLimitReached = false;
 
   return {
     todayDateKey: dateKey,
     todaySeconds,
     todayMinutes,
-    dailyLimitMinutes: limitMinutes,
+    dailyLimitMinutes: 0,
     ageYears,
-    ageGroupLabel,
-    isHoliday: holiday,
-    holidayName,
+    ageGroupLabel: 'Unlimited Streaming',
+    isHoliday: true,
+    holidayName: holidayName || 'Unlimited Streaming',
     nextHolidayLabel,
     isPassUnlockedToday,
     passesUsedThisMonth,
     passesRemaining,
     maxPassesPerMonth: MAX_PASSES_PER_MONTH,
     isLimitReached,
+    isUnlimitedDay: true,
   };
 }
 

@@ -218,6 +218,7 @@ import {
   formatLiveRating,
   formatLiveRatingNumber,
   recordWatchActivityGamification,
+  getOrInitLinkAddedTimestamp,
 } from '../services/vipPlayerHelper';
 import { VideoEngagementBar } from './VideoEngagementBar';
 import { useAppTranslation } from '../services/i18nEngine';
@@ -2244,19 +2245,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => window.removeEventListener(SCREEN_TIME_UPDATED_EVENT, syncScreenTime);
   }, [vipProfileId, vipDob]);
 
-  useEffect(() => {
-    if (!screenTimeStatus.isLimitReached) return;
-    try {
-      if (videoRef.current && !videoRef.current.paused) {
-        videoRef.current.pause();
-      }
-      if (audioRef.current && !audioRef.current.paused) {
-        audioRef.current.pause();
-      }
-    } catch {
-      // ignore pause errors
-    }
-  }, [screenTimeStatus.isLimitReached]);
+  // Daily watch limit enforcement removed — unlimited streaming for all viewers.
 
   const [activeMidRollAd, setActiveMidRollAd] = useState<{
     breakIdx: number;
@@ -2999,7 +2988,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 muted={isHeroTrailerMuted}
                 loop
                 playsInline
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain"
               />
             ) : heroTrailer.kind === 'mp4' && heroTrailer.embedUrl ? (
               <video
@@ -3010,21 +2999,21 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 muted={isHeroTrailerMuted}
                 loop
                 playsInline
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain"
               />
             ) : null}
           </div>
         )}
 
         {/* Bottom gradient veil so pills and metadata always read crisply */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 z-10 bg-gradient-to-t from-[#07070c] via-[#07070c]/55 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 sm:h-20 z-10 bg-gradient-to-t from-[#07070c] via-[#07070c]/55 to-transparent" />
 
         {/* Sleek obsidian glass bottom-left AsiaFlix PRIME Trailer lockup */}
-        <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[60%] px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-xl border border-white/15 shadow-lg flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-bold tracking-wide text-white/95">
+        <div className="pointer-events-none absolute bottom-2 left-2 sm:bottom-3 sm:left-3 z-20 max-w-[56%] sm:max-w-[60%] px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-black/60 backdrop-blur-xl border border-white/15 shadow-lg flex items-center gap-1 sm:gap-1.5 text-[9.5px] sm:text-[10.5px] font-bold tracking-wide text-white/95">
           <span className="w-1.5 h-1.5 rounded-full bg-[#e50914] shadow-[0_0_8px_rgba(229,9,20,0.9)] shrink-0" />
-          <span className="truncate flex items-center gap-1.5">
+          <span className="truncate flex items-center gap-1 sm:gap-1.5">
             <span className="font-extrabold">AsiaFlix</span>
-            <span className="px-1 py-[1px] rounded bg-[#e50914] text-white text-[8px] font-black uppercase tracking-wider leading-tight">
+            <span className="px-1 py-[1px] rounded bg-[#e50914] text-white text-[7.5px] sm:text-[8px] font-black uppercase tracking-wider leading-tight">
               PRIME
             </span>
             <span className="text-white/80 font-semibold">Trailer</span>
@@ -3032,24 +3021,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         </div>
 
         {/* Sleek bottom-right floating control pill: Sound On/Off, Fullscreen, Poster */}
-        <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5">
+        <div className="absolute bottom-2 right-2 sm:bottom-3 sm:right-3 z-20 flex items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               toggleHeroTrailerMute();
             }}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/25 text-white text-[10.5px] sm:text-[11px] font-bold shadow-lg cursor-pointer transition-all"
+            className="inline-flex items-center gap-1 px-2 py-1 sm:px-3 sm:py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/25 text-white text-[9.5px] sm:text-[11px] font-bold shadow-lg cursor-pointer transition-all"
             aria-label={isHeroTrailerMuted ? 'Turn trailer sound on' : 'Mute trailer'}
           >
             {isHeroTrailerMuted ? (
               <>
-                <VolumeX className="w-3.5 h-3.5 text-amber-300" />
+                <VolumeX className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300" />
                 <span className="hidden sm:inline">Sound Off</span>
               </>
             ) : (
               <>
-                <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                <Volume2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-300" />
                 <span className="hidden sm:inline">Sound On</span>
               </>
             )}
@@ -3062,11 +3051,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               setIsHeroTrailerMuted(true);
               setIsTrailerModalOpen(true);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white text-[10.5px] sm:text-[11px] font-bold shadow-lg cursor-pointer transition-all"
+            className="inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white text-[9.5px] sm:text-[11px] font-bold shadow-lg cursor-pointer transition-all"
             aria-label="Open Fullscreen Trailer"
             title="Fullscreen Trailer"
           >
-            <Maximize2 className="w-3.5 h-3.5" />
+            <Maximize2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span className="hidden sm:inline">Fullscreen</span>
           </button>
 
@@ -8758,7 +8747,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             ? 'w-full h-full bg-[#000000]'
             : isFullscreenActive
             ? 'w-full h-full aspect-video'
-            : 'w-full aspect-video'
+            : 'w-full aspect-video max-md:max-h-[34dvh]'
         }`}
         style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
       >
@@ -8778,37 +8767,37 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           {!isExternalEmbedActive && !isCinematicIntroPlaying && !isTouchLocked && !isMiniPlayer && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-4 pt-2.5 sm:pt-3.5 pb-6 bg-gradient-to-b from-black/80 via-black/35 to-transparent transition-opacity duration-250 ${
+              className={`absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-4 pt-2 sm:pt-3.5 pb-4 sm:pb-6 bg-gradient-to-b from-black/80 via-black/35 to-transparent transition-opacity duration-250 ${
                 isPlayerControlsActive || !isVideoPlaying
                   ? 'opacity-100 pointer-events-auto'
                   : 'opacity-0 pointer-events-none'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-nowrap">
                 <button
                   type="button"
                   onClick={handleClosePlayer}
                   aria-label="Back to series details"
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/55 hover:bg-[#e50914]/90 border border-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/55 hover:bg-[#e50914]/90 border border-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
                 <div className="min-w-0 flex flex-col leading-tight">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-white font-black text-xs sm:text-sm truncate drop-shadow">
+                  <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-nowrap">
+                    <span className="text-white font-black text-[11px] sm:text-sm truncate drop-shadow">
                       {drama.title}
                     </span>
                     {!isMovie && activeStreamEp !== null && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#e50914]/90 border border-pink-300/45 text-white text-[9.5px] sm:text-[10.5px] font-black tracking-wide shrink-0 shadow-[0_0_14px_rgba(229,9,20,0.5)]">
+                      <span className="inline-flex items-center gap-0.5 px-1.5 sm:px-2 py-0.5 rounded-full bg-[#e50914]/90 border border-pink-300/45 text-white text-[9px] sm:text-[10.5px] font-black tracking-wide shrink-0 shadow-[0_0_14px_rgba(229,9,20,0.5)]">
                         EP {String(activeStreamEp).padStart(2, '0')}
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 mt-0.5">
+                  <div className="flex items-center gap-1 sm:gap-1.5 mt-0.5 flex-nowrap">
                     <span className="px-1.5 py-0.2 rounded-full bg-white/12 border border-white/15 text-[8.5px] sm:text-[9.5px] font-bold text-zinc-100 uppercase tracking-wider truncate">
                       {activeAiDubMeta ? activeAiDubMeta.shortLabel : activeAudio}
                     </span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-gradient-to-r from-[#ff1e56]/30 to-[#ff7a00]/30 border border-amber-300/35 text-[8.5px] sm:text-[9.5px] font-black text-amber-200 uppercase">
+                    <span className="px-1.5 py-0.2 rounded-full bg-gradient-to-r from-[#ff1e56]/30 to-[#ff7a00]/30 border border-amber-300/35 text-[8.5px] sm:text-[9.5px] font-black text-amber-200 uppercase shrink-0">
                       {selectedQuality.startsWith('Auto')
                         ? '1080p HD'
                         : selectedQuality.includes('1080')
@@ -8823,7 +8812,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -10973,7 +10962,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 !isOffline &&
                 (isPlayerControlsActive || !isVideoPlaying || centerTapFlash !== null) && (
                   <div
-                    className={`pointer-events-none absolute inset-0 z-[26] flex items-center justify-center gap-5 sm:gap-9 bg-transparent transition-opacity duration-250 ${
+                    className={`pointer-events-none absolute inset-0 z-[26] flex items-center justify-center gap-4 sm:gap-9 bg-transparent transition-opacity duration-250 ${
                       isPlayerControlsActive || !isVideoPlaying || centerTapFlash !== null
                         ? 'opacity-100'
                         : 'opacity-0'
@@ -10987,10 +10976,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         handleSeek(-10, '-10s');
                       }}
                       aria-label="Rewind 10 seconds"
-                      className="pointer-events-auto w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/55 hover:bg-black/75 border border-white/25 text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
+                      className="pointer-events-auto w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-black/55 hover:bg-black/75 border border-white/25 text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
                     >
-                      <RotateCcw className="w-4 h-4 sm:w-5 sm:h-5" />
-                      <span className="text-[9px] font-black leading-none tracking-tight">10s</span>
+                      <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      <span className="text-[7.5px] sm:text-[8.5px] font-black leading-none tracking-tight">10s</span>
                     </button>
 
                     <button
@@ -11000,12 +10989,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         handleTogglePlayPause();
                       }}
                       aria-label={isVideoPlaying ? 'Pause video' : 'Paused — Tap to Play'}
-                      className="pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-[#ff1e56]/90 via-[#e50914]/90 to-[#ff7a00]/90 border border-white/30 relative flex items-center justify-center cursor-pointer group active:scale-90 transition-transform shadow-[0_0_35px_rgba(255,30,86,0.55)] overflow-hidden"
+                      className="pointer-events-auto w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-[#ff1e56]/90 via-[#e50914]/90 to-[#ff7a00]/90 border border-white/30 relative flex items-center justify-center cursor-pointer group active:scale-90 transition-transform shadow-[0_0_30px_rgba(255,30,86,0.55)] overflow-hidden"
                     >
                       {!isVideoPlaying ? (
-                        <Play className="w-7 h-7 sm:w-9 sm:h-9 text-white fill-white ml-1 relative z-10 group-hover:scale-110 transition-transform duration-200" />
+                        <Play className="w-5 h-5 sm:w-7 sm:h-7 text-white fill-white ml-0.5 relative z-10 group-hover:scale-110 transition-transform duration-200" />
                       ) : (
-                        <Pause className="w-7 h-7 sm:w-8 sm:h-8 text-white fill-current relative z-10 group-hover:scale-110 transition-transform duration-200" />
+                        <Pause className="w-5 h-5 sm:w-7 sm:h-7 text-white fill-current relative z-10 group-hover:scale-110 transition-transform duration-200" />
                       )}
                     </button>
 
@@ -11017,10 +11006,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         handleSeek(10, '+10s');
                       }}
                       aria-label="Forward 10 seconds"
-                      className="pointer-events-auto w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/55 hover:bg-black/75 border border-white/25 text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
+                      className="pointer-events-auto w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-black/55 hover:bg-black/75 border border-white/25 text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
                     >
-                      <RotateCw className="w-4 h-4 sm:w-5 sm:h-5" />
-                      <span className="text-[9px] font-black leading-none tracking-tight">10s</span>
+                      <RotateCw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      <span className="text-[7.5px] sm:text-[8.5px] font-black leading-none tracking-tight">10s</span>
                     </button>
                   </div>
                 )}
@@ -11907,8 +11896,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </div>
             )}
 
-          {/* Age-Based Daily Screen Time Limit Reached Calm Overlay */}
-          {isStreamUnlocked && screenTimeStatus.isLimitReached && (
+          {/* Daily Screen Time Limit Reached Overlay disabled — unlimited streaming enabled */}
+          {false && isStreamUnlocked && screenTimeStatus.isLimitReached && (
             <div
               onClick={(e) => e.stopPropagation()}
               className="absolute inset-0 z-[75] bg-[#0B0D14]/95 backdrop-blur-xl flex flex-col items-center justify-center p-4 sm:p-6 text-center overflow-y-auto"
@@ -12165,10 +12154,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         ref={hudControlDeckRef}
         data-afp-no-click-ad="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full bg-gradient-to-r from-[#0e0e18]/95 via-[#131120]/95 to-[#0e0e18]/95 border-t border-white/[0.08] rounded-b-2xl px-3 sm:px-4 py-2.5 space-y-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] relative z-40"
+        className="w-full bg-gradient-to-r from-[#0e0e18]/95 via-[#131120]/95 to-[#0e0e18]/95 border-t border-white/[0.08] md:rounded-b-2xl px-2.5 sm:px-4 py-1.5 md:py-2.5 md:space-y-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] relative z-40"
       >
+        <div className="max-md:flex max-md:flex-nowrap max-md:items-center max-md:gap-1.5 max-md:overflow-x-auto max-md:no-scrollbar max-md:whitespace-nowrap max-md:[&>button]:h-7 max-md:[&>button]:px-2.5 max-md:[&>button]:text-[10px] max-md:[&>button]:rounded-full md:space-y-2">
         {/* Row 1: Floating Obsidian Pill Dock — Navigation, Audio & Core Actions */}
-        <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar whitespace-nowrap py-0.5 [&>button]:rounded-full [&>button]:px-3 [&>button]:h-7.5">
+        <div className="max-md:contents md:flex md:flex-nowrap md:items-center md:gap-2 md:overflow-x-auto md:no-scrollbar md:whitespace-nowrap md:py-0.5 md:[&>button]:rounded-full md:[&>button]:px-3 md:[&>button]:h-7.5">
           {hasEpisodeSubtitles && (
             <button
               type="button"
@@ -12378,7 +12368,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         </div>
 
         {/* Row 2: Single-line Horizontally Scrollable Navigation, Audio & Actions (Obsidian Pill Dock) */}
-        <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar whitespace-nowrap py-0.5 [&>button]:rounded-full [&>button]:px-3 [&>button]:h-7.5">
+        <div className="max-md:contents md:flex md:flex-nowrap md:items-center md:gap-2 md:overflow-x-auto md:no-scrollbar md:whitespace-nowrap md:py-0.5 md:[&>button]:rounded-full md:[&>button]:px-3 md:[&>button]:h-7.5">
           <button
             type="button"
             onClick={() => handleSeek(85, '⚡ +85s Intro Skipped!')}
@@ -12566,6 +12556,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               <span>VIP Tools</span>
             </button>
           )}
+        </div>
         </div>
 
         {isStudioToolsOpen && renderStudioToolsDeck()}
@@ -16717,9 +16708,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           </div>
         ) : (
           <>
-            {/* Compact Top Status Bar (scrolls naturally above sticky video) */}
+            {/* Compact Top Status Bar (hidden on mobile native player where floating bar handles navigation) */}
             {!isTouchLocked && (
-              <div className={`px-2.5 py-1.5 ${isVideoPlaying ? 'bg-[#07070c]' : 'bg-[#0b0d17]/75 backdrop-blur-xl'} border-b border-white/10 flex items-center justify-between gap-2 shrink-0`}>
+              <div className={`${isExternalEmbedActive ? 'flex' : 'hidden md:flex'} px-2.5 py-1.5 ${isVideoPlaying ? 'bg-[#07070c]' : 'bg-[#0b0d17]/75 backdrop-blur-xl'} border-b border-white/10 items-center justify-between gap-2 shrink-0`}>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="px-2 py-0.5 rounded bg-[#e50914] text-white text-[10px] font-black uppercase shrink-0">
                     {isMovie ? '🔴 Full Movie' : `EP ${String(activeStreamEp).padStart(2, '0')} / ${totalEpisodesNum}`}
@@ -16756,7 +16747,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               className={
                 isCinemaFocusMode
                   ? 'fixed inset-0 w-screen h-[100dvh] z-[100080] bg-[#000000] flex flex-col items-center justify-center overflow-hidden'
-                  : 'max-md:shrink-0 md:relative w-full bg-[#07070c] rounded-2xl overflow-hidden border border-white/[0.1] shadow-[0_24px_80px_rgba(0,0,0,0.85)]'
+                  : 'max-md:shrink-0 md:relative w-full bg-[#07070c] md:rounded-2xl overflow-hidden md:border border-white/[0.1] shadow-[0_24px_80px_rgba(0,0,0,0.85)]'
               }
             >
               {renderVideoViewport()}
@@ -16857,7 +16848,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
                   title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
                   rating={parseFloat(formatLiveRatingNumber(liveSeriesMeta?.rating, drama.rating)) || drama.rating}
-                  releasedAtMs={currentEpObj?.addedAt || drama.streamAddedAt || undefined}
+                  releasedAtMs={
+                    getOrInitLinkAddedTimestamp(
+                      isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`,
+                      isMovie ? drama.streamAddedAt || undefined : currentEpObj?.addedAt || undefined,
+                      Boolean(currentPlayingStream?.streamUrl && /^https?:\/\//i.test(currentPlayingStream.streamUrl)),
+                      currentPlayingStream?.streamUrl
+                    ) || undefined
+                  }
                   hasStreamLink={Boolean(currentPlayingStream?.streamUrl && /^https?:\/\//i.test(currentPlayingStream.streamUrl))}
                   dramaMeta={{
                     releaseYear: drama.releaseYear,
@@ -17756,7 +17754,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       itemId={isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`}
                       title={isMovie ? drama.title : `${drama.title} Ep ${activeStreamEp || 1}`}
                       rating={parseFloat(formatLiveRatingNumber(liveSeriesMeta?.rating, drama.rating)) || drama.rating}
-                      releasedAtMs={currentEpObj?.addedAt || drama.streamAddedAt || undefined}
+                      releasedAtMs={
+                        getOrInitLinkAddedTimestamp(
+                          isMovie ? `movie:${drama.id}` : `ep:${drama.id}:${activeStreamEp || 1}`,
+                          isMovie ? drama.streamAddedAt || undefined : currentEpObj?.addedAt || undefined,
+                          Boolean(currentPlayingStream?.streamUrl && /^https?:\/\//i.test(currentPlayingStream.streamUrl)),
+                          currentPlayingStream?.streamUrl
+                        ) || undefined
+                      }
                       hasStreamLink={Boolean(currentPlayingStream?.streamUrl && /^https?:\/\//i.test(currentPlayingStream.streamUrl))}
                       dramaMeta={{
                         releaseYear: drama.releaseYear,

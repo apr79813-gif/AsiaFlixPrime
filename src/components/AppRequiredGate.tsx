@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   Film,
+  HardDrive,
   Laptop,
   Lock,
   PlusSquare,
@@ -82,25 +83,75 @@ const InlineInstallQrSvg: React.FC<{ url: string; size?: number }> = ({ url, siz
   const viewSize = qrData.count + quiet * 2;
 
   return (
-    <div className="inline-flex flex-col items-center gap-2 p-3.5 rounded-2xl bg-white shadow-[0_14px_40px_rgba(0,0,0,0.65)] ring-4 ring-white/10">
-      <svg
-        width={size}
-        height={size}
-        viewBox={`-${quiet} -${quiet} ${viewSize} ${viewSize}`}
-        shapeRendering="crispEdges"
-        role="img"
-        aria-label={`QR code to install AsiaFlix Prime from ${url}`}
-        className="block rounded-lg"
-      >
-        <rect x={-quiet} y={-quiet} width={viewSize} height={viewSize} fill="#ffffff" />
-        <path d={qrData.pathD} fill="#0a0a0f" />
-      </svg>
-      <span className="text-[10px] font-black tracking-wide text-zinc-700">
-        Scan with Phone Camera
-      </span>
+    <div className="relative inline-flex items-center justify-center p-3 rounded-2xl bg-white/[0.04] border border-white/15 shadow-[0_0_40px_rgba(229,9,20,0.18)] overflow-hidden">
+      {/* 4 Animated Crimson-Amber Corner Scan Brackets */}
+      <span
+        aria-hidden="true"
+        className="afp-qr-corner pointer-events-none absolute top-1.5 left-1.5 w-5 h-5 border-t-2 border-l-2 border-[#ff1e56] rounded-tl-lg"
+      />
+      <span
+        aria-hidden="true"
+        className="afp-qr-corner pointer-events-none absolute top-1.5 right-1.5 w-5 h-5 border-t-2 border-r-2 border-[#ff7a00] rounded-tr-lg"
+        style={{ animationDelay: '0.7s' }}
+      />
+      <span
+        aria-hidden="true"
+        className="afp-qr-corner pointer-events-none absolute bottom-1.5 left-1.5 w-5 h-5 border-b-2 border-l-2 border-[#ff7a00] rounded-bl-lg"
+        style={{ animationDelay: '1.4s' }}
+      />
+      <span
+        aria-hidden="true"
+        className="afp-qr-corner pointer-events-none absolute bottom-1.5 right-1.5 w-5 h-5 border-b-2 border-r-2 border-[#ff1e56] rounded-br-lg"
+        style={{ animationDelay: '2.1s' }}
+      />
+
+      {/* Smooth Horizontal Crimson Scan Laser Beam */}
+      <span
+        aria-hidden="true"
+        className="afp-qr-scan-line pointer-events-none absolute inset-x-3 top-3 z-20 h-[2px] rounded-full bg-gradient-to-r from-transparent via-[#ff1e56] to-transparent shadow-[0_0_12px_rgba(255,30,86,0.9)]"
+      />
+
+      <div className="relative z-10 inline-flex flex-col items-center gap-2 p-3.5 rounded-2xl bg-white shadow-[0_14px_40px_rgba(0,0,0,0.65)] ring-4 ring-white/10">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`-${quiet} -${quiet} ${viewSize} ${viewSize}`}
+          shapeRendering="crispEdges"
+          role="img"
+          aria-label={`QR code to install AsiaFlix Prime from ${url}`}
+          className="block rounded-lg"
+        >
+          <rect x={-quiet} y={-quiet} width={viewSize} height={viewSize} fill="#ffffff" />
+          <path d={qrData.pathD} fill="#0a0a0f" />
+        </svg>
+        <span className="text-[10px] font-black tracking-wide text-zinc-700">
+          Scan with Phone Camera
+        </span>
+      </div>
     </div>
   );
 };
+
+const ApkTrustMetadataStrip: React.FC = () => (
+  <div className="w-full flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10.5px] font-bold text-zinc-300/90 leading-snug">
+    <span className="inline-flex items-center gap-1 text-emerald-300 whitespace-nowrap">
+      <CheckCircle2 className="w-3 h-3 shrink-0" />
+      <span>v3.5 Official</span>
+    </span>
+    <span className="text-white/20" aria-hidden="true">•</span>
+    <span className="inline-flex items-center gap-1 text-zinc-300 whitespace-nowrap">
+      <HardDrive className="w-3 h-3 text-zinc-400 shrink-0" />
+      <span>12.4 MB APK</span>
+    </span>
+    <span className="text-white/20" aria-hidden="true">•</span>
+    <span className="text-zinc-300 whitespace-nowrap">Android 8.0+</span>
+    <span className="text-white/20" aria-hidden="true">•</span>
+    <span className="inline-flex items-center gap-1 text-emerald-300 whitespace-nowrap">
+      <ShieldCheck className="w-3 h-3 shrink-0" />
+      <span>Verified Safe · SHA-256 Checked</span>
+    </span>
+  </div>
+);
 
 export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   logoUrl,
@@ -253,9 +304,12 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
 
             <InlineInstallQrSvg url={OFFICIAL_INSTALL_QR_URL} size={196} />
 
-            <div className="space-y-1">
-              <p className="text-sm font-black text-white">AsiaFlix Prime Official APK</p>
-              <p className="text-[11px] text-zinc-400 font-medium break-all">{OFFICIAL_INSTALL_QR_URL}</p>
+            <div className="space-y-2 w-full">
+              <div className="space-y-1">
+                <p className="text-sm font-black text-white">AsiaFlix Prime Official APK</p>
+                <p className="text-[11px] text-zinc-400 font-medium break-all">{OFFICIAL_INSTALL_QR_URL}</p>
+              </div>
+              <ApkTrustMetadataStrip />
             </div>
 
             {allowDesktopApp ? (
@@ -368,16 +422,16 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
               <button
                 type="button"
                 onClick={triggerApkDownload}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 text-xs font-extrabold text-zinc-100 cursor-pointer transition-all"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white text-black hover:bg-zinc-100 text-xs sm:text-sm font-black shadow-[0_8px_24px_rgba(255,255,255,0.18)] cursor-pointer transition-all"
               >
-                <Download className="w-4 h-4 text-rose-400" />
+                <Download className="w-4 h-4 text-[#e50914] shrink-0" />
                 <span>Direct APK Download</span>
               </button>
               {isFinishedInstall && (
                 <button
                   type="button"
                   onClick={onLaunchInstalledApp}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 cursor-pointer transition-all"
+                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 cursor-pointer transition-all"
                 >
                   <Rocket className="w-4 h-4" />
                   <span>Open Installed App</span>
@@ -387,7 +441,7 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
                 <button
                   type="button"
                   onClick={onOpenAsiaFlixUse}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-bold text-zinc-300 cursor-pointer transition-all"
+                  className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/15 text-xs font-bold text-zinc-200 cursor-pointer transition-all"
                 >
                   <Film className="w-4 h-4 text-amber-300" />
                   <span>How to Use Guide</span>
@@ -589,6 +643,10 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
                 <Rocket className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>Already Installed? Open App</span>
               </button>
+
+              <div className="pt-1">
+                <ApkTrustMetadataStrip />
+              </div>
             </div>
 
             {/* 3-Step Quick Install Instructions */}

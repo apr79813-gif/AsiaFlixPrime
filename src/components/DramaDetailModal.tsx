@@ -2988,7 +2988,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 muted={isHeroTrailerMuted}
                 loop
                 playsInline
-                className="w-full h-full object-contain"
+                className="w-full h-full object-cover"
               />
             ) : heroTrailer.kind === 'mp4' && heroTrailer.embedUrl ? (
               <video
@@ -2999,7 +2999,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 muted={isHeroTrailerMuted}
                 loop
                 playsInline
-                className="w-full h-full object-contain"
+                className="w-full h-full object-cover"
               />
             ) : null}
           </div>
@@ -3066,7 +3066,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               setIsHeroTrailerMuted(true);
               setIsHeroTrailerDismissed(true);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white text-[10px] font-bold shadow-lg cursor-pointer transition-all"
+            className="inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white text-[9.5px] sm:text-[10.5px] font-bold shadow-lg cursor-pointer transition-all"
             aria-label="Show static poster"
             title="Show Poster"
           >
@@ -16402,7 +16402,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           <div className="w-full max-md:flex-1 max-md:min-h-0 max-md:overflow-y-auto md:overflow-visible pb-24 md:pb-16">
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
             {/* Clean Uncovered 16:9 Widescreen Series Artwork */}
-            <div className="relative aspect-video w-full overflow-hidden bg-[#0a0a12] shrink-0">
+            <div className="relative aspect-video w-full overflow-hidden bg-black shrink-0">
               {activeHeroArtworkSrc ? (
                 <img
                   src={activeHeroArtworkSrc}
@@ -17070,7 +17070,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         {/* Desktop Pre-Playback Uncovered Banner + Metadata & Actions Cleanly Below */}
         {!isPlayerActive && !isMiniPlayer && (
           <div className="w-full shrink-0 flex flex-col bg-[#07070c]">
-            <div className="relative aspect-video min-h-[260px] max-h-[460px] w-full overflow-hidden bg-[#0a0a12] sm:rounded-b-2xl shrink-0">
+            <div className="relative w-full aspect-[21/9] min-h-[280px] max-h-[460px] overflow-hidden bg-black sm:rounded-b-2xl shrink-0">
               {activeHeroArtworkSrc ? (
                 <img
                   src={activeHeroArtworkSrc}

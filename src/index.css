@@ -674,6 +674,45 @@
   animation: afpCinemaRingSpin 1.15s linear infinite;
 }
 
+@keyframes afpQrScanLine {
+  0% {
+    transform: translate3d(0, 0%, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.45;
+  }
+  88% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(0, 212px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes afpQrCornerPulse {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.afp-qr-scan-line {
+  will-change: transform, opacity;
+  animation: afpQrScanLine 3.4s ease-in-out infinite;
+}
+
+.afp-qr-corner {
+  will-change: opacity;
+  animation: afpQrCornerPulse 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .afp-anime-beam,
   .afp-anime-petal,
@@ -681,7 +720,9 @@
   .afp-anime-kenburns,
   .afp-anime-progress,
   .afp-cinema-halo,
-  .afp-cinema-ring-reverse {
+  .afp-cinema-ring-reverse,
+  .afp-qr-scan-line,
+  .afp-qr-corner {
     animation: none !important;
   }
 }

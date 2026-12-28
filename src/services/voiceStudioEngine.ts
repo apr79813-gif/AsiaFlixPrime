@@ -1,12 +1,13 @@
 /**
- * AsiaFlix Prime — Voice Studio DSP & Multi-Clip Alignment Engine
- * Pure browser-side Web Audio API + TypedArray DSP engine for Owner Creator Studio.
- * Zero server uploads. Designed to handle 60+ minute episodes smoothly without freezing.
+ * AsiaFlix Prime — Voice Studio v2 DSP, Math-Locked Alignment & AAC (.M4A) Export Engine
+ * 100% browser-local Web Audio API + WebCodecs AAC + ISO-BMFF .M4A muxer.
+ * Protects clean Fan-Dub dialogue with zero destructive processing by default.
  */
 
-export type VoiceRepairStrength = 'light' | 'balanced' | 'strong';
 export type SongPreserveMode = 'pure_original' | 'duck_and_blend';
-export type AuditionMode = 'original' | 'raw_dub' | 'fixed';
+export type MonitorMode = 'master' | 'original' | 'raw_dub';
+export type ExportBitrateKbps = 128 | 160 | 192 | 256;
+export type ExportFormat = 'm4a' | 'wav';
 
 export interface VoiceStudioMediaTrack {
   id: string;
@@ -15,10 +16,8 @@ export interface VoiceStudioMediaTrack {
   sampleRate: number;
   channels: number;
   buffer: AudioBuffer;
-  /** Lightweight downsampled (16 kHz or lower) mono copy for fast vocal-band analysis */
   analysisMono: Float32Array;
   analysisRate: number;
-  /** 800-point normalized peak envelope for 60fps DAW canvas rendering */
   peaks: Float32Array;
 }
 
@@ -33,23 +32,17 @@ export interface DubPartClip {
   analysisMono: Float32Array;
   analysisRate: number;
   peaks: Float32Array;
-  /** Exact detected start timestamp on the Original Episode timeline (seconds) */
   alignedStartSec: number;
-  /** Millisecond offset relative to sequential start or fine-sync drift */
   offsetMs: number;
-  /** Optional clip trim boundaries (relative to clip start) */
   trimStartSec: number;
   trimEndSec: number;
-  /** Normalized correlation match confidence (0–1) */
   matchConfidence: number;
-  /** If true, auto-align leaves this clip's manual placement untouched */
+  isSequentialFallback?: boolean;
+  syncLabel?: string;
   manualLocked?: boolean;
-  /** Cached crackle/balance repair metadata */
   repairedCount?: number;
   clipCount?: number;
-  rmsBeforeDb?: number;
-  rmsAfterDb?: number;
-  repairedBuffer?: Float32Array | null;
+  repairedChannels?: Float32Array[] | null;
 }
 
 export interface MissingDialogueGap {
@@ -75,17 +68,9 @@ export interface OriginalSongZone {
   confidence?: number;
 }
 
-export interface CrackleRepairEvent {
-  id: string;
-  timeSec: number;
-  clipId: string;
-  clipName: string;
-  kind: 'crackle' | 'clip';
-  peakBefore: number;
-  peakAfter: number;
-}
-
 export interface VoiceStudioAnalysisOptions {
+  /** Optional manual intro cut in seconds (null = auto within strict totalSlack bound) */
+  introCutSec: number | null;
   silenceFloorDb: number;
   offsetToleranceMs: number;
   minGapSec: number;
@@ -94,29 +79,34 @@ export interface VoiceStudioAnalysisOptions {
   autoFillMissing: boolean;
   keepOriginalSongs: boolean;
   defaultSongMode: SongPreserveMode;
-  repairStrength: VoiceRepairStrength;
   autoGainMatch: boolean;
+  /** OFF by default — protects 100% clean Fan-Dub dialogue */
   enableCrackleRepair: boolean;
+  /** Minimum song duration (strict >= 18s to prevent false-positive dialogue hits) */
+  minSongSec: number;
 }
 
 export const DEFAULT_VOICE_STUDIO_OPTIONS: VoiceStudioAnalysisOptions = {
-  silenceFloorDb: -45,
+  introCutSec: null,
+  silenceFloorDb: -46,
   offsetToleranceMs: 450,
-  minGapSec: 0.8,
-  crossfadeMs: 80,
+  minGapSec: 1.0,
+  crossfadeMs: 100,
   songCrossfadeMs: 150,
   autoFillMissing: true,
   keepOriginalSongs: true,
-  defaultSongMode: 'duck_and_blend',
-  repairStrength: 'balanced',
+  defaultSongMode: 'pure_original',
   autoGainMatch: true,
-  enableCrackleRepair: true,
+  enableCrackleRepair: false,
+  minSongSec: 18,
 };
 
 export type VoiceStudioProgressCallback = (stage: string, percent: number) => void;
 
 const EPS = 1e-8;
-const ANALYSIS_TARGET_RATE = 12000; // Clean coverage above 3400 Hz vocal band with ultra-low RAM for 60–90m episodes
+const ANALYSIS_TARGET_RATE = 12000;
+const CONFIDENCE_GATE = 0.38;
+const MANUAL_REFINE_GATE = 0.45;
 
 function yieldToUi(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -155,8 +145,15 @@ export function parseTimestampToSeconds(raw: string): number | null {
   return null;
 }
 
-export function computeWaveformPeaks(channel: Float32Array, bucketCount = 800): Float32Array {
-  const safeBuckets = Math.max(32, Math.floor(bucketCount));
+export function estimateCompressedSizeMB(durationSec: number, bitrateKbps: ExportBitrateKbps): number {
+  const safeDur = Math.max(0, durationSec);
+  // AAC audio payload + ~1.5% MP4 container overhead
+  const bytes = (safeDur * bitrateKbps * 1000 * 1.015) / 8;
+  return Number((bytes / (1024 * 1024)).toFixed(1));
+}
+
+export function computeWaveformPeaks(channel: Float32Array, bucketCount = 1200): Float32Array {
+  const safeBuckets = Math.max(64, Math.floor(bucketCount));
   const peaks = new Float32Array(safeBuckets);
   const len = channel.length;
   if (len === 0) return peaks;
@@ -220,9 +217,6 @@ export function mixDownsampleMono(
   return { mono, rate: outRate };
 }
 
-/**
- * Decodes video/audio file via Web Audio API into AudioBuffer + lightweight analysis mono + 800-pt peaks.
- */
 export async function decodeMediaToAudioBuffer(
   file: File,
   onProgress?: VoiceStudioProgressCallback
@@ -235,13 +229,13 @@ export async function decodeMediaToAudioBuffer(
   sampleRate: number;
   channels: number;
 }> {
-  onProgress?.(`Reading ${file.name}...`, 10);
+  onProgress?.(`Reading ${file.name}...`, 12);
   const arrayBuf = await file.arrayBuffer();
-  onProgress?.(`Decoding audio stream from ${file.name}...`, 40);
+  onProgress?.(`Decoding audio from ${file.name}...`, 44);
 
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) {
-    throw new Error('Web Audio API is not available in this browser.');
+    throw new Error('Web Audio API is not supported in this browser.');
   }
   const ctx = new AudioCtx();
   let decoded: AudioBuffer;
@@ -254,7 +248,7 @@ export async function decodeMediaToAudioBuffer(
   }
   await ctx.close().catch(() => {});
 
-  onProgress?.(`Generating waveform peaks for ${file.name}...`, 78);
+  onProgress?.(`Building waveform peaks for ${file.name}...`, 80);
   await yieldToUi();
 
   const chArrays: Float32Array[] = [];
@@ -262,9 +256,9 @@ export async function decodeMediaToAudioBuffer(
     chArrays.push(decoded.getChannelData(c));
   }
   const { mono, rate } = mixDownsampleMono(chArrays, decoded.sampleRate, ANALYSIS_TARGET_RATE);
-  const peaks = computeWaveformPeaks(mono, 800);
+  const peaks = computeWaveformPeaks(mono, 1200);
 
-  onProgress?.(`Loaded ${file.name}`, 100);
+  onProgress?.(`Ready: ${file.name}`, 100);
   return {
     buffer: decoded,
     analysisMono: mono,
@@ -276,13 +270,11 @@ export async function decodeMediaToAudioBuffer(
   };
 }
 
-/**
- * 2nd-order Butterworth biquad high-pass filter (in-place).
- */
+/** 2nd-order Butterworth high-pass filter (in-place) */
 export function applyBiquadHighPassInPlace(
   samples: Float32Array,
   sampleRate: number,
-  cutoffHz = 85,
+  cutoffHz = 75,
   q = 0.707
 ): void {
   const len = samples.length;
@@ -291,35 +283,22 @@ export function applyBiquadHighPassInPlace(
   const sinO = Math.sin(omega);
   const cosO = Math.cos(omega);
   const alpha = sinO / (2 * q);
-
   const b0 = (1 + cosO) / 2;
   const b1 = -(1 + cosO);
   const b2 = (1 + cosO) / 2;
   const a0 = 1 + alpha;
-  const a1 = -2 * cosO;
-  const a2 = 1 - alpha;
-
-  const nb0 = b0 / a0;
-  const nb1 = b1 / a0;
-  const nb2 = b2 / a0;
-  const na1 = a1 / a0;
-  const na2 = a2 / a0;
-
+  const nb0 = b0 / a0, nb1 = b1 / a0, nb2 = b2 / a0;
+  const na1 = (-2 * cosO) / a0, na2 = (1 - alpha) / a0;
   let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   for (let i = 0; i < len; i++) {
     const x0 = samples[i];
     const y0 = nb0 * x0 + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2;
-    x2 = x1;
-    x1 = x0;
-    y2 = y1;
-    y1 = y0;
+    x2 = x1; x1 = x0; y2 = y1; y1 = y0;
     samples[i] = y0;
   }
 }
 
-/**
- * 2nd-order Butterworth biquad low-pass filter (in-place).
- */
+/** 2nd-order Butterworth low-pass filter (in-place) */
 export function applyBiquadLowPassInPlace(
   samples: Float32Array,
   sampleRate: number,
@@ -332,78 +311,21 @@ export function applyBiquadLowPassInPlace(
   const sinO = Math.sin(omega);
   const cosO = Math.cos(omega);
   const alpha = sinO / (2 * q);
-
   const b0 = (1 - cosO) / 2;
   const b1 = 1 - cosO;
   const b2 = (1 - cosO) / 2;
   const a0 = 1 + alpha;
-  const a1 = -2 * cosO;
-  const a2 = 1 - alpha;
-
-  const nb0 = b0 / a0;
-  const nb1 = b1 / a0;
-  const nb2 = b2 / a0;
-  const na1 = a1 / a0;
-  const na2 = a2 / a0;
-
+  const nb0 = b0 / a0, nb1 = b1 / a0, nb2 = b2 / a0;
+  const na1 = (-2 * cosO) / a0, na2 = (1 - alpha) / a0;
   let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   for (let i = 0; i < len; i++) {
     const x0 = samples[i];
     const y0 = nb0 * x0 + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2;
-    x2 = x1;
-    x1 = x0;
-    y2 = y1;
-    y1 = y0;
+    x2 = x1; x1 = x0; y2 = y1; y1 = y0;
     samples[i] = y0;
   }
 }
 
-/**
- * Subtle high-shelf de-harshness filter around 6.5 kHz.
- */
-export function applyHighShelfDeHarshInPlace(
-  samples: Float32Array,
-  sampleRate: number,
-  freqHz = 6500,
-  gainDb = -2.5
-): void {
-  const len = samples.length;
-  if (len === 0 || freqHz >= sampleRate * 0.47 || Math.abs(gainDb) < 0.05) return;
-  const A = Math.pow(10, gainDb / 40);
-  const omega = (2 * Math.PI * freqHz) / sampleRate;
-  const cosO = Math.cos(omega);
-  const sinO = Math.sin(omega);
-  const alpha = (sinO / 2) * Math.sqrt(2);
-  const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
-
-  const b0 = A * ((A + 1) + (A - 1) * cosO + twoSqrtAAlpha);
-  const b1 = -2 * A * ((A - 1) + (A + 1) * cosO);
-  const b2 = A * ((A + 1) + (A - 1) * cosO - twoSqrtAAlpha);
-  const a0 = (A + 1) - (A - 1) * cosO + twoSqrtAAlpha;
-  const a1 = 2 * ((A - 1) - (A + 1) * cosO);
-  const a2 = (A + 1) - (A - 1) * cosO - twoSqrtAAlpha;
-
-  const nb0 = b0 / a0;
-  const nb1 = b1 / a0;
-  const nb2 = b2 / a0;
-  const na1 = a1 / a0;
-  const na2 = a2 / a0;
-
-  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-  for (let i = 0; i < len; i++) {
-    const x0 = samples[i];
-    const y0 = nb0 * x0 + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2;
-    x2 = x1;
-    x1 = x0;
-    y2 = y1;
-    y1 = y0;
-    samples[i] = y0;
-  }
-}
-
-/**
- * Returns a vocal-band (300–3400 Hz) copy of samples for dialogue alignment & gap scanning.
- */
 export function extractVocalBand(samples: Float32Array, sampleRate: number): Float32Array {
   const copy = new Float32Array(samples);
   applyBiquadHighPassInPlace(copy, sampleRate, 300, 0.707);
@@ -411,9 +333,6 @@ export function extractVocalBand(samples: Float32Array, sampleRate: number): Flo
   return copy;
 }
 
-/**
- * Computes RMS amplitude envelope in fixed-ms frames.
- */
 export function computeRmsEnvelope(
   samples: Float32Array,
   sampleRate: number,
@@ -449,125 +368,24 @@ export function computeRmsDb(samples: Float32Array): number {
 }
 
 /**
- * Crackle / Click / Clipping Auto-Repair + Clean Vocal Polish & RMS Balancer.
- * Uses cubic-Hermite interpolation for transient spikes, soft peak de-clipping,
- * 85 Hz HPF, 6.5 kHz de-harsh shelf, and smooth RMS leveler toward -16 dBFS.
+ * Transparent True Peak De-Clipper (NEVER touches normal consonant transients!).
+ * Smooths ONLY flat-topped peaks where |x| >= 0.985, applies gentle 75 Hz sub-rumble HPF,
+ * and applies a soft -1.0 dB peak limiter so clean Fan-Dub voices remain 100% crisp.
  */
-export async function repairCrackleAndBalanceVoice(
+export async function applyGentleDeClipper(
   input: Float32Array,
-  sampleRate: number,
-  options: {
-    strength: VoiceRepairStrength;
-    clipId?: string;
-    clipName?: string;
-    maxEvents?: number;
-    timeOffsetSec?: number;
-  }
-): Promise<{
-  repaired: Float32Array;
-  crackleCount: number;
-  clipCount: number;
-  events: CrackleRepairEvent[];
-  rmsBeforeDb: number;
-  rmsAfterDb: number;
-}> {
+  sampleRate: number
+): Promise<{ cleaned: Float32Array; clipCount: number }> {
   const out = new Float32Array(input);
   const len = out.length;
-  const events: CrackleRepairEvent[] = [];
-  const maxEvents = options.maxEvents ?? 200;
-  const baseTime = options.timeOffsetSec ?? 0;
-
-  if (len < 16) {
-    return {
-      repaired: out,
-      crackleCount: 0,
-      clipCount: 0,
-      events,
-      rmsBeforeDb: -96,
-      rmsAfterDb: -96,
-    };
-  }
-
-  const rmsBeforeDb = computeRmsDb(out);
-
-  const strengthParams =
-    options.strength === 'light'
-      ? { madMult: 7.5, minJump: 0.42, clipThresh: 0.98, deHarshDb: -1.5, levelMix: 0.35 }
-      : options.strength === 'strong'
-      ? { madMult: 5.0, minJump: 0.28, clipThresh: 0.94, deHarshDb: -4.0, levelMix: 0.72 }
-      : { madMult: 6.0, minJump: 0.35, clipThresh: 0.96, deHarshDb: -2.6, levelMix: 0.55 };
-
-  let crackleCount = 0;
   let clipCount = 0;
+  const clipCeil = 0.985;
+  const softLimitCeil = dbToAmp(-1.0);
 
-  // 1. De-Click & Crackle Transient Smoother (cubic-Hermite interpolation)
-  const blockSize = Math.max(256, Math.round(sampleRate * 0.04));
-  const yieldStride = Math.max(40, Math.floor(len / blockSize / 12));
-
-  for (let start = 2; start < len - 3; start += blockSize) {
-    const end = Math.min(len - 3, start + blockSize);
-    // Estimate local median absolute diff using sampled differences
-    let sumAbsDiff = 0;
-    let diffCount = 0;
-    for (let i = start; i < end; i++) {
-      const d = Math.abs(out[i] - out[i - 1]);
-      sumAbsDiff += d;
-      diffCount++;
-    }
-    const localAvgDiff = Math.max(0.004, sumAbsDiff / Math.max(1, diffCount));
-    // Approximate robust local MAD scale (1.25 * mean abs dev ≈ normal sigma, scaled)
-    const spikeThresh = Math.max(strengthParams.minJump, localAvgDiff * strengthParams.madMult);
-
-    for (let i = start; i < end; i++) {
-      const prev = out[i - 1];
-      const curr = out[i];
-      const next = out[i + 1];
-      const jumpLeft = Math.abs(curr - prev);
-      const jumpRight = Math.abs(next - curr);
-      const neighborDiff = Math.abs(next - prev);
-
-      // Single or tight spike whose departure far exceeds both local MAD and neighbor slope
-      if (jumpLeft > spikeThresh && jumpRight > spikeThresh * 0.7 && neighborDiff < spikeThresh * 0.9) {
-        const p0 = out[i - 2];
-        const p1 = prev;
-        const p2 = next;
-        const p3 = out[i + 2];
-        // Cubic-Hermite midpoint (t = 0.5)
-        const m1 = 0.5 * (p2 - p0);
-        const m2 = 0.5 * (p3 - p1);
-        const interpolated =
-          0.5 * p1 + 0.125 * m1 + 0.5 * p2 - 0.125 * m2;
-        const clamped = Math.max(-1, Math.min(1, interpolated));
-        if (events.length < maxEvents && (events.length === 0 || baseTime + i / sampleRate - events[events.length - 1].timeSec > 0.25)) {
-          events.push({
-            id: `crk-${options.clipId || 'clip'}-${i}`,
-            timeSec: baseTime + i / sampleRate,
-            clipId: options.clipId || 'dub',
-            clipName: options.clipName || 'Dub Clip',
-            kind: 'crackle',
-            peakBefore: Math.abs(curr),
-            peakAfter: Math.abs(clamped),
-          });
-        }
-        out[i] = clamped;
-        crackleCount++;
-      }
-    }
-
-    if (Math.floor(start / blockSize) % yieldStride === 0) {
-      await yieldToUi();
-    }
-  }
-
-  // 2. Soft De-Clipper (detect flat-topped peaks >= clipThresh and round them smoothly)
   let inClip = false;
   let clipStart = 0;
-  const clipCeiling = strengthParams.clipThresh;
-  const targetPeak = dbToAmp(-1.5); // -1.5 dBFS headroom
-
   for (let i = 0; i < len; i++) {
-    const absV = Math.abs(out[i]);
-    if (absV >= clipCeiling) {
+    if (Math.abs(out[i]) >= clipCeil) {
       if (!inClip) {
         inClip = true;
         clipStart = i;
@@ -576,91 +394,38 @@ export async function repairCrackleAndBalanceVoice(
       const clipEnd = i - 1;
       const runLen = clipEnd - clipStart + 1;
       const sign = out[clipStart] >= 0 ? 1 : -1;
-      const before = clipStart > 0 ? out[clipStart - 1] : sign * clipCeiling;
-      const after = out[i];
-      const baseEdge = 0.5 * (before + after);
-      const lift = Math.min(0.08, 0.015 * Math.min(runLen, 6));
+      const left = clipStart > 0 ? Math.abs(out[clipStart - 1]) : clipCeil;
+      const right = Math.abs(out[i]);
       for (let k = clipStart; k <= clipEnd; k++) {
         const u = runLen > 1 ? (k - clipStart) / (runLen - 1) : 0.5;
         const arch = Math.sin(u * Math.PI);
-        const rawPeak = Math.abs(out[k]);
-        out[k] = sign * Math.min(0.985, Math.abs(baseEdge) * 0.15 + rawPeak * 0.85 + arch * lift * 0.4);
+        const edge = left * (1 - u) + right * u;
+        out[k] = sign * Math.min(softLimitCeil, Math.max(edge, clipCeil * 0.96) + arch * 0.015);
       }
       clipCount++;
-      if (events.length < maxEvents && (events.length === 0 || baseTime + clipStart / sampleRate - events[events.length - 1].timeSec > 0.35)) {
-        events.push({
-          id: `clp-${options.clipId || 'clip'}-${clipStart}`,
-          timeSec: baseTime + clipStart / sampleRate,
-          clipId: options.clipId || 'dub',
-          clipName: options.clipName || 'Dub Clip',
-          kind: 'clip',
-          peakBefore: 1.0,
-          peakAfter: Math.abs(out[Math.floor((clipStart + clipEnd) / 2)]),
-        });
-      }
       inClip = false;
     }
+    if (i > 0 && i % 500000 === 0) await yieldToUi();
   }
 
-  // Pull peak down gently if exceeding -1.5 dBFS
-  let peakMax = 0;
+  // Gentle 75 Hz sub-rumble filter (leaves speech completely untouched)
+  applyBiquadHighPassInPlace(out, sampleRate, 75, 0.707);
+
+  // Soft -1.0 dB limiter
+  const knee = softLimitCeil * 0.94;
+  const head = softLimitCeil - knee;
   for (let i = 0; i < len; i++) {
-    const v = Math.abs(out[i]);
-    if (v > peakMax) peakMax = v;
-  }
-  if (peakMax > targetPeak) {
-    const scale = targetPeak / peakMax;
-    for (let i = 0; i < len; i++) out[i] *= scale;
-  }
-
-  await yieldToUi();
-
-  // 3. Clean Vocal Polish: 85 Hz HPF + 6.5 kHz De-Harshness Shelf
-  applyBiquadHighPassInPlace(out, sampleRate, 85, 0.707);
-  applyHighShelfDeHarshInPlace(out, sampleRate, 6500, strengthParams.deHarshDb);
-
-  // 4. Smooth RMS Vocal Leveler toward -16 dBFS (consistent volume across Parts 1, 2, 3)
-  const targetRms = dbToAmp(-16);
-  const winSize = Math.max(1, Math.round(sampleRate * 0.2)); // 200 ms RMS window
-  let smoothGain = 1.0;
-  const maxGain = dbToAmp(10);
-  const minGain = dbToAmp(-10);
-
-  for (let start = 0; start < len; start += winSize) {
-    const end = Math.min(len, start + winSize);
-    let sumSq = 0;
-    for (let i = start; i < end; i++) sumSq += out[i] * out[i];
-    const winRms = Math.sqrt(sumSq / Math.max(1, end - start));
-    // Only level active speech (ignore silent room tone below -44 dBFS)
-    let desiredGain = 1.0;
-    if (winRms > dbToAmp(-44)) {
-      const rawRatio = targetRms / winRms;
-      const blended = Math.pow(rawRatio, strengthParams.levelMix);
-      desiredGain = Math.max(minGain, Math.min(maxGain, blended));
-    }
-    const step = (desiredGain - smoothGain) / Math.max(1, end - start);
-    for (let i = start; i < end; i++) {
-      smoothGain += step;
-      const s = out[i] * smoothGain;
-      // Soft knee guard against overs
-      out[i] = Math.abs(s) > 0.92 ? Math.sign(s) * (0.92 + 0.08 * Math.tanh((Math.abs(s) - 0.92) / 0.08)) : s;
+    const a = Math.abs(out[i]);
+    if (a > knee) {
+      out[i] = Math.sign(out[i]) * Math.min(softLimitCeil, knee + head * Math.tanh((a - knee) / Math.max(EPS, head)));
     }
   }
 
-  const rmsAfterDb = computeRmsDb(out);
-  return {
-    repaired: out,
-    crackleCount,
-    clipCount,
-    events,
-    rmsBeforeDb,
-    rmsAfterDb,
-  };
+  return { cleaned: out, clipCount };
 }
 
 /**
- * Pure normalized cross-correlation alignment on vocal-band RMS envelopes.
- * Finds exact start position (seconds) of each dubbed clip inside the Original Episode.
+ * Pure normalized cross-correlation search strictly constrained inside [searchStartSec, searchEndSec].
  */
 export async function alignSingleEnvelopeToOriginal(
   origEnv: Float32Array,
@@ -672,199 +437,229 @@ export async function alignSingleEnvelopeToOriginal(
   const fps = 1000 / frameMs;
   const origLen = origEnv.length;
   const dubLen = dubEnv.length;
+  const safeStart = Math.max(0, searchStartSec);
+  const safeEnd = Math.max(safeStart, searchEndSec);
   if (origLen === 0 || dubLen === 0) {
-    return { alignedStartSec: Math.max(0, searchStartSec), confidence: 0 };
+    return { alignedStartSec: safeStart, confidence: 0 };
   }
 
-  // Pick a high-activity 60s probe window (or full clip if shorter) for blazing fast accurate lock
-  const probeFrames = Math.min(dubLen, Math.max(40, Math.round(60 * fps)));
+  const probeFrames = Math.min(dubLen, Math.max(20, Math.round(45 * fps)));
   let bestProbeStart = 0;
-  let bestProbeEnergy = -1;
   if (dubLen > probeFrames) {
-    let running = 0;
-    for (let i = 0; i < probeFrames; i++) running += dubEnv[i];
-    bestProbeEnergy = running;
+    let bestE = -1;
     const step = Math.max(1, Math.round(5 * fps));
-    for (let i = step; i + probeFrames <= dubLen; i += step) {
+    for (let i = 0; i + probeFrames <= dubLen; i += step) {
       let e = 0;
       for (let k = i; k < i + probeFrames; k++) e += dubEnv[k];
-      if (e > bestProbeEnergy) {
-        bestProbeEnergy = e;
+      if (e > bestE) {
+        bestE = e;
         bestProbeStart = i;
       }
     }
   }
 
   const probe = dubEnv.subarray(bestProbeStart, bestProbeStart + probeFrames);
-  let probeMean = 0;
-  for (let i = 0; i < probe.length; i++) probeMean += probe[i];
-  probeMean /= probe.length;
+  let pMean = 0;
+  for (let i = 0; i < probe.length; i++) pMean += probe[i];
+  pMean /= probe.length;
 
-  let probeNormSq = 0;
-  const probeCentered = new Float32Array(probe.length);
+  const pCentered = new Float32Array(probe.length);
+  let pNormSq = 0;
   for (let i = 0; i < probe.length; i++) {
-    const c = probe[i] - probeMean;
-    probeCentered[i] = c;
-    probeNormSq += c * c;
+    const c = probe[i] - pMean;
+    pCentered[i] = c;
+    pNormSq += c * c;
   }
-  const probeNorm = Math.sqrt(probeNormSq);
-  if (probeNorm < EPS) {
-    return { alignedStartSec: Math.max(0, searchStartSec), confidence: 0 };
-  }
+  const pNorm = Math.sqrt(pNormSq);
+  if (pNorm < EPS) return { alignedStartSec: safeStart, confidence: 0 };
 
-  const minLag = Math.max(0, Math.floor((searchStartSec + bestProbeStart / fps) * fps));
-  const maxLagRaw = Math.min(
+  const minLag = Math.max(0, Math.floor((safeStart + bestProbeStart / fps) * fps));
+  const maxLag = Math.min(
     origLen - probe.length,
-    Math.ceil((searchEndSec + bestProbeStart / fps) * fps)
+    Math.max(minLag, Math.ceil((safeEnd + bestProbeStart / fps) * fps))
   );
-  const maxLag = Math.max(minLag, maxLagRaw);
+  if (maxLag < minLag || minLag >= origLen) {
+    return { alignedStartSec: safeStart, confidence: 0 };
+  }
 
-  // Coarse pass (step 4 frames = 200 ms)
-  const coarseStep = origLen > 8000 ? 4 : 2;
+  const coarseStep = maxLag - minLag > 600 ? 3 : 1;
   let bestLag = minLag;
   let bestScore = -1;
 
   for (let lag = minLag; lag <= maxLag; lag += coarseStep) {
-    let meanO = 0;
-    for (let i = 0; i < probe.length; i++) meanO += origEnv[lag + i];
-    meanO /= probe.length;
-    let dot = 0;
-    let normO = 0;
+    let oMean = 0;
+    for (let i = 0; i < probe.length; i++) oMean += origEnv[lag + i];
+    oMean /= probe.length;
+    let dot = 0, oNormSq = 0;
     for (let i = 0; i < probe.length; i++) {
-      const vo = origEnv[lag + i] - meanO;
-      dot += vo * probeCentered[i];
-      normO += vo * vo;
+      const vo = origEnv[lag + i] - oMean;
+      dot += vo * pCentered[i];
+      oNormSq += vo * vo;
     }
-    const denom = Math.sqrt(normO) * probeNorm;
+    const denom = Math.sqrt(oNormSq) * pNorm;
     const score = denom > EPS ? dot / denom : -1;
     if (score > bestScore) {
       bestScore = score;
       bestLag = lag;
     }
-    if ((lag - minLag) % 800 === 0) {
-      await yieldToUi();
+    if ((lag - minLag) % 500 === 0) await yieldToUi();
+  }
+
+  if (coarseStep > 1) {
+    const fStart = Math.max(minLag, bestLag - coarseStep * 2);
+    const fEnd = Math.min(maxLag, bestLag + coarseStep * 2);
+    for (let lag = fStart; lag <= fEnd; lag++) {
+      let oMean = 0;
+      for (let i = 0; i < probe.length; i++) oMean += origEnv[lag + i];
+      oMean /= probe.length;
+      let dot = 0, oNormSq = 0;
+      for (let i = 0; i < probe.length; i++) {
+        const vo = origEnv[lag + i] - oMean;
+        dot += vo * pCentered[i];
+        oNormSq += vo * vo;
+      }
+      const denom = Math.sqrt(oNormSq) * pNorm;
+      const score = denom > EPS ? dot / denom : -1;
+      if (score > bestScore) {
+        bestScore = score;
+        bestLag = lag;
+      }
     }
   }
 
-  // Fine pass (±coarseStep frames, step 1 frame)
-  const fineStart = Math.max(minLag, bestLag - coarseStep * 2);
-  const fineEnd = Math.min(maxLag, bestLag + coarseStep * 2);
-  for (let lag = fineStart; lag <= fineEnd; lag++) {
-    let meanO = 0;
-    for (let i = 0; i < probe.length; i++) meanO += origEnv[lag + i];
-    meanO /= probe.length;
-    let dot = 0;
-    let normO = 0;
-    for (let i = 0; i < probe.length; i++) {
-      const vo = origEnv[lag + i] - meanO;
-      dot += vo * probeCentered[i];
-      normO += vo * vo;
-    }
-    const denom = Math.sqrt(normO) * probeNorm;
-    const score = denom > EPS ? dot / denom : -1;
-    if (score > bestScore) {
-      bestScore = score;
-      bestLag = lag;
-    }
-  }
-
-  const alignedStartSec = Math.max(0, (bestLag - bestProbeStart) / fps);
+  const rawStart = (bestLag - bestProbeStart) / fps;
+  const clampedStart = Math.max(safeStart, Math.min(safeEnd, rawStart));
   return {
-    alignedStartSec,
+    alignedStartSec: Number(clampedStart.toFixed(3)),
     confidence: Math.max(0, Math.min(1, bestScore)),
   };
 }
 
 /**
- * Aligns 1 or multiple Fan-Dubbed Part Clips sequentially onto the Full Original Episode timeline.
- * Uses coarse-to-fine 50 ms RMS cross-correlation followed by a fine 10 ms refinement pass.
+ * MATH-LOCKED Multi-Part Clip Alignment.
+ * Guarantees Part 1 NEVER jumps past totalSlack (e.g., never puts Part 1 at 22:32!)
+ * and NO clip ever overflows past origDur.
+ * Falls back cleanly to Sequential Sync when cross-language correlation < 0.38.
  */
 export async function autoAlignDubClipsToOriginal(
   origMono: Float32Array,
   origRate: number,
   dubClips: DubPartClip[],
+  introCutSec: number | null = null,
   onProgress?: VoiceStudioProgressCallback
 ): Promise<DubPartClip[]> {
   if (dubClips.length === 0) return [];
   const origDur = origMono.length / origRate;
-  onProgress?.('Extracting vocal-band envelope from Original Episode...', 5);
+  const sorted = [...dubClips].sort((a, b) => a.order - b.order);
+
+  const trimmedDurations = sorted.map((c) => {
+    const ts = Math.max(0, c.trimStartSec || 0);
+    const te = Math.min(c.durationSec, c.trimEndSec > ts ? c.trimEndSec : c.durationSec);
+    return Math.max(0.1, te - ts);
+  });
+
+  const totalDubDur = trimmedDurations.reduce((a, b) => a + b, 0);
+  const totalSlack = Math.max(0, origDur - totalDubDur);
+
+  onProgress?.('Preparing vocal-band envelope for math-locked sync...', 8);
   const origVocal = extractVocalBand(origMono, origRate);
   const origEnv50 = computeRmsEnvelope(origVocal, origRate, 50);
   await yieldToUi();
 
-  const sorted = [...dubClips].sort((a, b) => a.order - b.order);
+  const hasManualIntro = introCutSec !== null && Number.isFinite(introCutSec) && introCutSec >= 0;
   const results: DubPartClip[] = [];
-  let cursorSec = 0;
+  let prevEnd = 0;
 
-  for (let idx = 0; idx < sorted.length; idx++) {
-    const clip = sorted[idx];
-    const pctBase = 10 + Math.round((idx / sorted.length) * 85);
-    onProgress?.(`Aligning Part ${idx + 1}/${sorted.length} (${clip.name})...`, pctBase);
+  for (let i = 0; i < sorted.length; i++) {
+    const clip = sorted[i];
+    const clipDur = trimmedDurations[i];
+    const remainingDurAfterI = trimmedDurations.slice(i + 1).reduce((a, b) => a + b, 0);
+    const hardMaxStart = Math.max(0, origDur - clipDur - remainingDurAfterI);
+    const remainingSlack = Math.max(0, hardMaxStart - (i === 0 ? 0 : prevEnd));
+
+    onProgress?.(`Syncing Part ${i + 1}/${sorted.length} (${clip.name})...`, 15 + Math.round((i / sorted.length) * 80));
 
     if (clip.manualLocked) {
-      results.push(clip);
-      cursorSec = Math.max(cursorSec, clip.alignedStartSec + (clip.trimEndSec - clip.trimStartSec) * 0.92);
+      const lockedStart = Math.max(0, Math.min(hardMaxStart, clip.alignedStartSec));
+      results.push({
+        ...clip,
+        alignedStartSec: Number(lockedStart.toFixed(3)),
+        syncLabel: 'Manual Lock',
+        isSequentialFallback: false,
+      });
+      prevEnd = lockedStart + clipDur;
       continue;
     }
 
     const trimStart = Math.max(0, clip.trimStartSec || 0);
-    const trimEnd = Math.min(clip.durationSec, clip.trimEndSec > trimStart ? clip.trimEndSec : clip.durationSec);
-    const startIdx = Math.floor(trimStart * clip.analysisRate);
-    const endIdx = Math.min(clip.analysisMono.length, Math.floor(trimEnd * clip.analysisRate));
-    const clipSlice = clip.analysisMono.subarray(startIdx, endIdx);
-    const clipVocal = extractVocalBand(clipSlice, clip.analysisRate);
-    const dubEnv50 = computeRmsEnvelope(clipVocal, clip.analysisRate, 50);
+    const trimEnd = trimStart + clipDur;
+    const sIdx = Math.floor(trimStart * clip.analysisRate);
+    const eIdx = Math.min(clip.analysisMono.length, Math.floor(trimEnd * clip.analysisRate));
+    const dubVocal = extractVocalBand(clip.analysisMono.subarray(sIdx, eIdx), clip.analysisRate);
+    const dubEnv50 = computeRmsEnvelope(dubVocal, clip.analysisRate, 50);
 
-    // Search window sequentially across original timeline (allow slight overlap or trimmed intro)
-    const searchStart = Math.max(0, cursorSec - 4);
-    const maxPossibleStart = Math.max(searchStart, origDur - Math.min(clip.durationSec * 0.5, origDur));
-    const searchEnd = Math.min(origDur, idx === 0 ? Math.min(origDur, Math.max(600, origDur - clip.durationSec + 60)) : maxPossibleStart);
+    let chosenStart: number;
+    let conf = 0;
+    let isSeqFallback = false;
+    let syncLabel = '';
 
-    const coarse = await alignSingleEnvelopeToOriginal(origEnv50, dubEnv50, 50, searchStart, searchEnd);
-
-    // Fine 10 ms refinement pass around the detected start
-    let fineStartSec = coarse.alignedStartSec;
-    let fineConf = coarse.confidence;
-    const fineWinStart = Math.max(0, coarse.alignedStartSec - 0.6);
-    const fineWinEnd = Math.min(origDur, coarse.alignedStartSec + 0.6);
-    const origSliceStart = Math.floor(fineWinStart * origRate);
-    const fineDur = Math.min(origDur - fineWinStart, Math.min(20, trimEnd - trimStart) + 1.2);
-    const origSliceEnd = Math.min(origVocal.length, origSliceStart + Math.floor(fineDur * origRate));
-    const dubFineSamples = Math.min(clipVocal.length, Math.floor(Math.min(20, trimEnd - trimStart) * clip.analysisRate));
-
-    if (origSliceEnd - origSliceStart > dubFineSamples && dubFineSamples > clip.analysisRate * 2) {
-      const origEnv10 = computeRmsEnvelope(origVocal.subarray(origSliceStart, origSliceEnd), origRate, 10);
-      const dubEnv10 = computeRmsEnvelope(clipVocal.subarray(0, dubFineSamples), clip.analysisRate, 10);
-      const fine = await alignSingleEnvelopeToOriginal(origEnv10, dubEnv10, 10, 0, Math.max(0.2, fineWinEnd - fineWinStart));
-      if (fine.confidence >= coarse.confidence * 0.85) {
-        fineStartSec = fineWinStart + fine.alignedStartSec;
-        fineConf = Math.max(coarse.confidence, fine.confidence);
+    if (hasManualIntro) {
+      const baseTarget = i === 0 ? Math.min(hardMaxStart, Math.max(0, introCutSec!)) : Math.min(hardMaxStart, prevEnd);
+      const refinePad = i === 0 ? 3 : 4;
+      const winStart = Math.max(0, baseTarget - refinePad);
+      const winEnd = Math.min(hardMaxStart, baseTarget + refinePad);
+      const match = await alignSingleEnvelopeToOriginal(origEnv50, dubEnv50, 50, winStart, winEnd);
+      conf = match.confidence;
+      if (conf >= MANUAL_REFINE_GATE) {
+        chosenStart = match.alignedStartSec;
+        syncLabel = `Intro-Locked + Fine Sync (${Math.round(conf * 100)}%)`;
+      } else {
+        chosenStart = baseTarget;
+        syncLabel = i === 0 ? `Locked @ Intro ${formatTimestamp(baseTarget, false)}` : 'Stacked Sequentially';
+      }
+    } else {
+      // AUTO mode with STRICT mathematical slack bounds
+      const searchStart = i === 0 ? 0 : Math.max(0, prevEnd - 4);
+      const searchEnd =
+        i === 0
+          ? Math.min(hardMaxStart, Math.min(totalSlack + 10, 300))
+          : Math.min(hardMaxStart, prevEnd + remainingSlack + 8);
+      const match = await alignSingleEnvelopeToOriginal(origEnv50, dubEnv50, 50, searchStart, Math.max(searchStart, searchEnd));
+      conf = match.confidence;
+      if (conf >= CONFIDENCE_GATE) {
+        chosenStart = Math.max(0, Math.min(hardMaxStart, match.alignedStartSec));
+        syncLabel = `Auto-Aligned (${Math.round(conf * 100)}% match)`;
+      } else {
+        // Strict Confidence Gate failed — DO NOT jump to random noise peak!
+        chosenStart = i === 0 ? 0 : Math.min(hardMaxStart, prevEnd);
+        isSeqFallback = true;
+        syncLabel = 'Sequential Sync (Drag or type exact MM:SS to fine-tune)';
       }
     }
 
-    const offsetMs = Math.round((fineStartSec - cursorSec) * 1000);
+    // Final invariant clamp — mathematically impossible to overflow origDur
+    chosenStart = Math.max(0, Math.min(hardMaxStart, Number(chosenStart.toFixed(3))));
     results.push({
       ...clip,
-      alignedStartSec: Math.max(0, Number(fineStartSec.toFixed(3))),
-      offsetMs: idx === 0 ? Math.round(fineStartSec * 1000) : offsetMs,
-      matchConfidence: Number(fineConf.toFixed(3)),
+      alignedStartSec: chosenStart,
+      offsetMs: Math.round((chosenStart - (i === 0 ? 0 : prevEnd)) * 1000),
+      matchConfidence: Number(conf.toFixed(3)),
+      isSequentialFallback: isSeqFallback,
+      syncLabel,
     });
-    cursorSec = fineStartSec + (trimEnd - trimStart);
+    prevEnd = chosenStart + clipDur;
     await yieldToUi();
   }
 
-  onProgress?.('All clips aligned to Original Episode timeline!', 100);
+  onProgress?.('Math-locked sync complete!', 100);
   return results;
 }
 
-/**
- * Builds a stitched mono Float32Array at analysis sample rate for fast Missing Dialogue & Song detection.
- */
 export function buildStitchedDubAnalysisMono(
   origLength: number,
   origRate: number,
   clips: DubPartClip[],
-  crossfadeMs = 80
+  crossfadeMs = 100
 ): Float32Array {
   const out = new Float32Array(origLength);
   const fadeSamples = Math.max(1, Math.round((origRate * crossfadeMs) / 1000));
@@ -899,9 +694,9 @@ export function buildStitchedDubAnalysisMono(
 }
 
 /**
- * Missing Dialogue Auto-Detector.
- * 25 ms frames, Original 300–3400 Hz vocal bandpass vs Fan-Dubbed dead-silence floor (-45 dB default),
- * with ±450 ms clip-join tolerance and 0.8s minimum gap duration.
+ * Surgical Missing-Dialogue Detector.
+ * Flags a gap ONLY when Fan-Dub is truly dead silent (< -46 dB) continuously for >= 1.0s
+ * (with ±450 ms clip-join tolerance) while Original vocal-band speaks clearly (>= -24 dB).
  */
 export async function detectMissingDialogues(
   origMono: Float32Array,
@@ -920,21 +715,18 @@ export async function detectMissingDialogues(
   const dubEnv = computeRmsEnvelope(stitchedDubMono, sampleRate, frameMs);
   const numFrames = Math.min(origEnv.length, dubEnv.length);
 
-  const silenceAmp = dbToAmp(options.silenceFloorDb);
-  // Original must have genuine speech above floor (+14 dB over silence floor, clamped safely)
-  const origSpeechAmp = dbToAmp(Math.max(-34, options.silenceFloorDb + 14));
+  const silenceAmp = dbToAmp(options.silenceFloorDb); // -46 dB default
+  const origSpeechAmp = dbToAmp(-24); // Original must speak clearly (>= -24 dB)
   const tolFrames = Math.max(1, Math.round(options.offsetToleranceMs / frameMs));
   const minGapFrames = Math.max(4, Math.ceil(options.minGapSec / frameSec));
 
-  // Track clip-join seams so small handoff gaps aren't falsely flagged
-  const seamIntervals: Array<[number, number]> = [];
+  // Build active clip coverage so uncovered Intro/Outro are handled as Original blocks (not duplicated as gaps)
+  const clipRanges: Array<[number, number]> = [];
   if (options.alignedClips && options.alignedClips.length > 0) {
-    const sorted = [...options.alignedClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
-    for (const c of sorted) {
-      const s = c.alignedStartSec;
-      const e = c.alignedStartSec + Math.max(0, (c.trimEndSec || c.durationSec) - (c.trimStartSec || 0));
-      seamIntervals.push([Math.max(0, s - options.offsetToleranceMs / 1000), s + options.offsetToleranceMs / 1000]);
-      seamIntervals.push([Math.max(0, e - options.offsetToleranceMs / 1000), e + options.offsetToleranceMs / 1000]);
+    for (const c of options.alignedClips) {
+      const ts = Math.max(0, c.trimStartSec || 0);
+      const te = Math.min(c.durationSec, c.trimEndSec > ts ? c.trimEndSec : c.durationSec);
+      clipRanges.push([c.alignedStartSec, c.alignedStartSec + (te - ts)]);
     }
   }
 
@@ -943,130 +735,102 @@ export async function detectMissingDialogues(
   let gapStart = 0;
 
   for (let f = 0; f < numFrames; f++) {
-    const origActive = origEnv[f] >= origSpeechAmp;
-    // Check tolerance window around frame f on dub track
-    let dubHasSoundNearby = false;
-    const wStart = Math.max(0, f - tolFrames);
-    const wEnd = Math.min(numFrames - 1, f + tolFrames);
-    for (let k = wStart; k <= wEnd; k++) {
-      if (dubEnv[k] > silenceAmp) {
-        dubHasSoundNearby = true;
-        break;
-      }
-    }
-
-    const isMissingFrame = origActive && !dubHasSoundNearby;
-    if (isMissingFrame && !inGap) {
-      inGap = true;
-      gapStart = f;
-    } else if (!isMissingFrame && inGap) {
-      const gapLen = f - gapStart;
-      if (gapLen >= minGapFrames) {
-        const startSec = Number((gapStart * frameSec).toFixed(2));
-        const endSec = Number((f * frameSec).toFixed(2));
-        const centerSec = 0.5 * (startSec + endSec);
-        const isTinySeam =
-          endSec - startSec < 1.3 &&
-          seamIntervals.some(([ss, se]) => centerSec >= ss && centerSec <= se);
-        if (!isTinySeam) {
-          let origPeak = 0;
-          let dubSum = 0;
+    const tSec = f * frameSec;
+    const insideClip = clipRanges.length === 0 || clipRanges.some(([s, e]) => tSec >= s + 0.45 && tSec <= e - 0.45);
+    if (!insideClip) {
+      if (inGap) {
+        const gapLen = f - gapStart;
+        if (gapLen >= minGapFrames) {
+          const s = Number((gapStart * frameSec).toFixed(2));
+          const e = Number((f * frameSec).toFixed(2));
+          let origPeak = 0, dubSum = 0;
           for (let k = gapStart; k < f; k++) {
             if (origEnv[k] > origPeak) origPeak = origEnv[k];
             dubSum += dubEnv[k];
           }
           rawGaps.push({
-            id: `gap-${rawGaps.length + 1}-${Math.round(startSec * 10)}`,
-            startSec,
-            endSec,
-            durationSec: Number((endSec - startSec).toFixed(2)),
+            id: `gap-${rawGaps.length + 1}-${Math.round(s * 10)}`,
+            startSec: s,
+            endSec: e,
+            durationSec: Number((e - s).toFixed(2)),
             origPeakDb: Number(ampToDb(origPeak).toFixed(1)),
             dubAvgDb: Number(ampToDb(dubSum / gapLen).toFixed(1)),
             enabled: true,
-            padMs: 80,
+            padMs: 100,
           });
         }
+        inGap = false;
+      }
+      continue;
+    }
+
+    const origActive = origEnv[f] >= origSpeechAmp;
+    let dubHasSound = false;
+    const wS = Math.max(0, f - tolFrames);
+    const wE = Math.min(numFrames - 1, f + tolFrames);
+    for (let k = wS; k <= wE; k++) {
+      if (dubEnv[k] >= silenceAmp) {
+        dubHasSound = true;
+        break;
+      }
+    }
+
+    const missing = origActive && !dubHasSound;
+    if (missing && !inGap) {
+      inGap = true;
+      gapStart = f;
+    } else if (!missing && inGap) {
+      const gapLen = f - gapStart;
+      if (gapLen >= minGapFrames) {
+        const s = Number((gapStart * frameSec).toFixed(2));
+        const e = Number((f * frameSec).toFixed(2));
+        let origPeak = 0, dubSum = 0;
+        for (let k = gapStart; k < f; k++) {
+          if (origEnv[k] > origPeak) origPeak = origEnv[k];
+          dubSum += dubEnv[k];
+        }
+        rawGaps.push({
+          id: `gap-${rawGaps.length + 1}-${Math.round(s * 10)}`,
+          startSec: s,
+          endSec: e,
+          durationSec: Number((e - s).toFixed(2)),
+          origPeakDb: Number(ampToDb(origPeak).toFixed(1)),
+          dubAvgDb: Number(ampToDb(dubSum / gapLen).toFixed(1)),
+          enabled: true,
+          padMs: 100,
+        });
       }
       inGap = false;
     }
     if (f % 4000 === 0) await yieldToUi();
   }
 
-  // Merge adjacent gaps separated by < 0.6s
-  const merged: MissingDialogueGap[] = [];
-  for (const g of rawGaps) {
-    const prev = merged[merged.length - 1];
-    if (prev && g.startSec - prev.endSec < 0.6) {
-      prev.endSec = g.endSec;
-      prev.durationSec = Number((prev.endSec - prev.startSec).toFixed(2));
-      prev.origPeakDb = Math.max(prev.origPeakDb, g.origPeakDb);
-    } else {
-      merged.push(g);
-    }
-  }
-  return merged;
+  return rawGaps;
 }
 
 /**
- * Original Song / OST Auto-Detector.
- * Detects sustained broadband + steady harmonic-tonal musical passages (>= 4s without speech silences),
- * plus automatic Opening/Ending theme zones uncovered by dub clips.
+ * Strict Original Song / OST Auto-Detector.
+ * Requires >= 18s continuous musical energy and marks ALL auto-detected songs as
+ * enabled: false (UNCHECKED) by default so creator Hindi dialogue is NEVER accidentally cut!
  */
 export async function detectOriginalSongZones(
   origMono: Float32Array,
   sampleRate: number,
   options: {
     defaultSongMode: SongPreserveMode;
-    alignedClips?: DubPartClip[];
     minSongSec?: number;
   }
 ): Promise<OriginalSongZone[]> {
   const frameMs = 100;
   const frameSec = frameMs / 1000;
-  const minSongFrames = Math.ceil((options.minSongSec ?? 4.0) / frameSec);
+  const minSongSec = Math.max(18, options.minSongSec ?? 18);
+  const minSongFrames = Math.ceil(minSongSec / frameSec);
   const frameSize = Math.max(64, Math.round((sampleRate * frameMs) / 1000));
   const totalFrames = Math.floor(origMono.length / frameSize);
-  const durSec = origMono.length / sampleRate;
   const zones: OriginalSongZone[] = [];
+  if (totalFrames < minSongFrames) return zones;
 
-  // Automatic uncovered Opening / Ending zones (when creator trimmed intro/outro)
-  if (options.alignedClips && options.alignedClips.length > 0) {
-    const sorted = [...options.alignedClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
-    const firstStart = sorted[0].alignedStartSec;
-    if (firstStart >= 3.0) {
-      zones.push({
-        id: `song-intro`,
-        startSec: 0,
-        endSec: Number(firstStart.toFixed(2)),
-        durationSec: Number(firstStart.toFixed(2)),
-        label: 'Opening / Intro OST (Uncovered)',
-        mode: 'pure_original',
-        enabled: true,
-        confidence: 0.96,
-      });
-    }
-    const lastClip = sorted[sorted.length - 1];
-    const lastEnd = lastClip.alignedStartSec + Math.max(0, (lastClip.trimEndSec || lastClip.durationSec) - (lastClip.trimStartSec || 0));
-    if (durSec - lastEnd >= 3.0) {
-      zones.push({
-        id: `song-outro`,
-        startSec: Number(lastEnd.toFixed(2)),
-        endSec: Number(durSec.toFixed(2)),
-        durationSec: Number((durSec - lastEnd).toFixed(2)),
-        label: 'Ending / Outro OST (Uncovered)',
-        mode: 'pure_original',
-        enabled: true,
-        confidence: 0.96,
-      });
-    }
-  }
-
-  // Sustained steady music detection: broadband energy with low crest & continuous zero-crossing regularity
-  const isMusicFrame = new Uint8Array(totalFrames);
-  const activeRmsFloor = dbToAmp(-30);
   const subEnergy = computeRmsEnvelope(origMono, sampleRate, frameMs);
-
-  // Rolling ZCR & energy steadiness
   const zcrArr = new Float32Array(totalFrames);
   for (let f = 0; f < totalFrames; f++) {
     const s0 = f * frameSize;
@@ -1079,91 +843,66 @@ export async function detectOriginalSongZones(
       prev = cur;
     }
     zcrArr[f] = crossings / frameSize;
-    if (f % 1500 === 0) await yieldToUi();
+    if (f % 2000 === 0) await yieldToUi();
   }
 
-  for (let f = 2; f < totalFrames - 2; f++) {
-    const rms = subEnergy[f];
-    if (rms < activeRmsFloor) continue;
-    // Steady energy over 0.5s window (speech pauses drop sharply; songs stay sustained)
-    let minLocal = rms;
-    let maxLocal = rms;
-    for (let k = f - 2; k <= f + 2; k++) {
-      if (subEnergy[k] < minLocal) minLocal = subEnergy[k];
-      if (subEnergy[k] > maxLocal) maxLocal = subEnergy[k];
+  const activeRmsFloor = dbToAmp(-26);
+  const isMusic = new Uint8Array(totalFrames);
+  for (let f = 4; f < totalFrames - 4; f++) {
+    if (subEnergy[f] < activeRmsFloor) continue;
+    let minL = subEnergy[f], maxL = subEnergy[f];
+    for (let k = f - 4; k <= f + 4; k++) {
+      if (subEnergy[k] < minL) minL = subEnergy[k];
+      if (subEnergy[k] > maxL) maxL = subEnergy[k];
     }
-    const steadiness = maxLocal > EPS ? minLocal / maxLocal : 0;
-    // Harmonic-broadband ZCR band typical of mixed instruments + singing
-    const zcrOk = zcrArr[f] > 0.04 && zcrArr[f] < 0.36;
-    if (steadiness >= 0.42 && zcrOk) {
-      isMusicFrame[f] = 1;
+    const steadiness = maxL > EPS ? minL / maxL : 0;
+    if (steadiness >= 0.5 && zcrArr[f] > 0.045 && zcrArr[f] < 0.33) {
+      isMusic[f] = 1;
     }
   }
 
   let runStart = -1;
-  let silenceGrace = 0;
+  let grace = 0;
   for (let f = 0; f < totalFrames; f++) {
-    if (isMusicFrame[f]) {
+    if (isMusic[f]) {
       if (runStart < 0) runStart = f;
-      silenceGrace = 0;
+      grace = 0;
     } else if (runStart >= 0) {
-      silenceGrace++;
-      if (silenceGrace > 6) {
-        const endF = f - silenceGrace;
-        const lenF = endF - runStart;
-        if (lenF >= minSongFrames) {
-          const startSec = Number((runStart * frameSec).toFixed(2));
-          const endSec = Number((endF * frameSec).toFixed(2));
-          const overlapsExisting = zones.some(
-            (z) => startSec < z.endSec + 1.5 && endSec > z.startSec - 1.5
-          );
-          if (!overlapsExisting) {
-            zones.push({
-              id: `song-auto-${zones.length + 1}-${Math.round(startSec)}`,
-              startSec,
-              endSec,
-              durationSec: Number((endSec - startSec).toFixed(2)),
-              label: `Detected OST / Song #${zones.filter((z) => !z.id.includes('intro') && !z.id.includes('outro')).length + 1}`,
-              mode: options.defaultSongMode,
-              enabled: true,
-              confidence: Number(Math.min(0.95, 0.55 + (lenF / (minSongFrames * 4)) * 0.35).toFixed(2)),
-            });
-          }
+      grace++;
+      if (grace > 10) {
+        const endF = f - grace;
+        if (endF - runStart >= minSongFrames) {
+          const s = Number((runStart * frameSec).toFixed(2));
+          const e = Number((endF * frameSec).toFixed(2));
+          zones.push({
+            id: `song-auto-${zones.length + 1}-${Math.round(s)}`,
+            startSec: s,
+            endSec: e,
+            durationSec: Number((e - s).toFixed(2)),
+            label: `Detected OST / Song #${zones.length + 1} (Review)`,
+            mode: options.defaultSongMode,
+            enabled: false, // STRICTLY UNCHECKED by default to protect creator dialogue!
+            confidence: 0.78,
+          });
         }
         runStart = -1;
-        silenceGrace = 0;
+        grace = 0;
       }
     }
   }
 
-  return zones.sort((a, b) => a.startSec - b.startSec);
+  return zones;
 }
 
-/**
- * Helper to fetch a sample from a DubPartClip (mono or channel) with safe linear resampling.
- */
-function sampleClipAtTime(
-  clipBuffer: Float32Array,
-  clipRate: number,
-  clipTrimStartSec: number,
-  timeInClipSec: number
-): number {
-  const pos = (clipTrimStartSec + timeInClipSec) * clipRate;
-  if (pos < 0 || pos >= clipBuffer.length - 1) return 0;
+function sampleClipAtTime(buf: Float32Array, rate: number, trimStart: number, tInClip: number): number {
+  const pos = (trimStart + tInClip) * rate;
+  if (pos < 0 || pos >= buf.length - 1) return 0;
   const i0 = Math.floor(pos);
   const frac = pos - i0;
-  return clipBuffer[i0] * (1 - frac) + clipBuffer[i0 + 1] * frac;
+  return buf[i0] * (1 - frac) + buf[i0 + 1] * frac;
 }
 
-/**
- * Computes a cosine equal-power blend weight for an interval [startSec, endSec] with fadeSec edges.
- */
-export function getIntervalBlendWeight(
-  t: number,
-  startSec: number,
-  endSec: number,
-  fadeSec: number
-): number {
+export function getIntervalBlendWeight(t: number, startSec: number, endSec: number, fadeSec: number): number {
   if (t <= startSec - fadeSec || t >= endSec + fadeSec) return 0;
   if (t >= startSec && t <= endSec) return 1;
   if (t < startSec) {
@@ -1175,117 +914,387 @@ export function getIntervalBlendWeight(
 }
 
 /**
- * Builds a single-zone instant preview AudioBuffer (Original / Raw Dub / Master Fixed).
+ * Computes live mixed audio segment for the DAW Transport & Inspector Audition buttons.
  */
-export async function buildZonePreviewBuffer(
+export function buildLiveMixBuffer(
+  audioCtx: BaseAudioContext,
   orig: VoiceStudioMediaTrack,
   dubClips: DubPartClip[],
-  rangeStartSec: number,
-  rangeEndSec: number,
-  mode: AuditionMode,
+  missingGaps: MissingDialogueGap[],
+  songZones: OriginalSongZone[],
+  startSec: number,
+  durationSec: number,
+  monitorMode: MonitorMode,
   options: VoiceStudioAnalysisOptions,
-  songModeOverride?: SongPreserveMode
-): Promise<AudioBuffer> {
+  origGain = 1.0,
+  dubGain = 1.0
+): AudioBuffer {
   const sampleRate = Math.min(44100, orig.sampleRate);
-  const safeStart = Math.max(0, rangeStartSec);
-  const safeEnd = Math.min(orig.durationSec, Math.max(safeStart + 0.5, rangeEndSec));
-  const duration = Math.min(45, safeEnd - safeStart); // cap audition at 45s for instant playback
-  const frameCount = Math.max(1, Math.floor(duration * sampleRate));
-
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  const ctx = new AudioCtx({ sampleRate });
-  const outBuf = ctx.createBuffer(1, frameCount, sampleRate);
-  const out = outBuf.getChannelData(0);
-  await ctx.close().catch(() => {});
+  const safeStart = Math.max(0, Math.min(orig.durationSec, startSec));
+  const safeDur = Math.max(0.25, Math.min(orig.durationSec - safeStart, durationSec));
+  const numFrames = Math.max(1, Math.floor(safeDur * sampleRate));
+  const outBuf = audioCtx.createBuffer(2, numFrames, sampleRate);
+  const outL = outBuf.getChannelData(0);
+  const outR = outBuf.getChannelData(1);
 
   const origCh0 = orig.buffer.getChannelData(0);
+  const origCh1 = orig.channels >= 2 ? orig.buffer.getChannelData(1) : origCh0;
   const origRate = orig.sampleRate;
-  const sortedClips = [...dubClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
 
-  const dubRaw = new Float32Array(frameCount);
-  let hasDubInRange = false;
-  for (let i = 0; i < frameCount; i++) {
+  const activeGaps = options.autoFillMissing ? missingGaps.filter((g) => g.enabled) : [];
+  const activeSongs = options.keepOriginalSongs ? songZones.filter((z) => z.enabled) : [];
+  const dlgFade = Math.max(0.02, options.crossfadeMs / 1000);
+  const songFade = Math.max(0.05, options.songCrossfadeMs / 1000);
+  const duckAmp = dbToAmp(-8);
+  const duckThresh = dbToAmp(-34);
+  let duckEnv = 1.0;
+
+  const clipMeta = dubClips.map((c) => {
+    const ts = Math.max(0, c.trimStartSec || 0);
+    const te = Math.min(c.durationSec, c.trimEndSec > ts ? c.trimEndSec : c.durationSec);
+    const src0 = options.enableCrackleRepair && c.repairedChannels ? c.repairedChannels[0] : c.buffer.getChannelData(0);
+    const src1 =
+      options.enableCrackleRepair && c.repairedChannels
+        ? c.repairedChannels[1] || src0
+        : c.channels >= 2
+        ? c.buffer.getChannelData(1)
+        : src0;
+    return { startSec: c.alignedStartSec, endSec: c.alignedStartSec + (te - ts), trimStart: ts, sr: c.sampleRate, src0, src1 };
+  });
+
+  for (let i = 0; i < numFrames; i++) {
     const t = safeStart + i / sampleRate;
-    const origSample = sampleClipAtTime(origCh0, origRate, 0, t);
-    if (mode === 'original') {
-      out[i] = origSample;
+    const oL = sampleClipAtTime(origCh0, origRate, 0, t) * origGain;
+    const oR = sampleClipAtTime(origCh1, origRate, 0, t) * origGain;
+
+    if (monitorMode === 'original') {
+      outL[i] = oL;
+      outR[i] = oR;
       continue;
     }
 
-    let dubVal = 0;
-    for (const clip of sortedClips) {
-      const cStart = clip.alignedStartSec;
-      const cTrimS = Math.max(0, clip.trimStartSec || 0);
-      const cTrimE = Math.min(clip.durationSec, clip.trimEndSec > cTrimS ? clip.trimEndSec : clip.durationSec);
-      const cEnd = cStart + (cTrimE - cTrimS);
-      if (t >= cStart && t <= cEnd) {
-        const src =
-          mode === 'fixed' && clip.repairedBuffer
-            ? clip.repairedBuffer
-            : clip.buffer.getChannelData(0);
-        dubVal = sampleClipAtTime(src, clip.sampleRate, cTrimS, t - cStart);
-        hasDubInRange = true;
-        break;
-      }
+    let dL = 0, dR = 0, dW = 0;
+    for (let k = 0; k < clipMeta.length; k++) {
+      const cm = clipMeta[k];
+      if (t < cm.startSec - dlgFade || t > cm.endSec + dlgFade) continue;
+      const w = getIntervalBlendWeight(t, cm.startSec, cm.endSec, dlgFade);
+      if (w <= 0) continue;
+      dL += sampleClipAtTime(cm.src0, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * dubGain * w;
+      dR += sampleClipAtTime(cm.src1, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * dubGain * w;
+      if (w > dW) dW = w;
     }
-    dubRaw[i] = dubVal;
-    if (mode === 'raw_dub') {
-      out[i] = dubVal;
-    } else {
-      const effMode = songModeOverride;
-      if (effMode === 'pure_original') {
-        out[i] = origSample;
-      } else if (effMode === 'duck_and_blend') {
-        // Keep original song/BGM underneath, ducked by -8 dB when dub voice speaks
-        const dubActive = Math.abs(dubVal) > dbToAmp(-34);
-        const duckGain = dubActive ? dbToAmp(-8) : 1.0;
-        const mixed = origSample * duckGain + dubVal * 0.92;
-        out[i] = Math.max(-0.98, Math.min(0.98, mixed));
-      } else {
-        out[i] = hasDubInRange ? origSample : dubVal;
-        if (!hasDubInRange) out[i] = origSample;
-        else out[i] = origSample;
-      }
-    }
-  }
 
-  // Smooth soft limiter on preview
-  if (mode === 'fixed' && songModeOverride === 'duck_and_blend') {
-    for (let i = 0; i < frameCount; i++) {
-      const v = out[i];
-      if (Math.abs(v) > 0.9) out[i] = Math.sign(v) * (0.9 + 0.08 * Math.tanh((Math.abs(v) - 0.9) / 0.08));
+    if (monitorMode === 'raw_dub') {
+      outL[i] = dL;
+      outR[i] = dR;
+      continue;
     }
-  }
 
-  if (options.enableCrackleRepair && mode === 'fixed' && !songModeOverride) {
-    // Missing dialogue fixed preview is pure original with smooth fades
-    const fade = Math.min(Math.floor(frameCount / 6), Math.round((options.crossfadeMs / 1000) * sampleRate));
-    for (let i = 0; i < fade; i++) {
-      const w = 0.5 * (1 - Math.cos((Math.PI * i) / fade));
-      out[i] = dubRaw[i] * (1 - w) + out[i] * w;
-      const ri = frameCount - 1 - i;
-      out[ri] = dubRaw[ri] * (1 - w) + out[ri] * w;
+    let mL = oL * (1 - dW) + dL * dW;
+    let mR = oR * (1 - dW) + dR * dW;
+
+    let gapW = 0;
+    for (let k = 0; k < activeGaps.length; k++) {
+      const g = activeGaps[k];
+      const pad = (g.padMs || 0) / 1000;
+      const w = getIntervalBlendWeight(t, g.startSec - pad, g.endSec + pad, dlgFade);
+      if (w > gapW) gapW = w;
     }
+    if (gapW > 0) {
+      mL = mL * (1 - gapW) + oL * gapW;
+      mR = mR * (1 - gapW) + oR * gapW;
+    }
+
+    let pureW = 0, duckW = 0;
+    for (let k = 0; k < activeSongs.length; k++) {
+      const sz = activeSongs[k];
+      const w = getIntervalBlendWeight(t, sz.startSec, sz.endSec, songFade);
+      if (w <= 0) continue;
+      if (sz.mode === 'pure_original') pureW = Math.max(pureW, w);
+      else duckW = Math.max(duckW, w);
+    }
+
+    if (duckW > 0) {
+      const target = Math.max(Math.abs(dL), Math.abs(dR)) > duckThresh ? duckAmp : 1.0;
+      duckEnv += (target - duckEnv) * 0.002;
+      mL = mL * (1 - duckW) + (oL * duckEnv + dL * 0.92) * duckW;
+      mR = mR * (1 - duckW) + (oR * duckEnv + dR * 0.92) * duckW;
+    }
+    if (pureW > 0) {
+      mL = mL * (1 - pureW) + oL * pureW;
+      mR = mR * (1 - pureW) + oR * pureW;
+    }
+
+    outL[i] = Math.max(-0.98, Math.min(0.98, mL));
+    outR[i] = Math.max(-0.98, Math.min(0.98, mR));
   }
 
   return outBuf;
 }
 
+/* ============================================================================
+   SELF-CONTAINED ISO-BMFF (.M4A) AAC MP4 CONTAINER MUXER
+   Natively playable in CapCut, VN, Premiere, MKVToolNix, VLC, Android & Windows
+   ============================================================================ */
+
+const AAC_SAMPLE_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+
+function getAacSampleRateIndex(sr: number): number {
+  const idx = AAC_SAMPLE_RATES.indexOf(sr);
+  return idx >= 0 ? idx : 4; // fallback 44100 Hz
+}
+
+function buildAacAudioSpecificConfig(sampleRate: number, channels: number): Uint8Array {
+  const audioObjectType = 2; // AAC-LC
+  const freqIdx = getAacSampleRateIndex(sampleRate);
+  const b0 = ((audioObjectType << 3) | (freqIdx >> 1)) & 0xff;
+  const b1 = (((freqIdx & 1) << 7) | ((channels & 0x0f) << 3)) & 0xff;
+  return new Uint8Array([b0, b1]);
+}
+
+function mp4Box(type: string, ...payloads: Uint8Array[]): Uint8Array {
+  let payloadLen = 0;
+  for (const p of payloads) payloadLen += p.byteLength;
+  const out = new Uint8Array(8 + payloadLen);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, out.byteLength, false);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  let off = 8;
+  for (const p of payloads) {
+    out.set(p, off);
+    off += p.byteLength;
+  }
+  return out;
+}
+
+function mp4FullBox(type: string, version: number, flags: number, ...payloads: Uint8Array[]): Uint8Array {
+  const vf = new Uint8Array(4);
+  vf[0] = version & 0xff;
+  vf[1] = (flags >> 16) & 0xff;
+  vf[2] = (flags >> 8) & 0xff;
+  vf[3] = flags & 0xff;
+  return mp4Box(type, vf, ...payloads);
+}
+
+function u32(v: number): Uint8Array {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, v >>> 0, false);
+  return b;
+}
+
+function u16(v: number): Uint8Array {
+  const b = new Uint8Array(2);
+  new DataView(b.buffer).setUint16(0, v & 0xffff, false);
+  return b;
+}
+
+function desc(tag: number, ...parts: Uint8Array[]): Uint8Array {
+  let len = 0;
+  for (const p of parts) len += p.byteLength;
+  // Standard 4-byte expandable length for maximum parser compatibility
+  const out = new Uint8Array(5 + len);
+  out[0] = tag;
+  out[1] = 0x80 | ((len >> 21) & 0x7f);
+  out[2] = 0x80 | ((len >> 14) & 0x7f);
+  out[3] = 0x80 | ((len >> 7) & 0x7f);
+  out[4] = len & 0x7f;
+  let off = 5;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.byteLength;
+  }
+  return out;
+}
+
+function buildMoov(
+  sampleSizes: number[],
+  chunkOffsets: number[],
+  sampleRate: number,
+  channels: number,
+  bitrateBps: number,
+  audioSpecificConfig: Uint8Array,
+  frameSamples = 1024
+): Uint8Array {
+  const sampleCount = sampleSizes.length;
+  const duration = sampleCount * frameSamples;
+
+  // mvhd (version 0)
+  const mvhdPayload = new Uint8Array(96);
+  const mv = new DataView(mvhdPayload.buffer);
+  mv.setUint32(8, sampleRate, false); // timescale
+  mv.setUint32(12, duration, false); // duration
+  mv.setUint32(16, 0x00010000, false); // rate 1.0
+  mv.setUint16(20, 0x0100, false); // volume 1.0
+  mv.setUint32(32, 0x00010000, false); // unity matrix
+  mv.setUint32(48, 0x00010000, false);
+  mv.setUint32(64, 0x40000000, false);
+  mv.setUint32(92, 2, false); // next_track_ID
+  const mvhd = mp4FullBox('mvhd', 0, 0, mvhdPayload);
+
+  // tkhd (version 0)
+  const tkhdPayload = new Uint8Array(80);
+  const tk = new DataView(tkhdPayload.buffer);
+  tk.setUint32(8, 1, false); // track_ID
+  tk.setUint32(16, duration, false); // duration
+  tk.setUint16(32, 0x0100, false); // volume 1.0
+  tk.setUint32(36, 0x00010000, false); // unity matrix
+  tk.setUint32(52, 0x00010000, false);
+  tk.setUint32(68, 0x40000000, false);
+  const tkhd = mp4FullBox('tkhd', 0, 3, tkhdPayload); // flags=3 (enabled + in_movie)
+
+  // mdhd (version 0)
+  const mdhdPayload = new Uint8Array(20);
+  const md = new DataView(mdhdPayload.buffer);
+  md.setUint32(8, sampleRate, false);
+  md.setUint32(12, duration, false);
+  md.setUint16(16, 0x55c4, false); // und language
+  const mdhd = mp4FullBox('mdhd', 0, 0, mdhdPayload);
+
+  // hdlr
+  const hdlr = mp4FullBox(
+    'hdlr',
+    0,
+    0,
+    u32(0),
+    new Uint8Array([0x73, 0x6f, 0x75, 0x6e]), // 'soun'
+    new Uint8Array(12),
+    new TextEncoder().encode('AsiaFlix Voice Studio\0')
+  );
+
+  // smhd
+  const smhd = mp4FullBox('smhd', 0, 0, new Uint8Array(4));
+
+  // dinf -> dref -> url
+  const urlBox = mp4FullBox('url ', 0, 1); // self-contained
+  const dref = mp4FullBox('dref', 0, 0, u32(1), urlBox);
+  const dinf = mp4Box('dinf', dref);
+
+  // esds
+  const decSpecific = desc(0x05, audioSpecificConfig);
+  const decConfigBody = new Uint8Array(13);
+  const dc = new DataView(decConfigBody.buffer);
+  dc.setUint8(0, 0x40); // MPEG-4 Audio
+  dc.setUint8(1, 0x15); // Audio stream
+  dc.setUint8(2, 0x00);
+  dc.setUint8(3, 0x18); // 6144 bufferSizeDB
+  dc.setUint8(4, 0x00);
+  dc.setUint32(5, Math.max(bitrateBps, 128000), false); // maxBitrate
+  dc.setUint32(9, bitrateBps, false); // avgBitrate
+  const decConfig = desc(0x04, decConfigBody, decSpecific);
+  const slConfig = desc(0x06, new Uint8Array([0x02]));
+  const esDesc = desc(0x03, u16(1), new Uint8Array([0x00]), decConfig, slConfig);
+  const esds = mp4FullBox('esds', 0, 0, esDesc);
+
+  // mp4a sample entry
+  const mp4aHeader = new Uint8Array(28);
+  const ma = new DataView(mp4aHeader.buffer);
+  ma.setUint16(6, 1, false); // data_reference_index
+  ma.setUint16(16, channels, false);
+  ma.setUint16(18, 16, false); // sampleSize
+  ma.setUint32(24, (sampleRate << 16) >>> 0, false); // 16.16 fixed-point
+  const mp4a = mp4Box('mp4a', mp4aHeader, esds);
+  const stsd = mp4FullBox('stsd', 0, 0, u32(1), mp4a);
+
+  // stts
+  const stts = mp4FullBox('stts', 0, 0, u32(1), u32(sampleCount), u32(frameSamples));
+
+  // stsc (1 sample per chunk -> 1:1 with stco)
+  const stsc = mp4FullBox('stsc', 0, 0, u32(1), u32(1), u32(1), u32(1));
+
+  // stsz
+  const stszData = new Uint8Array(8 + sampleCount * 4);
+  const szv = new DataView(stszData.buffer);
+  szv.setUint32(0, 0, false);
+  szv.setUint32(4, sampleCount, false);
+  for (let i = 0; i < sampleCount; i++) szv.setUint32(8 + i * 4, sampleSizes[i], false);
+  const stsz = mp4FullBox('stsz', 0, 0, stszData);
+
+  // stco
+  const stcoData = new Uint8Array(4 + sampleCount * 4);
+  const cov = new DataView(stcoData.buffer);
+  cov.setUint32(0, sampleCount, false);
+  for (let i = 0; i < sampleCount; i++) cov.setUint32(4 + i * 4, chunkOffsets[i], false);
+  const stco = mp4FullBox('stco', 0, 0, stcoData);
+
+  const stbl = mp4Box('stbl', stsd, stts, stsc, stsz, stco);
+  const minf = mp4Box('minf', smhd, dinf, stbl);
+  const mdia = mp4Box('mdia', mdhd, hdlr, minf);
+  const trak = mp4Box('trak', tkhd, mdia);
+  return mp4Box('moov', mvhd, trak);
+}
+
 /**
- * Writes standard 44-byte RIFF/WAVE header for 16-bit PCM.
+ * Wraps raw AAC-LC frame chunks into a valid, universally playable ISO-BMFF `.M4A` Blob.
  */
+export function buildIsoBmffM4aBytes(
+  chunks: Uint8Array[],
+  sampleRate: number,
+  channels: number,
+  bitrateBps: number,
+  customAudioSpecificConfig?: Uint8Array,
+  frameSamples = 1024
+): Uint8Array {
+  const ftyp = mp4Box(
+    'ftyp',
+    new TextEncoder().encode('M4A '),
+    u32(0),
+    new TextEncoder().encode('M4A '),
+    new TextEncoder().encode('mp42'),
+    new TextEncoder().encode('isom')
+  );
+
+  const asc = customAudioSpecificConfig && customAudioSpecificConfig.byteLength >= 2
+    ? customAudioSpecificConfig
+    : buildAacSampleRateConfigFallback(sampleRate, channels);
+
+  const sampleSizes = chunks.map((c) => c.byteLength);
+  const zeroOffsets = new Array<number>(chunks.length).fill(0);
+  const probeMoov = buildMoov(sampleSizes, zeroOffsets, sampleRate, channels, bitrateBps, asc, frameSamples);
+
+  const mdatPayloadOffset = ftyp.byteLength + probeMoov.byteLength + 8;
+  const realOffsets = new Array<number>(chunks.length);
+  let cursor = mdatPayloadOffset;
+  for (let i = 0; i < chunks.length; i++) {
+    realOffsets[i] = cursor;
+    cursor += chunks[i].byteLength;
+  }
+
+  const moov = buildMoov(sampleSizes, realOffsets, sampleRate, channels, bitrateBps, asc, frameSamples);
+  const mdatSize = 8 + (cursor - mdatPayloadOffset);
+  const mdatHeader = new Uint8Array(8);
+  new DataView(mdatHeader.buffer).setUint32(0, mdatSize, false);
+  mdatHeader[4] = 0x6d; mdatHeader[5] = 0x64; mdatHeader[6] = 0x61; mdatHeader[7] = 0x74; // 'mdat'
+
+  const totalBytes = cursor;
+  const out = new Uint8Array(totalBytes);
+  let pos = 0;
+  out.set(ftyp, pos); pos += ftyp.byteLength;
+  out.set(moov, pos); pos += moov.byteLength;
+  out.set(mdatHeader, pos); pos += 8;
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], pos);
+    pos += chunks[i].byteLength;
+  }
+  return out;
+}
+
+function buildAacSampleRateConfigFallback(sampleRate: number, channels: number): Uint8Array {
+  return buildAacAudioSpecificConfig(sampleRate, channels);
+}
+
+/** Standard 44-byte RIFF/WAVE header (used only when explicit WAV requested or browser lacks WebCodecs) */
 function buildWavHeader(dataByteLength: number, sampleRate: number, numChannels: number): Uint8Array {
   const header = new ArrayBuffer(44);
   const view = new DataView(header);
-  const writeStr = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  const writeStr = (off: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
   };
   writeStr(0, 'RIFF');
   view.setUint32(4, 36 + dataByteLength, true);
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * numChannels * 2, true);
@@ -1297,27 +1306,204 @@ function buildWavHeader(dataByteLength: number, sampleRate: number, numChannels:
 }
 
 /**
- * Non-blocking chunked Master Episode Renderer (.WAV 16-bit PCM).
- * Matches exact Original Episode duration & timing, preserves Original Songs (pure or -8 dB ducked blend),
- * fills Missing Dialogues, applies Crackle Repair + Auto-Gain volume match + Cosine Equal-Power Crossfades
- * + final soft true-peak limiter (-1.0 dB).
+ * Checks whether native WebCodecs AAC encoding is supported in this browser.
  */
-export async function renderMasterEpisodeWav(
+async function supportsWebCodecsAac(sampleRate: number, channels: number, bitrateBps: number): Promise<boolean> {
+  if (typeof window === 'undefined' || !('AudioEncoder' in window) || !('AudioData' in window)) return false;
+  try {
+    const sup = await AudioEncoder.isConfigSupported({
+      codec: 'mp4a.40.2',
+      sampleRate,
+      numberOfChannels: channels,
+      bitrate: bitrateBps,
+    });
+    return Boolean(sup.supported);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Generic chunked AAC `.M4A` encoder reading stereo float samples from a generator callback.
+ * Automatically falls back to compact 22050 Hz WAV if WebCodecs AAC is unavailable.
+ */
+async function encodeStreamToCompressedAudio(
+  totalFrames: number,
+  sampleRate: number,
+  numChannels: number,
+  bitrateKbps: ExportBitrateKbps,
+  format: ExportFormat,
+  fillChunkPlanar: (frameStart: number, frameCount: number, outL: Float32Array, outR: Float32Array) => void,
+  onProgress?: VoiceStudioProgressCallback
+): Promise<{
+  blob: Blob;
+  url: string;
+  ext: 'm4a' | 'wav';
+  durationSec: number;
+  sizeMB: number;
+  usedFallback: boolean;
+}> {
+  const bitrateBps = bitrateKbps * 1000;
+  const canAac = format === 'm4a' && (await supportsWebCodecsAac(sampleRate, numChannels, bitrateBps));
+
+  if (canAac) {
+    const chunks: Uint8Array[] = [];
+    let capturedAsc: Uint8Array | undefined;
+    let encodeError: Error | null = null;
+
+    const encoder = new AudioEncoder({
+      output: (encodedChunk, metadata) => {
+        if (!capturedAsc && metadata?.decoderConfig?.description) {
+          const descBuf = metadata.decoderConfig.description;
+          capturedAsc =
+            descBuf instanceof ArrayBuffer
+              ? new Uint8Array(descBuf.slice(0))
+              : new Uint8Array((descBuf as ArrayBufferView).buffer.slice((descBuf as ArrayBufferView).byteOffset, (descBuf as ArrayBufferView).byteOffset + (descBuf as ArrayBufferView).byteLength));
+        }
+        const buf = new Uint8Array(encodedChunk.byteLength);
+        encodedChunk.copyTo(buf);
+        chunks.push(buf);
+      },
+      error: (err) => {
+        encodeError = err instanceof Error ? err : new Error(String(err));
+      },
+    });
+
+    encoder.configure({
+      codec: 'mp4a.40.2',
+      sampleRate,
+      numberOfChannels: numChannels,
+      bitrate: bitrateBps,
+    });
+
+    const chunkFrames = 4096 * 4; // 16384 frames per push
+    const planeL = new Float32Array(chunkFrames);
+    const planeR = new Float32Array(chunkFrames);
+    let pushed = 0;
+
+    while (pushed < totalFrames) {
+      if (encodeError) throw encodeError;
+      const count = Math.min(chunkFrames, totalFrames - pushed);
+      fillChunkPlanar(pushed, count, planeL, planeR);
+
+      const planarData = new Float32Array(count * numChannels);
+      planarData.set(planeL.subarray(0, count), 0);
+      if (numChannels === 2) planarData.set(planeR.subarray(0, count), count);
+
+      const audioData = new AudioData({
+        format: 'f32-planar',
+        sampleRate,
+        numberOfFrames: count,
+        numberOfChannels: numChannels,
+        timestamp: Math.round((pushed / sampleRate) * 1_000_000),
+        data: planarData,
+      });
+      encoder.encode(audioData);
+      audioData.close();
+
+      pushed += count;
+      while (encoder.encodeQueueSize > 12 && !encodeError) {
+        await new Promise((r) => setTimeout(r, 12));
+      }
+      if (pushed % (chunkFrames * 8) === 0 || pushed >= totalFrames) {
+        const pct = Math.min(96, Math.round((pushed / totalFrames) * 96));
+        onProgress?.(`Encoding AAC ${bitrateKbps} kbps (${pct}%)...`, pct);
+        await yieldToUi();
+      }
+    }
+
+    await encoder.flush();
+    encoder.close();
+    if (encodeError) throw encodeError;
+
+    onProgress?.('Muxing ISO-BMFF .M4A container...', 98);
+    await yieldToUi();
+
+    const m4aBytes = buildIsoBmffM4aBytes(chunks, sampleRate, numChannels, bitrateBps, capturedAsc, 1024);
+    const blob = new Blob([m4aBytes as BlobPart], { type: 'audio/mp4' });
+    const url = URL.createObjectURL(blob);
+    onProgress?.(`Export ready! (${(blob.size / (1024 * 1024)).toFixed(1)} MB .M4A)`, 100);
+    return {
+      blob,
+      url,
+      ext: 'm4a',
+      durationSec: totalFrames / sampleRate,
+      sizeMB: Number((blob.size / (1024 * 1024)).toFixed(1)),
+      usedFallback: false,
+    };
+  }
+
+  // Fallback compact WAV (24 kHz mono if auto-fallback from m4a, or full requested WAV)
+  const useCompactFallback = format === 'm4a';
+  const outSr = useCompactFallback ? 24000 : sampleRate;
+  const outCh = useCompactFallback ? 1 : numChannels;
+  const outTotal = Math.max(1, Math.floor((totalFrames / sampleRate) * outSr));
+  const totalBytes = outTotal * outCh * 2;
+  const blobParts: BlobPart[] = [buildWavHeader(totalBytes, outSr, outCh) as BlobPart];
+  const srcChunk = 16384;
+  const planeL = new Float32Array(srcChunk);
+  const planeR = new Float32Array(srcChunk);
+  const ratio = sampleRate / outSr;
+
+  let outPos = 0;
+  while (outPos < outTotal) {
+    const outCount = Math.min(8192, outTotal - outPos);
+    const srcStart = Math.floor(outPos * ratio);
+    const srcNeed = Math.min(srcChunk, Math.ceil(outCount * ratio) + 2);
+    fillChunkPlanar(srcStart, Math.min(srcNeed, totalFrames - srcStart), planeL, planeR);
+    const pcm = new Int16Array(outCount * outCh);
+    for (let i = 0; i < outCount; i++) {
+      const idx = Math.min(srcNeed - 1, Math.floor(i * ratio));
+      if (outCh === 2) {
+        pcm[i * 2] = Math.round(Math.max(-1, Math.min(1, planeL[idx])) * 32767);
+        pcm[i * 2 + 1] = Math.round(Math.max(-1, Math.min(1, planeR[idx])) * 32767);
+      } else {
+        const mono = numChannels === 2 ? 0.5 * (planeL[idx] + planeR[idx]) : planeL[idx];
+        pcm[i] = Math.round(Math.max(-1, Math.min(1, mono)) * 32767);
+      }
+    }
+    blobParts.push(pcm.buffer as BlobPart);
+    outPos += outCount;
+    if (outPos % 65536 === 0 || outPos >= outTotal) {
+      const pct = Math.min(98, Math.round((outPos / outTotal) * 98));
+      onProgress?.(useCompactFallback ? `Browser lacks AAC — encoding compact WAV (${pct}%)...` : `Encoding WAV (${pct}%)...`, pct);
+      await yieldToUi();
+    }
+  }
+
+  const blob = new Blob(blobParts, { type: 'audio/wav' });
+  const url = URL.createObjectURL(blob);
+  onProgress?.('Export complete!', 100);
+  return {
+    blob,
+    url,
+    ext: 'wav',
+    durationSec: totalFrames / sampleRate,
+    sizeMB: Number((blob.size / (1024 * 1024)).toFixed(1)),
+    usedFallback: useCompactFallback,
+  };
+}
+
+/**
+ * Renders the Master Episode directly into a compact 70–120 MB AAC (.M4A) (or optional .WAV).
+ */
+export async function renderMasterEpisodeCompressed(
   orig: VoiceStudioMediaTrack,
   dubClips: DubPartClip[],
   missingGaps: MissingDialogueGap[],
   songZones: OriginalSongZone[],
   options: VoiceStudioAnalysisOptions,
+  exportCfg: { bitrateKbps: ExportBitrateKbps; format: ExportFormat; origGain?: number; dubGain?: number },
   onProgress?: VoiceStudioProgressCallback
 ): Promise<{
   blob: Blob;
   url: string;
+  ext: 'm4a' | 'wav';
   durationSec: number;
   sizeMB: number;
-  sampleRate: number;
-  channels: number;
+  usedFallback: boolean;
 }> {
-  const sampleRate = orig.sampleRate > 48000 ? 48000 : orig.sampleRate;
+  const sampleRate = orig.sampleRate === 48000 || orig.sampleRate === 44100 ? orig.sampleRate : 44100;
   const numChannels = Math.min(2, Math.max(1, orig.channels));
   const totalFrames = Math.max(1, Math.floor(orig.durationSec * sampleRate));
 
@@ -1325,178 +1511,179 @@ export async function renderMasterEpisodeWav(
   const activeGaps = options.autoFillMissing ? missingGaps.filter((g) => g.enabled) : [];
   const activeSongs = options.keepOriginalSongs ? songZones.filter((z) => z.enabled) : [];
 
-  // Optional auto-gain matching against original speech RMS
   const origRmsDb = computeRmsDb(orig.analysisMono);
-  const clipGains: Record<string, number> = {};
-  for (const clip of sortedClips) {
-    if (options.autoGainMatch) {
-      const dubRmsDb = computeRmsDb(clip.repairedBuffer || clip.analysisMono);
-      const diffDb = Math.max(-8, Math.min(8, origRmsDb - dubRmsDb));
-      clipGains[clip.id] = dbToAmp(diffDb * 0.65);
-    } else {
-      clipGains[clip.id] = 1.0;
-    }
-  }
+  const baseOrigGain = exportCfg.origGain ?? 1.0;
+  const baseDubGain = exportCfg.dubGain ?? 1.0;
 
-  // Ensure WAV data written in chunks so 60+ minute episodes never double-allocate memory
-  const chunkFrames = Math.min(sampleRate * 4, 192000);
-  const totalDataBytes = totalFrames * numChannels * 2;
-  const blobParts: BlobPart[] = [buildWavHeader(totalDataBytes, sampleRate, numChannels) as BlobPart];
+  const clipMeta = sortedClips.map((c) => {
+    const ts = Math.max(0, c.trimStartSec || 0);
+    const te = Math.min(c.durationSec, c.trimEndSec > ts ? c.trimEndSec : c.durationSec);
+    const dubRmsDb = computeRmsDb(c.analysisMono);
+    const matchGain = options.autoGainMatch ? dbToAmp(Math.max(-6, Math.min(6, origRmsDb - dubRmsDb)) * 0.55) : 1.0;
+    const src0 = options.enableCrackleRepair && c.repairedChannels ? c.repairedChannels[0] : c.buffer.getChannelData(0);
+    const src1 =
+      options.enableCrackleRepair && c.repairedChannels
+        ? c.repairedChannels[1] || src0
+        : c.channels >= 2
+        ? c.buffer.getChannelData(1)
+        : src0;
+    return {
+      startSec: c.alignedStartSec,
+      endSec: c.alignedStartSec + (te - ts),
+      trimStart: ts,
+      sr: c.sampleRate,
+      gain: matchGain * baseDubGain,
+      src0,
+      src1,
+    };
+  });
 
   const origCh0 = orig.buffer.getChannelData(0);
   const origCh1 = orig.channels >= 2 ? orig.buffer.getChannelData(1) : origCh0;
   const origRate = orig.sampleRate;
 
-  const dlgFadeSec = Math.max(0.02, options.crossfadeMs / 1000);
-  const songFadeSec = Math.max(0.05, options.songCrossfadeMs / 1000);
+  const dlgFade = Math.max(0.02, options.crossfadeMs / 1000);
+  const songFade = Math.max(0.05, options.songCrossfadeMs / 1000);
   const duckAmp = dbToAmp(-8);
   const duckThresh = dbToAmp(-34);
-  const limiterCeil = dbToAmp(-1.0); // -1.0 dB true-peak ceiling
-  let duckEnvelope = 1.0;
-
-  // Clip metadata precomputed for inner-loop speed
-  const clipMeta = sortedClips.map((c) => {
-    const trimStart = Math.max(0, c.trimStartSec || 0);
-    const trimEnd = Math.min(c.durationSec, c.trimEndSec > trimStart ? c.trimEndSec : c.durationSec);
-    const startSec = c.alignedStartSec;
-    const endSec = startSec + Math.max(0, trimEnd - trimStart);
-    const ch0 = options.enableCrackleRepair && c.repairedBuffer ? c.repairedBuffer : c.buffer.getChannelData(0);
-    const ch1 =
-      options.enableCrackleRepair && c.repairedBuffer
-        ? c.repairedBuffer
-        : c.channels >= 2
-        ? c.buffer.getChannelData(1)
-        : ch0;
-    return {
-      id: c.id,
-      startSec,
-      endSec,
-      trimStart,
-      sampleRate: c.sampleRate,
-      gain: clipGains[c.id] ?? 1.0,
-      ch0,
-      ch1,
-    };
-  });
-
+  const limiterCeil = dbToAmp(-1.0);
+  let duckEnv = 1.0;
   const duckAttack = 1 / Math.max(1, sampleRate * 0.04);
   const duckRelease = 1 / Math.max(1, sampleRate * 0.25);
 
-  for (let frameStart = 0; frameStart < totalFrames; frameStart += chunkFrames) {
-    const frameEnd = Math.min(totalFrames, frameStart + chunkFrames);
-    const len = frameEnd - frameStart;
-    const pcmChunk = new Int16Array(len * numChannels);
+  return encodeStreamToCompressedAudio(
+    totalFrames,
+    sampleRate,
+    numChannels,
+    exportCfg.bitrateKbps,
+    exportCfg.format,
+    (frameStart, count, outL, outR) => {
+      for (let i = 0; i < count; i++) {
+        const t = (frameStart + i) / sampleRate;
+        const oL = sampleClipAtTime(origCh0, origRate, 0, t) * baseOrigGain;
+        const oR = numChannels === 2 ? sampleClipAtTime(origCh1, origRate, 0, t) * baseOrigGain : oL;
 
-    for (let i = 0; i < len; i++) {
-      const globalFrame = frameStart + i;
-      const t = globalFrame / sampleRate;
+        let dL = 0, dR = 0, dW = 0;
+        for (let k = 0; k < clipMeta.length; k++) {
+          const cm = clipMeta[k];
+          if (t < cm.startSec - dlgFade || t > cm.endSec + dlgFade) continue;
+          const w = getIntervalBlendWeight(t, cm.startSec, cm.endSec, dlgFade);
+          if (w <= 0) continue;
+          const dl = sampleClipAtTime(cm.src0, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * cm.gain;
+          const dr = numChannels === 2 ? sampleClipAtTime(cm.src1, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * cm.gain : dl;
+          dL += dl * w;
+          dR += dr * w;
+          if (w > dW) dW = w;
+        }
 
-      const oL = sampleClipAtTime(origCh0, origRate, 0, t);
-      const oR = numChannels === 2 ? sampleClipAtTime(origCh1, origRate, 0, t) : oL;
+        // Preserve 100% of Fan-Dub inside clips; fill Original on uncovered Intro/Outro/seams
+        let mL = oL * (1 - dW) + dL * dW;
+        let mR = oR * (1 - dW) + dR * dW;
 
-      // Locate active dub clip (with equal-power crossfade edges)
-      let dubL = 0;
-      let dubR = 0;
-      let dubCoverWeight = 0;
+        // Surgical Missing-Dialogue Auto-Fill
+        let gapW = 0;
+        for (let k = 0; k < activeGaps.length; k++) {
+          const g = activeGaps[k];
+          const pad = (g.padMs || 0) / 1000;
+          const w = getIntervalBlendWeight(t, g.startSec - pad, g.endSec + pad, dlgFade);
+          if (w > gapW) gapW = w;
+        }
+        if (gapW > 0) {
+          mL = mL * (1 - gapW) + oL * gapW;
+          mR = mR * (1 - gapW) + oR * gapW;
+        }
 
-      for (let cIdx = 0; cIdx < clipMeta.length; cIdx++) {
-        const cm = clipMeta[cIdx];
-        if (t < cm.startSec - dlgFadeSec || t > cm.endSec + dlgFadeSec) continue;
-        const w = getIntervalBlendWeight(t, cm.startSec, cm.endSec, dlgFadeSec);
-        if (w <= 0) continue;
-        const timeInClip = Math.max(0, t - cm.startSec);
-        const dl = sampleClipAtTime(cm.ch0, cm.sampleRate, cm.trimStart, timeInClip) * cm.gain;
-        const dr =
-          numChannels === 2
-            ? sampleClipAtTime(cm.ch1, cm.sampleRate, cm.trimStart, timeInClip) * cm.gain
-            : dl;
-        dubL += dl * w;
-        dubR += dr * w;
-        if (w > dubCoverWeight) dubCoverWeight = w;
+        // Only explicitly checked Original Song/OST zones
+        let pureW = 0, duckW = 0;
+        for (let k = 0; k < activeSongs.length; k++) {
+          const sz = activeSongs[k];
+          const w = getIntervalBlendWeight(t, sz.startSec, sz.endSec, songFade);
+          if (w <= 0) continue;
+          if (sz.mode === 'pure_original') pureW = Math.max(pureW, w);
+          else duckW = Math.max(duckW, w);
+        }
+        if (duckW > 0) {
+          const target = Math.max(Math.abs(dL), Math.abs(dR)) > duckThresh ? duckAmp : 1.0;
+          duckEnv += (target - duckEnv) * (target < duckEnv ? duckAttack : duckRelease);
+          mL = mL * (1 - duckW) + (oL * duckEnv + dL * 0.92) * duckW;
+          mR = mR * (1 - duckW) + (oR * duckEnv + dR * 0.92) * duckW;
+        }
+        if (pureW > 0) {
+          mL = mL * (1 - pureW) + oL * pureW;
+          mR = mR * (1 - pureW) + oR * pureW;
+        }
+
+        const softLimit = (s: number) => {
+          const a = Math.abs(s);
+          if (a <= limiterCeil * 0.94) return s;
+          return Math.sign(s) * Math.min(limiterCeil, limiterCeil * 0.94 + limiterCeil * 0.06 * Math.tanh((a - limiterCeil * 0.94) / (limiterCeil * 0.06)));
+        };
+        outL[i] = softLimit(mL);
+        outR[i] = softLimit(mR);
       }
+    },
+    onProgress
+  );
+}
 
-      // Base mix: Original fills uncovered Intro/Outro/seams; Dub covers aligned parts
-      let outL = oL * (1 - dubCoverWeight) + dubL * dubCoverWeight;
-      let outR = oR * (1 - dubCoverWeight) + dubR * dubCoverWeight;
+/**
+ * Standalone Audio Compressor: converts ANY huge audio/video file (e.g. 700–800 MB .WAV/.MP4/.MKV)
+ * cleanly into a compact 70–120 MB AAC (.M4A) file!
+ */
+export async function compressAnyAudioFileToM4a(
+  file: File,
+  bitrateKbps: ExportBitrateKbps,
+  onProgress?: VoiceStudioProgressCallback
+): Promise<{
+  blob: Blob;
+  url: string;
+  ext: 'm4a' | 'wav';
+  durationSec: number;
+  origSizeMB: number;
+  sizeMB: number;
+  usedFallback: boolean;
+}> {
+  const origSizeMB = Number((file.size / (1024 * 1024)).toFixed(1));
+  onProgress?.(`Decoding ${file.name} (${origSizeMB} MB)...`, 8);
+  const decoded = await decodeMediaToAudioBuffer(file, (stage, pct) => {
+    onProgress?.(stage, 8 + Math.round(pct * 0.35));
+  });
 
-      // Apply Missing Dialogue auto-fill patches from Original Episode
-      let gapWeight = 0;
-      for (let gIdx = 0; gIdx < activeGaps.length; gIdx++) {
-        const g = activeGaps[gIdx];
-        const padSec = (g.padMs || 0) / 1000;
-        const w = getIntervalBlendWeight(t, g.startSec - padSec, g.endSec + padSec, dlgFadeSec);
-        if (w > gapWeight) gapWeight = w;
-      }
-      if (gapWeight > 0) {
-        outL = outL * (1 - gapWeight) + oL * gapWeight;
-        outR = outR * (1 - gapWeight) + oR * gapWeight;
-      }
+  const sampleRate = decoded.sampleRate === 48000 || decoded.sampleRate === 44100 ? decoded.sampleRate : 44100;
+  const numChannels = Math.min(2, Math.max(1, decoded.channels));
+  const totalFrames = Math.max(1, Math.floor(decoded.durationSec * sampleRate));
+  const ch0 = decoded.buffer.getChannelData(0);
+  const ch1 = decoded.channels >= 2 ? decoded.buffer.getChannelData(1) : ch0;
+  const srcRate = decoded.sampleRate;
 
-      // Apply Original Song / OST Zones
-      let songPureWeight = 0;
-      let songDuckWeight = 0;
-      for (let sIdx = 0; sIdx < activeSongs.length; sIdx++) {
-        const sz = activeSongs[sIdx];
-        const w = getIntervalBlendWeight(t, sz.startSec, sz.endSec, songFadeSec);
-        if (w <= 0) continue;
-        if (sz.mode === 'pure_original') {
-          if (w > songPureWeight) songPureWeight = w;
-        } else {
-          if (w > songDuckWeight) songDuckWeight = w;
+  const result = await encodeStreamToCompressedAudio(
+    totalFrames,
+    sampleRate,
+    numChannels,
+    bitrateKbps,
+    'm4a',
+    (frameStart, count, outL, outR) => {
+      if (srcRate === sampleRate) {
+        for (let i = 0; i < count; i++) {
+          const idx = frameStart + i;
+          outL[i] = idx < ch0.length ? ch0[idx] : 0;
+          outR[i] = idx < ch1.length ? ch1[idx] : 0;
+        }
+      } else {
+        const ratio = srcRate / sampleRate;
+        for (let i = 0; i < count; i++) {
+          const pos = (frameStart + i) * ratio;
+          const i0 = Math.floor(pos);
+          const f = pos - i0;
+          outL[i] = i0 + 1 < ch0.length ? ch0[i0] * (1 - f) + ch0[i0 + 1] * f : 0;
+          outR[i] = i0 + 1 < ch1.length ? ch1[i0] * (1 - f) + ch1[i0 + 1] * f : 0;
         }
       }
-
-      if (songDuckWeight > 0) {
-        const dubMag = Math.max(Math.abs(dubL), Math.abs(dubR));
-        const targetDuck = dubMag > duckThresh ? duckAmp : 1.0;
-        duckEnvelope += (targetDuck - duckEnvelope) * (targetDuck < duckEnvelope ? duckAttack : duckRelease);
-        const blendL = oL * duckEnvelope + dubL * 0.92;
-        const blendR = oR * duckEnvelope + dubR * 0.92;
-        outL = outL * (1 - songDuckWeight) + blendL * songDuckWeight;
-        outR = outR * (1 - songDuckWeight) + blendR * songDuckWeight;
-      } else {
-        duckEnvelope += (1.0 - duckEnvelope) * duckRelease;
-      }
-
-      if (songPureWeight > 0) {
-        outL = outL * (1 - songPureWeight) + oL * songPureWeight;
-        outR = outR * (1 - songPureWeight) + oR * songPureWeight;
-      }
-
-      // Final soft true-peak limiter (-1.0 dB ceiling)
-      const softLimit = (s: number) => {
-        const a = Math.abs(s);
-        if (a <= limiterCeil * 0.92) return s;
-        return Math.sign(s) * Math.min(limiterCeil, limiterCeil * 0.92 + (limiterCeil * 0.08) * Math.tanh((a - limiterCeil * 0.92) / (limiterCeil * 0.08)));
-      };
-
-      const sL = softLimit(outL);
-      const sR = softLimit(outR);
-
-      if (numChannels === 2) {
-        pcmChunk[i * 2] = Math.round(Math.max(-1, Math.min(1, sL)) * 32767);
-        pcmChunk[i * 2 + 1] = Math.round(Math.max(-1, Math.min(1, sR)) * 32767);
-      } else {
-        pcmChunk[i] = Math.round(Math.max(-1, Math.min(1, sL)) * 32767);
-      }
+    },
+    (stage, pct) => {
+      onProgress?.(stage, 43 + Math.round(pct * 0.57));
     }
+  );
 
-    blobParts.push(pcmChunk.buffer as BlobPart);
-    const pct = Math.min(99, Math.round((frameEnd / totalFrames) * 100));
-    onProgress?.(`Rendering master WAV (${pct}%)...`, pct);
-    await yieldToUi();
-  }
-
-  const blob = new Blob(blobParts, { type: 'audio/wav' });
-  const url = URL.createObjectURL(blob);
-  onProgress?.('Master WAV ready!', 100);
-
-  return {
-    blob,
-    url,
-    durationSec: totalFrames / sampleRate,
-    sizeMB: Number((blob.size / (1024 * 1024)).toFixed(2)),
-    sampleRate,
-    channels: numChannels,
-  };
+  return { ...result, origSizeMB };
 }

@@ -201,6 +201,166 @@ interface AdminStudioModalProps {
   onOpenPhonePreview?: () => void;
 }
 
+const ADMIN_PERSIST_KEY = 'asiaflix_admin_persist_v1';
+const ADMIN_IDB_NAME = 'asiaflix_admin_session_idb_v1';
+const ADMIN_IDB_STORE = 'sessions';
+const ADMIN_PERSIST_TTL_MS = 30 * 24 * 3600 * 1000;
+
+interface PersistedAdminSessionRecord {
+  authenticated: boolean;
+  role: 'owner' | 'co_admin';
+  coAdmin: CoAdminAccount | null;
+  viewMode: 'admin' | 'user';
+  expiresAt: number;
+}
+
+function readPersistedAdminSessionLocal(): {
+  authenticated: boolean;
+  role: 'owner' | 'co_admin' | null;
+  coAdmin: CoAdminAccount | null;
+  viewMode: 'admin' | 'user';
+} {
+  try {
+    const raw = localStorage.getItem(ADMIN_PERSIST_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedAdminSessionRecord>;
+      if (parsed?.authenticated && typeof parsed.expiresAt === 'number' && parsed.expiresAt > Date.now()) {
+        return {
+          authenticated: true,
+          role: parsed.role === 'co_admin' ? 'co_admin' : 'owner',
+          coAdmin: parsed.role === 'co_admin' ? (parsed.coAdmin || null) : null,
+          viewMode: parsed.viewMode === 'user' ? 'user' : 'admin',
+        };
+      }
+      localStorage.removeItem(ADMIN_PERSIST_KEY);
+    }
+  } catch {}
+  return { authenticated: false, role: null, coAdmin: null, viewMode: 'admin' };
+}
+
+function openAdminSessionIdb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    try {
+      const req = indexedDB.open(ADMIN_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(ADMIN_IDB_STORE)) {
+          db.createObjectStore(ADMIN_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function savePersistedAdminSession(
+  role: 'owner' | 'co_admin' = 'owner',
+  coAdmin: CoAdminAccount | null = null,
+  viewMode: 'admin' | 'user' = 'admin'
+): void {
+  const payload: PersistedAdminSessionRecord = {
+    authenticated: true,
+    role,
+    coAdmin: role === 'co_admin' ? (coAdmin || null) : null,
+    viewMode,
+    expiresAt: Date.now() + ADMIN_PERSIST_TTL_MS,
+  };
+  try {
+    localStorage.setItem(ADMIN_PERSIST_KEY, JSON.stringify(payload));
+  } catch {}
+  void openAdminSessionIdb()
+    .then(
+      (db) =>
+        new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(ADMIN_IDB_STORE, 'readwrite');
+            tx.objectStore(ADMIN_IDB_STORE).put(payload, ADMIN_PERSIST_KEY);
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              resolve();
+            };
+          } catch {
+            db.close();
+            resolve();
+          }
+        })
+    )
+    .catch(() => undefined);
+}
+
+function clearPersistedAdminSession(): void {
+  try {
+    localStorage.removeItem(ADMIN_PERSIST_KEY);
+    localStorage.removeItem('asiaflix_admin_unlocked');
+    sessionStorage.removeItem('asiaflix_admin_unlocked');
+  } catch {}
+  void openAdminSessionIdb()
+    .then(
+      (db) =>
+        new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(ADMIN_IDB_STORE, 'readwrite');
+            tx.objectStore(ADMIN_IDB_STORE).delete(ADMIN_PERSIST_KEY);
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              resolve();
+            };
+          } catch {
+            db.close();
+            resolve();
+          }
+        })
+    )
+    .catch(() => undefined);
+}
+
+async function readPersistedAdminSessionFromIdb(): Promise<PersistedAdminSessionRecord | null> {
+  try {
+    const db = await openAdminSessionIdb();
+    return await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(ADMIN_IDB_STORE, 'readonly');
+        const req = tx.objectStore(ADMIN_IDB_STORE).get(ADMIN_PERSIST_KEY);
+        req.onsuccess = () => {
+          const val = req.result as Partial<PersistedAdminSessionRecord> | undefined;
+          db.close();
+          if (val?.authenticated && typeof val.expiresAt === 'number' && val.expiresAt > Date.now()) {
+            resolve({
+              authenticated: true,
+              role: val.role === 'co_admin' ? 'co_admin' : 'owner',
+              coAdmin: val.role === 'co_admin' ? (val.coAdmin || null) : null,
+              viewMode: val.viewMode === 'user' ? 'user' : 'admin',
+              expiresAt: val.expiresAt,
+            });
+          } else {
+            resolve(null);
+          }
+        };
+        req.onerror = () => {
+          db.close();
+          resolve(null);
+        };
+      } catch {
+        db.close();
+        resolve(null);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
 export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   isOpen,
   onClose,
@@ -233,13 +393,23 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   onOpenPhonePreview,
 }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(
-    Boolean(isAuthenticatedParent)
+    () => Boolean(isAuthenticatedParent) || readPersistedAdminSessionLocal().authenticated
   );
-  const [sessionAdminRole, setSessionAdminRole] = useState<'owner' | 'co_admin' | null>(adminRole);
-  const [sessionCoAdmin, setSessionCoAdmin] = useState<CoAdminAccount | null>(coAdminProfile);
+  const [sessionAdminRole, setSessionAdminRole] = useState<'owner' | 'co_admin' | null>(
+    () => adminRole || readPersistedAdminSessionLocal().role
+  );
+  const [sessionCoAdmin, setSessionCoAdmin] = useState<CoAdminAccount | null>(
+    () => coAdminProfile || readPersistedAdminSessionLocal().coAdmin
+  );
   useEffect(() => {
-    setSessionAdminRole(adminRole);
-    setSessionCoAdmin(coAdminProfile);
+    const localPersisted = readPersistedAdminSessionLocal();
+    if (adminRole) {
+      setSessionAdminRole(adminRole);
+      setSessionCoAdmin(coAdminProfile);
+    } else if (localPersisted.authenticated) {
+      setSessionAdminRole(localPersisted.role);
+      setSessionCoAdmin(localPersisted.coAdmin);
+    }
   }, [adminRole, coAdminProfile]);
   const effectiveAdminRole: 'owner' | 'co_admin' =
     sessionAdminRole === 'co_admin' ? 'co_admin' : 'owner';
@@ -1011,12 +1181,33 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   }, [initialTab]);
 
   useEffect(() => {
-    if (isOpen) {
-      setIsAuthenticated(Boolean(isAuthenticatedParent));
-      setPinInput('');
-      setAuthError(null);
-      setTgSentHistory(getTelegramSentHistory());
+    if (!isOpen) return;
+    let cancelled = false;
+    const localPersisted = readPersistedAdminSessionLocal();
+    if (isAuthenticatedParent || localPersisted.authenticated) {
+      setIsAuthenticated(true);
+      if (!isAuthenticatedParent && localPersisted.role) {
+        setSessionAdminRole(localPersisted.role);
+        setSessionCoAdmin(localPersisted.coAdmin);
+      }
+    } else {
+      void readPersistedAdminSessionFromIdb().then((idbRec) => {
+        if (cancelled || !idbRec) return;
+        try {
+          localStorage.setItem(ADMIN_PERSIST_KEY, JSON.stringify(idbRec));
+        } catch {}
+        setIsAuthenticated(true);
+        setSessionAdminRole(idbRec.role);
+        setSessionCoAdmin(idbRec.coAdmin);
+        onAuthSuccess?.(idbRec.role, idbRec.coAdmin);
+      });
     }
+    setPinInput('');
+    setAuthError(null);
+    setTgSentHistory(getTelegramSentHistory());
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, isAuthenticatedParent]);
 
   const [isSyncing, setIsSyncing] = useState(false);
@@ -2119,18 +2310,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     if (isValid) {
       resetFailedAttempts();
       setIsAuthenticated(true);
-      try {
-        localStorage.setItem(
-          'asiaflix_admin_persist_v1',
-          JSON.stringify({
-            authenticated: true,
-            role: 'owner',
-            coAdmin: null,
-            viewMode: 'admin',
-            expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
-          })
-        );
-      } catch {}
+      savePersistedAdminSession('owner', null, 'admin');
       setAuthError(null);
       onAuthSuccess?.();
     } else {
@@ -2166,18 +2346,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setIsAuthenticated(true);
     setSessionAdminRole(nextRole);
     setSessionCoAdmin(nextCoAdmin);
-    try {
-      localStorage.setItem(
-        'asiaflix_admin_persist_v1',
-        JSON.stringify({
-          authenticated: true,
-          role: nextRole,
-          coAdmin: nextCoAdmin || null,
-          viewMode: 'admin',
-          expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
-        })
-      );
-    } catch {}
+    savePersistedAdminSession(nextRole, nextCoAdmin || null, 'admin');
     setAuthError(null);
     onAuthSuccess?.(nextRole, nextCoAdmin);
   };
@@ -3229,11 +3398,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 <button
                   onClick={() => {
                     setIsAuthenticated(false);
-                    try {
-                      localStorage.removeItem('asiaflix_admin_unlocked');
-                      localStorage.removeItem('asiaflix_admin_persist_v1');
-                      sessionStorage.removeItem('asiaflix_admin_unlocked');
-                    } catch {}
+                    clearPersistedAdminSession();
                     onAuthLogout?.();
                   }}
                   className="text-zinc-400 hover:text-white underline text-[11px] shrink-0"
@@ -9687,11 +9852,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                   <button
                     onClick={() => {
                       setIsAuthenticated(false);
-                      try {
-                        localStorage.removeItem('asiaflix_admin_unlocked');
-                        localStorage.removeItem('asiaflix_admin_persist_v1');
-                        sessionStorage.removeItem('asiaflix_admin_unlocked');
-                      } catch {}
+                      clearPersistedAdminSession();
                       onAuthLogout?.();
                       onClose();
                     }}

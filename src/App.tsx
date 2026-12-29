@@ -124,7 +124,6 @@ import {
 import { 
   fetchDramasFromSupabase, 
   fetchNotificationsFromSupabase, 
-  insertNotificationIntoSupabase,
   createNotificationInSupabase,
   fetchSheetSnapshotFromSupabase,
   saveSheetSnapshotToSupabase,
@@ -186,6 +185,140 @@ import {
 export const OFFICIAL_SITE_URL = 'https://asiaflixprime.pages.dev';
 const DEFAULT_DOC_TITLE = 'AsiaFlix Prime — K-Dramas, C-Dramas, Anime & Movies';
 const SHEET_CSV_URL = "/api/catalog-sheet";
+
+const ADMIN_PERSIST_STORAGE_KEY = 'asiaflix_admin_persist_v1';
+const ADMIN_SESSION_IDB_NAME = 'asiaflix_admin_session_idb_v1';
+const ADMIN_SESSION_IDB_STORE = 'sessions';
+const ADMIN_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+
+interface PersistedAdminSessionRecord {
+  authenticated: boolean;
+  role: 'owner' | 'co_admin';
+  coAdmin: CoAdminAccount | null;
+  viewMode: 'admin' | 'user';
+  expiresAt: number;
+}
+
+function openAdminPersistIdb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    try {
+      const req = indexedDB.open(ADMIN_SESSION_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(ADMIN_SESSION_IDB_STORE)) {
+          db.createObjectStore(ADMIN_SESSION_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function savePersistedAdminSession(
+  role: 'owner' | 'co_admin',
+  coAdmin: CoAdminAccount | null,
+  viewMode: 'admin' | 'user'
+): void {
+  const payload: PersistedAdminSessionRecord = {
+    authenticated: true,
+    role,
+    coAdmin: role === 'co_admin' ? (coAdmin || null) : null,
+    viewMode,
+    expiresAt: Date.now() + ADMIN_SESSION_TTL_MS,
+  };
+  try {
+    localStorage.setItem(ADMIN_PERSIST_STORAGE_KEY, JSON.stringify(payload));
+  } catch {}
+  void openAdminPersistIdb()
+    .then(
+      (db) =>
+        new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(ADMIN_SESSION_IDB_STORE, 'readwrite');
+            tx.objectStore(ADMIN_SESSION_IDB_STORE).put(payload, ADMIN_PERSIST_STORAGE_KEY);
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              resolve();
+            };
+          } catch {
+            db.close();
+            resolve();
+          }
+        })
+    )
+    .catch(() => undefined);
+}
+
+function clearPersistedAdminSession(): void {
+  try {
+    localStorage.removeItem(ADMIN_PERSIST_STORAGE_KEY);
+  } catch {}
+  void openAdminPersistIdb()
+    .then(
+      (db) =>
+        new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(ADMIN_SESSION_IDB_STORE, 'readwrite');
+            tx.objectStore(ADMIN_SESSION_IDB_STORE).delete(ADMIN_PERSIST_STORAGE_KEY);
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              resolve();
+            };
+          } catch {
+            db.close();
+            resolve();
+          }
+        })
+    )
+    .catch(() => undefined);
+}
+
+async function readPersistedAdminSessionFromIdb(): Promise<PersistedAdminSessionRecord | null> {
+  try {
+    const db = await openAdminPersistIdb();
+    return await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(ADMIN_SESSION_IDB_STORE, 'readonly');
+        const req = tx.objectStore(ADMIN_SESSION_IDB_STORE).get(ADMIN_PERSIST_STORAGE_KEY);
+        req.onsuccess = () => {
+          const val = req.result as Partial<PersistedAdminSessionRecord> | undefined;
+          db.close();
+          if (val?.authenticated && typeof val.expiresAt === 'number' && val.expiresAt > Date.now()) {
+            resolve({
+              authenticated: true,
+              role: val.role === 'co_admin' ? 'co_admin' : 'owner',
+              coAdmin: val.role === 'co_admin' ? (val.coAdmin || null) : null,
+              viewMode: val.viewMode === 'user' ? 'user' : 'admin',
+              expiresAt: val.expiresAt,
+            });
+          } else {
+            resolve(null);
+          }
+        };
+        req.onerror = () => {
+          db.close();
+          resolve(null);
+        };
+      } catch {
+        db.close();
+        resolve(null);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
 
 const isHollyBollyTitle = (d: DramaItem): boolean => {
   const cat = (d.category || '').toLowerCase();
@@ -949,10 +1082,16 @@ function AppContent() {
     const cutoffMs = nowMs - 24 * 60 * 60 * 1000;
     const readSet = new Set(readNotifIdsRef.current);
 
-    // Immediately record all older (>24h) notification IDs so they never pop up as alerts
+    const isAutoJunkNotif = (n: ReleaseNotification) => {
+      const combined = `${n.title || ''} ${n.message || ''}`;
+      return /ep\s*\d+\s*added|coming\s+soon!|hinglish\s+fan\s+dubbed.*now\s+streaming/i.test(combined);
+    };
+
+    // Immediately record all older (>24h) or auto-junk notification IDs so they never pop up as alerts
     let staleAdded = false;
     candidateNotifs.forEach((n) => {
-      if (n?.id && n.createdAtMs && n.createdAtMs < cutoffMs && !deviceAlertedIdsRef.current.has(n.id)) {
+      const isStale = Boolean(n?.createdAtMs && n.createdAtMs < cutoffMs);
+      if (n?.id && (isStale || isAutoJunkNotif(n)) && !deviceAlertedIdsRef.current.has(n.id)) {
         deviceAlertedIdsRef.current.add(n.id);
         staleAdded = true;
       }
@@ -977,6 +1116,7 @@ function AppContent() {
         if (!n || !n.id) return false;
         if (n.isRead || readSet.has(n.id)) return false;
         if (deviceAlertedIdsRef.current.has(n.id)) return false;
+        if (isAutoJunkNotif(n)) return false;
         if (!n.createdAtMs || nowMs - n.createdAtMs > 24 * 3600 * 1000) return false;
         return true;
       })
@@ -985,7 +1125,7 @@ function AppContent() {
         if (pDiff !== 0) return pDiff;
         return (b.createdAtMs || 0) - (a.createdAtMs || 0);
       })
-      .slice(0, 4);
+      .slice(0, 1);
 
     if (unalerted.length === 0) return;
 
@@ -1508,9 +1648,11 @@ function AppContent() {
   const [appUpdateProgress, setAppUpdateProgress] = useState<number>(0);
   const [appUpdateStepText, setAppUpdateStepText] = useState<string>('');
   const [appUpdateDone, setAppUpdateDone] = useState<boolean>(false);
+  const [appUpdatedToast, setAppUpdatedToast] = useState<string | null>(null);
   const hasVersionUpdate = Boolean(
     liveBuildHash &&
-      ((seenBuildHash && liveBuildHash !== seenBuildHash) ||
+      ((CURRENT_BUILD_HASH && liveBuildHash !== CURRENT_BUILD_HASH) ||
+        (seenBuildHash && liveBuildHash !== seenBuildHash) ||
         (liveAppVersion && installedAppVersion && liveAppVersion !== installedAppVersion))
   );
   const hasAppUpdate = hasSwWaitingUpdate || hasVersionUpdate;
@@ -1541,8 +1683,19 @@ function AppContent() {
         const storedHash = localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY);
         const storedVersion = localStorage.getItem(APP_VERSION_STORAGE_KEY);
 
-        if (!storedHash || !storedVersion) {
-          // Initialize baseline ONLY on first run; never overwrite an existing older baseline until user clicks UPDATE NOW
+        // Post-update confirmation: new deploy bundle just loaded replacing an older stored hash
+        if (storedHash && CURRENT_BUILD_HASH && storedHash !== CURRENT_BUILD_HASH) {
+          localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, CURRENT_BUILD_HASH);
+          localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
+          setSeenBuildHash(CURRENT_BUILD_HASH);
+          setInstalledAppVersion(LATEST_APP_VERSION);
+          const msg = `✨ App Updated Successfully! Now running ${LATEST_APP_VERSION}`;
+          setAppUpdatedToast(msg);
+          window.setTimeout(() => {
+            setAppUpdatedToast((cur) => (cur === msg ? null : cur));
+          }, 7000);
+        } else if (!storedHash || !storedVersion) {
+          // Initialize baseline ONLY on first run
           const initHash = CURRENT_BUILD_HASH || computeClientBundleHash() || meta.buildHash;
           const initVersion = LATEST_APP_VERSION;
           if (!storedHash && initHash) {
@@ -1586,9 +1739,9 @@ function AppContent() {
     };
   }, []);
 
-  // Auto "New Update Available!" popup once per new buildHash session in Installed App mode (never on /install)
+  // Auto "New Update Available!" popup once per new buildHash session (both Installed App & Browser, never on /install)
   useEffect(() => {
-    if (!isInstalledApp || checkIsInstallRoute() || showAppSplash || !hasAppUpdate) return;
+    if (checkIsInstallRoute() || showAppSplash || !hasAppUpdate) return;
     const promptKey = `asiaflix_ota_prompt_shown_${liveBuildHash || liveAppVersion || 'sw'}`;
     if (autoPromptedHashRef.current === promptKey) return;
     try {
@@ -1612,7 +1765,7 @@ function AppContent() {
       setIsAppUpdateModalOpen(true);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [isInstalledApp, showAppSplash, hasAppUpdate, liveBuildHash, liveAppVersion]);
+  }, [showAppSplash, hasAppUpdate, liveBuildHash, liveAppVersion]);
 
   const handleOpenAppUpdateModal = () => {
     setAppUpdateProgress(0);
@@ -2384,6 +2537,7 @@ function AppContent() {
     const applySupabaseAuthUser = async (authUser: {
       id: string;
       email?: string | null;
+      created_at?: string | null;
       user_metadata?: Record<string, unknown>;
       app_metadata?: Record<string, unknown>;
     } | null) => {
@@ -2398,8 +2552,12 @@ function AppContent() {
       const existing = loadVipProfile();
       const existingMatchesEmail =
         Boolean(existing) && (existing?.contact || '').trim().toLowerCase() === normalizedEmail;
+      // Only enforce the daily device signup quota for genuinely brand-new accounts created within the last 10 minutes
+      const createdAtMs = authUser.created_at ? new Date(authUser.created_at).getTime() : NaN;
+      const isBrandNewAccount =
+        Number.isFinite(createdAtMs) && Date.now() - createdAtMs <= 10 * 60 * 1000;
 
-      if (!isOwnerAdminEmail(normalizedEmail) && !existingMatchesEmail) {
+      if (!isOwnerAdminEmail(normalizedEmail) && !existingMatchesEmail && isBrandNewAccount) {
         try {
           const quotaRes = await checkAndRecordDailyDeviceSignup(normalizedEmail);
           if (cancelled) return;
@@ -2445,6 +2603,17 @@ function AppContent() {
       try {
         await hydrateAuthStorageFromIdb();
         if (cancelled) return;
+        // Mirror persisted Admin session from IndexedDB if Android WebView/PWA cleared localStorage
+        const idbAdmin = await readPersistedAdminSessionFromIdb();
+        if (!cancelled && idbAdmin) {
+          try {
+            localStorage.setItem(ADMIN_PERSIST_STORAGE_KEY, JSON.stringify(idbAdmin));
+          } catch {}
+          setIsAdminAuthenticated(true);
+          setAdminRole(idbAdmin.role);
+          setActiveCoAdmin(idbAdmin.coAdmin);
+          setAdminViewMode(idbAdmin.viewMode);
+        }
         const restoredProfile = loadVipProfile();
         if (restoredProfile) {
           setVipProfile((prev) => prev || restoredProfile);
@@ -2888,16 +3057,7 @@ function AppContent() {
       safeSessionRemove('asiaflix_coadmin_profile');
     }
     safeSessionSet('asiaflix_admin_view_mode', 'admin');
-    safeStorageSet(
-      'asiaflix_admin_persist_v1',
-      JSON.stringify({
-        authenticated: true,
-        role,
-        coAdmin: normalizedCoAdmin,
-        viewMode: 'admin',
-        expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
-      })
-    );
+    savePersistedAdminSession(role, normalizedCoAdmin, 'admin');
   };
 
   const handleAdminAuthLogout = () => {
@@ -2912,19 +3072,22 @@ function AppContent() {
     safeSessionRemove('asiaflix_admin_unlocked');
     safeSessionRemove('asiaflix_admin_view_mode');
     safeStorageRemove('asiaflix_admin_unlocked');
-    safeStorageRemove('asiaflix_admin_persist_v1');
+    clearPersistedAdminSession();
   };
 
   const handleSwitchAdminViewMode = (nextMode: 'admin' | 'user') => {
     setAdminViewMode(nextMode);
     safeSessionSet('asiaflix_admin_view_mode', nextMode);
     try {
-      const raw = safeStorageGet('asiaflix_admin_persist_v1');
+      const raw = safeStorageGet(ADMIN_PERSIST_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.authenticated) {
-          parsed.viewMode = nextMode;
-          safeStorageSet('asiaflix_admin_persist_v1', JSON.stringify(parsed));
+          savePersistedAdminSession(
+            parsed.role === 'co_admin' ? 'co_admin' : 'owner',
+            parsed.coAdmin || null,
+            nextMode
+          );
         }
       }
     } catch {}
@@ -7002,115 +7165,12 @@ function AppContent() {
             };
           });
 
-          // Fetch previous snapshot from Supabase hidden system row
-          const prevSnapshot = await fetchSheetSnapshotFromSupabase();
+          // Always save sheet snapshot silently to Supabase (auto-sheet notification blasts disabled)
+          await saveSheetSnapshotToSupabase(currentSnapshot);
 
-          if (!prevSnapshot || Object.keys(prevSnapshot).length === 0) {
-            // First time / fresh baseline: save baseline snapshot silently to Supabase without blasting notifications
-            await saveSheetSnapshotToSupabase(currentSnapshot);
-          } else {
-            const columnsConfig = [
-              { key: 't1' as const, name: 'Hindi Dubbed' },
-              { key: 't2' as const, name: 'Hindi Fan Dubbed' },
-              { key: 't3' as const, name: 'Original / Eng Sub' },
-            ];
-
-            const pendingInserts: Array<{ title: string; message: string }> = [];
-
-            // Compare each audio column (t1, t2, t3) independently against prevSnapshot[d.id]
-            for (const d of uniqueParsed) {
-              const curr = currentSnapshot[d.id];
-              if (!curr) continue;
-              const oldEntry = prevSnapshot[d.id];
-
-              for (const col of columnsConfig) {
-                const currCol = curr[col.key];
-
-                // Extract old column state (with backward compatibility for previous snapshot format)
-                let oldCol: { state: 'streaming' | 'coming_soon' | 'none'; maxEp: number; epCount: number } = {
-                  state: 'none',
-                  maxEp: 0,
-                  epCount: 0,
-                };
-
-                if (oldEntry) {
-                  if (oldEntry[col.key]) {
-                    oldCol = oldEntry[col.key];
-                  } else if (Array.isArray(oldEntry.audios)) {
-                    const hasOldAudio = oldEntry.audios.some((a: string) =>
-                      a.toLowerCase().includes(col.name.toLowerCase().slice(0, 5))
-                    );
-                    if (hasOldAudio) {
-                      oldCol = {
-                        state: 'streaming',
-                        maxEp: oldEntry.maxEp || 0,
-                        epCount: oldEntry.epCount || 0,
-                      };
-                    }
-                  }
-                }
-
-                // 1. Column changed from 'none' to 'coming_soon'
-                if (oldCol.state === 'none' && currCol.state === 'coming_soon') {
-                  pendingInserts.push({
-                    title: d.title,
-                    message: `${col.name} Coming Soon!`,
-                  });
-                }
-                // 2. Column changed from 'none' or 'coming_soon' to 'streaming'
-                else if ((oldCol.state === 'none' || oldCol.state === 'coming_soon') && currCol.state === 'streaming') {
-                  if (currCol.maxEp > 0) {
-                    pendingInserts.push({
-                      title: d.title,
-                      message: `${col.name} Ep ${currCol.maxEp} Added`,
-                    });
-                  } else {
-                    pendingInserts.push({
-                      title: d.title,
-                      message: `${col.name} Full ${d.isMovie ? 'Movie' : 'Series'} Added`,
-                    });
-                  }
-                }
-                // 3. Column was already 'streaming' and col.maxEp > oldCol.maxEp (or col.epCount > oldCol.epCount)
-                else if (currCol.state === 'streaming' && oldCol.state === 'streaming') {
-                  if (currCol.maxEp > oldCol.maxEp || currCol.epCount > oldCol.epCount) {
-                    const epNum = currCol.maxEp > 0 ? currCol.maxEp : currCol.epCount;
-                    pendingInserts.push({
-                      title: d.title,
-                      message: `${col.name} Ep ${epNum} Added`,
-                    });
-                  }
-                }
-              }
-            }
-
-            // Only insert notifications if 1 to 3 items were updated (protects against bulk blasts)
-            if (pendingInserts.length > 0 && pendingInserts.length <= 3) {
-              for (const item of pendingInserts) {
-                await insertNotificationIntoSupabase(item.title, item.message);
-              }
-            }
-
-            // Save updated snapshot back to Supabase
-            await saveSheetSnapshotToSupabase(currentSnapshot);
-          }
-
-          // Compare local Google Sheet episode counts (t1:X|t2:Y|t3:Z) against asiaflix_sheet_ep_snapshot_v2
+          // Update local Google Sheet episode snapshot silently (no automatic "Ep X Added" / "Fan Dubbed Added" alerts)
           const currLocalEpSnap: Record<string, string> = {};
-          const localEpNotifs: ReleaseNotification[] = [];
-          let prevLocalEpSnap: Record<string, string> | null = null;
-          try {
-            const rawEpSnap = localStorage.getItem('asiaflix_sheet_ep_snapshot_v2');
-            if (rawEpSnap) {
-              const parsedSnap = JSON.parse(rawEpSnap);
-              if (parsedSnap && typeof parsedSnap === 'object') prevLocalEpSnap = parsedSnap;
-            }
-          } catch {
-            prevLocalEpSnap = null;
-          }
-
           const nowMs = Date.now();
-          const nowPermTs = formatPermanentTimestamp(new Date(nowMs));
 
           let announcedFanDubSet = new Set<string>();
           try {
@@ -7128,88 +7188,7 @@ function AppContent() {
           uniqueParsed.forEach((d) => {
             const { t1Ep, t2Ep, t3Ep } = getTrackEpisodeCounts(d);
             currLocalEpSnap[d.id] = `t1:${t1Ep}|t2:${t2Ep}|t3:${t3Ep}`;
-
-            const fanStreamKey = `${d.id}:t2:${t2Ep}`;
-            if (!prevLocalEpSnap) {
-              // Silent first-time baseline: record snapshot & Fan-Dub keys without firing any "Added" alerts
-              if (t2Ep > 0) announcedFanDubSet.add(fanStreamKey);
-              return;
-            }
-
-            const hasPrevSnapEntry = Boolean(prevLocalEpSnap[d.id]);
-            const m = hasPrevSnapEntry ? prevLocalEpSnap[d.id].match(/t1:(\d+)\|t2:(\d+)\|t3:(\d+)/) : null;
-
-            if (m) {
-              const prevT1 = parseInt(m[1], 10) || 0;
-              const prevT2 = parseInt(m[2], 10) || 0;
-              const prevT3 = parseInt(m[3], 10) || 0;
-
-              if (t1Ep > prevT1) {
-                localEpNotifs.push({
-                  id: `sheet-ep-${d.id}-t1-ep${t1Ep}`,
-                  title: d.title,
-                  message: `Hindi Dubbed Ep ${t1Ep} Added`,
-                  timestamp: nowPermTs,
-                  createdAtMs: nowMs,
-                  isRead: false,
-                  type: 'new_episode',
-                  audioType: 'Hindi Dubbed',
-                  dramaId: d.id,
-                  posterUrl: d.poster,
-                });
-              }
-              if (t2Ep > prevT2 && !announcedFanDubSet.has(fanStreamKey)) {
-                announcedFanDubSet.add(fanStreamKey);
-                const epLabel = isMovieContent(d) ? '' : ` Ep ${t2Ep}`;
-                localEpNotifs.push({
-                  id: `sheet-ep-${d.id}-t2-ep${t2Ep}`,
-                  title: `🎙️ Hindi Fan Dubbed Added: ${d.title}${epLabel}`,
-                  message: isMovieContent(d)
-                    ? `${d.title} Hinglish Fan Dubbed Full Movie is now streaming in App.`
-                    : `${d.title} Episode ${t2Ep} Hinglish Fan Dubbed audio is now streaming in App.`,
-                  timestamp: nowPermTs,
-                  createdAtMs: nowMs,
-                  isRead: false,
-                  type: 'new_episode',
-                  audioType: 'Hindi Fan Dubbed',
-                  dramaId: d.id,
-                  posterUrl: d.poster,
-                  badge: '🎙️ FAN DUB',
-                });
-              }
-              if (t3Ep > prevT3) {
-                localEpNotifs.push({
-                  id: `sheet-ep-${d.id}-t3-ep${t3Ep}`,
-                  title: d.title,
-                  message: `Original / Eng Sub Ep ${t3Ep} Added`,
-                  timestamp: nowPermTs,
-                  createdAtMs: nowMs,
-                  isRead: false,
-                  type: 'new_episode',
-                  audioType: 'Original / Eng Sub',
-                  dramaId: d.id,
-                  posterUrl: d.poster,
-                });
-              }
-            } else if (!hasPrevSnapEntry && t2Ep > 0 && !announcedFanDubSet.has(fanStreamKey)) {
-              announcedFanDubSet.add(fanStreamKey);
-              const epLabel = isMovieContent(d) ? '' : ` Ep ${t2Ep}`;
-              localEpNotifs.push({
-                id: `sheet-ep-${d.id}-t2-ep${t2Ep}`,
-                title: `🎙️ Hindi Fan Dubbed Added: ${d.title}${epLabel}`,
-                message: isMovieContent(d)
-                  ? `${d.title} Hinglish Fan Dubbed Full Movie is now streaming in App.`
-                  : `${d.title} Episode ${t2Ep} Hinglish Fan Dubbed audio is now streaming in App.`,
-                timestamp: nowPermTs,
-                createdAtMs: nowMs,
-                isRead: false,
-                type: 'new_episode',
-                audioType: 'Hindi Fan Dubbed',
-                dramaId: d.id,
-                posterUrl: d.poster,
-                badge: '🎙️ FAN DUB',
-              });
-            }
+            if (t2Ep > 0) announcedFanDubSet.add(`${d.id}:t2:${t2Ep}`);
           });
 
           try {
@@ -7220,109 +7199,8 @@ function AppContent() {
             );
           } catch {}
 
-          // Refresh notifications from Supabase so every browser gets live cloud updates (preserving seen/read state)
+          // Refresh notifications from Supabase (manual Admin Studio broadcasts / releases + active Issue/Fix entries only)
           const cloudNotifs = await fetchNotificationsFromSupabase();
-
-          // Save newly detected local episode drops to Supabase (manual Studio posts only — never auto-blast on sheet sync)
-          if (localEpNotifs.length > 0 && localEpNotifs.length <= 5) {
-            const canAutoPostTelegram = false;
-
-            for (const epNotif of localEpNotifs) {
-              const alreadyInCloud = (cloudNotifs || []).some(
-                (c) =>
-                  c.title.trim().toLowerCase() === epNotif.title.trim().toLowerCase() &&
-                  c.message.trim().toLowerCase() === epNotif.message.trim().toLowerCase()
-              );
-              if (!alreadyInCloud) {
-                await createNotificationInSupabase(epNotif.title, epNotif.message);
-                if (canAutoPostTelegram) {
-                  const streamDest = getResolvedStreamReleaseDestination(telegramBotSettings);
-                  const matchedDrama = uniqueParsed.find((d) => d.id === epNotif.dramaId);
-                  if (matchedDrama) {
-                    const epMatch = epNotif.message.match(/Ep\s+(\d+)/i);
-                    const epNum = epMatch ? parseInt(epMatch[1], 10) : undefined;
-                    const isFilmPost = isMovieContent(matchedDrama);
-                    const totalEpsCount = matchedDrama.totalEpisodes || matchedDrama.episodes.length || 1;
-                    const watchPath = getDramaWatchPath(matchedDrama, isFilmPost ? null : epNum ?? null);
-                    const watchUrl = `${OFFICIAL_SITE_URL}${watchPath}`;
-                    const bestPosterImg =
-                      matchedDrama.thumbnailUrl ||
-                      (epNum && matchedDrama.episodeThumbnails?.[epNum]) ||
-                      (matchedDrama as { groupPostImage?: string }).groupPostImage ||
-                      matchedDrama.groupPostUrl ||
-                      matchedDrama.heroBanner2 ||
-                      matchedDrama.heroBanner ||
-                      matchedDrama.backdrop ||
-                      matchedDrama.poster;
-                    const audioLabelStr = epNotif.audioType || matchedDrama.defaultAudio || 'Hindi Dubbed';
-                    const cleanAutoGenres = (matchedDrama.tags || []).filter(
-                      (t) => t && !/dubbed|eng sub|other series|asiaflix/i.test(t.trim())
-                    );
-                    const releasePayload = {
-                      title: matchedDrama.title,
-                      episodeNumber: isFilmPost ? undefined : epNum,
-                      totalEpisodesCount: totalEpsCount,
-                      isMovie: isFilmPost,
-                      isFinalEpisode: !isFilmPost && Boolean(epNum && totalEpsCount > 1 && epNum >= totalEpsCount),
-                      audioLabel: audioLabelStr,
-                      totalEpisodesText:
-                        matchedDrama.details || (isFilmPost ? 'Full Movie' : `${totalEpsCount} Episodes`),
-                      genres:
-                        (cleanAutoGenres.length > 0
-                          ? cleanAutoGenres.slice(0, 3).join(', ')
-                          : matchedDrama.subCategory || matchedDrama.category) || 'Asian Drama',
-                      hashtags: matchedDrama.hashtags || cleanAutoGenres,
-                      cast:
-                        matchedDrama.cast && matchedDrama.cast.length > 0
-                          ? matchedDrama.cast
-                          : matchedDrama.leadCast,
-                      slug:
-                        (matchedDrama.title || '')
-                          .toLowerCase()
-                          .replace(/['’`]/g, '')
-                          .replace(/[^a-z0-9]+/g, '-')
-                          .replace(/^-+|-+$/g, '') || matchedDrama.id,
-                      ageRating: matchedDrama.ageRating || 'UA 13+',
-                      statusText: isFilmPost
-                        ? 'Full Movie Now Streaming'
-                        : epNum
-                        ? `Now Streaming Ep ${epNum}`
-                        : 'Now Streaming',
-                      storyline: matchedDrama.synopsis,
-                      rating: matchedDrama.rating,
-                      releaseYear: matchedDrama.releaseYear,
-                      imageUrl: bestPosterImg,
-                      fallbackImageUrls: [
-                        matchedDrama.thumbnailUrl,
-                        epNum ? matchedDrama.episodeThumbnails?.[epNum] : undefined,
-                        (matchedDrama as { groupPostImage?: string }).groupPostImage,
-                        matchedDrama.groupPostUrl,
-                        matchedDrama.heroBanner2,
-                        matchedDrama.heroBanner,
-                        matchedDrama.backdrop,
-                        matchedDrama.poster,
-                      ].filter((u): u is string => Boolean(u)),
-                      watchUrl,
-                    };
-                    // Multi-target Vega-style release post across official channel/group targets via server failover
-                    const primaryTarget = streamDest.chatId || OFFICIAL_TELEGRAM_CHANNEL_HANDLE;
-                    void sendVegaStyleTelegramReleasePost(
-                      streamDest.token,
-                      primaryTarget,
-                      releasePayload
-                    ).then((res) => {
-                      if (res.success) {
-                        const sKey = isFilmPost
-                          ? `${matchedDrama.id}::movie::${audioLabelStr}`
-                          : `${matchedDrama.id}::ep${epNum || 1}::${audioLabelStr}`;
-                        markStreamAnnounced(sKey);
-                      }
-                    });
-                  }
-                }
-              }
-            }
-          }
 
           // Load permanent timestamps store for Column T (Issue) & Column U (Issue Fixed)
           let issueTimestampsMap: Record<string, { label: string; ms: number } | string> = {};
@@ -7460,7 +7338,7 @@ function AppContent() {
           }
 
           // Deduplicate combined notifications (deterministic sheet alerts + Supabase rows) while keeping read state
-          const combinedRaw = [...localEpNotifs, ...sheetIssueNotifs, ...(cloudNotifs || [])];
+          const combinedRaw = [...sheetIssueNotifs, ...(cloudNotifs || [])];
           const dedupedMap = new Map<string, ReleaseNotification>();
           const seenTitleMsg = new Set<string>();
 
@@ -8518,8 +8396,8 @@ function AppContent() {
               isInstalledApp={isInstalledApp}
               onOpenAppMenu={() => setIsAppDrawerOpen(true)}
               onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
-              onOpenAppUpdate={undefined}
-              hasAppUpdate={false}
+              onOpenAppUpdate={handleOpenAppUpdateModal}
+              hasAppUpdate={hasAppUpdate}
               activeAppQuickChip={activeAppQuickChip}
               onSelectAppQuickChip={handleSelectAppQuickChip}
               isUserBirthdayToday={isUserBirthdayToday}
@@ -10595,8 +10473,8 @@ function AppContent() {
         onOpenSupport={() => setIsSupportOpen(true)}
         onOpenSearch={() => setIsInstantSearchOpen(true)}
         onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
-        onOpenAppUpdate={isInstalledApp ? handleOpenAppUpdateModal : undefined}
-        hasAppUpdate={isInstalledApp ? hasAppUpdate : false}
+        onOpenAppUpdate={handleOpenAppUpdateModal}
+        hasAppUpdate={hasAppUpdate}
         appVersion={installedAppVersion}
             socialLinks={socialLinks}
           />
@@ -11107,6 +10985,25 @@ function AppContent() {
       {deviceLockToast && typeof document !== 'undefined' && createPortal(
         <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[100030] max-w-sm w-[calc(100%-2rem)] px-4 py-3 rounded-2xl bg-[#181016] border border-[#e50914]/60 text-xs font-bold text-rose-100 shadow-2xl text-center">
           {deviceLockToast}
+        </div>,
+        document.body
+      )}
+      {/* 19E. POST-UPDATE CONFIRMATION TOAST */}
+      {appUpdatedToast && typeof document !== 'undefined' && createPortal(
+        <div
+          role="status"
+          className="fixed top-5 left-1/2 -translate-x-1/2 z-[100035] max-w-sm w-[calc(100%-2rem)] px-4 py-3 rounded-2xl bg-[#0e1a14]/95 border border-emerald-400/50 text-xs font-extrabold text-emerald-100 shadow-[0_12px_36px_rgba(16,185,129,0.28)] flex items-center justify-center gap-2 backdrop-blur-xl animate-fade-in"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="truncate">{appUpdatedToast}</span>
+          <button
+            type="button"
+            onClick={() => setAppUpdatedToast(null)}
+            className="ml-1 text-emerald-200/70 hover:text-white cursor-pointer shrink-0"
+            aria-label="Dismiss update confirmation"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>,
         document.body
       )}

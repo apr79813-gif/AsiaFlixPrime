@@ -1156,9 +1156,30 @@ function isAudioOnlyFileUrl(url?: string): boolean {
 
 function isHostPlayDriveOrEmbedOnly(url?: string): boolean {
   if (!url || !url.trim()) return false;
-  return /playdrive\.vip|playdrive\.|voe\.sx|streamtape|dood|filemoon|mixdrop|upstream|vidhide|teraboxdl\.site|linkplay\.in|pixeldrain\./i.test(
-    url.trim()
-  );
+  const trimmed = url.trim();
+  const partnerEmbedRegex =
+    /playdrive|voe\.sx|streamtape|dood|filemoon|mixdrop|upstream|vidhide|strmup|filelions|streamwish|earnvids|vidguard|rpmshare|luluvdo|hglink|abyss|short\.ink|terabox|filenext|openfile|pixeldrain|drive\.google\.com|vk\.com|dailymotion|youtube|youtu\.be|\/e\/|\/embed\/|\/iframe\/|\/v\//i;
+  if (partnerEmbedRegex.test(trimmed)) return true;
+  try {
+    const resolved = resolveUniversalVideoSource(trimmed);
+    if (resolved.type === 'iframe' || resolved.isExternalEmbed === true) {
+      return true;
+    }
+  } catch {
+    // fallback safely to regex result
+  }
+  return false;
+}
+
+function canShowOfflineSaveButton(url?: string, isFanDub = false): boolean {
+  if (isFanDub || !url || !url.trim()) return false;
+  if (isHostPlayDriveOrEmbedOnly(url)) return false;
+  try {
+    if (resolveUniversalVideoSource(url.trim()).type === 'iframe') return false;
+  } catch {
+    return false;
+  }
+  return true;
 }
 
 function getStreamLinkForTrack(ep: EpisodeItem, track: AudioType, dramaObj?: DramaItem): string | undefined {
@@ -12502,7 +12523,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <span>{activeAiDubMeta ? activeAiDubMeta.shortLabel : 'Audio'}</span>
           </button>
 
-          {!isFanDubActiveTrack && !isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) && (
+          {!isExternalEmbedActive && canShowOfflineSaveButton(currentPlayingStream?.streamUrl, isFanDubActiveTrack) && (
             <button
               type="button"
               onClick={() =>
@@ -15422,7 +15443,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     : ep.origCustomAudioLink;
                 const pxUrl = activeAudio === 'Hindi Dubbed' ? sanitizeHttpUrl(ep.pixelDrainUrl) : null;
                 const isFanDubEp = isFanDubActiveTrack || ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed';
-                const hideSaveForHost = isHostPlayDriveOrEmbedOnly(streamUrl);
+                const hideSaveForHost = !canShowOfflineSaveButton(streamUrl, isFanDubEp);
                 const triggerRowPrimaryAction = (e: React.MouseEvent) => {
                   if (hasStreamLink) {
                     handleOpenStream(numericEp, activeAudio, ep.episodeNumber, e);
@@ -16952,7 +16973,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                   onShare={handleShare}
                   onDownload={
-                    isFanDubActiveTrack || isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
+                    isExternalEmbedActive || !canShowOfflineSaveButton(currentPlayingStream?.streamUrl, isFanDubActiveTrack)
                       ? undefined
                       : () =>
                           currentPlayingStream &&
@@ -17858,7 +17879,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                       onShare={handleShare}
                       onDownload={
-                        isFanDubActiveTrack || isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
+                        isExternalEmbedActive || !canShowOfflineSaveButton(currentPlayingStream?.streamUrl, isFanDubActiveTrack)
                           ? undefined
                           : () =>
                               currentPlayingStream &&

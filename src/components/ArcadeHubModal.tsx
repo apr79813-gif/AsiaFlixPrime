@@ -56,8 +56,13 @@ import { AsiaFlixPrimeLudo, AsiaFlixPrimeNitro, AsiaFlixPrimeStrike } from '../g
 import type { LudoMode } from './arcade/NeonLudoGame';
 import type { PrimeXModeId } from '../games/primex/primeXCatalog';
 
-// Lazy-load Three.js / PrimeX 3D engine so main streaming startup stays ultra-fast
+// Lazy-load Three.js / PrimeX 3D engine & new arcade games so initial startup stays ultra-fast
 const LazyPrimeXEntry = React.lazy(() => import('../games/primex/PrimeXEntry'));
+const LazyNitroDrift3DGame = React.lazy(() => import('./arcade/NitroDrift3DGame'));
+const LazyCarromProGame = React.lazy(() => import('./arcade/CarromProGame'));
+const LazyBubblePopGame = React.lazy(() => import('./arcade/BubblePopGame'));
+const LazyTempleDashGame = React.lazy(() => import('./arcade/TempleDashGame'));
+const LazyHelixStackGame = React.lazy(() => import('./arcade/HelixStackGame'));
 
 const REWARDED_AD_QUOTA_KEY = 'afp_rewarded_ad_quota_v1';
 const REWARDED_AD_DAILY_MAX = 5;
@@ -322,7 +327,7 @@ export const RewardedVideoAdModal: React.FC<{
   const [isPartnerMode, setIsPartnerMode] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
-  const sponsorFallbackUrl = normalizeVastUrl(adConfig?.directAdLinkUrl || adConfig?.videoAdClickUrl);
+  const sponsorFallbackUrl = normalizeVastUrl(adConfig?.videoAdClickUrl);
 
   useEffect(() => {
     if (!open) return;
@@ -480,54 +485,57 @@ export const RewardedVideoAdModal: React.FC<{
           )}
 
           {(status === 'partner' || (status === 'ready' && isPartnerMode)) && (
-            <div className="relative w-full h-full bg-gradient-to-br from-[#0f172a] via-[#121024] to-[#1e1218] flex flex-col items-center justify-between p-4 sm:p-5 text-center">
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider">
-                  Sponsored Partner
+            <div className="relative w-full h-full bg-gradient-to-br from-[#07080d] via-[#13111c] to-[#1c160c] flex flex-col items-center justify-between p-5 sm:p-7 text-center">
+              <div className="w-full flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300">
+                  AsiaFlix Prime VIP Sponsor
                 </span>
                 <button
                   type="button"
                   onClick={() => setRetryCount((c) => c + 1)}
-                  className="text-[10px] font-bold text-zinc-400 hover:text-white underline cursor-pointer"
+                  className="text-[11px] font-semibold text-zinc-400 hover:text-white underline cursor-pointer"
                 >
-                  Retry Video
+                  Retry Video Ad
                 </button>
               </div>
 
-              <div className="w-full max-w-md flex-1 flex flex-col items-center justify-center gap-2.5 min-h-0">
-                {adConfig?.enabled ? (
-                  <div className="w-full overflow-hidden rounded-xl border border-white/10 bg-black/40 p-1">
-                    <AdBannerSlot slot="modal" adConfig={adConfig} compact />
+              <div className="flex-1 flex flex-col items-center justify-center gap-3 max-w-sm">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-300 via-amber-500 to-rose-600 p-[2px] shadow-[0_0_32px_rgba(245,158,11,0.35)]">
+                  <div className="w-full h-full rounded-[14px] bg-[#0b0d14] flex items-center justify-center">
+                    <Sparkles className="w-8 h-8 text-amber-300" />
                   </div>
-                ) : (
-                  <div className="space-y-1">
-                    <p className="text-sm sm:text-base font-black text-white">
-                      Thanks for supporting AsiaFlix Prime!
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      Wait {remainingSec}s to unlock your +{rewardCoins} Free Coins bonus.
-                    </p>
-                  </div>
-                )}
+                </div>
+                <div className="space-y-1">
+                  <p className="text-base sm:text-lg font-black text-white tracking-tight">
+                    AsiaFlix Prime VIP Reward
+                  </p>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    {status === 'ready'
+                      ? `Ready! Claim your +${rewardCoins} Free Coins bonus below.`
+                      : `Enjoy clean, family-safe browsing. Your +${rewardCoins} Free Coins unlock in ${remainingSec}s.`}
+                  </p>
+                </div>
 
                 {sponsorFallbackUrl && (
                   <a
                     href={sponsorFallbackUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-500/90 hover:bg-amber-400 text-black text-xs font-black transition-all"
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-amber-400 hover:bg-amber-300 text-black text-xs font-black transition-all shadow-lg"
                   >
-                    <span>Visit Sponsor</span>
+                    <span>Explore Partner</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
               </div>
 
-              <div className="pointer-events-none w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 transition-all duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
+              <div className="pointer-events-none w-full max-w-md space-y-1">
+                <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-400 transition-all duration-150"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -684,7 +692,7 @@ interface ArcadeHubModalProps {
 }
 
 type HubSection = 'offline' | 'online' | 'missions' | 'leaderboard';
-type OfflineGameId = 'hub' | 'ludo' | 'nitro' | 'strike' | 'trivia';
+type OfflineGameId = 'hub' | 'ludo' | 'nitro' | 'strike' | 'trivia' | 'nitro3d' | 'carrom' | 'bubble' | 'temple' | 'helix';
 type OnlineGameId = 'primex' | 'ludo' | 'strike' | 'nitro';
 
 interface QuizQuestion {
@@ -1423,7 +1431,7 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                 {
                   id: 'ludo',
                   title: 'AsiaFlix Prime Ludo',
-                  desc: 'Classic mahogany & gold board, round metallic goti, Single & Best of 3 Tournament.',
+                  desc: 'Play Online · With Friends · Vs Computer · Pass & Play. Mahogany & gold board.',
                   tag: 'Board',
                   players: '1–4P',
                   matchKey: 'Ludo',
@@ -1555,6 +1563,106 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                       <circle cx="178" cy="30" r="3.5" fill="#fef08a" />
                       <circle cx="186" cy="70" r="2.5" fill="#fda4af" />
                       <circle cx="54" cy="74" r="2.5" fill="#67e8f9" />
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'nitro3d',
+                  title: 'Nitro Drift 3D',
+                  desc: '3-Lap sunset highway circuit, 310 km/h nitro boost, rivals & touch steering.',
+                  tag: '3D Race',
+                  players: '1P',
+                  matchKey: 'Nitro Drift',
+                  btnGrad: 'from-rose-500 to-amber-400 text-black',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <rect width="240" height="58" fill="#3b1558" />
+                      <circle cx="120" cy="48" r="22" fill="#fde047" />
+                      <rect y="58" width="240" height="52" fill="#0f172a" />
+                      <polygon points="104,58 136,58 214,110 26,110" fill="#1f2937" />
+                      <polygon points="96,58 104,58 26,110 14,110" fill="#ef4444" />
+                      <polygon points="136,58 144,58 226,110 214,110" fill="#ef4444" />
+                      <rect x="98" y="76" width="44" height="16" rx="5" fill="#ff1e56" />
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'carrom',
+                  title: 'Carrom Pro Board',
+                  desc: 'Polished wooden board, Queen + 18 coins, elastic physics, Vs AI & 2P Pass & Play.',
+                  tag: 'Board',
+                  players: '1–2P',
+                  matchKey: 'Carrom',
+                  btnGrad: 'from-amber-400 to-yellow-500 text-black',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <rect width="240" height="110" fill="#4a2511" />
+                      <rect x="28" y="10" width="184" height="90" rx="6" fill="#e6c387" stroke="#78350f" strokeWidth="3" />
+                      <circle cx="120" cy="55" r="22" fill="none" stroke="#991b1b" strokeWidth="2" />
+                      <circle cx="120" cy="55" r="6" fill="#e11d48" />
+                      <circle cx="106" cy="55" r="6" fill="#fef3c7" stroke="#78350f" strokeWidth="1" />
+                      <circle cx="134" cy="55" r="6" fill="#1e293b" />
+                      <circle cx="120" cy="86" r="8" fill="#38bdf8" stroke="#fff" strokeWidth="1.5" />
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'bubble',
+                  title: 'Bubble Pop Arcade',
+                  desc: 'Match 3+, dotted bounce aim, drop clusters, Rainbow & Bomb power-up balls!',
+                  tag: 'Puzzle',
+                  players: '1P',
+                  matchKey: 'Bubble Pop',
+                  btnGrad: 'from-cyan-400 to-violet-500 text-white',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <rect width="240" height="110" fill="#0c1022" />
+                      {['#ef4444','#38bdf8','#22c55e','#facc15','#a855f7'].map((col, idx) => (
+                        <circle key={col} cx={48 + idx * 36} cy={28} r="15" fill={col} />
+                      ))}
+                      {['#facc15','#ef4444','#a855f7','#38bdf8'].map((col, idx) => (
+                        <circle key={`b${col}`} cx={66 + idx * 36} cy={54} r="15" fill={col} />
+                      ))}
+                      <line x1="120" y1="96" x2="152" y2="54" stroke="#fff" strokeWidth="2" strokeDasharray="4 4" />
+                      <circle cx="120" cy="96" r="12" fill="#38bdf8" stroke="#fff" strokeWidth="2" />
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'temple',
+                  title: 'Temple Dash 3D',
+                  desc: 'Endless jungle bridge runner! Swipe lanes, jump barriers, slide arches & collect coins.',
+                  tag: 'Runner',
+                  players: '1P',
+                  matchKey: 'Temple Dash',
+                  btnGrad: 'from-emerald-400 to-amber-400 text-black',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <rect width="240" height="110" fill="#1e4d37" />
+                      <polygon points="98,28 142,28 212,110 28,110" fill="#78716c" />
+                      <rect x="108" y="42" width="24" height="14" rx="2" fill="#dc2626" />
+                      <circle cx="88" cy="70" r="6" fill="#facc15" />
+                      <circle cx="152" cy="70" r="6" fill="#facc15" />
+                      <circle cx="120" cy="84" r="9" fill="#22d3ee" />
+                    </svg>
+                  ),
+                },
+                {
+                  id: 'helix',
+                  title: 'Helix Stack Smash',
+                  desc: 'Tap & hold to smash through yellow stacks. Charge Fever Fireball to shatter danger zones!',
+                  tag: 'Arcade',
+                  players: '1P',
+                  matchKey: 'Helix Stack',
+                  btnGrad: 'from-yellow-400 to-orange-500 text-black',
+                  art: (
+                    <svg viewBox="0 0 240 110" className="w-full h-full">
+                      <rect width="240" height="110" fill="#1e1b4b" />
+                      <rect x="108" y="0" width="24" height="110" fill="#334155" />
+                      <ellipse cx="120" cy="86" rx="56" ry="14" fill="#fde047" />
+                      <ellipse cx="120" cy="64" rx="56" ry="14" fill="#eab308" />
+                      <ellipse cx="120" cy="42" rx="56" ry="14" fill="#fde047" />
+                      <circle cx="120" cy="22" r="11" fill="#ff4500" stroke="#fff" strokeWidth="2" />
                     </svg>
                   ),
                 },
@@ -1771,6 +1879,31 @@ export const ArcadeHubModal: React.FC<ArcadeHubModalProps> = ({
                   </div>
                 )}
               </div>
+            )}
+            {offlineGame === 'nitro3d' && (
+              <Suspense fallback={<div className="p-8 text-center text-xs font-bold text-zinc-400">Loading Nitro Drift 3D...</div>}>
+                <LazyNitroDrift3DGame onFinish={(r) => handleFinishMatch('Nitro Drift 3D', r)} />
+              </Suspense>
+            )}
+            {offlineGame === 'carrom' && (
+              <Suspense fallback={<div className="p-8 text-center text-xs font-bold text-zinc-400">Loading Carrom Pro...</div>}>
+                <LazyCarromProGame onFinish={(r) => handleFinishMatch('Carrom Pro Board', r)} />
+              </Suspense>
+            )}
+            {offlineGame === 'bubble' && (
+              <Suspense fallback={<div className="p-8 text-center text-xs font-bold text-zinc-400">Loading Bubble Pop Arcade...</div>}>
+                <LazyBubblePopGame onFinish={(r) => handleFinishMatch('Bubble Pop Arcade', r)} />
+              </Suspense>
+            )}
+            {offlineGame === 'temple' && (
+              <Suspense fallback={<div className="p-8 text-center text-xs font-bold text-zinc-400">Loading Temple Dash 3D...</div>}>
+                <LazyTempleDashGame onFinish={(r) => handleFinishMatch('Temple Dash 3D', r)} />
+              </Suspense>
+            )}
+            {offlineGame === 'helix' && (
+              <Suspense fallback={<div className="p-8 text-center text-xs font-bold text-zinc-400">Loading Helix Stack Smash...</div>}>
+                <LazyHelixStackGame onFinish={(r) => handleFinishMatch('Helix Stack Smash', r)} />
+              </Suspense>
             )}
           </div>
         )}

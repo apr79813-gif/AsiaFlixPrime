@@ -12502,7 +12502,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <span>{activeAiDubMeta ? activeAiDubMeta.shortLabel : 'Audio'}</span>
           </button>
 
-          {!isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) && (
+          {!isFanDubActiveTrack && !isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl) && (
             <button
               type="button"
               onClick={() =>
@@ -15421,6 +15421,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     ? ep.fanDubCustomAudioLink
                     : ep.origCustomAudioLink;
                 const pxUrl = activeAudio === 'Hindi Dubbed' ? sanitizeHttpUrl(ep.pixelDrainUrl) : null;
+                const isFanDubEp = isFanDubActiveTrack || ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed';
                 const hideSaveForHost = isHostPlayDriveOrEmbedOnly(streamUrl);
                 const triggerRowPrimaryAction = (e: React.MouseEvent) => {
                   if (hasStreamLink) {
@@ -15541,7 +15542,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           <span>Stream HD</span>
                         </button>
                       )}
-                      {hasStreamLink && streamUrl && !hideSaveForHost && !pxUrl && (
+                      {hasStreamLink && streamUrl && !isFanDubEp && !hideSaveForHost && !pxUrl && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -16951,7 +16952,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                   onShare={handleShare}
                   onDownload={
-                    isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
+                    isFanDubActiveTrack || isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
                       ? undefined
                       : () =>
                           currentPlayingStream &&
@@ -17857,7 +17858,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                       onShare={handleShare}
                       onDownload={
-                        isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
+                        isFanDubActiveTrack || isHostPlayDriveOrEmbedOnly(currentPlayingStream?.streamUrl)
                           ? undefined
                           : () =>
                               currentPlayingStream &&

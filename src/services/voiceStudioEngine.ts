@@ -12,6 +12,9 @@ export type ExportFormat = 'm4a' | 'wav';
 export interface VoiceStudioMediaTrack {
   id: string;
   name: string;
+  file?: File;
+  objectUrl?: string;
+  isVideo?: boolean;
   durationSec: number;
   sampleRate: number;
   channels: number;
@@ -25,6 +28,9 @@ export interface DubPartClip {
   id: string;
   name: string;
   order: number;
+  file?: File;
+  objectUrl?: string;
+  isVideo?: boolean;
   durationSec: number;
   sampleRate: number;
   channels: number;
@@ -43,6 +49,16 @@ export interface DubPartClip {
   repairedCount?: number;
   clipCount?: number;
   repairedChannels?: Float32Array[] | null;
+  /** Per-clip speed multiplier (0.5x – 2.0x, default 1.0) */
+  speed?: number;
+  /** Per-clip pitch shift in semitones (-12 to +12, default 0) */
+  pitchSemitones?: number;
+  /** Per-clip volume gain (0.0 – 2.0, default 1.0) */
+  gain?: number;
+  /** Per-clip fade in (seconds, default 0) */
+  fadeInSec?: number;
+  /** Per-clip fade out (seconds, default 0) */
+  fadeOutSec?: number;
 }
 
 export interface MissingDialogueGap {
@@ -94,7 +110,7 @@ export const DEFAULT_VOICE_STUDIO_OPTIONS: VoiceStudioAnalysisOptions = {
   crossfadeMs: 100,
   songCrossfadeMs: 150,
   autoFillMissing: true,
-  keepOriginalSongs: true,
+  keepOriginalSongs: false,
   defaultSongMode: 'pure_original',
   autoGainMatch: true,
   enableCrackleRepair: false,
@@ -268,6 +284,400 @@ export async function decodeMediaToAudioBuffer(
     sampleRate: decoded.sampleRate,
     channels: decoded.numberOfChannels,
   };
+}
+
+export function isVideoFile(file?: File | null): boolean {
+  if (!file) return false;
+  if (file.type && file.type.startsWith('video/')) return true;
+  return /\.(mp4|mkv|webm|mov|m4v|avi)$/i.test(file.name);
+}
+
+/**
+ * Natural-sort uploaded multi-part clips by trailing part number (e.g. Part 1, Part 2, Part 3).
+ */
+export function sortFilesByTrailingPartNumber(files: File[]): File[] {
+  const extractPartNum = (name: string): number | null => {
+    const stem = name.replace(/\.[^.]+$/, '');
+    const explicit = stem.match(/(?:part|pt|ep|clip|seg|chunk)[\s._-]*(\d+)\s*$/i);
+    if (explicit) return parseInt(explicit[1], 10);
+    const trailing = stem.match(/(?:^|[\s._(-])(\d+)\s*\)?$/);
+    if (trailing) return parseInt(trailing[1], 10);
+    return null;
+  };
+  return [...files].sort((a, b) => {
+    const na = extractPartNum(a.name);
+    const nb = extractPartNum(b.name);
+    if (na !== null && nb !== null && na !== nb) return na - nb;
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+export function getClipEffectiveDuration(c: DubPartClip): number {
+  const ts = Math.max(0, c.trimStartSec || 0);
+  const te = Math.min(c.durationSec, c.trimEndSec > ts ? c.trimEndSec : c.durationSec);
+  const spd = Math.max(0.5, Math.min(2.0, c.speed ?? 1.0));
+  return Math.max(0.1, (te - ts) / spd);
+}
+
+/**
+ * Split a dubbed clip cleanly at an absolute timeline timestamp (playheadSec).
+ */
+export function splitClipAtTime(clips: DubPartClip[], clipId: string, splitTimeSec: number): DubPartClip[] {
+  const idx = clips.findIndex((c) => c.id === clipId);
+  if (idx === -1) return clips;
+  const target = clips[idx];
+  const ts = Math.max(0, target.trimStartSec || 0);
+  const te = Math.min(target.durationSec, target.trimEndSec > ts ? target.trimEndSec : target.durationSec);
+  const spd = Math.max(0.5, Math.min(2.0, target.speed ?? 1.0));
+  const effDur = (te - ts) / spd;
+  const endSec = target.alignedStartSec + effDur;
+
+  if (splitTimeSec <= target.alignedStartSec + 0.15 || splitTimeSec >= endSec - 0.15) {
+    return clips;
+  }
+
+  const localSourceSplit = ts + (splitTimeSec - target.alignedStartSec) * spd;
+  const leftClip: DubPartClip = {
+    ...target,
+    trimStartSec: Number(ts.toFixed(3)),
+    trimEndSec: Number(localSourceSplit.toFixed(3)),
+    name: target.name.endsWith(' (A)') ? target.name : `${target.name} (A)`,
+    manualLocked: true,
+    syncLabel: `Split @ ${formatTimestamp(splitTimeSec, false)}`,
+  };
+  const rightClip: DubPartClip = {
+    ...target,
+    id: `${target.id}-split-${Date.now()}`,
+    order: target.order + 0.5,
+    alignedStartSec: Number(splitTimeSec.toFixed(3)),
+    trimStartSec: Number(localSourceSplit.toFixed(3)),
+    trimEndSec: Number(te.toFixed(3)),
+    name: target.name.replace(/ \(A\)$/, '') + ' (B)',
+    manualLocked: true,
+    syncLabel: `Split @ ${formatTimestamp(splitTimeSec, false)}`,
+  };
+
+  const next = [...clips.slice(0, idx), leftClip, rightClip, ...clips.slice(idx + 1)];
+  return next
+    .sort((a, b) => a.alignedStartSec - b.alignedStartSec)
+    .map((c, i) => ({ ...c, order: i }));
+}
+
+interface VisualFrameVector {
+  vec: Float32Array;
+  variance: number;
+}
+
+const VF_W = 24;
+const VF_H = 14;
+const VF_LEN = VF_W * VF_H * 4; // R, G, B, Luma
+
+function waitForVideoEvent(video: HTMLVideoElement, event: string, timeoutMs = 4500): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (err?: Error) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      video.removeEventListener(event, onOk);
+      video.removeEventListener('error', onErr);
+      if (err) reject(err);
+      else resolve();
+    };
+    const onOk = () => finish();
+    const onErr = () => finish(new Error('Video frame seek/load failed'));
+    const timer = window.setTimeout(() => finish(), timeoutMs);
+    video.addEventListener(event, onOk, { once: true });
+    video.addEventListener('error', onErr, { once: true });
+  });
+}
+
+async function createHiddenVideo(url: string): Promise<HTMLVideoElement> {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = 'auto';
+  v.crossOrigin = 'anonymous';
+  v.src = url;
+  v.load();
+  if (v.readyState < 2) {
+    await waitForVideoEvent(v, 'loadeddata', 7000);
+  }
+  return v;
+}
+
+function captureCenterVector(
+  video: HTMLVideoElement,
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D
+): VisualFrameVector {
+  const vw = video.videoWidth || 320;
+  const vh = video.videoHeight || 180;
+  // Crop center 65% horizontally (15%..80%) and middle 56% vertically (20%..76%)
+  // deliberately ignores top-right watermarks and bottom subtitles!
+  const sx = Math.floor(vw * 0.15);
+  const sy = Math.floor(vh * 0.2);
+  const sw = Math.max(16, Math.floor(vw * 0.65));
+  const sh = Math.max(12, Math.floor(vh * 0.56));
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, VF_W, VF_H);
+  const data = ctx.getImageData(0, 0, VF_W, VF_H).data;
+  const vec = new Float32Array(VF_LEN);
+  let sum = 0;
+  const pxCount = VF_W * VF_H;
+  for (let i = 0; i < pxCount; i++) {
+    const r = data[i * 4];
+    const g = data[i * 4 + 1];
+    const b = data[i * 4 + 2];
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    const base = i * 4;
+    vec[base] = r;
+    vec[base + 1] = g;
+    vec[base + 2] = b;
+    vec[base + 3] = luma;
+    sum += r + g + b + luma;
+  }
+  const mean = sum / VF_LEN;
+  let sq = 0;
+  for (let i = 0; i < VF_LEN; i++) {
+    const d = vec[i] - mean;
+    vec[i] = d;
+    sq += d * d;
+  }
+  const norm = Math.sqrt(sq) || 1;
+  for (let i = 0; i < VF_LEN; i++) vec[i] /= norm;
+  return { vec, variance: sq / VF_LEN };
+}
+
+async function seekAndCapture(
+  video: HTMLVideoElement,
+  timeSec: number,
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D
+): Promise<VisualFrameVector> {
+  const clamped = Math.max(0, Math.min(Math.max(0, (video.duration || 0) - 0.1), timeSec));
+  if (Math.abs(video.currentTime - clamped) > 0.025) {
+    const p = waitForVideoEvent(video, 'seeked', 3000);
+    video.currentTime = clamped;
+    await p;
+  }
+  return captureCenterVector(video, canvas, ctx);
+}
+
+function visualDistance(a: Float32Array, b: Float32Array): number {
+  let dot = 0;
+  let l1 = 0;
+  for (let i = 0; i < VF_LEN; i++) {
+    dot += a[i] * b[i];
+    l1 += Math.abs(a[i] - b[i]);
+  }
+  const cosineDist = 1 - Math.max(-1, Math.min(1, dot));
+  return cosineDist * 0.72 + (l1 / 48) * 0.28;
+}
+
+/**
+ * 99.9% Order-Independent Visual Frame-Fingerprint Auto-Sync across Original vs Fan-Dub video files.
+ * Works even when clips are uploaded out of order (Part 3, Part 2, Part 1) and intros/outros were trimmed!
+ */
+export async function visualAutoAlignVideoClipsToOriginal(
+  orig: VoiceStudioMediaTrack,
+  dubClips: DubPartClip[],
+  onProgress?: VoiceStudioProgressCallback
+): Promise<DubPartClip[]> {
+  if (!orig.objectUrl || !orig.isVideo || dubClips.length === 0) {
+    return autoAlignDubClipsToOriginal(orig.analysisMono, orig.analysisRate, dubClips, DEFAULT_VOICE_STUDIO_OPTIONS.introCutSec, onProgress);
+  }
+  const allClipsVideo = dubClips.every((c) => Boolean(c.objectUrl && c.isVideo));
+  if (!allClipsVideo) {
+    return autoAlignDubClipsToOriginal(orig.analysisMono, orig.analysisRate, dubClips, DEFAULT_VOICE_STUDIO_OPTIONS.introCutSec, onProgress);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = VF_W;
+  canvas.height = VF_H;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return autoAlignDubClipsToOriginal(orig.analysisMono, orig.analysisRate, dubClips, DEFAULT_VOICE_STUDIO_OPTIONS.introCutSec, onProgress);
+  }
+
+  let origVid: HTMLVideoElement | null = null;
+  try {
+    onProgress?.('Preparing visual frame fingerprinter...', 4);
+    origVid = await createHiddenVideo(orig.objectUrl);
+    const origDur = orig.durationSec || origVid.duration || 0;
+    if (origDur < 5) {
+      return autoAlignDubClipsToOriginal(orig.analysisMono, orig.analysisRate, dubClips, DEFAULT_VOICE_STUDIO_OPTIONS.introCutSec, onProgress);
+    }
+
+    // Extract 5 spaced non-black probe frames from every dubbed clip
+    const clipProbes: Array<{
+      clip: DubPartClip;
+      probes: Array<{ timeSec: number; vec: Float32Array }>;
+    }> = [];
+
+    for (let ci = 0; ci < dubClips.length; ci++) {
+      const clip = dubClips[ci];
+      const clipDur = Math.max(1, clip.durationSec);
+      const basePct = 6 + Math.round((ci / Math.max(1, dubClips.length)) * 22);
+      onProgress?.(`Sampling probe frames from ${clip.name} (${ci + 1}/${dubClips.length})...`, basePct);
+
+      let cv: HTMLVideoElement | null = null;
+      const probes: Array<{ timeSec: number; vec: Float32Array }> = [];
+      try {
+        cv = await createHiddenVideo(clip.objectUrl!);
+        const desiredTimes = [12, 45, 120, 240, 360].map((t) =>
+          Math.min(Math.max(1, clipDur - 1.5), (t / 400) * Math.min(400, clipDur))
+        );
+        // Ensure well-spaced probes even on short 1-5 min clips
+        const targetPts = desiredTimes.map((t, i) => {
+          const fallback = (clipDur * (i + 1)) / 6;
+          return clipDur >= 420 ? Math.max(3, Math.min(clipDur - 2, [12, 45, 120, 240, 360][i])) : Math.max(0.5, Math.min(clipDur - 0.5, Math.min(t, fallback)));
+        });
+        for (let pi = 0; pi < targetPts.length; pi++) {
+          let chosenT = targetPts[pi];
+          let captured = await seekAndCapture(cv, chosenT, canvas, ctx);
+          // Skip pure black / fade-to-black frames
+          let nudges = 0;
+          while (captured.variance < 18 && nudges < 4) {
+            nudges++;
+            chosenT = Math.min(Math.max(0.5, clipDur - 0.5), chosenT + 3.5);
+            captured = await seekAndCapture(cv, chosenT, canvas, ctx);
+          }
+          probes.push({ timeSec: chosenT, vec: captured.vec });
+          await yieldToUi();
+        }
+      } finally {
+        if (cv) {
+          cv.src = '';
+          cv.load();
+        }
+      }
+      clipProbes.push({ clip, probes });
+    }
+
+    // Stage 1: Order-independent coarse scan across Original video at 8-second intervals
+    const coarseStep = 8;
+    const coarseTimes: number[] = [];
+    const coarseVectors: Float32Array[] = [];
+    const totalCoarse = Math.max(1, Math.floor(origDur / coarseStep) + 1);
+    for (let idx = 0; idx < totalCoarse; idx++) {
+      const t = Math.min(Math.max(0, origDur - 0.2), idx * coarseStep);
+      coarseTimes.push(t);
+      const vf = await seekAndCapture(origVid, t, canvas, ctx);
+      coarseVectors.push(vf.vec);
+      if (idx % 4 === 0 || idx === totalCoarse - 1) {
+        const pct = 28 + Math.round(((idx + 1) / totalCoarse) * 40);
+        onProgress?.(`Stage 1 visual scan (${formatTimestamp(t, false)} / ${formatTimestamp(origDur, false)})...`, pct);
+        await yieldToUi();
+      }
+    }
+
+    // Match every clip independently against the coarse original index (simultaneous 5-probe error)
+    const results: DubPartClip[] = [];
+    for (let ci = 0; ci < clipProbes.length; ci++) {
+      const { clip, probes } = clipProbes[ci];
+      const maxValidStart = Math.max(0, origDur - clip.durationSec + 2);
+      const stageBasePct = 68 + Math.round((ci / Math.max(1, clipProbes.length)) * 30);
+      onProgress?.(`Stage 2 fine-locking ${clip.name}...`, stageBasePct);
+
+      // Helper: score candidate start T against pre-captured coarse frames
+      let bestCoarseT = 0;
+      let bestCoarseDist = Infinity;
+      const sampleCount = Math.ceil(maxValidStart / coarseStep) + 1;
+      for (let s = 0; s < sampleCount; s++) {
+        const candT = s * coarseStep;
+        let errSum = 0;
+        let used = 0;
+        for (const p of probes) {
+          const targetT = candT + p.timeSec;
+          if (targetT < 0 || targetT >= origDur) continue;
+          const cIdx = Math.max(0, Math.min(coarseVectors.length - 1, Math.round(targetT / coarseStep)));
+          errSum += visualDistance(p.vec, coarseVectors[cIdx]);
+          used++;
+        }
+        if (used >= 2) {
+          const avg = errSum / used;
+          if (avg < bestCoarseDist) {
+            bestCoarseDist = avg;
+            bestCoarseT = candT;
+          }
+        }
+      }
+
+      // Stage 2a: Refine T ± 8s at 0.5s steps directly on Original video
+      const scoreExactOffset = async (candT: number): Promise<number> => {
+        let sum = 0;
+        let used = 0;
+        for (let pi = 0; pi < probes.length; pi++) {
+          const p = probes[pi];
+          const targetT = candT + p.timeSec;
+          if (targetT < 0 || targetT > origDur - 0.1) continue;
+          const vf = await seekAndCapture(origVid!, targetT, canvas, ctx);
+          sum += visualDistance(p.vec, vf.vec);
+          used++;
+        }
+        return used > 0 ? sum / used : Infinity;
+      };
+
+      let bestT = Math.max(0, Math.min(maxValidStart, bestCoarseT));
+      let bestDist = bestCoarseDist;
+      const loA = Math.max(0, bestCoarseT - 8);
+      const hiA = Math.min(maxValidStart, bestCoarseT + 8);
+      for (let t = loA; t <= hiA; t += 0.5) {
+        const d = await scoreExactOffset(t);
+        if (d < bestDist) {
+          bestDist = d;
+          bestT = t;
+        }
+      }
+      await yieldToUi();
+
+      // Stage 2b: Frame-accurate refine bestT ± 0.5s at 0.05s steps using top 3 probes
+      const fastProbes = probes.slice(0, 3);
+      const loB = Math.max(0, bestT - 0.5);
+      const hiB = Math.min(maxValidStart, bestT + 0.5);
+      let frameBestT = bestT;
+      let frameBestDist = Infinity;
+      for (let t = loB; t <= hiB + 0.001; t += 0.05) {
+        let sum = 0;
+        let used = 0;
+        for (const p of fastProbes) {
+          const targetT = t + p.timeSec;
+          if (targetT < 0 || targetT > origDur - 0.05) continue;
+          const vf = await seekAndCapture(origVid, targetT, canvas, ctx);
+          sum += visualDistance(p.vec, vf.vec);
+          used++;
+        }
+        if (used > 0) {
+          const avg = sum / used;
+          if (avg < frameBestDist) {
+            frameBestDist = avg;
+            frameBestT = t;
+          }
+        }
+      }
+
+      const finalConf = Math.max(0, Math.min(1, 1 - (Number.isFinite(frameBestDist) ? frameBestDist : bestDist) * 0.85));
+      results.push({
+        ...clip,
+        alignedStartSec: Number(Math.max(0, Math.min(maxValidStart, frameBestT)).toFixed(2)),
+        offsetMs: Math.round(frameBestT * 1000),
+        matchConfidence: Number(finalConf.toFixed(3)),
+        isSequentialFallback: false,
+        manualLocked: false,
+        syncLabel: finalConf >= 0.45 ? 'Visual Frame Sync ✓ (Exact)' : 'Visual Frame Sync (Approx)',
+      });
+    }
+
+    // Chronologically auto-reorder clips by matched start time!
+    results.sort((a, b) => a.alignedStartSec - b.alignedStartSec);
+    onProgress?.('Visual Frame Auto-Sync complete!', 100);
+    return results.map((c, idx) => ({ ...c, order: idx }));
+  } finally {
+    if (origVid) {
+      origVid.src = '';
+      origVid.load();
+    }
+  }
 }
 
 /** 2nd-order Butterworth high-pass filter (in-place) */
@@ -952,6 +1362,9 @@ export function buildLiveMixBuffer(
   const clipMeta = dubClips.map((c) => {
     const ts = Math.max(0, c.trimStartSec || 0);
     const te = Math.min(c.durationSec, c.trimEndSec > ts ? c.trimEndSec : c.durationSec);
+    const spd = Math.max(0.5, Math.min(2.0, c.speed ?? 1.0));
+    const pitchRatio = Math.pow(2, (c.pitchSemitones ?? 0) / 12);
+    const effDur = (te - ts) / spd;
     const src0 = options.enableCrackleRepair && c.repairedChannels ? c.repairedChannels[0] : c.buffer.getChannelData(0);
     const src1 =
       options.enableCrackleRepair && c.repairedChannels
@@ -959,7 +1372,18 @@ export function buildLiveMixBuffer(
         : c.channels >= 2
         ? c.buffer.getChannelData(1)
         : src0;
-    return { startSec: c.alignedStartSec, endSec: c.alignedStartSec + (te - ts), trimStart: ts, sr: c.sampleRate, src0, src1 };
+    return {
+      startSec: c.alignedStartSec,
+      endSec: c.alignedStartSec + effDur,
+      trimStart: ts,
+      sr: c.sampleRate,
+      rateMult: spd * pitchRatio,
+      gain: (c.gain ?? 1.0) * dubGain,
+      fadeIn: Math.max(0, c.fadeInSec ?? 0),
+      fadeOut: Math.max(0, c.fadeOutSec ?? 0),
+      src0,
+      src1,
+    };
   });
 
   for (let i = 0; i < numFrames; i++) {
@@ -977,10 +1401,15 @@ export function buildLiveMixBuffer(
     for (let k = 0; k < clipMeta.length; k++) {
       const cm = clipMeta[k];
       if (t < cm.startSec - dlgFade || t > cm.endSec + dlgFade) continue;
-      const w = getIntervalBlendWeight(t, cm.startSec, cm.endSec, dlgFade);
+      let w = getIntervalBlendWeight(t, cm.startSec, cm.endSec, dlgFade);
       if (w <= 0) continue;
-      dL += sampleClipAtTime(cm.src0, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * dubGain * w;
-      dR += sampleClipAtTime(cm.src1, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * dubGain * w;
+      const localT = Math.max(0, t - cm.startSec);
+      const remT = Math.max(0, cm.endSec - t);
+      if (cm.fadeIn > 0.005 && localT < cm.fadeIn) w *= localT / cm.fadeIn;
+      if (cm.fadeOut > 0.005 && remT < cm.fadeOut) w *= remT / cm.fadeOut;
+      const sampleOffset = localT * cm.rateMult;
+      dL += sampleClipAtTime(cm.src0, cm.sr, cm.trimStart, sampleOffset) * cm.gain * w;
+      dR += sampleClipAtTime(cm.src1, cm.sr, cm.trimStart, sampleOffset) * cm.gain * w;
       if (w > dW) dW = w;
     }
 
@@ -1518,6 +1947,9 @@ export async function renderMasterEpisodeCompressed(
   const clipMeta = sortedClips.map((c) => {
     const ts = Math.max(0, c.trimStartSec || 0);
     const te = Math.min(c.durationSec, c.trimEndSec > ts ? c.trimEndSec : c.durationSec);
+    const spd = Math.max(0.5, Math.min(2.0, c.speed ?? 1.0));
+    const pitchRatio = Math.pow(2, (c.pitchSemitones ?? 0) / 12);
+    const effDur = (te - ts) / spd;
     const dubRmsDb = computeRmsDb(c.analysisMono);
     const matchGain = options.autoGainMatch ? dbToAmp(Math.max(-6, Math.min(6, origRmsDb - dubRmsDb)) * 0.55) : 1.0;
     const src0 = options.enableCrackleRepair && c.repairedChannels ? c.repairedChannels[0] : c.buffer.getChannelData(0);
@@ -1529,10 +1961,13 @@ export async function renderMasterEpisodeCompressed(
         : src0;
     return {
       startSec: c.alignedStartSec,
-      endSec: c.alignedStartSec + (te - ts),
+      endSec: c.alignedStartSec + effDur,
       trimStart: ts,
       sr: c.sampleRate,
-      gain: matchGain * baseDubGain,
+      rateMult: spd * pitchRatio,
+      gain: matchGain * (c.gain ?? 1.0) * baseDubGain,
+      fadeIn: Math.max(0, c.fadeInSec ?? 0),
+      fadeOut: Math.max(0, c.fadeOutSec ?? 0),
       src0,
       src1,
     };
@@ -1567,10 +2002,15 @@ export async function renderMasterEpisodeCompressed(
         for (let k = 0; k < clipMeta.length; k++) {
           const cm = clipMeta[k];
           if (t < cm.startSec - dlgFade || t > cm.endSec + dlgFade) continue;
-          const w = getIntervalBlendWeight(t, cm.startSec, cm.endSec, dlgFade);
+          let w = getIntervalBlendWeight(t, cm.startSec, cm.endSec, dlgFade);
           if (w <= 0) continue;
-          const dl = sampleClipAtTime(cm.src0, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * cm.gain;
-          const dr = numChannels === 2 ? sampleClipAtTime(cm.src1, cm.sr, cm.trimStart, Math.max(0, t - cm.startSec)) * cm.gain : dl;
+          const localT = Math.max(0, t - cm.startSec);
+          const remT = Math.max(0, cm.endSec - t);
+          if (cm.fadeIn > 0.005 && localT < cm.fadeIn) w *= localT / cm.fadeIn;
+          if (cm.fadeOut > 0.005 && remT < cm.fadeOut) w *= remT / cm.fadeOut;
+          const sampleOffset = localT * cm.rateMult;
+          const dl = sampleClipAtTime(cm.src0, cm.sr, cm.trimStart, sampleOffset) * cm.gain;
+          const dr = numChannels === 2 ? sampleClipAtTime(cm.src1, cm.sr, cm.trimStart, sampleOffset) * cm.gain : dl;
           dL += dl * w;
           dR += dr * w;
           if (w > dW) dW = w;

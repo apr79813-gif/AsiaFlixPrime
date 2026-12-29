@@ -1,155 +1,213 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  X,
   Upload,
   Play,
   Pause,
-  Square,
   SkipBack,
   SkipForward,
-  Sparkles,
-  Download,
+  Scissors,
   Trash2,
-  ArrowUp,
-  ArrowDown,
-  Plus,
-  Copy,
-  Check,
-  Music,
-  Volume2,
-  Sliders,
+  Link2,
+  Download,
+  Film,
+  Music2,
+  SlidersHorizontal,
+  Type,
+  Crop,
+  Palette,
+  FolderOpen,
+  X,
   Loader2,
+  Sparkles,
   AlertCircle,
-  Package,
-  ZoomIn,
-  ZoomOut,
-  Lock,
-  Unlock,
+  Volume2,
+  VolumeX,
+  Zap,
+  Plus,
 } from 'lucide-react';
 import {
-  VoiceStudioMediaTrack,
-  DubPartClip,
-  MissingDialogueGap,
-  OriginalSongZone,
-  VoiceStudioAnalysisOptions,
   DEFAULT_VOICE_STUDIO_OPTIONS,
-  SongPreserveMode,
-  MonitorMode,
+  DubPartClip,
   ExportBitrateKbps,
   ExportFormat,
-  decodeMediaToAudioBuffer,
+  MissingDialogueGap,
+  MonitorMode,
+  OriginalSongZone,
+  VoiceStudioAnalysisOptions,
+  VoiceStudioMediaTrack,
   applyGentleDeClipper,
   autoAlignDubClipsToOriginal,
+  buildLiveMixBuffer,
   buildStitchedDubAnalysisMono,
+  compressAnyAudioFileToM4a,
+  decodeMediaToAudioBuffer,
   detectMissingDialogues,
   detectOriginalSongZones,
-  buildLiveMixBuffer,
-  renderMasterEpisodeCompressed,
-  compressAnyAudioFileToM4a,
   estimateCompressedSizeMB,
   formatTimestamp,
+  getClipEffectiveDuration,
+  isVideoFile,
   parseTimestampToSeconds,
+  renderMasterEpisodeCompressed,
+  sortFilesByTrailingPartNumber,
+  splitClipAtTime,
+  visualAutoAlignVideoClipsToOriginal,
 } from '../services/voiceStudioEngine';
 
+type StudioMode = 'editor' | 'compressor';
+type InspectorTab = 'media' | 'crop' | 'filters' | 'text' | 'audio';
+type AspectPreset = 'original' | '16:9' | '9:16' | '4:3' | '1:1';
+type FilterPresetId = 'none' | 'cinema' | 'vivid' | 'warm_kdrama' | 'cool_noir' | 'vintage';
+
+interface WatermarkCover {
+  enabled: boolean;
+  style: 'blur' | 'solid';
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  blurPx: number;
+}
+
+interface VideoFilterState {
+  preset: FilterPresetId;
+  brightness: number; // 50..150
+  contrast: number; // 50..150
+  saturation: number; // 0..200
+  exposure: number; // -40..40
+  blur: number; // 0..10
+}
+
+interface TextOverlayItem {
+  id: string;
+  text: string;
+  startSec: number;
+  endSec: number;
+  xPct: number;
+  yPct: number;
+  fontSize: number;
+  color: string;
+  bgPill: boolean;
+  bold: boolean;
+}
+
 interface VoiceStudioModalProps {
+  isOpen?: boolean;
   onClose?: () => void;
 }
 
-type StudioMode = 'editor' | 'compressor';
-type InspectorTab = 'missing' | 'songs' | 'settings';
+const FILTER_PRESETS: Record<FilterPresetId, { label: string; brightness: number; contrast: number; saturation: number; exposure: number; hue?: number; sepia?: number }> = {
+  none: { label: 'None', brightness: 100, contrast: 100, saturation: 100, exposure: 0 },
+  cinema: { label: 'Cinema', brightness: 96, contrast: 118, saturation: 92, exposure: -4 },
+  vivid: { label: 'Vivid', brightness: 104, contrast: 112, saturation: 138, exposure: 4 },
+  warm_kdrama: { label: 'Warm K-Drama', brightness: 105, contrast: 104, saturation: 112, exposure: 6, sepia: 18 },
+  cool_noir: { label: 'Cool Noir', brightness: 94, contrast: 126, saturation: 55, exposure: -6 },
+  vintage: { label: 'Vintage', brightness: 98, contrast: 96, saturation: 78, exposure: 2, sepia: 42 },
+};
 
-const BITRATE_OPTIONS: Array<{ kbps: ExportBitrateKbps; label: string }> = [
-  { kbps: 128, label: 'Recommended' },
-  { kbps: 160, label: 'High Quality' },
-  { kbps: 192, label: 'Studio HQ' },
-  { kbps: 256, label: 'Ultra HQ' },
-];
+function buildCanvasFilterString(f: VideoFilterState): string {
+  const presetMeta = FILTER_PRESETS[f.preset];
+  const bright = Math.max(20, Math.min(220, f.brightness + f.exposure));
+  const sepia = presetMeta.sepia ? ` sepia(${presetMeta.sepia}%)` : '';
+  const blur = f.blur > 0 ? ` blur(${f.blur.toFixed(1)}px)` : '';
+  return `brightness(${bright}%) contrast(${f.contrast}%) saturate(${f.saturation}%)${sepia}${blur}`;
+}
 
-const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
+export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = true, onClose }) => {
   const [studioMode, setStudioMode] = useState<StudioMode>('editor');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('media');
 
-  // Editor state
+  // Media tracks
   const [originalTrack, setOriginalTrack] = useState<VoiceStudioMediaTrack | null>(null);
   const [dubClips, setDubClips] = useState<DubPartClip[]>([]);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [missingGaps, setMissingGaps] = useState<MissingDialogueGap[]>([]);
   const [songZones, setSongZones] = useState<OriginalSongZone[]>([]);
-  const [options, setOptions] = useState<VoiceStudioAnalysisOptions>(DEFAULT_VOICE_STUDIO_OPTIONS);
+  const [options, setOptions] = useState<VoiceStudioAnalysisOptions>({ ...DEFAULT_VOICE_STUDIO_OPTIONS });
   const [introCutInput, setIntroCutInput] = useState('');
 
-  // Track controls (Mixer)
+  // Track controls
   const [origMuted, setOrigMuted] = useState(false);
-  const [origSolo, setOrigSolo] = useState(false);
-  const [origVol, setOrigVol] = useState(1.0);
   const [dubMuted, setDubMuted] = useState(false);
-  const [dubSolo, setDubSolo] = useState(false);
+  const [origVol, setOrigVol] = useState(1.0);
   const [dubVol, setDubVol] = useState(1.0);
-
-  // Timeline & Transport
-  const [zoom, setZoom] = useState<1 | 2 | 4 | 8>(1);
-  const [playheadSec, setPlayheadSec] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [monitorMode, setMonitorMode] = useState<MonitorMode>('master');
-  const [peakMeterPct, setPeakMeterPct] = useState(0);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('missing');
-  const [copiedTs, setCopiedTs] = useState(false);
 
-  // Manual clip start draft map so typing MM:SS feels effortless
-  const [clipStartDrafts, setClipStartDrafts] = useState<Record<string, string>>({});
+  // Crop & Watermark
+  const [aspectPreset, setAspectPreset] = useState<AspectPreset>('original');
+  const [zoomPct, setZoomPct] = useState(100);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
+  const [watermark, setWatermark] = useState<WatermarkCover>({
+    enabled: false,
+    style: 'blur',
+    xPct: 68,
+    yPct: 3,
+    wPct: 29,
+    hPct: 10,
+    blurPx: 14,
+  });
 
-  // Manual Song Range
+  // Video Filters
+  const [videoFilter, setVideoFilter] = useState<VideoFilterState>({
+    preset: 'none',
+    brightness: 100,
+    contrast: 100,
+    saturation: 100,
+    exposure: 0,
+    blur: 0,
+  });
+
+  // Text Overlays
+  const [textOverlays, setTextOverlays] = useState<TextOverlayItem[]>([]);
+  const [newTextDraft, setNewTextDraft] = useState('AsiaFlix Prime');
+
+  // Manual song add
   const [manualSongStart, setManualSongStart] = useState('00:00');
-  const [manualSongEnd, setManualSongEnd] = useState('01:30');
+  const [manualSongEnd, setManualSongEnd] = useState('01:00');
   const [manualSongLabel, setManualSongLabel] = useState('');
-  const [manualSongMode, setManualSongMode] = useState<SongPreserveMode>('pure_original');
 
-  // Export state
-  const [exportBitrate, setExportBitrate] = useState<ExportBitrateKbps>(160);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('m4a');
-  const [masterOut, setMasterOut] = useState<{
-    url: string;
-    filename: string;
-    durationSec: number;
-    sizeMB: number;
-    usedFallback: boolean;
-  } | null>(null);
+  // Transport & Timeline
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playheadSec, setPlayheadSec] = useState(0);
+  const [timelineZoom, setTimelineZoom] = useState(1);
 
-  // Standalone Compressor state
-  const [compFile, setCompFile] = useState<File | null>(null);
-  const [compBitrate, setCompBitrate] = useState<ExportBitrateKbps>(160);
-  const [compOut, setCompOut] = useState<{
-    url: string;
-    filename: string;
-    origSizeMB: number;
-    sizeMB: number;
-    durationSec: number;
-    usedFallback: boolean;
-  } | null>(null);
-
-  // Busy / Progress / Status
+  // Busy / Progress / Messages
   const [isBusy, setIsBusy] = useState(false);
   const [progressStage, setProgressStage] = useState('');
   const [progressPct, setProgressPct] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  // Exports
+  const [exportBitrate, setExportBitrate] = useState<ExportBitrateKbps>(160);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('m4a');
+  const [masterOut, setMasterOut] = useState<{ url: string; ext: 'm4a' | 'wav'; sizeMB: number; name: string } | null>(null);
+  const [videoOut, setVideoOut] = useState<{ url: string; ext: string; sizeMB: number; name: string } | null>(null);
+
+  // Standalone Compressor
+  const [compFile, setCompFile] = useState<File | null>(null);
+  const [compBitrate, setCompBitrate] = useState<ExportBitrateKbps>(160);
+  const [compOut, setCompOut] = useState<{ url: string; ext: 'm4a' | 'wav'; origSizeMB: number; sizeMB: number; name: string } | null>(null);
+
   // Refs
-  const origInputRef = useRef<HTMLInputElement | null>(null);
-  const dubInputRef = useRef<HTMLInputElement | null>(null);
-  const compInputRef = useRef<HTMLInputElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
-
+  const origInputRef = useRef<HTMLInputElement>(null);
+  const clipsInputRef = useRef<HTMLInputElement>(null);
+  const compInputRef = useRef<HTMLInputElement>(null);
+  const previewVideoRef = useRef<HTMLVideoElement>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const timelineCanvasRef = useRef<HTMLCanvasElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
+  const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const playStartWallRef = useRef(0);
-  const playStartTimelineRef = useRef(0);
-  const rafRef = useRef<number | null>(null);
+  const playStartOffsetRef = useRef(0);
+  const rafRef = useRef(0);
+  const exportAbortRef = useRef(false);
   const masterOutUrlRef = useRef<string | null>(null);
+  const videoOutUrlRef = useRef<string | null>(null);
   const compOutUrlRef = useRef<string | null>(null);
-
-  // Pointer drag state for direct clip dragging on timeline
+  const mediaObjectUrlsRef = useRef<Set<string>>(new Set());
   const dragRef = useRef<{
     clipId: string;
     startClientX: number;
@@ -160,738 +218,77 @@ const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
   } | null>(null);
 
   const totalDur = useMemo(() => {
-    if (originalTrack) return Math.max(1, originalTrack.durationSec);
-    const maxClip = dubClips.reduce(
-      (m, c) => Math.max(m, c.alignedStartSec + (c.trimEndSec - c.trimStartSec)),
-      0
-    );
-    return Math.max(60, maxClip);
+    const clipEnd = dubClips.reduce((mx, c) => Math.max(mx, c.alignedStartSec + getClipEffectiveDuration(c)), 0);
+    return Math.max(60, originalTrack?.durationSec || 0, clipEnd);
   }, [originalTrack, dubClips]);
 
-  const effectiveOrigGain = useMemo(() => {
-    if (dubSolo && !origSolo) return 0;
-    return origMuted ? 0 : origVol;
-  }, [origMuted, origSolo, dubSolo, origVol]);
-
-  const effectiveDubGain = useMemo(() => {
-    if (origSolo && !dubSolo) return 0;
-    return dubMuted ? 0 : dubVol;
-  }, [dubMuted, dubSolo, origSolo, dubVol]);
-
-  const estimatedMB = useMemo(
-    () => estimateCompressedSizeMB(originalTrack?.durationSec || 0, exportBitrate),
-    [originalTrack?.durationSec, exportBitrate]
+  const selectedClip = useMemo(
+    () => dubClips.find((c) => c.id === selectedClipId) || null,
+    [dubClips, selectedClipId]
   );
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3200);
-  }, []);
-
-  // Sync draft timestamps when clips change
-  useEffect(() => {
-    const next: Record<string, string> = {};
-    for (const c of dubClips) next[c.id] = formatTimestamp(c.alignedStartSec, false);
-    setClipStartDrafts(next);
-  }, [dubClips]);
+  // Patch blocks derived from uncovered intro/outro + enabled missing dialogue gaps
+  const patchBlocks = useMemo(() => {
+    if (!originalTrack || dubClips.length === 0) return [];
+    const blocks: Array<{ startSec: number; endSec: number; label: string }> = [];
+    const sorted = [...dubClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
+    if (sorted[0].alignedStartSec > 0.5) {
+      blocks.push({ startSec: 0, endSec: sorted[0].alignedStartSec, label: 'Intro Fill' });
+    }
+    let cursor = sorted[0].alignedStartSec + getClipEffectiveDuration(sorted[0]);
+    for (let i = 1; i < sorted.length; i++) {
+      const s = sorted[i].alignedStartSec;
+      if (s > cursor + 0.5) blocks.push({ startSec: cursor, endSec: s, label: 'Gap Fill' });
+      cursor = Math.max(cursor, s + getClipEffectiveDuration(sorted[i]));
+    }
+    if (cursor < originalTrack.durationSec - 0.5) {
+      blocks.push({ startSec: cursor, endSec: originalTrack.durationSec, label: 'Outro Fill' });
+    }
+    missingGaps.filter((g) => g.enabled).forEach((g) => {
+      blocks.push({ startSec: g.startSec, endSec: g.endSec, label: 'Missing Dlg' });
+    });
+    return blocks;
+  }, [originalTrack, dubClips, missingGaps]);
 
   const stopTransport = useCallback(() => {
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.stop();
+        sourceNodeRef.current.disconnect();
+      } catch {}
+      sourceNodeRef.current = null;
+    }
+    if (previewVideoRef.current) {
+      try {
+        previewVideoRef.current.pause();
+      } catch {}
+    }
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+      rafRef.current = 0;
     }
-    try {
-      sourceRef.current?.stop();
-    } catch {}
-    sourceRef.current = null;
     setIsPlaying(false);
-    setPeakMeterPct(0);
   }, []);
 
+  // True unmount-only resource cleanup
   useEffect(() => {
     return () => {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
+      stopTransport();
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
       }
-      try {
-        sourceRef.current?.stop();
-      } catch {}
-      sourceRef.current = null;
-      if (masterOutUrlRef.current) {
-        URL.revokeObjectURL(masterOutUrlRef.current);
-        masterOutUrlRef.current = null;
-      }
-      if (compOutUrlRef.current) {
-        URL.revokeObjectURL(compOutUrlRef.current);
-        compOutUrlRef.current = null;
-      }
-      audioCtxRef.current?.close().catch(() => {});
-      audioCtxRef.current = null;
+      if (masterOutUrlRef.current) URL.revokeObjectURL(masterOutUrlRef.current);
+      if (videoOutUrlRef.current) URL.revokeObjectURL(videoOutUrlRef.current);
+      if (compOutUrlRef.current) URL.revokeObjectURL(compOutUrlRef.current);
+      mediaObjectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      mediaObjectUrlsRef.current.clear();
     };
-  }, []);
+  }, [stopTransport]);
 
-  const startPlaybackFrom = useCallback(
-    async (
-      startSec: number,
-      durSec = 90,
-      overrideMonitor?: MonitorMode
-    ) => {
-      if (!originalTrack) return;
-      stopTransport();
-      try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-          audioCtxRef.current = new AudioCtx();
-        }
-        const ctx = audioCtxRef.current;
-        if (ctx.state === 'suspended') await ctx.resume();
-
-        const mode = overrideMonitor ?? monitorMode;
-        const safeStart = Math.max(0, Math.min(originalTrack.durationSec - 0.2, startSec));
-        const buf = buildLiveMixBuffer(
-          ctx,
-          originalTrack,
-          dubClips,
-          missingGaps,
-          songZones,
-          safeStart,
-          durSec,
-          mode,
-          options,
-          effectiveOrigGain,
-          effectiveDubGain
-        );
-
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        analyserRef.current = analyser;
-
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(analyser);
-        analyser.connect(ctx.destination);
-
-        playStartWallRef.current = ctx.currentTime;
-        playStartTimelineRef.current = safeStart;
-        src.onended = () => {
-          if (sourceRef.current === src) {
-            setIsPlaying(false);
-            setPeakMeterPct(0);
-            if (rafRef.current) {
-              cancelAnimationFrame(rafRef.current);
-              rafRef.current = null;
-            }
-          }
-        };
-        sourceRef.current = src;
-        src.start();
-        setPlayheadSec(safeStart);
-        setIsPlaying(true);
-
-        const timeData = new Uint8Array(analyser.fftSize);
-        const tick = () => {
-          if (!sourceRef.current || !audioCtxRef.current) return;
-          const elapsed = audioCtxRef.current.currentTime - playStartWallRef.current;
-          setPlayheadSec(Math.min(originalTrack.durationSec, playStartTimelineRef.current + elapsed));
-          if (analyserRef.current) {
-            analyserRef.current.getByteTimeDomainData(timeData);
-            let peak = 0;
-            for (let i = 0; i < timeData.length; i++) {
-              const v = Math.abs((timeData[i] - 128) / 128);
-              if (v > peak) peak = v;
-            }
-            setPeakMeterPct(Math.min(100, Math.round(peak * 115)));
-          }
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Playback failed.');
-        stopTransport();
-      }
-    },
-    [originalTrack, dubClips, missingGaps, songZones, monitorMode, options, effectiveOrigGain, effectiveDubGain, stopTransport]
-  );
-
-  const handleTogglePlay = () => {
-    if (isPlaying) {
-      stopTransport();
-    } else {
-      void startPlaybackFrom(playheadSec, 90);
-    }
-  };
-
-  // Upload Original
-  const handleUploadOriginal = async (file?: File) => {
-    if (!file) return;
-    stopTransport();
-    setErrorMsg(null);
-    setIsBusy(true);
-    setProgressStage(`Decoding original: ${file.name}`);
-    setProgressPct(10);
-    try {
-      const dec = await decodeMediaToAudioBuffer(file, (st, pct) => {
-        setProgressStage(st);
-        setProgressPct(pct);
-      });
-      setOriginalTrack({
-        id: `orig-${Date.now()}`,
-        name: file.name,
-        durationSec: dec.durationSec,
-        sampleRate: dec.sampleRate,
-        channels: dec.channels,
-        buffer: dec.buffer,
-        analysisMono: dec.analysisMono,
-        analysisRate: dec.analysisRate,
-        peaks: dec.peaks,
-      });
-      setMissingGaps([]);
-      setSongZones([]);
-      if (masterOutUrlRef.current) {
-        URL.revokeObjectURL(masterOutUrlRef.current);
-        masterOutUrlRef.current = null;
-      }
-      setMasterOut(null);
-      setPlayheadSec(0);
-      showToast(`Original Episode loaded (${formatTimestamp(dec.durationSec, false)})`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not decode original episode.');
-    } finally {
-      setIsBusy(false);
-      setProgressStage('');
-      setProgressPct(0);
-    }
-  };
-
-  // Upload Dub Part Clips
-  const handleAddDubClips = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    stopTransport();
-    setErrorMsg(null);
-    setIsBusy(true);
-    const added: DubPartClip[] = [];
-    const baseOrder = dubClips.length;
-    try {
-      for (let i = 0; i < fileList.length; i++) {
-        const file = fileList[i];
-        const dec = await decodeMediaToAudioBuffer(file, (st, pct) => {
-          setProgressStage(`[${i + 1}/${fileList.length}] ${st}`);
-          setProgressPct(pct);
-        });
-        const prevEnd = [...dubClips, ...added].reduce(
-          (m, c) => Math.max(m, c.alignedStartSec + (c.trimEndSec - c.trimStartSec)),
-          0
-        );
-        added.push({
-          id: `dub-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
-          name: file.name,
-          order: baseOrder + i,
-          durationSec: dec.durationSec,
-          sampleRate: dec.sampleRate,
-          channels: dec.channels,
-          buffer: dec.buffer,
-          analysisMono: dec.analysisMono,
-          analysisRate: dec.analysisRate,
-          peaks: dec.peaks,
-          alignedStartSec: Number(Math.min(Math.max(0, (originalTrack?.durationSec ?? 7200) - dec.durationSec), prevEnd).toFixed(2)),
-          offsetMs: 0,
-          trimStartSec: 0,
-          trimEndSec: Number(dec.durationSec.toFixed(2)),
-          matchConfidence: 0,
-          manualLocked: false,
-        });
-      }
-      setDubClips((prev) => [...prev, ...added]);
-      showToast(`Added ${added.length} part clip${added.length > 1 ? 's' : ''}`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not decode fan-dub clip.');
-    } finally {
-      setIsBusy(false);
-      setProgressStage('');
-      setProgressPct(0);
-    }
-  };
-
-  // Auto-Sync & Scan
-  const handleAutoSyncAndScan = async () => {
-    if (!originalTrack) {
-      setErrorMsg('Upload the Full Original Episode first.');
-      return;
-    }
-    if (dubClips.length === 0) {
-      setErrorMsg('Add at least 1 Fan-Dubbed Part Clip first.');
-      return;
-    }
-    stopTransport();
-    setErrorMsg(null);
-    setIsBusy(true);
-
-    try {
-      const parsedIntro = introCutInput.trim() ? parseTimestampToSeconds(introCutInput) : null;
-      const aligned = await autoAlignDubClipsToOriginal(
-        originalTrack.analysisMono,
-        originalTrack.analysisRate,
-        dubClips,
-        parsedIntro,
-        (st, pct) => {
-          setProgressStage(st);
-          setProgressPct(Math.round(pct * 0.45));
-        }
-      );
-
-      // Optional gentle peak de-clipper (OFF by default — protects clean Fan-Dub!)
-      const processed: DubPartClip[] = [];
-      for (let i = 0; i < aligned.length; i++) {
-        const clip = aligned[i];
-        if (options.enableCrackleRepair) {
-          setProgressStage(`Gentle de-clipper on Part ${i + 1}/${aligned.length}...`);
-          const chs: Float32Array[] = [];
-          let totalClips = 0;
-          for (let c = 0; c < Math.min(2, clip.channels); c++) {
-            const res = await applyGentleDeClipper(clip.buffer.getChannelData(c), clip.sampleRate);
-            chs.push(res.cleaned);
-            totalClips += res.clipCount;
-          }
-          processed.push({ ...clip, repairedChannels: chs, clipCount: totalClips });
-        } else {
-          processed.push({ ...clip, repairedChannels: null, clipCount: 0 });
-        }
-      }
-      setDubClips(processed);
-
-      // Surgical Missing Dialogue Scan
-      setProgressStage('Scanning true dead-silence missing dialogues...');
-      setProgressPct(65);
-      const stitched = buildStitchedDubAnalysisMono(
-        originalTrack.analysisMono.length,
-        originalTrack.analysisRate,
-        processed,
-        options.crossfadeMs
-      );
-      const gaps = await detectMissingDialogues(
-        originalTrack.analysisMono,
-        stitched,
-        originalTrack.analysisRate,
-        {
-          silenceFloorDb: options.silenceFloorDb,
-          offsetToleranceMs: options.offsetToleranceMs,
-          minGapSec: options.minGapSec,
-          alignedClips: processed,
-        }
-      );
-      setMissingGaps(gaps);
-
-      // Strict >= 18s Original Song Detection (UNCHECKED by default!)
-      setProgressStage('Checking for sustained >= 18s OST / Song zones...');
-      setProgressPct(88);
-      const songs = await detectOriginalSongZones(originalTrack.analysisMono, originalTrack.analysisRate, {
-        defaultSongMode: options.defaultSongMode,
-        minSongSec: options.minSongSec,
-      });
-      setSongZones((prev) => {
-        const manual = prev.filter((z) => z.isManual);
-        return [...manual, ...songs].sort((a, b) => a.startSec - b.startSec);
-      });
-
-      const seqCount = processed.filter((c) => c.isSequentialFallback).length;
-      showToast(
-        `Synced ${processed.length} clips${seqCount > 0 ? ` (${seqCount} sequential)` : ''} • ${gaps.length} true silent gap(s) • ${songs.length} OST review zone(s)`
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Auto-sync failed.');
-    } finally {
-      setIsBusy(false);
-      setProgressStage('');
-      setProgressPct(0);
-    }
-  };
-
-  // Manual clip start update
-  const applyManualClipStart = (clipId: string, sec: number) => {
-    setDubClips((prev) => {
-      const target = prev.find((c) => c.id === clipId);
-      if (!target) return prev;
-      const clipDur = Math.max(0.1, (target.trimEndSec || target.durationSec) - (target.trimStartSec || 0));
-      const maxStart = Math.max(0, totalDur - clipDur);
-      const safe = Math.max(0, Math.min(maxStart, Number(sec.toFixed(2))));
-      return prev.map((c) =>
-        c.id === clipId
-          ? {
-              ...c,
-              alignedStartSec: safe,
-              manualLocked: true,
-              isSequentialFallback: false,
-              syncLabel: `Manual @ ${formatTimestamp(safe, false)}`,
-            }
-          : c
-      );
-    });
-  };
-
-  const nudgeClip = (clipId: string, delta: number) => {
-    const target = dubClips.find((c) => c.id === clipId);
-    if (!target) return;
-    applyManualClipStart(clipId, target.alignedStartSec + delta);
-  };
-
-  const reorderClip = (idx: number, dir: -1 | 1) => {
-    setDubClips((prev) => {
-      const next = [...prev];
-      const t = idx + dir;
-      if (t < 0 || t >= next.length) return prev;
-      [next[idx], next[t]] = [next[t], next[idx]];
-      return next.map((c, i) => ({ ...c, order: i }));
-    });
-  };
-
-  // Export Master (.M4A AAC or optional .WAV)
-  const handleExportMaster = async () => {
-    if (!originalTrack) {
-      setErrorMsg('Upload the Full Original Episode first.');
-      return;
-    }
-    if (dubClips.length === 0) {
-      setErrorMsg('Add at least 1 Fan-Dubbed Part Clip first.');
-      return;
-    }
-    stopTransport();
-    setErrorMsg(null);
-    setIsBusy(true);
-    setProgressStage(`Preparing ${exportFormat.toUpperCase()} export...`);
-    setProgressPct(2);
-    try {
-      const res = await renderMasterEpisodeCompressed(
-        originalTrack,
-        dubClips,
-        missingGaps,
-        songZones,
-        options,
-        {
-          bitrateKbps: exportBitrate,
-          format: exportFormat,
-          origGain: effectiveOrigGain || 1.0,
-          dubGain: effectiveDubGain || 1.0,
-        },
-        (st, pct) => {
-          setProgressStage(st);
-          setProgressPct(pct);
-        }
-      );
-      if (masterOutUrlRef.current && masterOutUrlRef.current !== res.url) {
-        URL.revokeObjectURL(masterOutUrlRef.current);
-      }
-      masterOutUrlRef.current = res.url;
-      const base = originalTrack.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_');
-      const filename = `${base}_VOICE_STUDIO_MASTER.${res.ext}`;
-      setMasterOut({
-        url: res.url,
-        filename,
-        durationSec: res.durationSec,
-        sizeMB: res.sizeMB,
-        usedFallback: res.usedFallback,
-      });
-      showToast(`Exported ${filename} (${res.sizeMB} MB)`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Master export failed.');
-    } finally {
-      setIsBusy(false);
-      setProgressStage('');
-      setProgressPct(0);
-    }
-  };
-
-  // Standalone Audio Compressor
-  const handleRunCompressor = async () => {
-    if (!compFile) return;
-    setErrorMsg(null);
-    setIsBusy(true);
-    setProgressStage(`Starting compression for ${compFile.name}...`);
-    setProgressPct(4);
-    try {
-      const res = await compressAnyAudioFileToM4a(compFile, compBitrate, (st, pct) => {
-        setProgressStage(st);
-        setProgressPct(pct);
-      });
-      if (compOutUrlRef.current && compOutUrlRef.current !== res.url) {
-        URL.revokeObjectURL(compOutUrlRef.current);
-      }
-      compOutUrlRef.current = res.url;
-      const base = compFile.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_');
-      const filename = `${base}_${compBitrate}kbps.${res.ext}`;
-      setCompOut({
-        url: res.url,
-        filename,
-        origSizeMB: res.origSizeMB,
-        sizeMB: res.sizeMB,
-        durationSec: res.durationSec,
-        usedFallback: res.usedFallback,
-      });
-      showToast(`Compressed ${res.origSizeMB} MB → ${res.sizeMB} MB!`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Compression failed.');
-    } finally {
-      setIsBusy(false);
-      setProgressStage('');
-      setProgressPct(0);
-    }
-  };
-
-  // Compute Original Patch Regions (Intro + Missing Dialogues + Outro) for Track 3
-  const originalPatchBlocks = useMemo(() => {
-    const blocks: Array<{ start: number; end: number; label: string }> = [];
-    const sorted = [...dubClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
-    if (originalTrack && sorted.length > 0 && sorted[0].alignedStartSec >= 1.0) {
-      blocks.push({ start: 0, end: sorted[0].alignedStartSec, label: 'Intro' });
-    }
-    if (options.autoFillMissing) {
-      for (const g of missingGaps) {
-        if (g.enabled) blocks.push({ start: g.startSec, end: g.endSec, label: 'Missing' });
-      }
-    }
-    if (originalTrack && sorted.length > 0) {
-      const last = sorted[sorted.length - 1];
-      const lastEnd = last.alignedStartSec + ((last.trimEndSec || last.durationSec) - (last.trimStartSec || 0));
-      if (originalTrack.durationSec - lastEnd >= 1.0) {
-        blocks.push({ start: lastEnd, end: originalTrack.durationSec, label: 'Outro' });
-      }
-    }
-    return blocks;
-  }, [originalTrack, dubClips, missingGaps, options.autoFillMissing]);
-
-  // Draw Zoomable Multi-Track DAW Canvas
+  // Escape key closes modal
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || studioMode !== 'editor') return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const baseW = scrollWrapRef.current?.clientWidth || 760;
-    const width = Math.max(baseW, baseW * zoom);
-    const height = 224;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
-    ctx.scale(dpr, dpr);
-
-    ctx.fillStyle = '#08090f';
-    ctx.fillRect(0, 0, width, height);
-
-    const toX = (sec: number) => (Math.max(0, Math.min(totalDur, sec)) / totalDur) * width;
-
-    // Time Ruler (0..24px)
-    ctx.fillStyle = '#11131d';
-    ctx.fillRect(0, 0, width, 24);
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.beginPath();
-    ctx.moveTo(0, 24);
-    ctx.lineTo(width, 24);
-    ctx.stroke();
-
-    const majorTicks = Math.max(8, 8 * zoom);
-    ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
-    for (let i = 0; i <= majorTicks; i++) {
-      const t = (totalDur * i) / majorTicks;
-      const x = toX(t);
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-      ctx.beginPath();
-      ctx.moveTo(x, 24);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.fillText(formatTimestamp(t, false), i === majorTicks ? Math.max(0, x - 44) : x + 4, 15);
-    }
-
-    // Track 1: Original Episode (y: 28..96)
-    const t1Y = 28, t1H = 66;
-    ctx.fillStyle = 'rgba(6,182,212,0.07)';
-    ctx.fillRect(0, t1Y, width, t1H);
-    if (originalTrack) {
-      const peaks = originalTrack.peaks;
-      const mid = t1Y + t1H / 2;
-      ctx.fillStyle = origMuted || (dubSolo && !origSolo) ? 'rgba(34,211,238,0.22)' : '#22d3ee';
-      const stepW = Math.max(1, width / peaks.length);
-      for (let i = 0; i < peaks.length; i++) {
-        const amp = Math.max(1.2, peaks[i] * (t1H * 0.43));
-        ctx.fillRect((i / peaks.length) * width, mid - amp, stepW, amp * 2);
-      }
-    }
-
-    // Track 2: Fan-Dub Clips (y: 100..168) — Draggable!
-    const t2Y = 100, t2H = 68;
-    ctx.fillStyle = 'rgba(255,30,86,0.05)';
-    ctx.fillRect(0, t2Y, width, t2H);
-    const sorted = [...dubClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
-    sorted.forEach((clip, idx) => {
-      const dur = Math.max(0.2, (clip.trimEndSec || clip.durationSec) - (clip.trimStartSec || 0));
-      const x0 = toX(clip.alignedStartSec);
-      const cw = Math.max(14, toX(clip.alignedStartSec + dur) - x0);
-      ctx.fillStyle = idx % 2 === 0 ? 'rgba(244,63,94,0.22)' : 'rgba(236,72,153,0.22)';
-      ctx.fillRect(x0, t2Y + 2, cw, t2H - 4);
-      ctx.strokeStyle = clip.isSequentialFallback ? '#fbbf24' : '#fb7185';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x0, t2Y + 2, cw, t2H - 4);
-
-      const mid = t2Y + t2H / 2 + 4;
-      ctx.fillStyle = dubMuted || (origSolo && !dubSolo) ? 'rgba(251,113,133,0.25)' : '#fb7185';
-      const bars = Math.max(10, Math.floor(cw / 2));
-      for (let i = 0; i < bars; i++) {
-        const u = i / bars;
-        const pIdx = Math.min(clip.peaks.length - 1, Math.floor(u * clip.peaks.length));
-        const amp = Math.max(1.2, clip.peaks[pIdx] * (t2H * 0.32));
-        ctx.fillRect(x0 + u * cw, mid - amp, 1.3, amp * 2);
-      }
-
-      if (cw > 44) {
-        ctx.fillStyle = '#fff';
-        ctx.font = '800 9.5px system-ui, sans-serif';
-        ctx.fillText(`Part ${idx + 1} · ${formatTimestamp(clip.alignedStartSec, false)}`, x0 + 6, t2Y + 14);
-      }
-    });
-
-    // Checked Songs Overlay (Purple thin bar across Track 1 & 2)
-    if (options.keepOriginalSongs) {
-      for (const z of songZones) {
-        if (!z.enabled) continue;
-        const zx = toX(z.startSec);
-        const zw = Math.max(4, toX(z.endSec) - zx);
-        ctx.fillStyle = 'rgba(168,85,247,0.28)';
-        ctx.fillRect(zx, t1Y, zw, t2Y + t2H - t1Y);
-        ctx.fillStyle = '#c084fc';
-        ctx.fillRect(zx, t1Y, zw, 3);
-      }
-    }
-
-    // Track 3: Added Original Patches (y: 174..218)
-    const t3Y = 174, t3H = 44;
-    ctx.fillStyle = 'rgba(245,158,11,0.06)';
-    ctx.fillRect(0, t3Y, width, t3H);
-    for (const blk of originalPatchBlocks) {
-      const bx = toX(blk.start);
-      const bw = Math.max(4, toX(blk.end) - bx);
-      ctx.fillStyle = 'rgba(245,158,11,0.45)';
-      ctx.fillRect(bx, t3Y + 4, bw, t3H - 8);
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(bx, t3Y + 4, bw, t3H - 8);
-      if (bw > 34) {
-        ctx.fillStyle = '#fef3c7';
-        ctx.font = '800 9px system-ui, sans-serif';
-        ctx.fillText(blk.label, bx + 4, t3Y + 25);
-      }
-    }
-
-    // Red Vertical Playhead
-    const px = toX(playheadSec);
-    ctx.strokeStyle = '#ff1e56';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(px, 0);
-    ctx.lineTo(px, height);
-    ctx.stroke();
-    ctx.fillStyle = '#ff1e56';
-    ctx.beginPath();
-    ctx.moveTo(px - 6, 0);
-    ctx.lineTo(px + 6, 0);
-    ctx.lineTo(px, 10);
-    ctx.closePath();
-    ctx.fill();
-  }, [studioMode, originalTrack, dubClips, missingGaps, songZones, originalPatchBlocks, zoom, playheadSec, totalDur, origMuted, origSolo, dubMuted, dubSolo, options.keepOriginalSongs]);
-
-  // Direct Canvas Pointer Down (drag clip OR scrub playhead)
-  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const clickedSec = Math.max(0, Math.min(totalDur, (x / Math.max(1, rect.width)) * totalDur));
-
-    // Track 2 hit test (y: 100..168) -> Drag clip!
-    if (y >= 100 && y <= 168 && dubClips.length > 0) {
-      const hit = dubClips.find((c) => {
-        const dur = Math.max(0.2, (c.trimEndSec || c.durationSec) - (c.trimStartSec || 0));
-        return clickedSec >= c.alignedStartSec && clickedSec <= c.alignedStartSec + dur;
-      });
-      if (hit) {
-        const dur = Math.max(0.2, (hit.trimEndSec || hit.durationSec) - (hit.trimStartSec || 0));
-        dragRef.current = {
-          clipId: hit.id,
-          startClientX: e.clientX,
-          origStartSec: hit.alignedStartSec,
-          maxStartSec: Math.max(0, totalDur - dur),
-          plotWidthPx: rect.width,
-          timelineDur: totalDur,
-        };
-        canvas.setPointerCapture(e.pointerId);
-        return;
-      }
-    }
-
-    // Otherwise scrub playhead
-    setPlayheadSec(clickedSec);
-    if (isPlaying && originalTrack) {
-      void startPlaybackFrom(clickedSec, 90);
-    }
-  };
-
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    const deltaPx = e.clientX - drag.startClientX;
-    const deltaSec = (deltaPx / Math.max(1, drag.plotWidthPx)) * drag.timelineDur;
-    const nextStart = Math.max(0, Math.min(drag.maxStartSec, Number((drag.origStartSec + deltaSec).toFixed(2))));
-    setDubClips((prev) =>
-      prev.map((c) =>
-        c.id === drag.clipId
-          ? { ...c, alignedStartSec: nextStart, manualLocked: true, isSequentialFallback: false, syncLabel: `Dragged @ ${formatTimestamp(nextStart, false)}` }
-          : c
-      )
-    );
-  };
-
-  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (dragRef.current) {
-      try {
-        canvasRef.current?.releasePointerCapture(e.pointerId);
-      } catch {}
-      dragRef.current = null;
-    }
-  };
-
-  const handleAddManualSong = () => {
-    const s = parseTimestampToSeconds(manualSongStart);
-    const e = parseTimestampToSeconds(manualSongEnd);
-    if (s === null || e === null || e <= s) {
-      setErrorMsg('Enter valid MM:SS start and end times.');
-      return;
-    }
-    const clampedEnd = Math.min(originalTrack?.durationSec ?? e, e);
-    setSongZones((prev) =>
-      [
-        ...prev,
-        {
-          id: `song-man-${Date.now()}`,
-          startSec: Number(s.toFixed(2)),
-          endSec: Number(clampedEnd.toFixed(2)),
-          durationSec: Number((clampedEnd - s).toFixed(2)),
-          label: manualSongLabel.trim() || `Custom Song (${formatTimestamp(s, false)}–${formatTimestamp(clampedEnd, false)})`,
-          mode: manualSongMode,
-          enabled: true,
-          isManual: true,
-          confidence: 1,
-        },
-      ].sort((a, b) => a.startSec - b.startSec)
-    );
-    setManualSongLabel('');
-    setErrorMsg(null);
-  };
-
-  useEffect(() => {
-    if (!onClose) return;
+    if (!isOpen || !onClose) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         stopTransport();
@@ -900,29 +297,827 @@ const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, stopTransport]);
+  }, [isOpen, onClose, stopTransport]);
 
-  if (typeof document === 'undefined') return null;
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setErrorMsg(null);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 4500);
+  }, []);
+
+  const ensureAudioCtx = useCallback((): AudioContext => {
+    if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      audioCtxRef.current = new AC();
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      void audioCtxRef.current.resume().catch(() => {});
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  // Draw live composited video frame onto monitor canvas
+  const drawMonitorFrame = useCallback(
+    (timeSec: number) => {
+      const canvas = previewCanvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const vid = previewVideoRef.current;
+      const hasLiveVid = Boolean(originalTrack?.isVideo && vid && vid.readyState >= 2 && vid.videoWidth > 0);
+      const srcW = hasLiveVid ? vid!.videoWidth : 1280;
+      const srcH = hasLiveVid ? vid!.videoHeight : 720;
+
+      let outW = 1280;
+      let outH = 720;
+      if (aspectPreset === 'original' && hasLiveVid) {
+        const scale = Math.min(1, 1280 / srcW);
+        outW = Math.round(srcW * scale);
+        outH = Math.round(srcH * scale);
+      } else if (aspectPreset === '9:16') {
+        outW = 720;
+        outH = 1280;
+      } else if (aspectPreset === '4:3') {
+        outW = 960;
+        outH = 720;
+      } else if (aspectPreset === '1:1') {
+        outW = 720;
+        outH = 720;
+      }
+      if (canvas.width !== outW || canvas.height !== outH) {
+        canvas.width = outW;
+        canvas.height = outH;
+      }
+
+      ctx.save();
+      ctx.fillStyle = '#07080d';
+      ctx.fillRect(0, 0, outW, outH);
+
+      if (hasLiveVid && vid) {
+        const zoom = Math.max(1, zoomPct / 100);
+        const srcRatio = srcW / srcH;
+        const dstRatio = outW / outH;
+        let dw = outW;
+        let dh = outH;
+        if (srcRatio > dstRatio) {
+          dh = outH;
+          dw = outH * srcRatio;
+        } else {
+          dw = outW;
+          dh = outW / srcRatio;
+        }
+        dw *= zoom;
+        dh *= zoom;
+        const dx = (outW - dw) / 2 + (panX / 100) * outW * 0.4;
+        const dy = (outH - dh) / 2 + (panY / 100) * outH * 0.4;
+
+        ctx.filter = buildCanvasFilterString(videoFilter);
+        ctx.drawImage(vid, dx, dy, dw, dh);
+        ctx.filter = 'none';
+
+        // Top-Right Watermark Blur/Cover Box
+        if (watermark.enabled) {
+          const bx = (watermark.xPct / 100) * outW;
+          const by = (watermark.yPct / 100) * outH;
+          const bw = (watermark.wPct / 100) * outW;
+          const bh = (watermark.hPct / 100) * outH;
+          if (watermark.style === 'blur') {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(bx, by, bw, bh);
+            ctx.clip();
+            ctx.filter = `blur(${watermark.blurPx}px)`;
+            ctx.drawImage(vid, dx, dy, dw, dh);
+            ctx.filter = 'none';
+            ctx.fillStyle = 'rgba(0,0,0,0.18)';
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = 'rgba(10,12,18,0.92)';
+            ctx.fillRect(bx, by, bw, bh);
+          }
+        }
+      } else {
+        // Clean audio-only monitor display
+        const grad = ctx.createLinearGradient(0, 0, outW, outH);
+        grad.addColorStop(0, '#0f172a');
+        grad.addColorStop(1, '#1e1b2e');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.fillStyle = 'rgba(255,255,255,0.88)';
+        ctx.font = 'bold 34px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(originalTrack ? originalTrack.name : 'Upload Original Episode Video / Audio', outW / 2, outH / 2 - 14);
+        ctx.fillStyle = 'rgba(148,163,184,0.9)';
+        ctx.font = '600 22px ui-monospace, monospace';
+        ctx.fillText(formatTimestamp(timeSec, true), outW / 2, outH / 2 + 28);
+      }
+
+      // Live Text Overlays
+      for (const ov of textOverlays) {
+        if (timeSec < ov.startSec || timeSec > ov.endSec) continue;
+        const tx = (ov.xPct / 100) * outW;
+        const ty = (ov.yPct / 100) * outH;
+        const fpx = Math.max(16, Math.round((ov.fontSize / 720) * outH));
+        ctx.font = `${ov.bold ? '800' : '600'} ${fpx}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const metrics = ctx.measureText(ov.text);
+        if (ov.bgPill) {
+          const padX = Math.round(fpx * 0.55);
+          const padY = Math.round(fpx * 0.3);
+          ctx.fillStyle = 'rgba(0,0,0,0.72)';
+          const rx = tx - metrics.width / 2 - padX;
+          const ry = ty - fpx / 2 - padY;
+          ctx.beginPath();
+          ctx.roundRect(rx, ry, metrics.width + padX * 2, fpx + padY * 2, 10);
+          ctx.fill();
+        } else {
+          ctx.lineWidth = Math.max(3, Math.round(fpx * 0.14));
+          ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+          ctx.strokeText(ov.text, tx, ty);
+        }
+        ctx.fillStyle = ov.color;
+        ctx.fillText(ov.text, tx, ty);
+      }
+
+      ctx.restore();
+    },
+    [originalTrack, aspectPreset, zoomPct, panX, panY, watermark, videoFilter, textOverlays]
+  );
+
+  // Sync video element seek when scrubbing while paused
+  useEffect(() => {
+    const vid = previewVideoRef.current;
+    if (!originalTrack?.isVideo || !vid || isPlaying) {
+      drawMonitorFrame(playheadSec);
+      return;
+    }
+    if (Math.abs(vid.currentTime - playheadSec) > 0.08) {
+      try {
+        vid.currentTime = Math.max(0, Math.min(originalTrack.durationSec, playheadSec));
+      } catch {}
+    }
+    drawMonitorFrame(playheadSec);
+  }, [playheadSec, originalTrack, isPlaying, drawMonitorFrame]);
+
+  // Redraw monitor whenever visual FX change
+  useEffect(() => {
+    drawMonitorFrame(playheadSec);
+  }, [aspectPreset, zoomPct, panX, panY, watermark, videoFilter, textOverlays, playheadSec, drawMonitorFrame]);
+
+  const startPlaybackFrom = useCallback(
+    (offsetSec: number, durLimitSec = 120, overrideMonitor?: MonitorMode) => {
+      if (!originalTrack) return;
+      stopTransport();
+      const ctx = ensureAudioCtx();
+      const clampedStart = Math.max(0, Math.min(totalDur - 0.1, offsetSec));
+      const mode = overrideMonitor ?? monitorMode;
+      const mixBuf = buildLiveMixBuffer(
+        ctx,
+        originalTrack,
+        dubClips,
+        missingGaps,
+        songZones,
+        clampedStart,
+        durLimitSec,
+        mode,
+        options,
+        origMuted ? 0 : origVol,
+        dubMuted ? 0 : dubVol
+      );
+      const src = ctx.createBufferSource();
+      src.buffer = mixBuf;
+      src.connect(ctx.destination);
+      sourceNodeRef.current = src;
+
+      const vid = previewVideoRef.current;
+      if (vid && originalTrack.isVideo) {
+        try {
+          vid.muted = true;
+          vid.currentTime = clampedStart;
+          void vid.play().catch(() => {});
+        } catch {}
+      }
+
+      playStartWallRef.current = performance.now();
+      playStartOffsetRef.current = clampedStart;
+      src.onended = () => {
+        if (sourceNodeRef.current === src) {
+          stopTransport();
+        }
+      };
+      src.start();
+      setIsPlaying(true);
+
+      const tick = () => {
+        const elapsed = (performance.now() - playStartWallRef.current) / 1000;
+        const nextT = Math.min(totalDur, playStartOffsetRef.current + elapsed);
+        setPlayheadSec(nextT);
+        drawMonitorFrame(nextT);
+        if (nextT >= totalDur || !sourceNodeRef.current) {
+          stopTransport();
+          return;
+        }
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [originalTrack, dubClips, missingGaps, songZones, monitorMode, options, origMuted, origVol, dubMuted, dubVol, totalDur, stopTransport, ensureAudioCtx, drawMonitorFrame]
+  );
+
+  // Upload Original Episode
+  const handleUploadOriginal = async (file?: File) => {
+    if (!file) return;
+    stopTransport();
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const objUrl = URL.createObjectURL(file);
+      mediaObjectUrlsRef.current.add(objUrl);
+      const decoded = await decodeMediaToAudioBuffer(file, (st, pct) => {
+        setProgressStage(st);
+        setProgressPct(pct);
+      });
+      setOriginalTrack({
+        id: `orig-${Date.now()}`,
+        name: file.name,
+        file,
+        objectUrl: objUrl,
+        isVideo: isVideoFile(file),
+        ...decoded,
+      });
+      setPlayheadSec(0);
+      setMissingGaps([]);
+      setSongZones([]);
+      showToast(`Loaded Original: ${file.name} (${formatTimestamp(decoded.durationSec, false)})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load original media.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Upload Multi-Part Dubbed Clips (natural-sorted by trailing part number!)
+  const handleAddDubClips = async (fileList?: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    stopTransport();
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const sortedFiles = sortFilesByTrailingPartNumber(Array.from(fileList));
+      const newClips: DubPartClip[] = [];
+      let cursor = dubClips.reduce((mx, c) => Math.max(mx, c.alignedStartSec + getClipEffectiveDuration(c)), 0);
+
+      for (let i = 0; i < sortedFiles.length; i++) {
+        const f = sortedFiles[i];
+        const objUrl = URL.createObjectURL(f);
+        mediaObjectUrlsRef.current.add(objUrl);
+        const decoded = await decodeMediaToAudioBuffer(f, (st, pct) => {
+          const base = Math.round((i / sortedFiles.length) * 100);
+          setProgressStage(`[${i + 1}/${sortedFiles.length}] ${st}`);
+          setProgressPct(Math.min(99, base + Math.round(pct / sortedFiles.length)));
+        });
+        newClips.push({
+          id: `clip-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+          name: f.name,
+          order: dubClips.length + i,
+          file: f,
+          objectUrl: objUrl,
+          isVideo: isVideoFile(f),
+          ...decoded,
+          alignedStartSec: Number(cursor.toFixed(2)),
+          offsetMs: Math.round(cursor * 1000),
+          trimStartSec: 0,
+          trimEndSec: decoded.durationSec,
+          matchConfidence: 0,
+          isSequentialFallback: true,
+          syncLabel: 'Pending Auto-Sync',
+          speed: 1.0,
+          pitchSemitones: 0,
+          gain: 1.0,
+          fadeInSec: 0,
+          fadeOutSec: 0,
+        });
+        cursor += decoded.durationSec;
+      }
+
+      setDubClips((prev) => [...prev, ...newClips]);
+      if (!selectedClipId && newClips[0]) setSelectedClipId(newClips[0].id);
+      showToast(`Added ${newClips.length} clip(s) (natural-sorted). Tap Visual Frame Auto-Sync!`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to decode dubbed clips.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Visual Frame Auto-Sync + Missing Dialogue Scan
+  const handleAutoSyncAndAnalyze = async () => {
+    if (!originalTrack || dubClips.length === 0) {
+      setErrorMsg('Upload both the Original Episode and at least 1 Fan-Dub clip first.');
+      return;
+    }
+    stopTransport();
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const introSec = parseTimestampToSeconds(introCutInput);
+      const runOpts: VoiceStudioAnalysisOptions = { ...options, introCutSec: introSec };
+      setOptions(runOpts);
+
+      const useVisual = Boolean(originalTrack.isVideo && originalTrack.objectUrl && dubClips.every((c) => c.isVideo && c.objectUrl));
+      let aligned: DubPartClip[];
+      if (useVisual) {
+        aligned = await visualAutoAlignVideoClipsToOriginal(originalTrack, dubClips, (st, pct) => {
+          setProgressStage(st);
+          setProgressPct(Math.round(pct * 0.72));
+        });
+      } else {
+        aligned = await autoAlignDubClipsToOriginal(
+          originalTrack.analysisMono,
+          originalTrack.analysisRate,
+          dubClips,
+          runOpts.introCutSec,
+          (st, pct) => {
+            setProgressStage(st);
+            setProgressPct(Math.round(pct * 0.72));
+          }
+        );
+      }
+
+      // Optional crackle repair ONLY if user explicitly checked it (OFF by default)
+      if (runOpts.enableCrackleRepair) {
+        for (let i = 0; i < aligned.length; i++) {
+          const c = aligned[i];
+          const repairedChs: Float32Array[] = [];
+          let totalClipCount = 0;
+          for (let ch = 0; ch < c.channels; ch++) {
+            const rep = await applyGentleDeClipper(c.buffer.getChannelData(ch), c.sampleRate);
+            repairedChs.push(rep.cleaned);
+            totalClipCount += rep.clipCount;
+          }
+          aligned[i] = { ...c, repairedChannels: repairedChs, repairedCount: totalClipCount, clipCount: totalClipCount };
+        }
+      }
+
+      setDubClips(aligned);
+      if (aligned[0]) setSelectedClipId(aligned[0].id);
+
+      setProgressStage('Scanning missing dialogues...');
+      setProgressPct(80);
+      const stitchedMono = buildStitchedDubAnalysisMono(
+        originalTrack.analysisMono.length,
+        originalTrack.analysisRate,
+        aligned,
+        runOpts.crossfadeMs
+      );
+      const gaps = await detectMissingDialogues(
+        originalTrack.analysisMono,
+        stitchedMono,
+        originalTrack.analysisRate,
+        {
+          silenceFloorDb: runOpts.silenceFloorDb,
+          offsetToleranceMs: runOpts.offsetToleranceMs,
+          minGapSec: runOpts.minGapSec,
+          alignedClips: aligned,
+        }
+      );
+      setMissingGaps(gaps);
+
+      setProgressStage('Checking OST / song zones...');
+      setProgressPct(92);
+      const songs = await detectOriginalSongZones(
+        originalTrack.analysisMono,
+        originalTrack.analysisRate,
+        {
+          defaultSongMode: runOpts.defaultSongMode,
+          minSongSec: runOpts.minSongSec,
+        }
+      );
+      setSongZones(songs.map((s) => ({ ...s, enabled: runOpts.keepOriginalSongs })));
+
+      showToast(
+        `${useVisual ? 'Visual Frame Sync ✓' : 'Audio Envelope Sync ✓'} · ${aligned.length} clip(s) ordered · ${gaps.length} missing dialogue(s) found`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Auto-sync failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Timeline drawing
+  useEffect(() => {
+    const canvas = timelineCanvasRef.current;
+    if (!canvas || studioMode !== 'editor') return;
+    const widthPx = Math.max(820, Math.round(980 * timelineZoom));
+    const heightPx = 224;
+    if (canvas.width !== widthPx || canvas.height !== heightPx) {
+      canvas.width = widthPx;
+      canvas.height = heightPx;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.fillStyle = '#0a0d14';
+    ctx.fillRect(0, 0, widthPx, heightPx);
+
+    // Ruler (0..26)
+    ctx.fillStyle = '#111521';
+    ctx.fillRect(0, 0, widthPx, 26);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(0, 26);
+    ctx.lineTo(widthPx, 26);
+    ctx.stroke();
+
+    const stepSec = Math.max(10, Math.round(totalDur / (12 * timelineZoom) / 10) * 10);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 10px ui-monospace, monospace';
+    for (let t = 0; t <= totalDur; t += stepSec) {
+      const x = (t / totalDur) * widthPx;
+      ctx.fillRect(x, 18, 1, 8);
+      ctx.fillText(formatTimestamp(t, false), x + 3, 14);
+    }
+
+    // Lane backgrounds
+    const lanes = [
+      { y: 28, h: 46, bg: 'rgba(56,189,248,0.06)' }, // T1 Video & Orig
+      { y: 78, h: 52, bg: 'rgba(244,63,94,0.06)' }, // T2 Fan-Dub
+      { y: 134, h: 40, bg: 'rgba(245,158,11,0.06)' }, // T3 Patches
+      { y: 178, h: 38, bg: 'rgba(168,85,247,0.06)' }, // T4 Text
+    ];
+    lanes.forEach((l) => {
+      ctx.fillStyle = l.bg;
+      ctx.fillRect(0, l.y, widthPx, l.h);
+    });
+
+    // T1 Waveform
+    if (originalTrack) {
+      const endX = (originalTrack.durationSec / totalDur) * widthPx;
+      ctx.fillStyle = 'rgba(14,165,233,0.22)';
+      ctx.fillRect(0, 30, endX, 42);
+      ctx.fillStyle = '#38bdf8';
+      const peaks = originalTrack.peaks;
+      const barW = Math.max(1, endX / peaks.length);
+      for (let i = 0; i < peaks.length; i += Math.max(1, Math.floor(peaks.length / (endX / 2)))) {
+        const h = Math.max(2, peaks[i] * 34);
+        ctx.fillRect(i * barW, 51 - h / 2, 1.5, h);
+      }
+    }
+
+    // T2 Fan-Dub Clips
+    dubClips.forEach((c) => {
+      const effDur = getClipEffectiveDuration(c);
+      const x = (c.alignedStartSec / totalDur) * widthPx;
+      const w = Math.max(14, (effDur / totalDur) * widthPx);
+      const isSel = c.id === selectedClipId;
+      ctx.fillStyle = isSel ? 'rgba(244,63,94,0.55)' : 'rgba(225,29,72,0.34)';
+      ctx.strokeStyle = isSel ? '#fde047' : '#fb7185';
+      ctx.lineWidth = isSel ? 2 : 1;
+      ctx.beginPath();
+      ctx.roundRect(x, 82, w, 44, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 4, 84, Math.max(0, w - 8), 40);
+      ctx.clip();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.fillText(c.name, x + 6, 98);
+      ctx.fillStyle = '#fecdd3';
+      ctx.font = '500 9.5px ui-monospace, monospace';
+      ctx.fillText(`${formatTimestamp(c.alignedStartSec, false)} · ${c.syncLabel || ''}`, x + 6, 114);
+      ctx.restore();
+    });
+
+    // T3 Patches
+    patchBlocks.forEach((b) => {
+      const x = (b.startSec / totalDur) * widthPx;
+      const w = Math.max(4, ((b.endSec - b.startSec) / totalDur) * widthPx);
+      ctx.fillStyle = 'rgba(245,158,11,0.45)';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1;
+      ctx.fillRect(x, 140, w, 28);
+      ctx.strokeRect(x, 140, w, 28);
+    });
+
+    // T4 Text Overlays
+    textOverlays.forEach((ov) => {
+      const x = (ov.startSec / totalDur) * widthPx;
+      const w = Math.max(12, ((ov.endSec - ov.startSec) / totalDur) * widthPx);
+      ctx.fillStyle = 'rgba(168,85,247,0.5)';
+      ctx.strokeStyle = '#d8b4fe';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(x, 184, w, 26, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.fillText(ov.text.slice(0, 18), x + 5, 200);
+    });
+
+    // Playhead
+    const px = (playheadSec / totalDur) * widthPx;
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, heightPx);
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(px - 6, 0);
+    ctx.lineTo(px + 6, 0);
+    ctx.lineTo(px, 10);
+    ctx.closePath();
+    ctx.fill();
+  }, [studioMode, originalTrack, dubClips, selectedClipId, patchBlocks, textOverlays, totalDur, timelineZoom, playheadSec]);
+
+  const handleTimelinePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = timelineCanvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const clickedSec = Math.max(0, Math.min(totalDur, (x / Math.max(1, rect.width)) * totalDur));
+
+    if (y >= 78 && y <= 130 && dubClips.length > 0) {
+      const hit = dubClips.find((c) => clickedSec >= c.alignedStartSec && clickedSec <= c.alignedStartSec + getClipEffectiveDuration(c));
+      if (hit) {
+        setSelectedClipId(hit.id);
+        dragRef.current = {
+          clipId: hit.id,
+          startClientX: e.clientX,
+          origStartSec: hit.alignedStartSec,
+          maxStartSec: Math.max(0, totalDur - getClipEffectiveDuration(hit)),
+          plotWidthPx: rect.width,
+          timelineDur: totalDur,
+        };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+    setPlayheadSec(clickedSec);
+    if (isPlaying) startPlaybackFrom(clickedSec);
+  };
+
+  const handleTimelinePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const deltaPx = e.clientX - drag.startClientX;
+    const deltaSec = (deltaPx / Math.max(1, drag.plotWidthPx)) * drag.timelineDur;
+    const nextStart = Math.max(0, Math.min(drag.maxStartSec, Number((drag.origStartSec + deltaSec).toFixed(2))));
+    setDubClips((prev) =>
+      prev.map((c) => (c.id === drag.clipId ? { ...c, alignedStartSec: nextStart, manualLocked: true, syncLabel: `Dragged @ ${formatTimestamp(nextStart, false)}` } : c))
+    );
+  };
+
+  const handleTimelinePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current) {
+      try {
+        timelineCanvasRef.current?.releasePointerCapture(e.pointerId);
+      } catch {}
+      dragRef.current = null;
+    }
+  };
+
+  const handleSplitSelected = () => {
+    const target = selectedClip || dubClips.find((c) => playheadSec >= c.alignedStartSec && playheadSec <= c.alignedStartSec + getClipEffectiveDuration(c));
+    if (!target) {
+      setErrorMsg('Place the playhead inside a dubbed clip to split it.');
+      return;
+    }
+    const next = splitClipAtTime(dubClips, target.id, playheadSec);
+    if (next.length === dubClips.length) {
+      setErrorMsg('Move the playhead inside the clip (away from the edges) to split.');
+      return;
+    }
+    setDubClips(next);
+    showToast(`Split clip at ${formatTimestamp(playheadSec, true)}`);
+  };
+
+  const handleAutoJoinClips = () => {
+    if (dubClips.length < 2) return;
+    const sorted = [...dubClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
+    let cursor = sorted[0].alignedStartSec;
+    const joined = sorted.map((c, idx) => {
+      const next = { ...c, order: idx, alignedStartSec: Number(cursor.toFixed(2)), manualLocked: true, syncLabel: 'Auto-Joined' };
+      cursor += getClipEffectiveDuration(c);
+      return next;
+    });
+    setDubClips(joined);
+    showToast('Joined all dubbed clips seamlessly end-to-end.');
+  };
+
+  // Export Master Audio (.M4A / .WAV)
+  const handleExportAudio = async () => {
+    if (!originalTrack || dubClips.length === 0) return;
+    stopTransport();
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await renderMasterEpisodeCompressed(
+        originalTrack,
+        dubClips,
+        missingGaps,
+        songZones,
+        options,
+        { bitrateKbps: exportBitrate, format: exportFormat, origGain: origMuted ? 0 : origVol, dubGain: dubMuted ? 0 : dubVol },
+        (st, pct) => {
+          setProgressStage(st);
+          setProgressPct(pct);
+        }
+      );
+      if (masterOutUrlRef.current) URL.revokeObjectURL(masterOutUrlRef.current);
+      masterOutUrlRef.current = res.url;
+      const baseName = originalTrack.name.replace(/\.[^.]+$/, '');
+      setMasterOut({ url: res.url, ext: res.ext, sizeMB: res.sizeMB, name: `${baseName}_MASTER_DUB.${res.ext}` });
+      showToast(`Master Audio ready! (${res.sizeMB} MB .${res.ext.toUpperCase()})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Audio export failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Export Composited Video (.WebM/.MP4) baking in Crop, Watermark Blur, Filters, Text & Master Audio
+  const handleExportVideo = async () => {
+    if (!originalTrack || !originalTrack.isVideo || !originalTrack.objectUrl) {
+      setErrorMsg('Upload a video Original Episode to export video.');
+      return;
+    }
+    const canvas = previewCanvasRef.current;
+    if (!canvas || typeof MediaRecorder === 'undefined') {
+      setErrorMsg('Video export is not supported in this browser.');
+      return;
+    }
+    stopTransport();
+    exportAbortRef.current = false;
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const vid = previewVideoRef.current!;
+      vid.muted = true;
+      vid.currentTime = 0;
+      await new Promise<void>((r) => {
+        const onSeek = () => {
+          vid.removeEventListener('seeked', onSeek);
+          r();
+        };
+        vid.addEventListener('seeked', onSeek);
+        window.setTimeout(onSeek, 1200);
+      });
+
+      const ctx = ensureAudioCtx();
+      const dest = ctx.createMediaStreamDestination();
+      const exportDur = Math.min(originalTrack.durationSec, 3600);
+      const mixBuf = buildLiveMixBuffer(
+        ctx,
+        originalTrack,
+        dubClips,
+        missingGaps,
+        songZones,
+        0,
+        exportDur,
+        'master',
+        options,
+        origMuted ? 0 : origVol,
+        dubMuted ? 0 : dubVol
+      );
+      const audioSrc = ctx.createBufferSource();
+      audioSrc.buffer = mixBuf;
+      audioSrc.connect(dest);
+
+      const canvasStream = canvas.captureStream(30);
+      dest.stream.getAudioTracks().forEach((t) => canvasStream.addTrack(t));
+
+      const mimeCandidates = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/mp4', 'video/webm'];
+      const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = new MediaRecorder(canvasStream, {
+        ...(mimeType ? { mimeType } : {}),
+        videoBitsPerSecond: 2_800_000,
+        audioBitsPerSecond: exportBitrate * 1000,
+      });
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const donePromise = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
+      });
+
+      recorder.start(250);
+      audioSrc.start();
+      void vid.play().catch(() => {});
+
+      const drawLoop = () => {
+        if (exportAbortRef.current || vid.ended || vid.currentTime >= exportDur - 0.05) {
+          try {
+            vid.pause();
+            audioSrc.stop();
+            recorder.stop();
+          } catch {}
+          return;
+        }
+        drawMonitorFrame(vid.currentTime);
+        const pct = Math.min(99, Math.round((vid.currentTime / Math.max(1, exportDur)) * 100));
+        setProgressStage(`Exporting Video (${formatTimestamp(vid.currentTime, false)} / ${formatTimestamp(exportDur, false)})`);
+        setProgressPct(pct);
+        requestAnimationFrame(drawLoop);
+      };
+      requestAnimationFrame(drawLoop);
+
+      const outBlob = await donePromise;
+      const outUrl = URL.createObjectURL(outBlob);
+      if (videoOutUrlRef.current) URL.revokeObjectURL(videoOutUrlRef.current);
+      videoOutUrlRef.current = outUrl;
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      const sizeMB = Number((outBlob.size / (1024 * 1024)).toFixed(1));
+      setVideoOut({
+        url: outUrl,
+        ext,
+        sizeMB,
+        name: `${originalTrack.name.replace(/\.[^.]+$/, '')}_MASTER_EDIT.${ext}`,
+      });
+      setProgressPct(100);
+      showToast(`Video Export ready! (${sizeMB} MB .${ext.toUpperCase()})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Video export failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Standalone Compressor
+  const handleRunCompressor = async () => {
+    if (!compFile) return;
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await compressAnyAudioFileToM4a(compFile, compBitrate, (st, pct) => {
+        setProgressStage(st);
+        setProgressPct(pct);
+      });
+      if (compOutUrlRef.current) URL.revokeObjectURL(compOutUrlRef.current);
+      compOutUrlRef.current = res.url;
+      setCompOut({
+        url: res.url,
+        ext: res.ext,
+        origSizeMB: res.origSizeMB,
+        sizeMB: res.sizeMB,
+        name: `${compFile.name.replace(/\.[^.]+$/, '')}_${compBitrate}k.${res.ext}`,
+      });
+      showToast(`Compressed ${res.origSizeMB} MB → ${res.sizeMB} MB (.${res.ext.toUpperCase()})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Compression failed.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 w-screen h-[100dvh] z-[100050] bg-[#090a10] text-white flex flex-col overflow-hidden">
-      {/* 1. TOP STUDIO TOOLBAR */}
-      <header className="shrink-0 h-14 px-3 sm:px-5 bg-[#0e1019] border-b border-white/10 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#ff1e56] to-[#e50914] text-xs font-black shrink-0 shadow-[0_0_16px_rgba(255,30,86,0.45)]">
-            <span>🎙️ Voice Studio</span>
-            <span className="px-1 py-0.2 rounded bg-black/30 text-[9px] uppercase">PRO</span>
-          </div>
+    <div
+      className="fixed inset-0 w-screen h-[100dvh] z-[100050] bg-[#07080d] text-zinc-100 flex flex-col overflow-hidden"
+      role="dialog"
+      aria-label="Voice Studio PRO Video and Audio Editor"
+    >
+      {/* Hidden backing video element for live canvas compositing */}
+      {originalTrack?.isVideo && originalTrack.objectUrl && (
+        <video
+          ref={previewVideoRef}
+          src={originalTrack.objectUrl}
+          playsInline
+          muted
+          preload="auto"
+          className="hidden"
+          onLoadedData={() => drawMonitorFrame(playheadSec)}
+        />
+      )}
 
-          <nav className="flex items-center gap-1 bg-black/45 border border-white/10 rounded-lg p-0.5 text-[11px] font-black overflow-x-auto no-scrollbar">
+      {/* 1. TOP STUDIO HEADER */}
+      <header className="shrink-0 h-13 px-3 sm:px-4 bg-[#0d1018] border-b border-white/10 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-xs font-bold tracking-tight whitespace-nowrap shrink-0">
+            Voice Studio PRO
+          </div>
+          <nav className="flex items-center gap-1 bg-black/50 p-0.5 rounded-lg border border-white/10">
             <button
               type="button"
               onClick={() => setStudioMode('editor')}
-              className={`px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer transition-all ${
-                studioMode === 'editor' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                studioMode === 'editor' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              🎚️ Episode Dub Editor
+              Video & Dub Editor
             </button>
             <button
               type="button"
@@ -930,36 +1125,48 @@ const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
                 stopTransport();
                 setStudioMode('compressor');
               }}
-              className={`px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer transition-all ${
-                studioMode === 'compressor' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                studioMode === 'compressor' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              📦 Audio Compressor
+              Audio Compressor
             </button>
           </nav>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {studioMode === 'editor' && (
-            <button
-              type="button"
-              disabled={isBusy || !originalTrack || dubClips.length === 0}
-              onClick={() => void handleExportMaster()}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#ff1e56] to-amber-500 hover:brightness-110 text-white text-xs font-black cursor-pointer disabled:opacity-40"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export Master (.{exportFormat.toUpperCase()})</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={isBusy || !originalTrack || dubClips.length === 0}
+                onClick={() => void handleExportAudio()}
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-white/15 text-[11px] font-semibold text-white cursor-pointer disabled:opacity-40 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Audio (.{exportFormat.toUpperCase()})</span>
+              </button>
+              <button
+                type="button"
+                disabled={isBusy || !originalTrack?.isVideo}
+                onClick={() => void handleExportVideo()}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-[11px] font-semibold text-white cursor-pointer disabled:opacity-40 whitespace-nowrap"
+              >
+                <Film className="w-3.5 h-3.5" />
+                <span>Export Video</span>
+              </button>
+            </>
           )}
           {onClose && (
             <button
               type="button"
               onClick={() => {
+                exportAbortRef.current = true;
                 stopTransport();
                 onClose();
               }}
-              className="p-2 rounded-lg bg-white/10 hover:bg-[#e50914] text-white cursor-pointer transition-colors"
-              aria-label="Close Voice Studio"
+              aria-label="Close Voice Studio PRO"
+              className="p-1.5 rounded-md bg-white/10 hover:bg-rose-600 text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -967,798 +1174,843 @@ const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ onClose }) => {
         </div>
       </header>
 
-      {/* Progress / Toast / Error Ribbon */}
-      {(isBusy || errorMsg || toastMsg) && (
-        <div className="shrink-0 px-3 sm:px-5 py-1.5 bg-[#121420] border-b border-white/10 space-y-1">
-          {errorMsg && (
-            <div className="flex items-center gap-2 text-[11px] font-bold text-red-300">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate flex-1">{errorMsg}</span>
-              <button type="button" onClick={() => setErrorMsg(null)} className="text-zinc-400 hover:text-white cursor-pointer">
-                ✕
-              </button>
-            </div>
-          )}
-          {toastMsg && !errorMsg && (
-            <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-300">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{toastMsg}</span>
-            </div>
-          )}
-          {isBusy && (
-            <div className="flex items-center gap-3">
-              <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
-              <span className="text-[11px] font-bold text-cyan-200 truncate">{progressStage}</span>
-              <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden max-w-xs">
-                <div
-                  className="h-full bg-gradient-to-r from-cyan-400 via-[#ff1e56] to-amber-400 transition-all duration-150"
-                  style={{ width: `${Math.max(4, progressPct)}%` }}
-                />
-              </div>
-              <span className="text-[11px] font-black tabular-nums">{progressPct}%</span>
-            </div>
-          )}
+      {/* Progress / Error / Status Bar */}
+      {(isBusy || errorMsg || toastMsg || masterOut || videoOut) && (
+        <div className="shrink-0 px-3 sm:px-4 py-1.5 bg-[#111521] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {isBusy && (
+              <>
+                <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
+                <span className="text-cyan-200 font-medium truncate">{progressStage}</span>
+                <div className="w-36 h-1.5 rounded-full bg-white/10 overflow-hidden shrink-0">
+                  <div className="h-full bg-cyan-400 transition-all" style={{ width: `${Math.max(4, progressPct)}%` }} />
+                </div>
+                <span className="tabular-nums font-bold">{progressPct}%</span>
+              </>
+            )}
+            {!isBusy && errorMsg && (
+              <span className="text-red-300 font-medium flex items-center gap-1.5 truncate">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                {errorMsg}
+              </span>
+            )}
+            {!isBusy && !errorMsg && toastMsg && (
+              <span className="text-emerald-300 font-medium flex items-center gap-1.5 truncate">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                {toastMsg}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {masterOut && (
+              <a
+                href={masterOut.url}
+                download={masterOut.name}
+                className="px-2.5 py-1 rounded bg-emerald-600/30 border border-emerald-400/40 text-emerald-200 font-semibold hover:bg-emerald-600/50"
+              >
+                Download {masterOut.ext.toUpperCase()} ({masterOut.sizeMB} MB)
+              </a>
+            )}
+            {videoOut && (
+              <a
+                href={videoOut.url}
+                download={videoOut.name}
+                className="px-2.5 py-1 rounded bg-rose-600/30 border border-rose-400/40 text-rose-200 font-semibold hover:bg-rose-600/50"
+              >
+                Download {videoOut.ext.toUpperCase()} ({videoOut.sizeMB} MB)
+              </a>
+            )}
+          </div>
         </div>
       )}
 
-      {/* ====================================================================
-          MODE 1: FULL-SCREEN PRO EPISODE DUB EDITOR
-         ==================================================================== */}
       {studioMode === 'editor' ? (
-        <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
-          {/* 2. COMPACT MEDIA IMPORT + INTRO CUT CONTROL BAR */}
-          <div className="shrink-0 p-3 bg-[#0c0e16] border-b border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
-            {/* Left: Original Episode */}
-            <div className="lg:col-span-3 space-y-1.5">
-              <input
-                ref={origInputRef}
-                type="file"
-                accept="video/*,audio/*,.mkv,.mp4,.mp3,.wav,.m4a,.aac,.ogg"
-                className="hidden"
-                onChange={(e) => {
-                  void handleUploadOriginal(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => origInputRef.current?.click()}
-                className="w-full p-2.5 rounded-xl bg-cyan-500/[0.08] hover:bg-cyan-500/[0.14] border border-dashed border-cyan-400/45 text-left flex items-center gap-2.5 cursor-pointer disabled:opacity-50"
-              >
-                <Upload className="w-4 h-4 text-cyan-300 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-[11px] font-black text-cyan-200 truncate">
-                    {originalTrack ? originalTrack.name : '1. Upload Original Episode'}
-                  </p>
-                  <p className="text-[10px] text-zinc-400 tabular-nums">
-                    {originalTrack
-                      ? `${formatTimestamp(originalTrack.durationSec, false)} · ${(originalTrack.sampleRate / 1000).toFixed(1)} kHz`
-                      : 'MP4, MKV, MP3, WAV, M4A'}
-                  </p>
-                </div>
-              </button>
-
-              {/* Intro Cut + Auto-Sync */}
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={introCutInput}
-                  onChange={(e) => setIntroCutInput(e.target.value)}
-                  placeholder="Intro Cut (MM:SS)"
-                  className="w-28 px-2 py-1.5 rounded-lg bg-black/60 border border-white/15 text-[11px] font-bold text-white tabular-nums outline-none focus:border-cyan-400"
-                  title="Optional: type e.g. 01:30 if you trimmed the opening intro before dubbing"
-                />
-                <button
-                  type="button"
-                  disabled={isBusy || !originalTrack || dubClips.length === 0}
-                  onClick={() => void handleAutoSyncAndScan()}
-                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#ff1e56] to-amber-500 hover:brightness-110 text-white text-[11px] font-black cursor-pointer disabled:opacity-40 whitespace-nowrap"
-                >
-                  ⚡ Auto-Sync &amp; Scan
-                </button>
-              </div>
-            </div>
-
-            {/* Right: Multi-Part Fan-Dub Clips */}
-            <div className="lg:col-span-9 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-black text-rose-300">
-                  2. Fan-Dubbed Part Clips ({dubClips.length}) — Drag on timeline OR edit Start (MM:SS)
-                </span>
-                <input
-                  ref={dubInputRef}
-                  type="file"
-                  multiple
-                  accept="video/*,audio/*,.mkv,.mp4,.mp3,.wav,.m4a,.aac,.ogg"
-                  className="hidden"
-                  onChange={(e) => {
-                    void handleAddDubClips(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => dubInputRef.current?.click()}
-                  className="px-2.5 py-1 rounded-lg bg-[#ff1e56] hover:bg-[#e50914] text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Add Part Clip</span>
-                </button>
-              </div>
-
-              {dubClips.length === 0 ? (
-                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-dashed border-rose-400/30 text-[11px] text-zinc-400 text-center">
-                  Drop Part 1 (30m), Part 2 (30m), Part 3 (7m)... — Math-locked sync never overflows the episode.
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
-                  {dubClips.map((c, idx) => (
-                    <div
-                      key={c.id}
-                      className={`px-2 py-1.5 rounded-lg bg-black/50 border flex items-center gap-1.5 text-[10.5px] ${
-                        c.isSequentialFallback ? 'border-amber-400/50' : 'border-rose-400/35'
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {/* 2. UPPER SPLIT WORKSPACE */}
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+            {/* LEFT PANEL: Media Bin & Inspector */}
+            <aside className="lg:col-span-5 xl:col-span-4 min-h-0 flex flex-col border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0b0e16]">
+              {/* Inspector Tabs */}
+              <div className="shrink-0 flex items-center gap-0.5 p-1.5 bg-[#090c13] border-b border-white/10 overflow-x-auto no-scrollbar">
+                {([
+                  { id: 'media', label: 'Media', icon: FolderOpen },
+                  { id: 'crop', label: 'Crop', icon: Crop },
+                  { id: 'filters', label: 'Filters', icon: Palette },
+                  { id: 'text', label: 'Text', icon: Type },
+                  { id: 'audio', label: 'Audio FX', icon: SlidersHorizontal },
+                ] as const).map((t) => {
+                  const Icon = t.icon;
+                  const active = inspectorTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setInspectorTab(t.id)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                        active ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      <span className="font-black text-rose-300 shrink-0">P{idx + 1}</span>
-                      <span className="truncate max-w-[100px] text-zinc-200 font-semibold" title={c.name}>
-                        {c.name}
-                      </span>
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Inspector Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3 text-xs">
+                {inspectorTab === 'media' && (
+                  <>
+                    <input
+                      ref={origInputRef}
+                      type="file"
+                      accept="video/*,audio/*,.mkv,.mp4,.mov,.webm,.mp3,.wav,.m4a"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadOriginal(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                    <input
+                      ref={clipsInputRef}
+                      type="file"
+                      multiple
+                      accept="video/*,audio/*,.mkv,.mp4,.mov,.webm,.mp3,.wav,.m4a"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleAddDubClips(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => origInputRef.current?.click()}
+                      className="w-full p-2.5 rounded-lg border border-dashed border-sky-400/45 bg-sky-500/[0.08] hover:bg-sky-500/[0.14] flex items-center gap-2.5 text-left cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload className="w-4 h-4 text-sky-300 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sky-200 truncate">
+                          {originalTrack ? originalTrack.name : 'Upload Full Original Episode'}
+                        </div>
+                        <div className="text-[10px] text-zinc-400 tabular-nums">
+                          {originalTrack
+                            ? `${formatTimestamp(originalTrack.durationSec, false)} · ${originalTrack.isVideo ? 'Video + Audio' : 'Audio Only'}`
+                            : 'MP4, MKV, MOV, WebM, MP3, WAV, M4A'}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => clipsInputRef.current?.click()}
+                      className="w-full p-2.5 rounded-lg border border-dashed border-rose-400/45 bg-rose-500/[0.08] hover:bg-rose-500/[0.14] flex items-center gap-2.5 text-left cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="w-4 h-4 text-rose-300 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-rose-200">Add Fan-Dub Part Clips ({dubClips.length})</div>
+                        <div className="text-[10px] text-zinc-400">Multi-select allowed · auto natural-sorted by Part #</div>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-2">
                       <input
                         type="text"
-                        value={clipStartDrafts[c.id] ?? formatTimestamp(c.alignedStartSec, false)}
-                        onChange={(e) => setClipStartDrafts((m) => ({ ...m, [c.id]: e.target.value }))}
-                        onBlur={() => {
-                          const p = parseTimestampToSeconds(clipStartDrafts[c.id] || '');
-                          if (p !== null) applyManualClipStart(c.id, p);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            const p = parseTimestampToSeconds(clipStartDrafts[c.id] || '');
-                            if (p !== null) applyManualClipStart(c.id, p);
-                          }
-                        }}
-                        className="w-14 px-1 py-0.5 rounded bg-white/10 border border-white/15 text-center font-mono text-[10px] text-emerald-300 outline-none"
-                        title="Exact Start Timestamp (MM:SS)"
+                        value={introCutInput}
+                        onChange={(e) => setIntroCutInput(e.target.value)}
+                        placeholder="Intro Cut (MM:SS)"
+                        className="w-32 px-2.5 py-2 rounded-md bg-black/50 border border-white/15 text-[11px] tabular-nums outline-none focus:border-sky-400"
                       />
-                      <div className="flex items-center gap-0.5">
-                        {[-1, -0.1, 0.1, 1].map((d) => (
+                      <button
+                        type="button"
+                        disabled={isBusy || !originalTrack || dubClips.length === 0}
+                        onClick={() => void handleAutoSyncAndAnalyze()}
+                        className="flex-1 py-2 px-3 rounded-md bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        <span>Visual Frame Auto-Sync</span>
+                      </button>
+                    </div>
+
+                    {/* Clip List */}
+                    <div className="space-y-1.5 pt-1">
+                      <div className="text-[11px] font-semibold text-zinc-400">Synced Fan-Dub Clips</div>
+                      {dubClips.length === 0 ? (
+                        <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 text-zinc-500 text-[11px]">
+                          No dubbed clips added yet.
+                        </div>
+                      ) : (
+                        dubClips.map((c) => {
+                          const isSel = c.id === selectedClipId;
+                          return (
+                            <div
+                              key={c.id}
+                              onClick={() => setSelectedClipId(c.id)}
+                              className={`p-2 rounded-lg border flex items-center justify-between gap-2 cursor-pointer ${
+                                isSel ? 'bg-rose-500/15 border-rose-400/60' : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.06]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-zinc-100 truncate text-[11px]">{c.name}</div>
+                                <div className="text-[10px] text-zinc-400 tabular-nums">
+                                  @{formatTimestamp(c.alignedStartSec, false)} · {formatTimestamp(getClipEffectiveDuration(c), false)} · {c.syncLabel || 'Ready'}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDubClips((prev) => prev.filter((x) => x.id !== c.id));
+                                  if (selectedClipId === c.id) setSelectedClipId(null);
+                                }}
+                                aria-label={`Remove ${c.name}`}
+                                className="p-1 rounded hover:bg-red-600/40 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {/* Export settings inline */}
+                    <div className="pt-2 border-t border-white/10 space-y-2">
+                      <div className="text-[11px] font-semibold text-zinc-400">Export Quality</div>
+                      <div className="flex items-center gap-1.5">
+                        {([128, 160, 192, 256] as const).map((br) => (
                           <button
-                            key={d}
+                            key={br}
                             type="button"
-                            onClick={() => nudgeClip(c.id, d)}
-                            className="px-1 py-0.5 rounded bg-white/[0.08] hover:bg-white/20 text-[9px] font-bold cursor-pointer"
+                            onClick={() => setExportBitrate(br)}
+                            className={`flex-1 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                              exportBitrate === br ? 'bg-white text-black' : 'bg-white/10 text-zinc-300'
+                            }`}
                           >
-                            {d > 0 ? `+${d}` : d}
+                            {br}k
+                          </button>
+                        ))}
+                        <select
+                          value={exportFormat}
+                          onChange={(e) => setExportFormat(e.target.value as ExportFormat)}
+                          className="px-2 py-1 rounded bg-black/60 border border-white/15 text-[10px] font-bold"
+                        >
+                          <option value="m4a">.M4A</option>
+                          <option value="wav">.WAV</option>
+                        </select>
+                      </div>
+                      <div className="text-[10px] text-zinc-400 tabular-nums">
+                        Estimated audio size: ~{estimateCompressedSizeMB(originalTrack?.durationSec || 3600, exportBitrate)} MB
+                      </div>
+                      {masterOut && (
+                        <audio controls src={masterOut.url} className="w-full h-8" />
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {inspectorTab === 'crop' && (
+                  <div className="space-y-3">
+                    <div>
+                      <div className="text-[11px] font-semibold text-zinc-300 mb-1.5">Aspect Ratio</div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {(['original', '16:9', '9:16', '4:3', '1:1'] as const).map((ar) => (
+                          <button
+                            key={ar}
+                            type="button"
+                            onClick={() => setAspectPreset(ar)}
+                            className={`py-1.5 rounded text-[10px] font-bold uppercase cursor-pointer ${
+                              aspectPreset === ar ? 'bg-rose-600 text-white' : 'bg-white/10 text-zinc-300'
+                            }`}
+                          >
+                            {ar}
                           </button>
                         ))}
                       </div>
+                    </div>
+
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span>Zoom</span>
+                        <span className="tabular-nums text-zinc-400">{zoomPct}%</span>
+                      </div>
+                      <input type="range" min={100} max={200} value={zoomPct} onChange={(e) => setZoomPct(Number(e.target.value))} className="w-full accent-rose-500" />
+                    </label>
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span>Pan Horizontal</span>
+                        <span className="tabular-nums text-zinc-400">{panX}%</span>
+                      </div>
+                      <input type="range" min={-100} max={100} value={panX} onChange={(e) => setPanX(Number(e.target.value))} className="w-full accent-rose-500" />
+                    </label>
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span>Pan Vertical</span>
+                        <span className="tabular-nums text-zinc-400">{panY}%</span>
+                      </div>
+                      <input type="range" min={-100} max={100} value={panY} onChange={(e) => setPanY(Number(e.target.value))} className="w-full accent-rose-500" />
+                    </label>
+
+                    <div className="pt-2 border-t border-white/10 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-zinc-200">Top-Right Watermark Blur Box</span>
+                        <button
+                          type="button"
+                          onClick={() => setWatermark((w) => ({ ...w, enabled: !w.enabled }))}
+                          className={`px-2.5 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                            watermark.enabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-zinc-300'
+                          }`}
+                        >
+                          {watermark.enabled ? 'Active' : 'Enable'}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setWatermark((w) => ({ ...w, enabled: true, style: 'blur' }))}
+                          className={`py-1 rounded text-[10px] font-bold cursor-pointer ${
+                            watermark.style === 'blur' ? 'bg-white text-black' : 'bg-white/10 text-zinc-300'
+                          }`}
+                        >
+                          Soft Blur
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setWatermark((w) => ({ ...w, enabled: true, style: 'solid' }))}
+                          className={`py-1 rounded text-[10px] font-bold cursor-pointer ${
+                            watermark.style === 'solid' ? 'bg-white text-black' : 'bg-white/10 text-zinc-300'
+                          }`}
+                        >
+                          Dark Cover
+                        </button>
+                      </div>
+                      {([
+                        ['xPct', 'X Position', 0, 90],
+                        ['yPct', 'Y Position', 0, 90],
+                        ['wPct', 'Width', 5, 50],
+                        ['hPct', 'Height', 4, 30],
+                        ['blurPx', 'Blur Strength', 4, 28],
+                      ] as const).map(([key, label, min, max]) => (
+                        <label key={key} className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-zinc-400">
+                            <span>{label}</span>
+                            <span className="tabular-nums">{watermark[key]}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={min}
+                            max={max}
+                            value={watermark[key]}
+                            onChange={(e) => setWatermark((w) => ({ ...w, [key]: Number(e.target.value) }))}
+                            className="w-full accent-amber-400"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {inspectorTab === 'filters' && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(Object.keys(FILTER_PRESETS) as FilterPresetId[]).map((pid) => (
+                        <button
+                          key={pid}
+                          type="button"
+                          onClick={() => {
+                            const p = FILTER_PRESETS[pid];
+                            setVideoFilter({
+                              preset: pid,
+                              brightness: p.brightness,
+                              contrast: p.contrast,
+                              saturation: p.saturation,
+                              exposure: p.exposure,
+                              blur: 0,
+                            });
+                          }}
+                          className={`py-1.5 px-2 rounded text-[11px] font-semibold cursor-pointer ${
+                            videoFilter.preset === pid ? 'bg-rose-600 text-white' : 'bg-white/10 text-zinc-300 hover:bg-white/15'
+                          }`}
+                        >
+                          {FILTER_PRESETS[pid].label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {([
+                      ['brightness', 'Brightness', 50, 150, '%'],
+                      ['contrast', 'Contrast', 50, 150, '%'],
+                      ['saturation', 'Saturation', 0, 200, '%'],
+                      ['exposure', 'Exposure', -40, 40, ''],
+                      ['blur', 'Soft Blur', 0, 10, 'px'],
+                    ] as const).map(([key, label, min, max, unit]) => (
+                      <label key={key} className="block space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span>{label}</span>
+                          <span className="tabular-nums text-zinc-400">{videoFilter[key]}{unit}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={min}
+                          max={max}
+                          step={key === 'blur' ? 0.5 : 1}
+                          value={videoFilter[key]}
+                          onChange={(e) => setVideoFilter((f) => ({ ...f, [key]: Number(e.target.value) }))}
+                          className="w-full accent-sky-400"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {inspectorTab === 'text' && (
+                  <div className="space-y-3">
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={newTextDraft}
+                        onChange={(e) => setNewTextDraft(e.target.value)}
+                        placeholder="Overlay caption..."
+                        className="flex-1 px-2.5 py-1.5 rounded bg-black/50 border border-white/15 text-xs outline-none"
+                      />
                       <button
                         type="button"
-                        onClick={() =>
-                          setDubClips((prev) =>
-                            prev.map((x) => (x.id === c.id ? { ...x, manualLocked: !x.manualLocked } : x))
-                          )
-                        }
-                        className="p-0.5 text-zinc-400 hover:text-amber-300 cursor-pointer"
-                        title={c.manualLocked ? 'Locked' : 'Unlocked'}
+                        onClick={() => {
+                          if (!newTextDraft.trim()) return;
+                          setTextOverlays((prev) => [
+                            ...prev,
+                            {
+                              id: `txt-${Date.now()}`,
+                              text: newTextDraft.trim(),
+                              startSec: Number(playheadSec.toFixed(1)),
+                              endSec: Number(Math.min(totalDur, playheadSec + 6).toFixed(1)),
+                              xPct: 50,
+                              yPct: 84,
+                              fontSize: 38,
+                              color: '#ffffff',
+                              bgPill: true,
+                              bold: true,
+                            },
+                          ]);
+                        }}
+                        className="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold text-[11px] cursor-pointer"
                       >
-                        {c.manualLocked ? <Lock className="w-3 h-3 text-amber-300" /> : <Unlock className="w-3 h-3" />}
+                        + Add Text
                       </button>
-                      <button type="button" onClick={() => reorderClip(idx, -1)} disabled={idx === 0} className="p-0.5 text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer">
-                        <ArrowUp className="w-3 h-3" />
-                      </button>
-                      <button type="button" onClick={() => reorderClip(idx, 1)} disabled={idx === dubClips.length - 1} className="p-0.5 text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer">
-                        <ArrowDown className="w-3 h-3" />
-                      </button>
-                      <button type="button" onClick={() => setDubClips((prev) => prev.filter((x) => x.id !== c.id))} className="p-0.5 text-red-400 hover:text-red-300 cursor-pointer">
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                      {c.isSequentialFallback && (
-                        <span className="text-[9px] font-bold text-amber-300 whitespace-nowrap" title={c.syncLabel}>
-                          Seq
-                        </span>
+                    </div>
+
+                    {textOverlays.length === 0 ? (
+                      <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 text-zinc-500 text-[11px]">
+                        Add timed titles, watermarks, or captions previewed live on the video monitor.
+                      </div>
+                    ) : (
+                      textOverlays.map((ov) => (
+                        <div key={ov.id} className="p-2.5 rounded-lg bg-white/[0.04] border border-white/10 space-y-2">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={ov.text}
+                              onChange={(e) => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, text: e.target.value } : x)))}
+                              className="flex-1 px-2 py-1 rounded bg-black/50 border border-white/10 text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setTextOverlays((prev) => prev.filter((x) => x.id !== ov.id))}
+                              className="p-1 rounded hover:bg-red-600/40 text-zinc-400 hover:text-white cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                            <label className="space-y-0.5">
+                              <span className="text-zinc-400">Start (s)</span>
+                              <input
+                                type="number"
+                                step={0.5}
+                                value={ov.startSec}
+                                onChange={(e) => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, startSec: Math.max(0, Number(e.target.value)) } : x)))}
+                                className="w-full px-1.5 py-0.5 rounded bg-black/50 border border-white/10 tabular-nums"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-zinc-400">End (s)</span>
+                              <input
+                                type="number"
+                                step={0.5}
+                                value={ov.endSec}
+                                onChange={(e) => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, endSec: Math.max(0, Number(e.target.value)) } : x)))}
+                                className="w-full px-1.5 py-0.5 rounded bg-black/50 border border-white/10 tabular-nums"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-zinc-400">X ({ov.xPct}%)</span>
+                              <input type="range" min={10} max={90} value={ov.xPct} onChange={(e) => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, xPct: Number(e.target.value) } : x)))} className="w-full accent-purple-400" />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-zinc-400">Y ({ov.yPct}%)</span>
+                              <input type="range" min={8} max={92} value={ov.yPct} onChange={(e) => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, yPct: Number(e.target.value) } : x)))} className="w-full accent-purple-400" />
+                            </label>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <input type="color" value={ov.color} onChange={(e) => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, color: e.target.value } : x)))} className="w-7 h-5 bg-transparent border-0 cursor-pointer" />
+                            <button
+                              type="button"
+                              onClick={() => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, bgPill: !x.bgPill } : x)))}
+                              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${ov.bgPill ? 'bg-white text-black' : 'bg-white/10 text-zinc-300'}`}
+                            >
+                              BG Box
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, bold: !x.bold } : x)))}
+                              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${ov.bold ? 'bg-white text-black' : 'bg-white/10 text-zinc-300'}`}
+                            >
+                              Bold
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {inspectorTab === 'audio' && (
+                  <div className="space-y-3">
+                    {selectedClip ? (
+                      <div className="p-2.5 rounded-lg bg-rose-500/[0.08] border border-rose-400/35 space-y-2">
+                        <div className="font-semibold text-rose-200 truncate text-[11px]">Clip FX: {selectedClip.name}</div>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px]">
+                            <span>Speed</span>
+                            <span className="tabular-nums">{(selectedClip.speed ?? 1).toFixed(2)}x</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.5}
+                            max={2.0}
+                            step={0.05}
+                            value={selectedClip.speed ?? 1}
+                            onChange={(e) => setDubClips((prev) => prev.map((c) => (c.id === selectedClip.id ? { ...c, speed: Number(e.target.value) } : c)))}
+                            className="w-full accent-rose-400"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px]">
+                            <span>Pitch Shift</span>
+                            <span className="tabular-nums">{selectedClip.pitchSemitones ?? 0} st</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-12}
+                            max={12}
+                            step={1}
+                            value={selectedClip.pitchSemitones ?? 0}
+                            onChange={(e) => setDubClips((prev) => prev.map((c) => (c.id === selectedClip.id ? { ...c, pitchSemitones: Number(e.target.value) } : c)))}
+                            className="w-full accent-rose-400"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px]">
+                            <span>Volume Gain</span>
+                            <span className="tabular-nums">{Math.round((selectedClip.gain ?? 1) * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={2}
+                            step={0.05}
+                            value={selectedClip.gain ?? 1}
+                            onChange={(e) => setDubClips((prev) => prev.map((c) => (c.id === selectedClip.id ? { ...c, gain: Number(e.target.value) } : c)))}
+                            className="w-full accent-rose-400"
+                          />
+                        </label>
+                        <div className="grid grid-cols-2 gap-2 text-[10px]">
+                          <label className="space-y-0.5">
+                            <span>Fade In ({(selectedClip.fadeInSec ?? 0).toFixed(1)}s)</span>
+                            <input type="range" min={0} max={5} step={0.1} value={selectedClip.fadeInSec ?? 0} onChange={(e) => setDubClips((prev) => prev.map((c) => (c.id === selectedClip.id ? { ...c, fadeInSec: Number(e.target.value) } : c)))} className="w-full accent-amber-400" />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span>Fade Out ({(selectedClip.fadeOutSec ?? 0).toFixed(1)}s)</span>
+                            <input type="range" min={0} max={5} step={0.1} value={selectedClip.fadeOutSec ?? 0} onChange={(e) => setDubClips((prev) => prev.map((c) => (c.id === selectedClip.id ? { ...c, fadeOutSec: Number(e.target.value) } : c)))} className="w-full accent-amber-400" />
+                          </label>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/10 text-[11px] text-zinc-400">
+                        Select a Fan-Dub clip to adjust Speed, Pitch, Gain, and Fade In/Out.
+                      </div>
+                    )}
+
+                    {/* Missing Dialogues */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-zinc-200">Missing Dialogues ({missingGaps.length})</span>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-zinc-400">
+                          <input type="checkbox" checked={options.autoFillMissing} onChange={(e) => setOptions((o) => ({ ...o, autoFillMissing: e.target.checked }))} />
+                          Auto-Fill
+                        </label>
+                      </div>
+                      {missingGaps.length === 0 ? (
+                        <div className="text-[10px] text-zinc-500">Run Auto-Sync to detect silent missing lines.</div>
+                      ) : (
+                        <div className="max-h-36 overflow-y-auto space-y-1">
+                          {missingGaps.map((g) => (
+                            <div key={g.id} className="px-2 py-1.5 rounded bg-white/[0.04] border border-white/10 flex items-center justify-between gap-1 text-[10px]">
+                              <label className="flex items-center gap-1.5 min-w-0">
+                                <input type="checkbox" checked={g.enabled} onChange={() => setMissingGaps((prev) => prev.map((x) => (x.id === g.id ? { ...x, enabled: !x.enabled } : x)))} />
+                                <span className="tabular-nums truncate">{formatTimestamp(g.startSec, false)}–{formatTimestamp(g.endSec, false)}</span>
+                              </label>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button type="button" onClick={() => startPlaybackFrom(g.startSec, g.durationSec + 1, 'original')} className="px-1.5 py-0.5 rounded bg-sky-600/40 text-sky-100 cursor-pointer">Orig</button>
+                                <button type="button" onClick={() => startPlaybackFrom(g.startSec, g.durationSec + 1, 'raw_dub')} className="px-1.5 py-0.5 rounded bg-rose-600/40 text-rose-100 cursor-pointer">Dub</button>
+                                <button type="button" onClick={() => startPlaybackFrom(g.startSec, g.durationSec + 1, 'master')} className="px-1.5 py-0.5 rounded bg-amber-500/40 text-amber-100 cursor-pointer">Fixed</button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
 
-          {/* 3. REAL DAW MULTI-TRACK TIMELINE */}
-          <div className="shrink-0 bg-[#08090f] border-b border-white/10">
-            <div className="flex items-stretch">
-              {/* Fixed Left Track Headers */}
-              <div className="w-32 sm:w-44 shrink-0 bg-[#0d0f18] border-r border-white/10 flex flex-col">
-                {/* Zoom controls in ruler corner */}
-                <div className="h-[24px] px-2 flex items-center justify-between border-b border-white/10 bg-[#11131d]">
-                  <span className="text-[9px] font-black uppercase text-zinc-400">Zoom</span>
-                  <div className="flex items-center gap-0.5">
-                    {([1, 2, 4, 8] as const).map((z) => (
+                    {/* Audio DSP Toggles (Safe defaults: songs OFF, crackle repair OFF) */}
+                    <div className="pt-2 border-t border-white/10 space-y-2 text-[11px]">
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <span>Keep Original Songs / OST</span>
+                        <input type="checkbox" checked={options.keepOriginalSongs} onChange={(e) => setOptions((o) => ({ ...o, keepOriginalSongs: e.target.checked }))} />
+                      </label>
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <span>Gentle Crackle / De-Clipper</span>
+                        <input type="checkbox" checked={options.enableCrackleRepair} onChange={(e) => setOptions((o) => ({ ...o, enableCrackleRepair: e.target.checked }))} />
+                      </label>
+                      <div className="flex items-center gap-1 pt-1">
+                        <input type="text" value={manualSongStart} onChange={(e) => setManualSongStart(e.target.value)} placeholder="00:00" className="w-16 px-1.5 py-1 rounded bg-black/50 border border-white/15 text-[10px] tabular-nums" />
+                        <input type="text" value={manualSongEnd} onChange={(e) => setManualSongEnd(e.target.value)} placeholder="01:00" className="w-16 px-1.5 py-1 rounded bg-black/50 border border-white/15 text-[10px] tabular-nums" />
+                        <input type="text" value={manualSongLabel} onChange={(e) => setManualSongLabel(e.target.value)} placeholder="OST label" className="flex-1 px-1.5 py-1 rounded bg-black/50 border border-white/15 text-[10px]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const s = parseTimestampToSeconds(manualSongStart);
+                            const e = parseTimestampToSeconds(manualSongEnd);
+                            if (s === null || e === null || e <= s) return;
+                            setSongZones((prev) => [...prev, { id: `song-${Date.now()}`, startSec: s, endSec: e, durationSec: e - s, label: manualSongLabel || 'OST', mode: 'pure_original', enabled: true, isManual: true }]);
+                            setOptions((o) => ({ ...o, keepOriginalSongs: true }));
+                          }}
+                          className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-[10px] font-bold cursor-pointer"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </aside>
+
+            {/* RIGHT PANEL: Live Composited Monitor + Pro Transport */}
+            <main className="lg:col-span-7 xl:col-span-8 min-h-0 flex flex-col bg-[#05060a]">
+              <div className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+                <canvas
+                  ref={previewCanvasRef}
+                  className="max-w-full max-h-full rounded-lg border border-white/10 bg-black shadow-2xl"
+                />
+              </div>
+
+              {/* Pro Transport Strip */}
+              <div className="shrink-0 px-3 sm:px-4 py-2 bg-[#0d1018] border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = Math.max(0, playheadSec - 5);
+                      setPlayheadSec(t);
+                      if (isPlaying) startPlaybackFrom(t);
+                    }}
+                    className="p-1.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                    title="Back 5s"
+                  >
+                    <SkipBack className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (isPlaying ? stopTransport() : startPlaybackFrom(playheadSec))}
+                    disabled={!originalTrack}
+                    className="px-3.5 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                  >
+                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-white" />}
+                    <span>{isPlaying ? 'Pause' : 'Play'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = Math.min(totalDur, playheadSec + 5);
+                      setPlayheadSec(t);
+                      if (isPlaying) startPlaybackFrom(t);
+                    }}
+                    className="p-1.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                    title="Forward 5s"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="ml-2 text-xs font-mono tabular-nums text-amber-300">
+                    {formatTimestamp(playheadSec, true)} / {formatTimestamp(totalDur, false)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={handleSplitSelected} className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                    <Scissors className="w-3.5 h-3.5" /> Split
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!selectedClipId}
+                    onClick={() => {
+                      if (!selectedClipId) return;
+                      setDubClips((prev) => prev.filter((c) => c.id !== selectedClipId));
+                      setSelectedClipId(null);
+                    }}
+                    className="px-2.5 py-1 rounded bg-white/10 hover:bg-red-600/50 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </button>
+                  <button type="button" onClick={handleAutoJoinClips} className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                    <Link2 className="w-3.5 h-3.5" /> Join
+                  </button>
+
+                  <div className="hidden sm:flex items-center gap-0.5 ml-1 p-0.5 rounded bg-black/50 border border-white/10">
+                    {([
+                      ['master', 'Master'],
+                      ['original', 'Orig'],
+                      ['raw_dub', 'Dub'],
+                    ] as const).map(([m, label]) => (
                       <button
-                        key={z}
+                        key={m}
                         type="button"
-                        onClick={() => setZoom(z)}
-                        className={`px-1 rounded text-[9px] font-black cursor-pointer ${
-                          zoom === z ? 'bg-[#e50914] text-white' : 'text-zinc-400 hover:text-white'
+                        onClick={() => {
+                          setMonitorMode(m);
+                          if (isPlaying) startPlaybackFrom(playheadSec, 120, m);
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                          monitorMode === m ? 'bg-amber-400 text-black' : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {z}x
+                        {label}
                       </button>
                     ))}
                   </div>
                 </div>
-
-                {/* Track 1 Header */}
-                <div className="h-[68px] px-2 py-1.5 border-b border-white/10 flex flex-col justify-between bg-cyan-500/[0.04]">
-                  <span className="text-[10px] font-black text-cyan-300 truncate">T1 · Original</span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setOrigSolo((v) => !v)}
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-black cursor-pointer ${origSolo ? 'bg-amber-400 text-black' : 'bg-white/10 text-zinc-300'}`}
-                    >
-                      S
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOrigMuted((v) => !v)}
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-black cursor-pointer ${origMuted ? 'bg-red-500 text-white' : 'bg-white/10 text-zinc-300'}`}
-                    >
-                      M
-                    </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.4}
-                      step={0.05}
-                      value={origVol}
-                      onChange={(e) => setOrigVol(Number(e.target.value))}
-                      className="w-full accent-cyan-400"
-                    />
-                  </div>
-                </div>
-
-                {/* Track 2 Header */}
-                <div className="h-[72px] px-2 py-1.5 border-b border-white/10 flex flex-col justify-between bg-rose-500/[0.04]">
-                  <span className="text-[10px] font-black text-rose-300 truncate">T2 · Fan-Dub Clips</span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setDubSolo((v) => !v)}
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-black cursor-pointer ${dubSolo ? 'bg-amber-400 text-black' : 'bg-white/10 text-zinc-300'}`}
-                    >
-                      S
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDubMuted((v) => !v)}
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-black cursor-pointer ${dubMuted ? 'bg-red-500 text-white' : 'bg-white/10 text-zinc-300'}`}
-                    >
-                      M
-                    </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.4}
-                      step={0.05}
-                      value={dubVol}
-                      onChange={(e) => setDubVol(Number(e.target.value))}
-                      className="w-full accent-rose-400"
-                    />
-                  </div>
-                </div>
-
-                {/* Track 3 Header */}
-                <div className="h-[52px] px-2 py-1.5 flex flex-col justify-center bg-amber-500/[0.04]">
-                  <span className="text-[10px] font-black text-amber-300 truncate">T3 · Added Patches</span>
-                  <span className="text-[9px] text-zinc-400">{originalPatchBlocks.length} region(s)</span>
-                </div>
               </div>
+            </main>
+          </div>
 
-              {/* Scrollable Interactive Canvas */}
-              <div ref={scrollWrapRef} className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
+          {/* 3. BOTTOM FULL-WIDTH MULTI-TRACK NLE TIMELINE */}
+          <section className="shrink-0 h-[256px] bg-[#0a0d14] border-t border-white/15 flex flex-col">
+            <div className="shrink-0 h-8 px-3 bg-[#0e121c] border-b border-white/10 flex items-center justify-between gap-2 text-[10.5px]">
+              <span className="font-semibold text-zinc-300">Multi-Track Timeline · Drag clips to align · Click ruler to scrub</span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setOrigMuted((m) => !m)} className="inline-flex items-center gap-1 text-sky-300 cursor-pointer">
+                  {origMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />} Orig
+                </button>
+                <input type="range" min={0} max={1.5} step={0.05} value={origVol} onChange={(e) => setOrigVol(Number(e.target.value))} className="w-14 accent-sky-400" />
+                <button type="button" onClick={() => setDubMuted((m) => !m)} className="inline-flex items-center gap-1 text-rose-300 cursor-pointer ml-1">
+                  {dubMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />} Dub
+                </button>
+                <input type="range" min={0} max={1.5} step={0.05} value={dubVol} onChange={(e) => setDubVol(Number(e.target.value))} className="w-14 accent-rose-400" />
+                <span className="text-zinc-400 ml-2">Zoom {timelineZoom.toFixed(1)}x</span>
+                <input type="range" min={1} max={8} step={0.5} value={timelineZoom} onChange={(e) => setTimelineZoom(Number(e.target.value))} className="w-20 accent-amber-400" />
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 flex overflow-hidden">
+              <div className="w-28 shrink-0 bg-[#0d1018] border-r border-white/10 text-[10px] font-semibold select-none">
+                <div className="h-[28px] px-2 flex items-center text-zinc-500 border-b border-white/10">Time</div>
+                <div className="h-[48px] px-2 flex items-center text-sky-300 border-b border-white/5">T1 Video / Orig</div>
+                <div className="h-[54px] px-2 flex items-center text-rose-300 border-b border-white/5">T2 Fan-Dub</div>
+                <div className="h-[42px] px-2 flex items-center text-amber-300 border-b border-white/5">T3 Patches</div>
+                <div className="h-[40px] px-2 flex items-center text-purple-300">T4 Text</div>
+              </div>
+              <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
                 <canvas
-                  ref={canvasRef}
-                  onPointerDown={handleCanvasPointerDown}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerUp={handleCanvasPointerUp}
-                  className="block cursor-crosshair select-none touch-none"
-                  title="Click ruler to scrub playhead • Drag Part blocks directly to align"
+                  ref={timelineCanvasRef}
+                  onPointerDown={handleTimelinePointerDown}
+                  onPointerMove={handleTimelinePointerMove}
+                  onPointerUp={handleTimelinePointerUp}
+                  className="block cursor-crosshair touch-none"
                 />
               </div>
             </div>
-
-            {/* 4. REAL PRO TRANSPORT BAR */}
-            <div className="px-3 sm:px-4 py-2 bg-[#0d0f18] border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const t = Math.max(0, playheadSec - 5);
-                    setPlayheadSec(t);
-                    if (isPlaying) void startPlaybackFrom(t);
-                  }}
-                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-                  title="-5s"
-                >
-                  <SkipBack className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!originalTrack}
-                  onClick={handleTogglePlay}
-                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#ff1e56] to-[#e50914] hover:brightness-110 text-white text-xs font-black flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                  <span>{isPlaying ? 'Pause' : 'Play'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const t = Math.min(totalDur, playheadSec + 5);
-                    setPlayheadSec(t);
-                    if (isPlaying) void startPlaybackFrom(t);
-                  }}
-                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-                  title="+5s"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={stopTransport}
-                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-                  title="Stop"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                </button>
-
-                <span className="ml-2 px-2.5 py-1 rounded bg-black/70 border border-white/15 font-mono text-[11px] font-black text-emerald-300 tabular-nums">
-                  {formatTimestamp(playheadSec)} / {formatTimestamp(totalDur)}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Monitor A/B Switch */}
-                <div className="inline-flex rounded-lg bg-black/60 border border-white/10 p-0.5 text-[10px] font-black">
-                  {([
-                    { id: 'master', label: 'Master Mix' },
-                    { id: 'original', label: 'Original Only' },
-                    { id: 'raw_dub', label: 'Raw Dub Only' },
-                  ] as const).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        setMonitorMode(m.id);
-                        if (isPlaying) void startPlaybackFrom(playheadSec, 90, m.id);
-                      }}
-                      className={`px-2 py-1 rounded cursor-pointer ${
-                        monitorMode === m.id ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Live Peak dB Level Bar */}
-                <div className="hidden sm:flex items-center gap-1.5">
-                  <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
-                  <div className="w-24 h-2 rounded-full bg-black/80 border border-white/10 overflow-hidden">
-                    <div
-                      className="h-full transition-all duration-75"
-                      style={{
-                        width: `${peakMeterPct}%`,
-                        background:
-                          peakMeterPct > 86 ? '#ef4444' : peakMeterPct > 65 ? '#f59e0b' : '#10b981',
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="hidden md:flex items-center gap-1">
-                  <button type="button" onClick={() => setZoom((z) => (z > 1 ? ((z / 2) as 1 | 2 | 4 | 8) : 1))} className="p-1 rounded bg-white/10 cursor-pointer" title="Zoom Out">
-                    <ZoomOut className="w-3 h-3" />
-                  </button>
-                  <button type="button" onClick={() => setZoom((z) => (z < 8 ? ((z * 2) as 1 | 2 | 4 | 8) : 8))} className="p-1 rounded bg-white/10 cursor-pointer" title="Zoom In">
-                    <ZoomIn className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 5. BOTTOM INSPECTOR DOCK */}
-          <div className="flex-1 min-h-[240px] flex flex-col bg-[#0b0d14]">
-            <div className="shrink-0 flex items-center gap-1 px-3 py-1.5 bg-[#0e1019] border-b border-white/10 overflow-x-auto no-scrollbar">
-              {([
-                { id: 'missing', label: `Missing Dialogues (${missingGaps.length})` },
-                { id: 'songs', label: `Original Songs / OST (${songZones.length})` },
-                { id: 'settings', label: 'Audio Settings' },
-              ] as const).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setInspectorTab(t.id)}
-                  className={`px-3 py-1 rounded-lg text-[11px] font-black whitespace-nowrap cursor-pointer ${
-                    inspectorTab === t.id ? 'bg-[#e50914] text-white' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {/* Missing Dialogues Tab */}
-              {inspectorTab === 'missing' && (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="text-zinc-400">
-                      Only true dead-silence gaps (&lt; {options.silenceFloorDb} dB for ≥ {options.minGapSec.toFixed(1)}s) are flagged. Non-silent Hindi dialogue stays 100% untouched.
-                    </span>
-                    {missingGaps.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const txt = missingGaps
-                            .map((g, i) => `${i + 1}. ${formatTimestamp(g.startSec)} → ${formatTimestamp(g.endSec)} (${g.durationSec}s)`)
-                            .join('\n');
-                          navigator.clipboard?.writeText(txt).catch(() => {});
-                          setCopiedTs(true);
-                          setTimeout(() => setCopiedTs(false), 1800);
-                        }}
-                        className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[10px] font-black flex items-center gap-1 cursor-pointer"
-                      >
-                        {copiedTs ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                        <span>{copiedTs ? 'Copied' : 'Copy Timestamps'}</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {missingGaps.length === 0 ? (
-                    <p className="text-xs text-zinc-500 text-center py-6">
-                      No verified dead-silence missing dialogue gaps yet. Click ⚡ Auto-Sync &amp; Scan above.
-                    </p>
-                  ) : (
-                    missingGaps.map((g) => (
-                      <div key={g.id} className="p-2 rounded-xl bg-black/45 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <div className="flex items-center gap-2 tabular-nums">
-                          <input
-                            type="checkbox"
-                            checked={g.enabled}
-                            onChange={() =>
-                              setMissingGaps((prev) => prev.map((x) => (x.id === g.id ? { ...x, enabled: !x.enabled } : x)))
-                            }
-                            className="accent-amber-400 cursor-pointer"
-                          />
-                          <span className="font-black text-amber-300">
-                            {formatTimestamp(g.startSec)} → {formatTimestamp(g.endSec)}
-                          </span>
-                          <span className="text-zinc-400">
-                            ({g.durationSec.toFixed(1)}s · Orig {g.origPeakDb}dB / Dub {g.dubAvgDb}dB)
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMissingGaps((prev) =>
-                                prev.map((x) =>
-                                  x.id === g.id
-                                    ? { ...x, startSec: Math.max(0, Number((x.startSec - 0.2).toFixed(2))), durationSec: Number((x.endSec - Math.max(0, x.startSec - 0.2)).toFixed(2)) }
-                                    : x
-                                )
-                              )
-                            }
-                            className="px-1.5 py-0.5 rounded bg-white/10 text-[9.5px] font-bold cursor-pointer"
-                          >
-                            -0.2s
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMissingGaps((prev) =>
-                                prev.map((x) =>
-                                  x.id === g.id
-                                    ? { ...x, endSec: Number((x.endSec + 0.2).toFixed(2)), durationSec: Number((x.endSec + 0.2 - x.startSec).toFixed(2)) }
-                                    : x
-                                )
-                              )
-                            }
-                            className="px-1.5 py-0.5 rounded bg-white/10 text-[9.5px] font-bold cursor-pointer"
-                          >
-                            +0.2s
-                          </button>
-                          <button type="button" onClick={() => void startPlaybackFrom(Math.max(0, g.startSec - 0.5), g.durationSec + 1.5, 'raw_dub')} className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[10px] font-black cursor-pointer">
-                            ▶ Hear Dub
-                          </button>
-                          <button type="button" onClick={() => void startPlaybackFrom(Math.max(0, g.startSec - 0.5), g.durationSec + 1.5, 'original')} className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 text-[10px] font-black cursor-pointer">
-                            ▶ Hear Orig
-                          </button>
-                          <button type="button" onClick={() => void startPlaybackFrom(Math.max(0, g.startSec - 0.5), g.durationSec + 1.5, 'master')} className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[10px] font-black cursor-pointer">
-                            ✨ Fixed Patch
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </>
-              )}
-
-              {/* Original Songs / OST Tab */}
-              {inspectorTab === 'songs' && (
-                <>
-                  <div className="p-2 rounded-xl bg-purple-500/10 border border-purple-400/25 flex flex-wrap items-center gap-2 text-[11px]">
-                    <Music className="w-4 h-4 text-purple-300 shrink-0" />
-                    <input type="text" value={manualSongStart} onChange={(e) => setManualSongStart(e.target.value)} placeholder="MM:SS" className="w-16 px-2 py-1 rounded bg-black/50 border border-white/15 tabular-nums outline-none" />
-                    <span className="text-zinc-400">→</span>
-                    <input type="text" value={manualSongEnd} onChange={(e) => setManualSongEnd(e.target.value)} placeholder="MM:SS" className="w-16 px-2 py-1 rounded bg-black/50 border border-white/15 tabular-nums outline-none" />
-                    <input type="text" value={manualSongLabel} onChange={(e) => setManualSongLabel(e.target.value)} placeholder="Song label..." className="flex-1 min-w-[120px] px-2 py-1 rounded bg-black/50 border border-white/15 outline-none" />
-                    <select value={manualSongMode} onChange={(e) => setManualSongMode(e.target.value as SongPreserveMode)} className="px-2 py-1 rounded bg-black/60 border border-white/15 outline-none">
-                      <option value="pure_original">Pure Original Song</option>
-                      <option value="duck_and_blend">Song + Dub Dialogue</option>
-                    </select>
-                    <button type="button" onClick={handleAddManualSong} className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 font-black cursor-pointer">
-                      + Add Song
-                    </button>
-                  </div>
-                  <p className="text-[10.5px] text-zinc-400">
-                    Auto-detected songs require ≥ 18s continuous music and stay <strong>UNCHECKED</strong> by default so dialogue is never accidentally cut. Review &amp; tick to enable.
-                  </p>
-                  {songZones.map((z) => (
-                    <div key={z.id} className="p-2 rounded-xl bg-black/45 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={z.enabled}
-                          onChange={() => setSongZones((prev) => prev.map((x) => (x.id === z.id ? { ...x, enabled: !x.enabled } : x)))}
-                          className="accent-purple-400 cursor-pointer"
-                        />
-                        <span className="font-black text-purple-200">{z.label}</span>
-                        <span className="text-zinc-400 tabular-nums">
-                          {formatTimestamp(z.startSec)} → {formatTimestamp(z.endSec)} ({z.durationSec.toFixed(0)}s)
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <select
-                          value={z.mode}
-                          onChange={(e) => setSongZones((prev) => prev.map((x) => (x.id === z.id ? { ...x, mode: e.target.value as SongPreserveMode } : x)))}
-                          className="px-2 py-0.5 rounded bg-purple-950/70 border border-purple-400/35 text-[10px] font-bold outline-none"
-                        >
-                          <option value="pure_original">Pure Original Song</option>
-                          <option value="duck_and_blend">Song + Dub Dialogue</option>
-                        </select>
-                        <button type="button" onClick={() => void startPlaybackFrom(z.startSec, Math.min(18, z.durationSec), 'original')} className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 text-[10px] font-black cursor-pointer">
-                          Preview
-                        </button>
-                        <button type="button" onClick={() => setSongZones((prev) => prev.filter((x) => x.id !== z.id))} className="p-1 text-red-400 cursor-pointer">
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-
-              {/* Audio Settings Tab */}
-              {inspectorTab === 'settings' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-[11px]">
-                  <label className="p-2.5 rounded-xl bg-black/45 border border-white/10 flex items-center justify-between gap-2 cursor-pointer">
-                    <div>
-                      <span className="font-black text-white block">Crackle De-Clipper (Gentle)</span>
-                      <span className="text-[10px] text-zinc-400">OFF by default — protects crisp Hindi speech</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={options.enableCrackleRepair}
-                      onChange={(e) => setOptions((o) => ({ ...o, enableCrackleRepair: e.target.checked }))}
-                      className="accent-sky-400"
-                    />
-                  </label>
-                  <label className="p-2.5 rounded-xl bg-black/45 border border-white/10 flex items-center justify-between gap-2 cursor-pointer">
-                    <div>
-                      <span className="font-black text-white block">Auto-Gain Match</span>
-                      <span className="text-[10px] text-zinc-400">Smooth volume balance between parts</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={options.autoGainMatch}
-                      onChange={(e) => setOptions((o) => ({ ...o, autoGainMatch: e.target.checked }))}
-                      className="accent-emerald-400"
-                    />
-                  </label>
-                  <label className="p-2.5 rounded-xl bg-black/45 border border-white/10 space-y-1">
-                    <div className="flex justify-between font-bold">
-                      <span>Silence Floor</span>
-                      <span className="text-amber-300 tabular-nums">{options.silenceFloorDb} dB</span>
-                    </div>
-                    <input type="range" min={-60} max={-32} step={1} value={options.silenceFloorDb} onChange={(e) => setOptions((o) => ({ ...o, silenceFloorDb: Number(e.target.value) }))} className="w-full accent-amber-400" />
-                  </label>
-                  <label className="p-2.5 rounded-xl bg-black/45 border border-white/10 space-y-1">
-                    <div className="flex justify-between font-bold">
-                      <span>Offset Tolerance</span>
-                      <span className="text-cyan-300 tabular-nums">±{options.offsetToleranceMs} ms</span>
-                    </div>
-                    <input type="range" min={150} max={1000} step={50} value={options.offsetToleranceMs} onChange={(e) => setOptions((o) => ({ ...o, offsetToleranceMs: Number(e.target.value) }))} className="w-full accent-cyan-400" />
-                  </label>
-                  <label className="p-2.5 rounded-xl bg-black/45 border border-white/10 space-y-1">
-                    <div className="flex justify-between font-bold">
-                      <span>Min Silent Gap</span>
-                      <span className="text-rose-300 tabular-nums">{options.minGapSec.toFixed(1)} s</span>
-                    </div>
-                    <input type="range" min={0.6} max={3.0} step={0.1} value={options.minGapSec} onChange={(e) => setOptions((o) => ({ ...o, minGapSec: Number(e.target.value) }))} className="w-full accent-rose-400" />
-                  </label>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 6. FAST COMPRESSED EXPORT BAR */}
-          <footer className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#0e1019] border-t border-white/15 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {BITRATE_OPTIONS.map((b) => (
-                <button
-                  key={b.kbps}
-                  type="button"
-                  onClick={() => {
-                    setExportFormat('m4a');
-                    setExportBitrate(b.kbps);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black border cursor-pointer tabular-nums ${
-                    exportFormat === 'm4a' && exportBitrate === b.kbps
-                      ? 'bg-emerald-500 text-black border-emerald-300'
-                      : 'bg-white/[0.06] text-zinc-300 border-white/10 hover:bg-white/12'
-                  }`}
-                >
-                  {b.kbps} kbps {originalTrack ? `(~${estimateCompressedSizeMB(originalTrack.durationSec, b.kbps)} MB)` : ''}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setExportFormat((f) => (f === 'wav' ? 'm4a' : 'wav'))}
-                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                  exportFormat === 'wav' ? 'bg-amber-500 text-black border-amber-300' : 'bg-white/[0.04] text-zinc-400 border-white/10'
-                }`}
-              >
-                {exportFormat === 'wav' ? 'WAV (Lossless)' : 'Optional WAV'}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {masterOut && (
-                <div className="flex items-center gap-2 bg-black/50 border border-emerald-400/35 rounded-lg px-2 py-1">
-                  <audio controls src={masterOut.url} className="h-7 w-40 sm:w-52" />
-                  <a href={masterOut.url} download={masterOut.filename} className="px-2.5 py-1 rounded bg-emerald-500 text-black text-[10.5px] font-black whitespace-nowrap">
-                    Download {masterOut.sizeMB} MB
-                  </a>
-                </div>
-              )}
-              <button
-                type="button"
-                disabled={isBusy || !originalTrack || dubClips.length === 0}
-                onClick={() => void handleExportMaster()}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-amber-500 hover:brightness-110 text-white text-xs font-black cursor-pointer disabled:opacity-40 flex items-center gap-1.5"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>
-                  ⚡ Export Master (.{exportFormat.toUpperCase()}
-                  {exportFormat === 'm4a' && originalTrack ? ` ~${estimatedMB} MB` : ''})
-                </span>
-              </button>
-            </div>
-          </footer>
+          </section>
         </div>
       ) : (
-        /* ====================================================================
-           MODE 2: STANDALONE AUDIO COMPRESSOR (700–800 MB -> 70–120 MB .M4A)
-           ==================================================================== */
-        <main className="flex-1 overflow-y-auto p-4 sm:p-8 flex items-center justify-center">
-          <div className="w-full max-w-2xl rounded-3xl bg-[#0e1019] border border-white/15 p-5 sm:p-8 space-y-6 shadow-2xl">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[11px] font-black uppercase">
-                <Package className="w-3.5 h-3.5" />
-                <span>Browser-Local AAC Audio Compressor</span>
+        /* STANDALONE AUDIO COMPRESSOR (800 MB -> 70-120 MB .M4A) */
+        <div className="flex-1 flex items-center justify-center p-4 sm:p-8 overflow-y-auto">
+          <div className="w-full max-w-lg rounded-2xl bg-[#0e111b] border border-white/10 p-6 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <Music2 className="w-6 h-6 text-amber-400" />
+              <div>
+                <h2 className="text-lg font-bold text-white">Audio Compressor</h2>
+                <p className="text-xs text-zinc-400">Shrink 700–800 MB WAV/MP4/MKV files into crisp 70–120 MB AAC (.M4A)</p>
               </div>
-              <h2 className="text-xl sm:text-2xl font-black text-white">
-                Shrink Huge Audio (800 MB → 70–120 MB .M4A)
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Drop any giant .WAV, .MP4, .MKV, or .M4A audio file and re-encode it cleanly into a compact studio-quality .M4A compatible with CapCut, VN, Premiere, MKVToolNix, VLC &amp; Android.
-              </p>
             </div>
-
             <input
               ref={compInputRef}
               type="file"
-              accept="audio/*,video/*,.wav,.mp4,.mkv,.m4a,.mp3,.aac,.ogg,.flac"
+              accept="video/*,audio/*,.wav,.mp3,.m4a,.mp4,.mkv,.ogg"
               className="hidden"
               onChange={(e) => {
                 setCompFile(e.target.files?.[0] || null);
-                if (compOutUrlRef.current) {
-                  URL.revokeObjectURL(compOutUrlRef.current);
-                  compOutUrlRef.current = null;
-                }
                 setCompOut(null);
-                e.target.value = '';
               }}
             />
             <button
               type="button"
-              disabled={isBusy}
               onClick={() => compInputRef.current?.click()}
-              className="w-full p-8 rounded-2xl border-2 border-dashed border-emerald-400/40 bg-emerald-500/[0.05] hover:bg-emerald-500/[0.1] transition-colors text-center cursor-pointer disabled:opacity-50"
+              className="w-full p-6 rounded-xl border border-dashed border-amber-400/45 bg-amber-500/[0.06] hover:bg-amber-500/[0.12] flex flex-col items-center gap-2 cursor-pointer"
             >
-              <Upload className="w-7 h-7 text-emerald-300 mx-auto mb-2" />
-              <p className="text-sm font-black text-white">
-                {compFile ? compFile.name : 'Click to Drop Any Large Audio / Video File'}
-              </p>
-              <p className="text-xs text-zinc-400 mt-1">
-                {compFile
-                  ? `${(compFile.size / (1024 * 1024)).toFixed(1)} MB ready to compress`
-                  : '100% private local encoding — zero upload required'}
-              </p>
+              <Upload className="w-6 h-6 text-amber-300" />
+              <span className="text-sm font-semibold text-white">{compFile ? compFile.name : 'Choose Audio or Video File'}</span>
+              {compFile && (
+                <span className="text-xs text-zinc-400 tabular-nums">{(compFile.size / (1024 * 1024)).toFixed(1)} MB</span>
+              )}
             </button>
-
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-300">
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Target AAC Bitrate (60 min estimate)</span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {BITRATE_OPTIONS.map((b) => (
-                  <button
-                    key={b.kbps}
-                    type="button"
-                    onClick={() => setCompBitrate(b.kbps)}
-                    className={`p-2.5 rounded-xl border text-center cursor-pointer transition-all ${
-                      compBitrate === b.kbps
-                        ? 'bg-emerald-500 text-black border-emerald-300 shadow-lg'
-                        : 'bg-black/40 text-zinc-200 border-white/10 hover:bg-white/[0.07]'
-                    }`}
-                  >
-                    <p className="text-xs font-black">{b.kbps} kbps</p>
-                    <p className="text-[10px] opacity-80">~{estimateCompressedSizeMB(3600, b.kbps)} MB/hr</p>
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-center gap-2">
+              {([128, 160, 192, 256] as const).map((br) => (
+                <button
+                  key={br}
+                  type="button"
+                  onClick={() => setCompBitrate(br)}
+                  className={`flex-1 py-2 rounded-md text-xs font-bold cursor-pointer ${
+                    compBitrate === br ? 'bg-amber-400 text-black' : 'bg-white/10 text-zinc-300'
+                  }`}
+                >
+                  {br} kbps
+                </button>
+              ))}
             </div>
-
             <button
               type="button"
-              disabled={isBusy || !compFile}
+              disabled={!compFile || isBusy}
               onClick={() => void handleRunCompressor()}
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#ff1e56] via-[#e50914] to-amber-500 hover:brightness-110 text-white text-sm font-black cursor-pointer disabled:opacity-40 flex items-center justify-center gap-2"
+              className="w-full py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold cursor-pointer disabled:opacity-40"
             >
-              <Package className="w-4 h-4" />
-              <span>⚡ Compress to Compact .M4A ({compBitrate} kbps)</span>
+              {isBusy ? `Compressing... ${progressPct}%` : 'Compress to .M4A'}
             </button>
-
             {compOut && (
-              <div className="p-4 rounded-2xl bg-black/55 border border-emerald-400/40 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-black text-emerald-300 truncate">{compOut.filename}</span>
-                  <span className="font-bold text-white tabular-nums">
-                    {compOut.origSizeMB} MB → <span className="text-emerald-300">{compOut.sizeMB} MB</span>
-                  </span>
+              <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 space-y-2">
+                <div className="text-xs font-semibold text-emerald-200 tabular-nums">
+                  {compOut.origSizeMB} MB → {compOut.sizeMB} MB (.{compOut.ext.toUpperCase()})
                 </div>
                 <audio controls src={compOut.url} className="w-full h-9" />
                 <a
                   href={compOut.url}
-                  download={compOut.filename}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black"
+                  download={compOut.name}
+                  className="block w-full text-center py-2 rounded-lg bg-emerald-500 text-black font-bold text-xs"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download {compOut.filename}</span>
+                  Download Compressed .{compOut.ext.toUpperCase()}
                 </a>
               </div>
             )}
           </div>
-        </main>
+        </div>
       )}
     </div>,
     document.body

@@ -2120,7 +2120,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       resetFailedAttempts();
       setIsAuthenticated(true);
       try {
-        localStorage.removeItem('asiaflix_admin_unlocked');
+        localStorage.setItem(
+          'asiaflix_admin_persist_v1',
+          JSON.stringify({
+            authenticated: true,
+            role: 'owner',
+            coAdmin: null,
+            viewMode: 'admin',
+            expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
+          })
+        );
       } catch {}
       setAuthError(null);
       onAuthSuccess?.();
@@ -2158,7 +2167,16 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setSessionAdminRole(nextRole);
     setSessionCoAdmin(nextCoAdmin);
     try {
-      localStorage.removeItem('asiaflix_admin_unlocked');
+      localStorage.setItem(
+        'asiaflix_admin_persist_v1',
+        JSON.stringify({
+          authenticated: true,
+          role: nextRole,
+          coAdmin: nextCoAdmin || null,
+          viewMode: 'admin',
+          expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
+        })
+      );
     } catch {}
     setAuthError(null);
     onAuthSuccess?.(nextRole, nextCoAdmin);
@@ -3213,6 +3231,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     setIsAuthenticated(false);
                     try {
                       localStorage.removeItem('asiaflix_admin_unlocked');
+                      localStorage.removeItem('asiaflix_admin_persist_v1');
                       sessionStorage.removeItem('asiaflix_admin_unlocked');
                     } catch {}
                     onAuthLogout?.();
@@ -9670,6 +9689,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                       setIsAuthenticated(false);
                       try {
                         localStorage.removeItem('asiaflix_admin_unlocked');
+                        localStorage.removeItem('asiaflix_admin_persist_v1');
                         sessionStorage.removeItem('asiaflix_admin_unlocked');
                       } catch {}
                       onAuthLogout?.();

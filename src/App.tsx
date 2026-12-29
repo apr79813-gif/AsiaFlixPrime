@@ -893,7 +893,7 @@ function AppContent() {
     }));
   };
 
-  // --- NOTIFICATIONS STATE ---
+  // --- NOTIFICATIONS STATE (Prune to last 14 days, max 25 items; auto-mark >48h as read) ---
   const [notifications, setNotifications] = useState<ReleaseNotification[]>(() => {
     const saved = safeStorageGet('asiaflix_notifications');
     if (saved) {
@@ -901,10 +901,16 @@ function AppContent() {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const readSet = new Set(readNotifIdsRef.current);
-          return parsed.map((n: ReleaseNotification) => ({
-            ...n,
-            isRead: Boolean(n.isRead || readSet.has(n.id)),
-          }));
+          const nowInit = Date.now();
+          const keepCutoffMs = nowInit - 14 * 24 * 3600 * 1000;
+          const autoReadCutoffMs = nowInit - 48 * 3600 * 1000;
+          return parsed
+            .filter((n: ReleaseNotification) => n && (!n.createdAtMs || n.createdAtMs >= keepCutoffMs))
+            .slice(0, 25)
+            .map((n: ReleaseNotification) => ({
+              ...n,
+              isRead: Boolean(n.isRead || readSet.has(n.id) || (n.createdAtMs && n.createdAtMs < autoReadCutoffMs)),
+            }));
         }
       } catch (e) {
         console.error('Error parsing notifications:', e);
@@ -939,8 +945,25 @@ function AppContent() {
   const enqueueDeviceAlerts = React.useCallback((candidateNotifs: ReleaseNotification[]) => {
     if (!candidateNotifs || candidateNotifs.length === 0) return;
 
-    const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const cutoffMs = nowMs - 24 * 60 * 60 * 1000;
     const readSet = new Set(readNotifIdsRef.current);
+
+    // Immediately record all older (>24h) notification IDs so they never pop up as alerts
+    let staleAdded = false;
+    candidateNotifs.forEach((n) => {
+      if (n?.id && n.createdAtMs && n.createdAtMs < cutoffMs && !deviceAlertedIdsRef.current.has(n.id)) {
+        deviceAlertedIdsRef.current.add(n.id);
+        staleAdded = true;
+      }
+    });
+    if (staleAdded) {
+      const pruned = Array.from(deviceAlertedIdsRef.current).slice(-400);
+      deviceAlertedIdsRef.current = new Set(pruned);
+      try {
+        localStorage.setItem('asiaflix_device_alerted_ids_v2', JSON.stringify(pruned));
+      } catch {}
+    }
 
     const priorityScore = (n: ReleaseNotification) => {
       if (n.type === 'new_episode' || n.type === 'new_drama') return 0;
@@ -954,7 +977,7 @@ function AppContent() {
         if (!n || !n.id) return false;
         if (n.isRead || readSet.has(n.id)) return false;
         if (deviceAlertedIdsRef.current.has(n.id)) return false;
-        if (n.createdAtMs && n.createdAtMs < cutoffMs) return false;
+        if (!n.createdAtMs || nowMs - n.createdAtMs > 24 * 3600 * 1000) return false;
         return true;
       })
       .sort((a, b) => {
@@ -2599,16 +2622,48 @@ function AppContent() {
     return [];
   });
 
-  // --- ADMIN AUTH STATE (Session-only; Admin modal ALWAYS prompts for PIN on open) ---
+  // --- ADMIN AUTH STATE (30-day persistent localStorage session; clears only on Lock Panel / Logout) ---
+  const readPersistedAdminSession = (): {
+    authenticated: boolean;
+    role: 'owner' | 'co_admin' | null;
+    coAdmin: CoAdminAccount | null;
+    viewMode: 'admin' | 'user';
+  } => {
+    try {
+      const raw = safeStorageGet('asiaflix_admin_persist_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          authenticated?: boolean;
+          role?: 'owner' | 'co_admin';
+          coAdmin?: CoAdminAccount | null;
+          viewMode?: 'admin' | 'user';
+          expiresAt?: number;
+        };
+        if (parsed?.authenticated && typeof parsed.expiresAt === 'number' && parsed.expiresAt > Date.now()) {
+          return {
+            authenticated: true,
+            role: parsed.role === 'co_admin' ? 'co_admin' : 'owner',
+            coAdmin: parsed.role === 'co_admin' ? (parsed.coAdmin || null) : null,
+            viewMode: parsed.viewMode === 'user' ? 'user' : 'admin',
+          };
+        }
+        safeStorageRemove('asiaflix_admin_persist_v1');
+      }
+    } catch {}
+    return { authenticated: false, role: null, coAdmin: null, viewMode: 'admin' };
+  };
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
-    safeStorageRemove('asiaflix_admin_unlocked');
-    return safeSessionGet('asiaflix_admin_session') === 'true';
+    return readPersistedAdminSession().authenticated || safeSessionGet('asiaflix_admin_session') === 'true';
   });
   const [adminRole, setAdminRole] = useState<'owner' | 'co_admin' | null>(() => {
+    const persisted = readPersistedAdminSession();
+    if (persisted.authenticated && persisted.role) return persisted.role;
     const saved = safeSessionGet('asiaflix_admin_role');
     return saved === 'owner' || saved === 'co_admin' ? saved : null;
   });
   const [activeCoAdmin, setActiveCoAdmin] = useState<CoAdminAccount | null>(() => {
+    const persisted = readPersistedAdminSession();
+    if (persisted.authenticated) return persisted.coAdmin;
     try {
       const raw = safeSessionGet('asiaflix_coadmin_profile');
       return raw ? (JSON.parse(raw) as CoAdminAccount) : null;
@@ -2618,6 +2673,8 @@ function AppContent() {
   });
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>(() => {
     if (typeof window === 'undefined') return 'admin';
+    const persisted = readPersistedAdminSession();
+    if (persisted.authenticated) return persisted.viewMode;
     return safeSessionGet('asiaflix_admin_view_mode') === 'user' ? 'user' : 'admin';
   });
   const [isAdminModeSwitcherOpen, setIsAdminModeSwitcherOpen] = useState<boolean>(false);
@@ -2818,18 +2875,29 @@ function AppContent() {
   ]);
 
   const handleAdminAuthSuccess = (role: 'owner' | 'co_admin' = 'owner', coAdmin?: CoAdminAccount | null) => {
+    const normalizedCoAdmin = role === 'co_admin' ? (coAdmin || null) : null;
     setIsAdminAuthenticated(true);
     setAdminRole(role);
-    setActiveCoAdmin(role === 'co_admin' ? (coAdmin || null) : null);
+    setActiveCoAdmin(normalizedCoAdmin);
     setAdminViewMode('admin');
     safeSessionSet('asiaflix_admin_session', 'true');
     safeSessionSet('asiaflix_admin_role', role);
-    if (role === 'co_admin' && coAdmin) {
-      safeSessionSet('asiaflix_coadmin_profile', JSON.stringify(coAdmin));
+    if (normalizedCoAdmin) {
+      safeSessionSet('asiaflix_coadmin_profile', JSON.stringify(normalizedCoAdmin));
     } else {
       safeSessionRemove('asiaflix_coadmin_profile');
     }
     safeSessionSet('asiaflix_admin_view_mode', 'admin');
+    safeStorageSet(
+      'asiaflix_admin_persist_v1',
+      JSON.stringify({
+        authenticated: true,
+        role,
+        coAdmin: normalizedCoAdmin,
+        viewMode: 'admin',
+        expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
+      })
+    );
   };
 
   const handleAdminAuthLogout = () => {
@@ -2844,11 +2912,22 @@ function AppContent() {
     safeSessionRemove('asiaflix_admin_unlocked');
     safeSessionRemove('asiaflix_admin_view_mode');
     safeStorageRemove('asiaflix_admin_unlocked');
+    safeStorageRemove('asiaflix_admin_persist_v1');
   };
 
   const handleSwitchAdminViewMode = (nextMode: 'admin' | 'user') => {
     setAdminViewMode(nextMode);
     safeSessionSet('asiaflix_admin_view_mode', nextMode);
+    try {
+      const raw = safeStorageGet('asiaflix_admin_persist_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.authenticated) {
+          parsed.viewMode = nextMode;
+          safeStorageSet('asiaflix_admin_persist_v1', JSON.stringify(parsed));
+        }
+      }
+    } catch {}
     setIsAdminModeSwitcherOpen(false);
   };
 
@@ -7051,12 +7130,14 @@ function AppContent() {
             currLocalEpSnap[d.id] = `t1:${t1Ep}|t2:${t2Ep}|t3:${t3Ep}`;
 
             const fanStreamKey = `${d.id}:t2:${t2Ep}`;
-            const hasPrevSnapEntry = Boolean(prevLocalEpSnap && prevLocalEpSnap[d.id]);
-            const m = hasPrevSnapEntry ? prevLocalEpSnap![d.id].match(/t1:(\d+)\|t2:(\d+)\|t3:(\d+)/) : null;
-
-            if (!prevLocalEpSnap && t2Ep > 0) {
-              announcedFanDubSet.add(fanStreamKey);
+            if (!prevLocalEpSnap) {
+              // Silent first-time baseline: record snapshot & Fan-Dub keys without firing any "Added" alerts
+              if (t2Ep > 0) announcedFanDubSet.add(fanStreamKey);
+              return;
             }
+
+            const hasPrevSnapEntry = Boolean(prevLocalEpSnap[d.id]);
+            const m = hasPrevSnapEntry ? prevLocalEpSnap[d.id].match(/t1:(\d+)\|t2:(\d+)\|t3:(\d+)/) : null;
 
             if (m) {
               const prevT1 = parseInt(m[1], 10) || 0;
@@ -7110,7 +7191,7 @@ function AppContent() {
                   posterUrl: d.poster,
                 });
               }
-            } else if (prevLocalEpSnap && !hasPrevSnapEntry && t2Ep > 0 && !announcedFanDubSet.has(fanStreamKey)) {
+            } else if (!hasPrevSnapEntry && t2Ep > 0 && !announcedFanDubSet.has(fanStreamKey)) {
               announcedFanDubSet.add(fanStreamKey);
               const epLabel = isMovieContent(d) ? '' : ` Ep ${t2Ep}`;
               localEpNotifs.push({
@@ -7391,7 +7472,17 @@ function AppContent() {
             dedupedMap.set(n.id, n);
           });
 
-          const mergedAllNotifs = applyReadStateToNotifs(Array.from(dedupedMap.values()));
+          const keepNotifCutoffMs = nowMs - 14 * 24 * 3600 * 1000;
+          const autoReadCutoffMs = nowMs - 48 * 3600 * 1000;
+          const prunedNotifs = Array.from(dedupedMap.values())
+            .filter((n) => !n.createdAtMs || n.createdAtMs >= keepNotifCutoffMs)
+            .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+            .slice(0, 25)
+            .map((n) => ({
+              ...n,
+              isRead: Boolean(n.isRead || (n.createdAtMs && n.createdAtMs < autoReadCutoffMs)),
+            }));
+          const mergedAllNotifs = applyReadStateToNotifs(prunedNotifs);
 
           if (mergedAllNotifs.length > 0) {
             const notifSig = mergedAllNotifs.map((n) => `${n.id}:${n.isRead}`).join('|');

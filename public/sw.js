@@ -147,6 +147,10 @@ function isInternalRecord(heading) {
     '__USER_ACTIVITY_STREAM__:',
     '__VIOLATION_ALERTS_LOG__',
     '__SUSPENDED_USERS_LIST__',
+    '__DL_GATE_NONCES__',
+    '__TG_GATE_CONFIG__',
+    '__TG_VERIFY_SESSIONS__',
+    '__TG_VERIFIED_MEMBERS__',
   ];
   return internalTokens.some((token) => h.includes(token));
 }

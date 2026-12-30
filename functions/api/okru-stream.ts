@@ -8,7 +8,8 @@ interface PagesContext {
 }
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
-const STREAM_TOKEN_TTL_MS = 45 * 60 * 1000;
+const STREAM_TOKEN_TTL_MS = 60 * 1000;
+const PLAY_LEASE_TTL_SEC = 75;
 
 function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
   const configured = (envSecret || '').trim();
@@ -121,12 +122,15 @@ function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
     return 'Direct browser request blocked';
   }
   const allowedHosts = getAllowedHosts(request, reqUrl);
+  const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase();
+  let hasSameOriginProof = secFetchSite === 'same-origin';
   const origin = (request.headers.get('origin') || '').trim();
   if (origin && origin !== 'null') {
     try {
       if (!isSameOriginHost(new URL(origin).host, allowedHosts)) {
         return 'Cross-origin request blocked';
       }
+      hasSameOriginProof = true;
     } catch {
       return 'Invalid origin';
     }
@@ -137,9 +141,13 @@ function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
       if (!isSameOriginHost(new URL(referer).host, allowedHosts)) {
         return 'External referer blocked';
       }
+      hasSameOriginProof = true;
     } catch {
       return 'Invalid referer';
     }
+  }
+  if (!hasSameOriginProof) {
+    return 'Same-origin verification required';
   }
   return null;
 }
@@ -152,20 +160,83 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function signStreamToken(
-  payload: { u: string; ck?: string; r?: string; exp?: number },
-  secret: string
-): Promise<string> {
+function base64UrlToBytes(token: string): Uint8Array | null {
+  if (!token) return null;
+  try {
+    const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((token.length + 3) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function extractIpPrefix(request: Request): string {
+  const rawIp =
+    (request.headers.get('cf-connecting-ip') || '').trim() ||
+    (request.headers.get('x-forwarded-for') || '').split(',')[0]?.trim() ||
+    '';
+  if (!rawIp) return 'local';
+  if (rawIp.includes('.')) {
+    const parts = rawIp.split('.');
+    return parts.length >= 3 ? `${parts[0]}.${parts[1]}.${parts[2]}` : rawIp;
+  }
+  if (rawIp.includes(':')) {
+    return rawIp.split(':').slice(0, 4).join(':');
+  }
+  return rawIp;
+}
+
+function readCookie(request: Request, name: string): string {
+  const cookieHeader = request.headers.get('cookie') || '';
+  if (!cookieHeader) return '';
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    if (part.slice(0, eqIdx).trim() === name) {
+      return decodeURIComponent(part.slice(eqIdx + 1).trim());
+    }
+  }
+  return '';
+}
+
+function readCallerDeviceId(request: Request, reqUrl: URL): string {
+  return (
+    (request.headers.get('x-afp-device-id') || '').trim() ||
+    (reqUrl.searchParams.get('did') || '').trim() ||
+    (reqUrl.searchParams.get('deviceId') || '').trim() ||
+    ''
+  ).slice(0, 128);
+}
+
+async function computeBindingHash(request: Request, deviceId: string): Promise<string> {
+  const ipPrefix = extractIpPrefix(request);
+  const ua = (request.headers.get('user-agent') || '').trim().slice(0, 200);
+  const material = `${ipPrefix}|${ua}|${deviceId || ''}`;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material)));
+  return Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function signRawPayload(obj: Record<string, unknown>, secret: string): Promise<string> {
   const enc = new TextEncoder();
   const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(secret)));
-  const rawPayload = enc.encode(
-    JSON.stringify({
-      u: payload.u,
-      ck: payload.ck || '',
-      r: payload.r || '',
-      exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
-    })
-  );
+  const rawPayload = enc.encode(JSON.stringify(obj));
   const xored = new Uint8Array(rawPayload.length);
   for (let i = 0; i < rawPayload.length; i++) {
     xored[i] = rawPayload[i] ^ keyBytes[i % keyBytes.length];
@@ -183,11 +254,90 @@ async function signStreamToken(
   return `${encPayload}.${sig}`;
 }
 
+async function verifySignedPayload(token: string, secret: string): Promise<Record<string, unknown> | null> {
+  if (!token || token.length > 4096) return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) return null;
+  const encPayload = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  try {
+    const enc = new TextEncoder();
+    const hmacKey = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const expectedSigBuf = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(encPayload));
+    const expectedSig = bytesToBase64Url(new Uint8Array(expectedSigBuf));
+    if (!timingSafeEqualStr(providedSig, expectedSig)) return null;
+    const xored = base64UrlToBytes(encPayload);
+    if (!xored) return null;
+    const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(secret)));
+    const plain = new Uint8Array(xored.length);
+    for (let i = 0; i < xored.length; i++) {
+      plain[i] = xored[i] ^ keyBytes[i % keyBytes.length];
+    }
+    const parsed = JSON.parse(new TextDecoder().decode(plain));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<string | null> {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (!trimmed.startsWith('afp_vault://')) return trimmed;
+  const token = trimmed.slice('afp_vault://'.length);
+  const payload = await verifySignedPayload(token, secret);
+  if (!payload || typeof payload.u !== 'string' || !/^https?:\/\//i.test(payload.u)) {
+    return null;
+  }
+  return payload.u.trim();
+}
+
+async function signStreamToken(
+  payload: { u: string; ck?: string; r?: string; exp?: number; bnd?: string; hd?: boolean },
+  secret: string
+): Promise<string> {
+  return signRawPayload(
+    {
+      u: payload.u,
+      ck: payload.ck || '',
+      r: payload.r || '',
+      exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
+      ...(payload.bnd ? { bnd: payload.bnd } : {}),
+      ...(payload.hd ? { hd: 1 } : {}),
+    },
+    secret
+  );
+}
+
+async function buildPlayLeaseSetCookie(
+  request: Request,
+  reqUrl: URL,
+  bnd: string,
+  deviceId: string,
+  secret: string
+): Promise<string> {
+  const leaseToken = await signRawPayload(
+    {
+      bnd,
+      d: deviceId || '',
+      exp: Date.now() + PLAY_LEASE_TTL_SEC * 1000,
+    },
+    secret
+  );
+  const isHttps = reqUrl.protocol === 'https:';
+  return `afp_play_lease=${encodeURIComponent(leaseToken)}; HttpOnly; ${isHttps ? 'Secure; ' : ''}SameSite=Strict; Path=/api/okru-proxy; Max-Age=${PLAY_LEASE_TTL_SEC}`;
+}
+
 interface ExtractedStreamItem {
   quality: string;
   label: string;
   height: number;
-  url: string;
   proxiedUrl: string;
 }
 
@@ -251,11 +401,18 @@ function mapOkQuality(name: string): { quality: string; label: string; height: n
   return { quality: n || 'sd', label: n.toUpperCase() || 'HD', height: 480, mbPerMin: 3.5 };
 }
 
+interface StreamBindingContext {
+  bnd: string;
+  hasDid: boolean;
+  setCookie: string;
+}
+
 async function buildProxyUrl(
   targetUrl: string,
   ckToken: string,
   referer?: string,
-  secret = DEV_LOCAL_SIGNING_SECRET
+  secret = DEV_LOCAL_SIGNING_SECRET,
+  binding?: StreamBindingContext
 ): Promise<string> {
   const token = await signStreamToken(
     {
@@ -263,6 +420,8 @@ async function buildProxyUrl(
       ck: ckToken || '',
       r: referer || '',
       exp: Date.now() + STREAM_TOKEN_TTL_MS,
+      bnd: binding?.bnd,
+      hd: binding?.hasDid,
     },
     secret
   );
@@ -429,7 +588,8 @@ async function buildOkRuPayload(
   metadata: Record<string, unknown>,
   ckToken: string,
   secret: string,
-  corsHeaders: Record<string, string>
+  corsHeaders: Record<string, string>,
+  binding?: StreamBindingContext
 ): Promise<Response | null> {
   const hlsManifestUrl =
     (typeof metadata.hlsManifestUrl === 'string' && metadata.hlsManifestUrl) ||
@@ -450,13 +610,12 @@ async function buildOkRuPayload(
     const mapped = mapOkQuality(name);
     if (seenQuality.has(mapped.quality)) continue;
     seenQuality.add(mapped.quality);
-    const signedProxy = await buildProxyUrl(url, ckToken, 'https://ok.ru/', secret);
+    const signedProxy = await buildProxyUrl(url, ckToken, 'https://ok.ru/', secret, binding);
     streams.push({
       quality: mapped.quality,
       label: mapped.label,
       height: mapped.height,
       mbPerMin: mapped.mbPerMin,
-      url: signedProxy,
       proxiedUrl: signedProxy,
     });
   }
@@ -467,20 +626,24 @@ async function buildOkRuPayload(
     return null;
   }
 
-  const signedHls = hlsManifestUrl ? await buildProxyUrl(hlsManifestUrl, ckToken, 'https://ok.ru/', secret) : undefined;
+  const signedHls = hlsManifestUrl ? await buildProxyUrl(hlsManifestUrl, ckToken, 'https://ok.ru/', secret, binding) : undefined;
   const movieObj = (metadata.movie as Record<string, unknown> | undefined) || {};
+  const extraHeaders: Record<string, string> = { ...corsHeaders };
+  if (binding?.setCookie) {
+    extraHeaders['Set-Cookie'] = binding.setCookie;
+  }
   return jsonResponse(
     {
       ok: true,
       provider: 'okru',
       id: videoId,
       title: typeof movieObj.title === 'string' ? movieObj.title : '',
-      hlsUrl: signedHls,
       proxiedHlsUrl: signedHls,
+      ttlMs: STREAM_TOKEN_TTL_MS,
       streams,
     },
     200,
-    corsHeaders
+    extraHeaders
   );
 }
 
@@ -541,7 +704,12 @@ async function resolvePlaybackRedirectUrl(
   return { finalUrl: '', extraCookies: '' };
 }
 
-async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<string, string>): Promise<Response> {
+async function extractOkRu(
+  videoId: string,
+  secret: string,
+  corsHeaders: Record<string, string>,
+  binding?: StreamBindingContext
+): Promise<Response> {
   const watchUrl = `https://ok.ru/video/${videoId}`;
   const embedUrl = `https://ok.ru/videoembed/${videoId}`;
   const mobWatchUrl = `https://m.ok.ru/video/${videoId}`;
@@ -571,7 +739,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
       const html = await resp.text();
       let metadata = parseOkMetadataFromAnyHtml(html);
       if (metadata) {
-        const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders);
+        const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders, binding);
         if (res) return res;
       }
       const metaUrl = parseOkMetadataUrlFromHtml(html);
@@ -587,7 +755,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
         if (metaResp.ok) {
           mergeCookies(collectCookiePairs(metaResp.headers));
           metadata = (await metaResp.json()) as Record<string, unknown>;
-          const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders);
+          const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders, binding);
           if (res) return res;
         }
       }
@@ -612,7 +780,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
       const html = await resp.text();
       let metadata = parseOkMetadataFromAnyHtml(html);
       if (metadata) {
-        const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders);
+        const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders, binding);
         if (res) return res;
       }
       const metaUrl = parseOkMetadataUrlFromHtml(html);
@@ -628,7 +796,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
         if (metaResp.ok) {
           mergeCookies(collectCookiePairs(metaResp.headers));
           metadata = (await metaResp.json()) as Record<string, unknown>;
-          const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders);
+          const res = await buildOkRuPayload(videoId, metadata, ckToken, secret, corsHeaders, binding);
           if (res) return res;
         }
       }
@@ -655,7 +823,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
     if (apiResp.ok) {
       mergeCookies(collectCookiePairs(apiResp.headers));
       const apiMeta = (await apiResp.json()) as Record<string, unknown>;
-      const res = await buildOkRuPayload(videoId, apiMeta, ckToken, secret, corsHeaders);
+      const res = await buildOkRuPayload(videoId, apiMeta, ckToken, secret, corsHeaders, binding);
       if (res) return res;
     }
   } catch {
@@ -677,7 +845,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
       const mobHtml = await mobResp.text();
       const mobMeta = parseOkMetadataFromAnyHtml(mobHtml);
       if (mobMeta) {
-        const res = await buildOkRuPayload(videoId, mobMeta, ckToken, secret, corsHeaders);
+        const res = await buildOkRuPayload(videoId, mobMeta, ckToken, secret, corsHeaders, binding);
         if (res) return res;
       }
       const mobMetaUrl = parseOkMetadataUrlFromHtml(mobHtml);
@@ -693,7 +861,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
         if (mobMetaResp.ok) {
           mergeCookies(collectCookiePairs(mobMetaResp.headers));
           const parsedMobMeta = (await mobMetaResp.json()) as Record<string, unknown>;
-          const res = await buildOkRuPayload(videoId, parsedMobMeta, ckToken, secret, corsHeaders);
+          const res = await buildOkRuPayload(videoId, parsedMobMeta, ckToken, secret, corsHeaders, binding);
           if (res) return res;
         }
       }
@@ -708,26 +876,30 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
           mergeCookies(extraCookies);
           const qHint = /type=5|1080/i.test(finalUrl) ? 'full' : /type=3|720/i.test(finalUrl) ? 'hd' : 'sd';
           const mapped = mapOkQuality(qHint);
-          const signedProxy = await buildProxyUrl(finalUrl, ckToken, 'https://m.ok.ru/', secret);
+          const signedProxy = await buildProxyUrl(finalUrl, ckToken, 'https://m.ok.ru/', secret, binding);
+          const extraHeaders: Record<string, string> = { ...corsHeaders };
+          if (binding?.setCookie) {
+            extraHeaders['Set-Cookie'] = binding.setCookie;
+          }
           return jsonResponse(
             {
               ok: true,
               provider: 'okru',
               id: videoId,
               title: '',
+              ttlMs: STREAM_TOKEN_TTL_MS,
               streams: [
                 {
                   quality: mapped.quality,
                   label: mapped.label,
                   height: mapped.height,
                   mbPerMin: mapped.mbPerMin,
-                  url: signedProxy,
                   proxiedUrl: signedProxy,
                 },
               ],
             },
             200,
-            corsHeaders
+            extraHeaders
           );
         }
       }
@@ -754,7 +926,7 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
     if (mobApiResp.ok) {
       mergeCookies(collectCookiePairs(mobApiResp.headers));
       const mobApiMeta = (await mobApiResp.json()) as Record<string, unknown>;
-      const res = await buildOkRuPayload(videoId, mobApiMeta, ckToken, secret, corsHeaders);
+      const res = await buildOkRuPayload(videoId, mobApiMeta, ckToken, secret, corsHeaders, binding);
       if (res) return res;
     }
   } catch {
@@ -764,7 +936,13 @@ async function extractOkRu(videoId: string, secret: string, corsHeaders: Record<
   return jsonResponse({ ok: false, error: 'Stream node temporarily busy. Please retry.' }, 502, corsHeaders);
 }
 
-async function extractVkVideo(oid: string, id: string, secret: string, corsHeaders: Record<string, string>): Promise<Response> {
+async function extractVkVideo(
+  oid: string,
+  id: string,
+  secret: string,
+  corsHeaders: Record<string, string>,
+  binding?: StreamBindingContext
+): Promise<Response> {
   const embedUrl = `https://vk.com/video_ext.php?oid=${oid}&id=${id}&hd=2`;
   let resp: Response;
   try {
@@ -808,12 +986,11 @@ async function extractVkVideo(oid: string, id: string, secret: string, corsHeade
       const cleanUrl = m[1].replace(/\\\//g, '/').replace(/\\u0026/g, '&');
       if (/^https?:\/\//i.test(cleanUrl) && !seenQuality.has(qp.quality)) {
         seenQuality.add(qp.quality);
-        const signedProxy = await buildProxyUrl(cleanUrl, ckToken, 'https://vk.com/', secret);
+        const signedProxy = await buildProxyUrl(cleanUrl, ckToken, 'https://vk.com/', secret, binding);
         streams.push({
           quality: qp.quality,
           label: qp.label,
           height: qp.height,
-          url: signedProxy,
           proxiedUrl: signedProxy,
         });
       }
@@ -829,18 +1006,22 @@ async function extractVkVideo(oid: string, id: string, secret: string, corsHeade
     return jsonResponse({ ok: false, error: 'Stream node temporarily busy. Please retry.' }, 404, corsHeaders);
   }
 
-  const signedHls = hlsUrl ? await buildProxyUrl(hlsUrl, ckToken, 'https://vk.com/', secret) : undefined;
+  const signedHls = hlsUrl ? await buildProxyUrl(hlsUrl, ckToken, 'https://vk.com/', secret, binding) : undefined;
+  const extraHeaders: Record<string, string> = { ...corsHeaders };
+  if (binding?.setCookie) {
+    extraHeaders['Set-Cookie'] = binding.setCookie;
+  }
   return jsonResponse(
     {
       ok: true,
       provider: 'vk',
       id: `${oid}_${id}`,
-      hlsUrl: signedHls,
       proxiedHlsUrl: signedHls,
+      ttlMs: STREAM_TOKEN_TTL_MS,
       streams,
     },
     200,
-    corsHeaders
+    extraHeaders
   );
 }
 
@@ -856,7 +1037,7 @@ function jsonResponse(
       'X-Content-Type-Options': 'nosniff',
       'X-Robots-Tag': 'noindex, nofollow',
       ...corsHeaders,
-      'Cache-Control': status === 200 ? 'private, max-age=300' : 'no-store',
+      'Cache-Control': 'private, no-store, max-age=0',
     },
   });
 }
@@ -867,7 +1048,7 @@ export async function onRequestOptions(context: PagesContext): Promise<Response>
     status: 204,
     headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
       'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-AFP-Stream, X-AFP-Device-Id',
     }),
   });
 }
@@ -880,11 +1061,79 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     return jsonResponse({ ok: false, error: blockedReason }, 403, corsHeaders);
   }
   const secret = resolveSigningSecret(context.env?.STREAM_SIGNING_SECRET, reqUrl.hostname.toLowerCase());
+  const deviceId = readCallerDeviceId(context.request, reqUrl);
+  const bnd = await computeBindingHash(context.request, deviceId);
+  const leaseCookie = await buildPlayLeaseSetCookie(context.request, reqUrl, bnd, deviceId, secret);
+  const binding: StreamBindingContext = { bnd, hasDid: Boolean(deviceId), setCookie: leaseCookie };
+  const corsWithCookie: Record<string, string> = { ...corsHeaders, 'Set-Cookie': leaseCookie };
 
   try {
-    const rawUrl = (reqUrl.searchParams.get('url') || '').trim();
+    const action = (reqUrl.searchParams.get('action') || '').trim().toLowerCase();
+    if (action === 'refresh') {
+      const existingToken = (reqUrl.searchParams.get('st') || reqUrl.searchParams.get('token') || '').trim();
+      let refreshedUrl: string | undefined;
+      if (existingToken) {
+        const verified = await verifySignedPayload(existingToken, secret);
+        if (verified && typeof verified.u === 'string' && verified.u.startsWith('http')) {
+          // Verify caller binding (accept active lease cookie deviceId too)
+          const cookieVal = readCookie(context.request, 'afp_play_lease');
+          const lease = cookieVal ? await verifySignedPayload(cookieVal, secret) : null;
+          const effDid = deviceId || (typeof lease?.d === 'string' ? lease.d : '');
+          const effBnd = await computeBindingHash(context.request, effDid);
+          if (!verified.bnd || verified.bnd === effBnd || verified.bnd === bnd) {
+            refreshedUrl = await buildProxyUrl(
+              verified.u,
+              typeof verified.ck === 'string' ? verified.ck : '',
+              typeof verified.r === 'string' ? verified.r : '',
+              secret,
+              { bnd: effBnd, hasDid: Boolean(effDid), setCookie: leaseCookie }
+            );
+          }
+        }
+      }
+      const vaultParam = (reqUrl.searchParams.get('vault') || '').trim();
+      if (!refreshedUrl && vaultParam) {
+        const unwrapped = await unwrapVaultUrlIfSealed(vaultParam, secret);
+        if (unwrapped && /^https?:\/\//i.test(unwrapped)) {
+          try {
+            const p = new URL(unwrapped);
+            if (isAllowedSignHost(p.hostname)) {
+              const refHint = p.hostname.includes('ok.') || p.hostname.includes('okcdn')
+                ? 'https://ok.ru/'
+                : p.hostname.includes('vk')
+                  ? 'https://vk.com/'
+                  : '';
+              refreshedUrl = await buildProxyUrl(p.toString(), '', refHint, secret, binding);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return jsonResponse(
+        {
+          ok: true,
+          leaseTtlMs: PLAY_LEASE_TTL_SEC * 1000,
+          ttlMs: STREAM_TOKEN_TTL_MS,
+          ...(refreshedUrl ? { proxiedUrl: refreshedUrl, token: new URL(refreshedUrl, reqUrl.origin).searchParams.get('st') || '' } : {}),
+        },
+        200,
+        corsWithCookie
+      );
+    }
+
+    const rawUrlParam = (reqUrl.searchParams.get('url') || '').trim();
     const rawId = (reqUrl.searchParams.get('id') || '').trim();
     const signOnly = reqUrl.searchParams.get('sign') === '1';
+
+    let rawUrl = rawUrlParam;
+    if (rawUrlParam.startsWith('afp_vault://')) {
+      const unwrapped = await unwrapVaultUrlIfSealed(rawUrlParam, secret);
+      if (!unwrapped) {
+        return jsonResponse({ ok: false, error: 'Invalid sealed stream reference' }, 403, corsHeaders);
+      }
+      rawUrl = unwrapped;
+    }
 
     if (signOnly && rawUrl) {
       let parsed: URL;
@@ -901,12 +1150,12 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         : parsed.hostname.includes('vk')
           ? 'https://vk.com/'
           : '';
-      const proxiedUrl = await buildProxyUrl(parsed.toString(), '', refHint, secret);
-      return jsonResponse({ ok: true, proxiedUrl }, 200, corsHeaders);
+      const proxiedUrl = await buildProxyUrl(parsed.toString(), '', refHint, secret, binding);
+      return jsonResponse({ ok: true, proxiedUrl, ttlMs: STREAM_TOKEN_TTL_MS }, 200, corsWithCookie);
     }
 
     if (rawId && /^\d+$/.test(rawId)) {
-      return await extractOkRu(rawId, secret, corsHeaders);
+      return await extractOkRu(rawId, secret, corsHeaders, binding);
     }
 
     if (!rawUrl) {
@@ -915,12 +1164,12 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
     const okMatch = rawUrl.match(/(?:ok\.ru|odnoklassniki\.ru)\/(?:video|videoembed|live)\/(\d+)/i);
     if (okMatch) {
-      return await extractOkRu(okMatch[1], secret, corsHeaders);
+      return await extractOkRu(okMatch[1], secret, corsHeaders, binding);
     }
 
     const vkMatch = rawUrl.match(/(?:vk\.com|vkvideo\.ru)\/video(-?\d+)_(\d+)/i);
     if (vkMatch) {
-      return await extractVkVideo(vkMatch[1], vkMatch[2], secret, corsHeaders);
+      return await extractVkVideo(vkMatch[1], vkMatch[2], secret, corsHeaders, binding);
     }
 
     return jsonResponse({ ok: false, error: 'Unsupported stream source' }, 400, corsHeaders);

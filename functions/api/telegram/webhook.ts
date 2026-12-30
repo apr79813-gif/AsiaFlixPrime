@@ -10,7 +10,19 @@ interface Env {
   TELEGRAM_SUPPORT_CHAT_ID?: string;
   TELEGRAM_PUBLIC_VAULT_CHANNEL?: string;
   TELEGRAM_VAULT_CHANNEL_ID?: string;
+  TELEGRAM_CHANNEL_ID?: string;
+  SUPABASE_URL?: string;
+  VITE_SUPABASE_URL?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+  VITE_SUPABASE_ANON_KEY?: string;
 }
+
+const DEFAULT_SUPABASE_URL = 'https://wzkipjjgbszldkvwkydv.supabase.co';
+const TG_GATE_CONFIG_HEADING = '__TG_GATE_CONFIG__';
+const TG_VERIFY_SESSIONS_HEADING = '__TG_VERIFY_SESSIONS__';
+const TG_VERIFIED_MEMBERS_HEADING = '__TG_VERIFIED_MEMBERS__';
+const VIOLATION_ALERTS_HEADING = '__VIOLATION_ALERTS_LOG__';
+const VALID_MEMBER_STATUSES = new Set(['member', 'administrator', 'creator']);
 
 const isValidBotTokenFormat = (t: string): boolean => /^\d{6,15}:[A-Za-z0-9_-]{20,80}$/.test(t);
 
@@ -19,14 +31,14 @@ const collectWebhookTokens = (env: Env): string[] => {
     .split(/[\s,;]+/)
     .map((t) => t.trim());
   const rawList = [
+    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
+    env.TELEGRAM_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_ASSISTANT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_STREAM_BOT_TOKEN?.trim() || '',
-    env.TELEGRAM_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_SUPPORT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_AGENT_BOT_TOKEN?.trim() || '',
     env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || '',
     ...extraTokens,
-    env.TELEGRAM_REQUEST_BOT_TOKEN?.trim() || '',
   ];
   const seen = new Set<string>();
   const valid: string[] = [];
@@ -72,6 +84,109 @@ const escapeHtml = (s: string): string =>
 
 const MEDIA_EXT_REGEX = /\.(mp4|mkv|webm|mov|m4v|mp3|m4a|wav|aac|ogg|opus|flac)$/i;
 const SAFE_BOT_ORIGIN = 'https://asiaflixprime.pages.dev';
+
+function getSupabaseRestConfig(env: Env): { url: string; key: string } | null {
+  const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL).trim().replace(/\/+$/, '');
+  const key = (env.SUPABASE_SERVICE_ROLE_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+async function readSupabaseInternalJson<T>(env: Env, heading: string): Promise<{ rowId: string | null; value: T | null }> {
+  const cfg = getSupabaseRestConfig(env);
+  if (!cfg) return { rowId: null, value: null };
+  try {
+    const resp = await fetch(
+      `${cfg.url}/rest/v1/release_notifications?heading=eq.${encodeURIComponent(heading)}&select=id,message&order=created_at.desc&limit=1`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+    );
+    if (!resp.ok) return { rowId: null, value: null };
+    const rows = (await resp.json()) as Array<{ id?: string; message?: string }>;
+    if (!Array.isArray(rows) || rows.length === 0) return { rowId: null, value: null };
+    return {
+      rowId: rows[0].id ? String(rows[0].id) : null,
+      value: rows[0].message ? (JSON.parse(rows[0].message) as T) : null,
+    };
+  } catch {
+    return { rowId: null, value: null };
+  }
+}
+
+async function writeSupabaseInternalJson<T>(env: Env, heading: string, rowId: string | null, value: T): Promise<void> {
+  const cfg = getSupabaseRestConfig(env);
+  if (!cfg) return;
+  const payload = JSON.stringify(value);
+  try {
+    if (rowId) {
+      const resp = await fetch(`${cfg.url}/rest/v1/release_notifications?id=eq.${encodeURIComponent(rowId)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${cfg.key}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ message: payload, is_published: false }),
+      });
+      if (resp.ok) return;
+    }
+    await fetch(`${cfg.url}/rest/v1/release_notifications`, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({ heading, message: payload, is_published: false }),
+    });
+  } catch {
+    // ignore background persistence failure
+  }
+}
+
+async function logTgSpoofViolation(env: Env, title: string, details: string, deviceInstallId: string, tgUserId: string, tgName: string): Promise<void> {
+  const { rowId, value } = await readSupabaseInternalJson<Array<Record<string, unknown>>>(env, VIOLATION_ALERTS_HEADING);
+  const list = Array.isArray(value) ? value : [];
+  const entry = {
+    id: `tgs-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    user_id: `tg_${tgUserId}`,
+    device_install_id: deviceInstallId || 'unknown',
+    activity_type: 'violation_tg_spoof',
+    severity: 'high',
+    user_name: tgName,
+    title,
+    episode_label: 'Channel Gate',
+    details,
+    created_at: new Date().toISOString(),
+  };
+  await writeSupabaseInternalJson(env, VIOLATION_ALERTS_HEADING, rowId, [entry, ...list].slice(0, 250));
+}
+
+async function verifyTelegramMembership(
+  tokens: string[],
+  channelId: string,
+  telegramUserId: string
+): Promise<{ checked: boolean; isMember: boolean; status: string }> {
+  if (!tokens.length || !channelId || !/^\d{5,20}$/.test(telegramUserId)) {
+    return { checked: false, isMember: false, status: 'unavailable' };
+  }
+  for (const token of tokens) {
+    try {
+      const resp = await fetch(
+        `https://api.telegram.org/bot${token}/getChatMember?chat_id=${encodeURIComponent(channelId)}&user_id=${encodeURIComponent(telegramUserId)}`
+      );
+      const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; result?: { status?: string } };
+      if (json.ok && json.result && typeof json.result.status === 'string') {
+        const st = json.result.status.toLowerCase();
+        return { checked: true, isMember: VALID_MEMBER_STATUSES.has(st), status: st };
+      }
+    } catch {
+      // try next token
+    }
+  }
+  return { checked: false, isMember: false, status: 'check_failed' };
+}
 
 interface ExtractedTelegramMedia {
   kind: 'Video' | 'Audio' | 'Voice' | 'Document';
@@ -452,12 +567,190 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       return Response.json({ ok: true, ignored: true }, { status: 200 });
     }
 
+    const verifyStartMatch = msgText.match(/^\/start(?:@[A-Za-z0-9_]+)?\s+verify_([A-Za-z0-9]{4,16})/i);
+    if (verifyStartMatch && fromId) {
+      const code = verifyStartMatch[1].toUpperCase();
+      const { value: gateCfg } = await readSupabaseInternalJson<{ channelId?: string; channelInviteUrl?: string }>(
+        context.env,
+        TG_GATE_CONFIG_HEADING
+      );
+      const channelId = (context.env.TELEGRAM_CHANNEL_ID || gateCfg?.channelId || '@asiaflixprimeofficial').trim();
+      const inviteUrl = (gateCfg?.channelInviteUrl || 'https://t.me/asiaflixprimeofficial').trim();
+      const { rowId: sessRowId, value: sessionsRaw } = await readSupabaseInternalJson<Record<string, Record<string, unknown>>>(
+        context.env,
+        TG_VERIFY_SESSIONS_HEADING
+      );
+      const sessions = sessionsRaw && typeof sessionsRaw === 'object' ? { ...sessionsRaw } : {};
+      const session = sessions[code];
+
+      if (!session || (typeof session.expiresAt === 'number' && Date.now() > session.expiresAt)) {
+        if (tokens.length > 0) {
+          await sendTelegramText(
+            tokens,
+            fromId,
+            `⚠️ <b>Verification Code Expired</b>\n\nPlease return to the app and tap <b>Verify Membership</b> again to get a fresh link.`
+          );
+        }
+        return Response.json({ ok: true, verifyExpired: true }, { status: 200 });
+      }
+
+      const deviceInstallId = typeof session.deviceInstallId === 'string' ? session.deviceInstallId : '';
+      const memberCheck = await verifyTelegramMembership(tokens, channelId, fromId);
+      const now = Date.now();
+
+      if (!memberCheck.checked) {
+        if (tokens.length > 0) {
+          await sendTelegramText(
+            tokens,
+            fromId,
+            `⏳ We could not confirm your channel status right now. Please make sure you joined the official channel and try again in a moment.`
+          );
+        }
+        return Response.json({ ok: true, verifyCheckFailed: true }, { status: 200 });
+      }
+
+      if (!memberCheck.isMember) {
+        session.status = 'not_subscribed';
+        session.telegramUserId = fromId;
+        session.telegramUsername = username.replace(/^@/, '');
+        session.telegramName = fromName;
+        session.updatedAt = now;
+        sessions[code] = session;
+        await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
+        if (tokens.length > 0) {
+          await sendTelegramText(
+            tokens,
+            fromId,
+            `🔒 <b>Channel Membership Required</b>\n\nYou have not joined the official channel yet.\n\n1. Join: ${escapeHtml(inviteUrl)}\n2. Then tap <code>/start verify_${escapeHtml(code)}</code> again to unlock the app.`
+          );
+        }
+        return Response.json({ ok: true, notSubscribed: true }, { status: 200 });
+      }
+
+      const { rowId: memRowId, value: membersRaw } = await readSupabaseInternalJson<Record<string, Record<string, unknown>>>(
+        context.env,
+        TG_VERIFIED_MEMBERS_HEADING
+      );
+      const members = membersRaw && typeof membersRaw === 'object' ? { ...membersRaw } : {};
+      const existingMember = members[fromId];
+
+      if (existingMember?.revoked === true || existingMember?.status === 'revoked') {
+        session.status = 'revoked';
+        session.telegramUserId = fromId;
+        session.updatedAt = now;
+        sessions[code] = session;
+        await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
+        if (tokens.length > 0) {
+          await sendTelegramText(
+            tokens,
+            fromId,
+            `🚫 <b>Verification Revoked</b>\n\nAccess for this Telegram account has been revoked by the administrator.`
+          );
+        }
+        return Response.json({ ok: true, revoked: true }, { status: 200 });
+      }
+
+      // Enforce maxDevicesPerTelegramId = 1
+      if (
+        existingMember &&
+        typeof existingMember.deviceInstallId === 'string' &&
+        existingMember.deviceInstallId &&
+        deviceInstallId &&
+        existingMember.deviceInstallId !== deviceInstallId
+      ) {
+        session.status = 'device_locked';
+        session.telegramUserId = fromId;
+        session.telegramUsername = username.replace(/^@/, '');
+        session.telegramName = fromName;
+        session.updatedAt = now;
+        sessions[code] = session;
+        await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
+        await logTgSpoofViolation(
+          context.env,
+          `Telegram Device Limit Reached: ${fromName}`,
+          `Telegram ID ${fromId} attempted verification on second device ${deviceInstallId} (bound to ${existingMember.deviceInstallId}).`,
+          deviceInstallId,
+          fromId,
+          fromName
+        );
+        if (tokens.length > 0) {
+          await sendTelegramText(
+            tokens,
+            fromId,
+            `⚠️ <b>Device Limit Reached</b>\n\nThis Telegram account is already linked to another device. Ask the admin to unbind your previous device if you switched phones.`
+          );
+        }
+        return Response.json({ ok: true, deviceLocked: true }, { status: 200 });
+      }
+
+      members[fromId] = {
+        telegramUserId: fromId,
+        telegramUsername: username.replace(/^@/, '') || undefined,
+        telegramName: fromName,
+        deviceInstallId,
+        email: typeof session.email === 'string' ? session.email : undefined,
+        status: memberCheck.status,
+        revoked: false,
+        verifiedAt: typeof existingMember?.verifiedAt === 'number' ? existingMember.verifiedAt : now,
+        lastCheckedAt: now,
+      };
+      await writeSupabaseInternalJson(context.env, TG_VERIFIED_MEMBERS_HEADING, memRowId, members);
+
+      session.status = 'verified';
+      session.telegramUserId = fromId;
+      session.telegramUsername = username.replace(/^@/, '') || undefined;
+      session.telegramName = fromName;
+      session.updatedAt = now;
+      sessions[code] = session;
+      await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
+
+      if (tokens.length > 0) {
+        await sendTelegramText(
+          tokens,
+          fromId,
+          `✅ <b>Membership Verified!</b>\n\n👤 <b>Account:</b> ${escapeHtml(fromName)} ${username ? `(${escapeHtml(username)})` : ''}\n📱 <b>Device Linked:</b> Active (1/1)\n\nReturn to AsiaFlix Prime — your access unlocks automatically within 3 seconds.`
+        );
+      }
+      return Response.json({ ok: true, verified: true }, { status: 200 });
+    }
+
+    if (/^\/status(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(msgText) && fromId) {
+      const { value: gateCfg } = await readSupabaseInternalJson<{ channelId?: string }>(
+        context.env,
+        TG_GATE_CONFIG_HEADING
+      );
+      const channelId = (context.env.TELEGRAM_CHANNEL_ID || gateCfg?.channelId || '@asiaflixprimeofficial').trim();
+      const memberCheck = await verifyTelegramMembership(tokens, channelId, fromId);
+      const { value: membersRaw } = await readSupabaseInternalJson<Record<string, Record<string, unknown>>>(
+        context.env,
+        TG_VERIFIED_MEMBERS_HEADING
+      );
+      const record = membersRaw?.[fromId];
+      const statusText = record?.revoked
+        ? '🚫 Revoked by Admin'
+        : memberCheck.isMember
+          ? `✅ Active Channel Member (${escapeHtml(memberCheck.status)})`
+          : '🔒 Not currently subscribed to the official channel';
+      const boundText =
+        record && typeof record.deviceInstallId === 'string' && record.deviceInstallId
+          ? `Linked (${escapeHtml(record.deviceInstallId.slice(0, 12))}…)`
+          : 'Not linked yet';
+      if (tokens.length > 0) {
+        await sendTelegramText(
+          tokens,
+          fromId,
+          `📊 <b>Verification Status</b>\n\n🆔 <b>Telegram ID:</b> <code>${escapeHtml(fromId)}</code>\n📡 <b>Channel:</b> ${statusText}\n📱 <b>Device:</b> ${boundText}`
+        );
+      }
+      return Response.json({ ok: true, statusChecked: true }, { status: 200 });
+    }
+
     if (/^\/start(\s|$)/i.test(msgText)) {
       if (tokens.length > 0 && fromId) {
         await sendTelegramText(
           tokens,
           fromId,
-          `🎬 <b>Welcome to AsiaFlix Prime Support!</b>\n\nSend the name of any Asian Drama, Movie, Episode, or Support question below — or forward any audio/video file to instantly generate a direct stream link (<code>Ep 1</code> / <code>AD1</code> / <code>FD1</code>).`
+          `🎬 <b>Welcome to AsiaFlix Prime Support!</b>\n\nSend the name of any Asian Drama, Movie, Episode, or Support question below — or forward any audio/video file to instantly generate a direct stream link (<code>Ep 1</code> / <code>AD1</code> / <code>FD1</code>).\n\nUse <code>/status</code> anytime to check your channel verification status.`
         );
       }
       return Response.json({ ok: true, started: true }, { status: 200 });

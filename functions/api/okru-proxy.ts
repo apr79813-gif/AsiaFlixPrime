@@ -14,8 +14,10 @@ interface ProxyEnv {
 }
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
-const STREAM_TOKEN_TTL_MS = 45 * 60 * 1000;
+const STREAM_TOKEN_TTL_MS = 60 * 1000;
+const MAX_RANGE_CHUNK_BYTES = 4 * 1024 * 1024;
 const VIDEO_AUDIO_BYPASS_RE = /\.(mp4|m4v|m3u8|m3u|ts|m4s|mpd|webm|mkv|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
+const AUDIO_EXT_RE = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
 const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa|sub|txt)(?:$|[?#&])/i;
 
 function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
@@ -107,12 +109,15 @@ function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
     return 'Direct browser tab blocked';
   }
   const allowedHosts = getAllowedHosts(request, reqUrl);
+  const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase();
+  let hasSameOriginProof = secFetchSite === 'same-origin';
   const origin = (request.headers.get('origin') || '').trim();
   if (origin && origin !== 'null') {
     try {
       if (!isSameOriginHost(new URL(origin).host, allowedHosts)) {
         return 'Cross-origin stream blocked';
       }
+      hasSameOriginProof = true;
     } catch {
       return 'Invalid origin';
     }
@@ -123,9 +128,13 @@ function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
       if (!isSameOriginHost(new URL(referer).host, allowedHosts)) {
         return 'External referer blocked';
       }
+      hasSameOriginProof = true;
     } catch {
       return 'Invalid referer';
     }
+  }
+  if (!hasSameOriginProof) {
+    return 'Same-origin verification required';
   }
   return null;
 }
@@ -162,20 +171,74 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   return diff === 0;
 }
 
-async function signStreamToken(
-  payload: { u: string; ck?: string; r?: string; exp?: number },
-  secret: string
-): Promise<string> {
+function extractIpPrefix(request: Request): string {
+  const rawIp =
+    (request.headers.get('cf-connecting-ip') || '').trim() ||
+    (request.headers.get('x-forwarded-for') || '').split(',')[0]?.trim() ||
+    '';
+  if (!rawIp) return 'local';
+  if (rawIp.includes('.')) {
+    const parts = rawIp.split('.');
+    return parts.length >= 3 ? `${parts[0]}.${parts[1]}.${parts[2]}` : rawIp;
+  }
+  if (rawIp.includes(':')) {
+    return rawIp.split(':').slice(0, 4).join(':');
+  }
+  return rawIp;
+}
+
+function readCookie(request: Request, name: string): string {
+  const cookieHeader = request.headers.get('cookie') || '';
+  if (!cookieHeader) return '';
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    if (part.slice(0, eqIdx).trim() === name) {
+      return decodeURIComponent(part.slice(eqIdx + 1).trim());
+    }
+  }
+  return '';
+}
+
+function readCallerDeviceId(request: Request, reqUrl: URL): string {
+  return (
+    (request.headers.get('x-afp-device-id') || '').trim() ||
+    (reqUrl.searchParams.get('did') || '').trim() ||
+    (reqUrl.searchParams.get('deviceId') || '').trim() ||
+    ''
+  ).slice(0, 128);
+}
+
+async function computeBindingHash(request: Request, deviceId: string): Promise<string> {
+  const ipPrefix = extractIpPrefix(request);
+  const ua = (request.headers.get('user-agent') || '').trim().slice(0, 200);
+  const material = `${ipPrefix}|${ua}|${deviceId || ''}`;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material)));
+  return Array.from(digest.slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function clampRangeHeader(rangeHeader: string): string {
+  const clean = (rangeHeader || '').trim();
+  const match = clean.match(/^bytes=(\d+)-(\d*)$/i);
+  if (!match) return '';
+  const start = parseInt(match[1], 10);
+  if (!Number.isFinite(start) || start < 0) return '';
+  if (!match[2]) {
+    return `bytes=${start}-${start + MAX_RANGE_CHUNK_BYTES - 1}`;
+  }
+  const end = parseInt(match[2], 10);
+  if (!Number.isFinite(end) || end < start) return '';
+  const clampedEnd = Math.min(end, start + MAX_RANGE_CHUNK_BYTES - 1);
+  return `bytes=${start}-${clampedEnd}`;
+}
+
+async function signRawPayload(obj: Record<string, unknown>, secret: string): Promise<string> {
   const enc = new TextEncoder();
   const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(secret)));
-  const rawPayload = enc.encode(
-    JSON.stringify({
-      u: payload.u,
-      ck: payload.ck || '',
-      r: payload.r || '',
-      exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
-    })
-  );
+  const rawPayload = enc.encode(JSON.stringify(obj));
   const xored = new Uint8Array(rawPayload.length);
   for (let i = 0; i < rawPayload.length; i++) {
     xored[i] = rawPayload[i] ^ keyBytes[i % keyBytes.length];
@@ -193,10 +256,7 @@ async function signStreamToken(
   return `${encPayload}.${sig}`;
 }
 
-async function verifyStreamToken(
-  token: string,
-  secret: string
-): Promise<{ u: string; ck: string; r: string; exp: number } | null> {
+async function verifySignedPayload(token: string, secret: string): Promise<Record<string, unknown> | null> {
   if (!token || token.length > 4096) return null;
   const dotIdx = token.indexOf('.');
   if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) return null;
@@ -223,21 +283,52 @@ async function verifyStreamToken(
     for (let i = 0; i < xored.length; i++) {
       plain[i] = xored[i] ^ keyBytes[i % keyBytes.length];
     }
-    const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
-      u?: unknown;
-      ck?: unknown;
-      r?: unknown;
-      exp?: unknown;
-    };
-    const u = typeof parsed.u === 'string' ? parsed.u.trim() : '';
-    const ck = typeof parsed.ck === 'string' ? parsed.ck.trim() : '';
-    const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
-    const exp = typeof parsed.exp === 'number' ? parsed.exp : 0;
-    if (!u || !Number.isFinite(exp) || Date.now() > exp) return null;
-    return { u, ck, r, exp };
+    const parsed = JSON.parse(new TextDecoder().decode(plain));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<string | null> {
+  const trimmed = (raw || '').trim();
+  if (!trimmed.startsWith('afp_vault://')) return trimmed;
+  const payload = await verifySignedPayload(trimmed.slice('afp_vault://'.length), secret);
+  if (!payload || typeof payload.u !== 'string' || !/^https?:\/\//i.test(payload.u)) return null;
+  return payload.u.trim();
+}
+
+async function signStreamToken(
+  payload: { u: string; ck?: string; r?: string; exp?: number; bnd?: string; hd?: boolean },
+  secret: string
+): Promise<string> {
+  return signRawPayload(
+    {
+      u: payload.u,
+      ck: payload.ck || '',
+      r: payload.r || '',
+      exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
+      ...(payload.bnd ? { bnd: payload.bnd } : {}),
+      ...(payload.hd ? { hd: 1 } : {}),
+    },
+    secret
+  );
+}
+
+async function verifyStreamToken(
+  token: string,
+  secret: string
+): Promise<{ u: string; ck: string; r: string; exp: number; bnd: string; hd: boolean } | null> {
+  const parsed = await verifySignedPayload(token, secret);
+  if (!parsed) return null;
+  const u = typeof parsed.u === 'string' ? parsed.u.trim() : '';
+  const ck = typeof parsed.ck === 'string' ? parsed.ck.trim() : '';
+  const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
+  const exp = typeof parsed.exp === 'number' ? parsed.exp : 0;
+  const bnd = typeof parsed.bnd === 'string' ? parsed.bnd.trim() : '';
+  const hd = parsed.hd === 1 || parsed.hd === true;
+  if (!u || !Number.isFinite(exp) || Date.now() > exp) return null;
+  return { u, ck, r, exp, bnd, hd };
 }
 
 interface PagesContext {
@@ -373,12 +464,14 @@ async function rewriteHlsPlaylist(
   baseUrl: URL,
   ckToken: string,
   ref: string,
-  secret: string
+  secret: string,
+  bnd = '',
+  hd = false
 ): Promise<string> {
   const wrapUrl = async (target: string): Promise<string> => {
     const resolved = new URL(target, baseUrl).toString();
     const token = await signStreamToken(
-      { u: resolved, ck: ckToken || '', r: ref || '', exp: Date.now() + STREAM_TOKEN_TTL_MS },
+      { u: resolved, ck: ckToken || '', r: ref || '', exp: Date.now() + STREAM_TOKEN_TTL_MS, bnd: bnd || undefined, hd },
       secret
     );
     return `/api/okru-proxy?st=${encodeURIComponent(token)}`;
@@ -420,7 +513,7 @@ export async function onRequestOptions(context: PagesContext): Promise<Response>
     status: 204,
     headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
       'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-      'Access-Control-Allow-Headers': 'Range, Content-Type',
+      'Access-Control-Allow-Headers': 'Range, Content-Type, X-AFP-Stream, X-AFP-Device-Id',
       'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Type',
     }),
   });
@@ -1485,8 +1578,9 @@ async function handleTelegramChannelTelescopeProxy(
       Referer: 'https://t.me/',
     };
     const rangeHeader = context.request.headers.get('Range');
-    if (rangeHeader) {
-      cdnHeaders.Range = rangeHeader;
+    const safeRangeHeader = rangeHeader ? clampRangeHeader(rangeHeader) : '';
+    if (safeRangeHeader) {
+      cdnHeaders.Range = safeRangeHeader;
     }
 
     const upstream = await fetch(resolvedCdnUrl, {
@@ -1511,7 +1605,9 @@ async function handleTelegramChannelTelescopeProxy(
     respHeaders.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
     const resolvedCt = ct === 'application/octet-stream' ? 'video/mp4' : ct;
     respHeaders.set('Content-Type', resolvedCt);
-    respHeaders.set('Cache-Control', 'private, max-age=180');
+    respHeaders.set('Content-Disposition', 'inline');
+    respHeaders.set('X-Content-Type-Options', 'nosniff');
+    respHeaders.set('Cache-Control', 'private, no-store, max-age=0');
     const contentRange = upstream.headers.get('content-range');
     if (contentRange) respHeaders.set('Content-Range', contentRange);
     const contentLength = upstream.headers.get('content-length');
@@ -1627,100 +1723,83 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       return await handleTelegramFileProxy(tgFileId, context, audioTrackParam, probeTracks);
     }
 
-    const signedToken = (reqUrl.searchParams.get('st') || '').trim();
+    const modeParam = (reqUrl.searchParams.get('mode') || '').trim().toLowerCase();
+    const signedToken = (reqUrl.searchParams.get('st') || reqUrl.searchParams.get('t') || '').trim();
+    const cookieLeaseRaw = readCookie(context.request, 'afp_play_lease');
+    const leasePayload = cookieLeaseRaw ? await verifySignedPayload(cookieLeaseRaw, secret) : null;
+    const leaseValid = Boolean(leasePayload && typeof leasePayload.exp === 'number' && Date.now() <= leasePayload.exp);
+    const callerDid = readCallerDeviceId(context.request, reqUrl) || (leaseValid && typeof leasePayload?.d === 'string' ? leasePayload.d : '');
+    const callerBnd = await computeBindingHash(context.request, callerDid);
+    const callerBndNoDid = await computeBindingHash(context.request, '');
+
     let rawTarget = '';
     let ckToken = '';
     let explicitRefParam = '';
+    let tokenBnd = '';
+    let tokenHd = false;
 
     if (signedToken) {
       const verified = await verifyStreamToken(signedToken, secret);
       if (!verified) {
-        return new Response('Invalid or expired stream token', {
-          status: 403,
-          headers: { ...corsBase, 'Cache-Control': 'no-store' },
+        return new Response('Stream token expired or invalid', {
+          status: 410,
+          headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
         });
+      }
+      if (verified.bnd) {
+        const matchWithDid = verified.bnd === callerBnd;
+        const matchWithoutDid = !verified.hd && verified.bnd === callerBndNoDid;
+        if (!matchWithDid && !matchWithoutDid) {
+          return new Response('Stream session mismatch', {
+            status: 403,
+            headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+          });
+        }
+        tokenBnd = verified.bnd;
+        tokenHd = verified.hd;
       }
       rawTarget = verified.u;
       ckToken = verified.ck;
       explicitRefParam = verified.r;
     } else {
-      const legacyUrl = (reqUrl.searchParams.get('url') || '').trim();
-      const allowedHosts = getAllowedHosts(context.request, reqUrl);
+      const vaultOrLegacy = (reqUrl.searchParams.get('vault') || reqUrl.searchParams.get('url') || '').trim();
       const secFetchSite = (context.request.headers.get('sec-fetch-site') || '').toLowerCase();
-      let hasSameOriginProof = secFetchSite === 'same-origin';
-
-      if (!hasSameOriginProof) {
-        const originHeader = (context.request.headers.get('origin') || '').trim();
-        if (originHeader && originHeader !== 'null') {
-          try {
-            hasSameOriginProof = isSameOriginHost(new URL(originHeader).host, allowedHosts);
-          } catch {
-            hasSameOriginProof = false;
-          }
-        }
-      }
-      if (!hasSameOriginProof) {
-        const refererHeader = (context.request.headers.get('referer') || '').trim();
-        if (refererHeader) {
-          try {
-            hasSameOriginProof = isSameOriginHost(new URL(refererHeader).host, allowedHosts);
-          } catch {
-            hasSameOriginProof = false;
-          }
-        }
-      }
-
-      if (!legacyUrl || !hasSameOriginProof) {
-        return new Response('Signed stream token required', {
-          status: 403,
-          headers: { ...corsBase, 'Cache-Control': 'no-store' },
-        });
-      }
-
-      // Keep strict signed token (?st=) mandatory for OK.ru / VK CDN streams.
-      // For whitelisted audio/drive/storage hosts and subtitles, allow legacy ?url= ONLY on
-      // strict same-origin non-navigate requests (blocks IDM/curl/direct-URL pasting).
-      let legacyHost = '';
-      try {
-        legacyHost = new URL(legacyUrl).hostname.toLowerCase();
-      } catch {
-        return new Response('Invalid url', { status: 400, headers: corsBase });
-      }
-      const matchesHostSuffix = (host: string, list: readonly string[]) =>
-        list.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
-
-      const isStrictSignedHost = matchesHostSuffix(legacyHost, [
-        'okcdn.ru',
-        'mycdn.me',
-        'vkuser.net',
-        'userapi.com',
-        'vk.com',
-        'ok.ru',
-      ]);
-      const isWhitelistedLegacyHost = matchesHostSuffix(legacyHost, [
-        'huggingface.co',
-        'hf.co',
-        'catbox.moe',
-        'drive.google.com',
-        'googleusercontent.com',
-        'archive.org',
-        'raw.githubusercontent.com',
-        'github.com',
-      ]);
-      const isSubtitle = SUBTITLE_EXT_RE.test(legacyUrl);
       const secFetchMode = (context.request.headers.get('sec-fetch-mode') || '').toLowerCase();
       const isStrictSameOriginNonNavigate = secFetchSite === 'same-origin' && secFetchMode !== 'navigate';
+      const hasStreamHeader = context.request.headers.get('x-afp-stream') === '1';
 
-      if (isStrictSignedHost || !((isWhitelistedLegacyHost || isSubtitle) && isStrictSameOriginNonNavigate)) {
-        return new Response('Signed stream token required for media streams', {
-          status: 403,
-          headers: { ...corsBase, 'Cache-Control': 'no-store' },
-        });
+      if (vaultOrLegacy.startsWith('afp_vault://')) {
+        if (!isStrictSameOriginNonNavigate && !leaseValid && !hasStreamHeader) {
+          return new Response('Protected stream authorization required', {
+            status: 403,
+            headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+          });
+        }
+        const unwrapped = await unwrapVaultUrlIfSealed(vaultOrLegacy, secret);
+        if (!unwrapped) {
+          return new Response('Invalid sealed media reference', {
+            status: 403,
+            headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+          });
+        }
+        rawTarget = unwrapped;
+        ckToken = (reqUrl.searchParams.get('ck') || '').trim();
+        explicitRefParam = (reqUrl.searchParams.get('ref') || '').trim();
+        tokenBnd = callerBnd;
+        tokenHd = Boolean(callerDid);
+      } else {
+        // Unsigned legacy ?url= bypass rejected for media streams; allow only allowlisted .vtt/.srt subtitles
+        const isAllowedSubtitle = Boolean(vaultOrLegacy) && /\.(vtt|srt)(?:$|[?#&])/i.test(vaultOrLegacy);
+        if (!isAllowedSubtitle || !isStrictSameOriginNonNavigate) {
+          return new Response('Signed expiring stream token required', {
+            status: 403,
+            headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+          });
+        }
+        rawTarget = vaultOrLegacy;
+        ckToken = (reqUrl.searchParams.get('ck') || '').trim();
+        explicitRefParam = (reqUrl.searchParams.get('ref') || '').trim();
       }
-
-      rawTarget = legacyUrl;
-      ckToken = (reqUrl.searchParams.get('ck') || '').trim();
-      explicitRefParam = (reqUrl.searchParams.get('ref') || '').trim();
     }
 
     if (!rawTarget || rawTarget.length > 2500) {
@@ -1733,13 +1812,24 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     }
 
     const targetHostLower = parsedTarget.hostname.toLowerCase();
-    const isOkOrVkHost =
+    const isOkHost =
       targetHostLower.includes('ok.ru') ||
       targetHostLower.includes('okcdn') ||
-      targetHostLower.includes('mycdn') ||
+      targetHostLower.includes('mycdn');
+    const isOkOrVkHost =
+      isOkHost ||
       targetHostLower.includes('vk.com') ||
       targetHostLower.includes('vkvideo') ||
       targetHostLower.includes('vkuser');
+    const isAudioTarget = AUDIO_EXT_RE.test(parsedTarget.pathname + parsedTarget.search);
+
+    if (modeParam === 'download' && (!isOkHost || isAudioTarget)) {
+      return new Response('Download disabled for protected stream', {
+        status: 403,
+        headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+      });
+    }
+
     const resolvedRef = explicitRefParam || (isOkOrVkHost ? 'https://ok.ru/' : '');
 
     const headers: Record<string, string> = {
@@ -1767,14 +1857,16 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         headers: {
           ...corsBase,
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'private, max-age=180',
+          'Cache-Control': 'private, no-store, max-age=0',
         },
       });
     }
 
     const rangeHeader = context.request.headers.get('Range');
-    if (rangeHeader) {
-      headers.Range = rangeHeader;
+    const isLikelyPlaylistPathPre = parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
+    if (rangeHeader && !isLikelyPlaylistPathPre) {
+      const clamped = clampRangeHeader(rangeHeader);
+      if (clamped) headers.Range = clamped;
     }
 
     const isLikelyPlaylistPath = parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
@@ -1854,16 +1946,25 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     respHeaders.set('Content-Disposition', 'inline');
     respHeaders.set('X-Content-Type-Options', 'nosniff');
 
+    if (modeParam === 'download' && rawCtLower.startsWith('audio/')) {
+      return new Response('Download disabled for protected audio stream', {
+        status: 403,
+        headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+      });
+    }
+
     if (isHlsPlaylist && context.request.method !== 'HEAD') {
       const text = await upstream.text();
-      const rewritten = await rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef, secret);
+      const rewritten = await rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef, secret, tokenBnd, tokenHd);
       respHeaders.set('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
-      respHeaders.set('Cache-Control', 'no-store, private');
+      respHeaders.set('Cache-Control', 'private, no-store, max-age=0');
+      respHeaders.set('Content-Disposition', 'inline');
+      respHeaders.set('X-Content-Type-Options', 'nosniff');
       return new Response(rewritten, { status: 200, headers: respHeaders });
     }
 
     respHeaders.set('Content-Type', ct);
-    respHeaders.set('Cache-Control', 'no-store, private');
+    respHeaders.set('Cache-Control', 'private, no-store, max-age=0');
     const contentRange = upstream.headers.get('content-range');
     if (contentRange) respHeaders.set('Content-Range', contentRange);
     const contentLength = upstream.headers.get('content-length');

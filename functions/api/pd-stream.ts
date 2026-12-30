@@ -1,6 +1,87 @@
 // Cloudflare Pages Function: GET /api/pd-stream — Zero-Hotlink PixelDrain Stream & Download Proxy
 
 const FETCH_TIMEOUT_MS = 25000;
+const MAX_RANGE_CHUNK_BYTES = 4 * 1024 * 1024;
+const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
+
+interface PdEnv {
+  STREAM_SIGNING_SECRET?: string;
+}
+
+function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
+  const configured = (envSecret || '').trim();
+  if (configured) return configured;
+  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1';
+  if (!isLocal) {
+    console.warn('[AsiaFlix Security] STREAM_SIGNING_SECRET is missing in production environment.');
+  }
+  return DEV_LOCAL_SIGNING_SECRET;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(token: string): Uint8Array | null {
+  try {
+    const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((token.length + 3) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<string | null> {
+  const trimmed = (raw || '').trim();
+  if (!trimmed.startsWith('afp_vault://')) return trimmed;
+  const token = trimmed.slice('afp_vault://'.length);
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) return null;
+  const encPayload = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  try {
+    const enc = new TextEncoder();
+    const hmacKey = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const expectedSig = bytesToBase64Url(new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, enc.encode(encPayload))));
+    if (!timingSafeEqualStr(providedSig, expectedSig)) return null;
+    const xored = base64UrlToBytes(encPayload);
+    if (!xored) return null;
+    const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(secret)));
+    const plain = new Uint8Array(xored.length);
+    for (let i = 0; i < xored.length; i++) plain[i] = xored[i] ^ keyBytes[i % keyBytes.length];
+    const parsed = JSON.parse(new TextDecoder().decode(plain)) as { u?: unknown };
+    return typeof parsed?.u === 'string' && /^https?:\/\//i.test(parsed.u) ? parsed.u.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function clampRangeHeader(rangeHeader: string): string {
+  const clean = (rangeHeader || '').trim();
+  const match = clean.match(/^bytes=(\d+)-(\d*)$/i);
+  if (!match) return '';
+  const start = parseInt(match[1], 10);
+  if (!Number.isFinite(start) || start < 0) return '';
+  if (!match[2]) {
+    return `bytes=${start}-${start + MAX_RANGE_CHUNK_BYTES - 1}`;
+  }
+  const end = parseInt(match[2], 10);
+  if (!Number.isFinite(end) || end < start) return '';
+  const clampedEnd = Math.min(end, start + MAX_RANGE_CHUNK_BYTES - 1);
+  return `bytes=${start}-${clampedEnd}`;
+}
 
 const ALLOWED_PD_DOMAINS = [
   'pixeldrain.com',
@@ -37,7 +118,7 @@ function buildSameOriginCorsHeaders(request: Request, reqUrl: URL, extra?: Recor
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow',
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Range, Content-Type',
+    'Access-Control-Allow-Headers': 'Range, Content-Type, X-AFP-Stream, X-AFP-Device-Id',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
     ...extra,
   };
@@ -227,25 +308,34 @@ export async function onRequestOptions(context: { request: Request }): Promise<R
   return new Response(null, { status: 204, headers: buildSameOriginCorsHeaders(context.request, reqUrl) });
 }
 
-export async function onRequestGet(context: { request: Request }): Promise<Response> {
+export async function onRequestGet(context: { request: Request; env?: PdEnv }): Promise<Response> {
   const reqUrl = new URL(context.request.url);
   const corsHeaders = buildSameOriginCorsHeaders(context.request, reqUrl);
   const blocked = checkAntiTheftRequest(context.request, reqUrl);
   if (blocked) {
     return new Response(JSON.stringify({ ok: false, error: blocked }), {
       status: 403,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders },
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store, max-age=0', ...corsHeaders },
     });
   }
 
-  const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
+  const secret = resolveSigningSecret(context.env?.STREAM_SIGNING_SECRET, reqUrl.hostname.toLowerCase());
+  const rawInput = (reqUrl.searchParams.get('vault') || reqUrl.searchParams.get('url') || '').trim();
+  const unwrapped = await unwrapVaultUrlIfSealed(rawInput, secret);
+  if (unwrapped === null) {
+    return new Response(JSON.stringify({ ok: false, error: 'Invalid sealed reference' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store, max-age=0', ...corsHeaders },
+    });
+  }
+  const rawTarget = unwrapped;
   // Direct public ?dl=1 attachment downloads are permanently disabled on the proxy endpoint
   const forceDownload = false;
 
   if (!rawTarget || rawTarget.length > 3000) {
     return new Response(JSON.stringify({ ok: false, error: 'Missing or invalid url parameter' }), {
       status: 400,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders },
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store, max-age=0', ...corsHeaders },
     });
   }
 
@@ -299,7 +389,7 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
   );
 
   const rangeHeader = (context.request.headers.get('range') || '').trim();
-  const safeRangeHeader = /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(rangeHeader) ? rangeHeader : '';
+  const safeRangeHeader = clampRangeHeader(rangeHeader);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -352,7 +442,7 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
             'Content-Type': upstream.headers.get('content-type') || 'video/mp4',
             'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
             'Content-Disposition': 'inline',
-            'Cache-Control': 'private, max-age=1800',
+            'Cache-Control': 'private, no-store, max-age=0',
             'X-Content-Type-Options': 'nosniff',
             ...corsHeaders,
           };

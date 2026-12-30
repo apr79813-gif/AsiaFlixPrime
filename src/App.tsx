@@ -8391,6 +8391,7 @@ function AppContent() {
             onToggleEpisodeWatched={handleToggleEpisodeWatched}
             onMoveToFront={handleMoveDramaToFront}
             isAdminAuthenticated={effectiveAdminUi}
+            isOwnerRole={Boolean(effectiveAdminUi && adminRole === 'owner')}
             canBypassCaptureProtection={isAdminAuthenticated}
             isUnder18={isUnder18User(vipProfile)}
             vipProfileId={vipProfile?.id}

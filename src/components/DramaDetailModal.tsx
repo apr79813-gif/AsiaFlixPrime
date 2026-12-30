@@ -700,6 +700,7 @@ interface DramaDetailModalProps {
   onToggleEpisodeWatched: (dramaId: string, episodeNum: number | string) => void;
   onMoveToFront?: (dramaId: string) => void;
   isAdminAuthenticated?: boolean;
+  isOwnerRole?: boolean;
   isTopOne?: boolean;
   onSubscribeDubAlert?: (dramaTitle: string, audio: string) => void;
   customLogoUrl?: string;
@@ -1294,9 +1295,40 @@ function renderCircularDownloadRing(pct: number, size = 16) {
 
 function canShowOfflineSaveButton(url?: string, _isFanDub = false): boolean {
   if (!url || !url.trim()) return false;
-  if (isHostPlayDriveOrEmbedOnly(url)) return false;
+  const trimmed = url.trim();
+  if (/<\s*iframe\b/i.test(trimmed)) return false;
+
+  // Proxy endpoints: ONLY allow when pointing strictly to an OK.ru source
+  if (/^\/api\/okru-(?:stream|proxy)\b/i.test(trimmed) || /^https?:\/\/[^/]+\/api\/okru-(?:stream|proxy)\b/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed, 'https://asiaflix.local');
+      const targetUrl = parsed.searchParams.get('url') || parsed.searchParams.get('src') || '';
+      const hasNonOkTarget = Boolean(parsed.searchParams.get('tg_file_id') || parsed.searchParams.get('vcode'));
+      if (hasNonOkTarget && !targetUrl) return false;
+      if (targetUrl) {
+        if (/\/(?:embed|videoembed)\//i.test(targetUrl)) return false;
+        return /(?:^|\.)(?:ok\.ru|odnoklassniki\.ru|okcdn\.ru)$/i.test(new URL(targetUrl).hostname);
+      }
+      return /\/api\/okru-(?:stream|proxy)\b/i.test(parsed.pathname);
+    } catch {
+      return false;
+    }
+  }
+
+  // Raw external links: strictly OK.ru direct/page hosts only, never iframe/embed paths
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (/hdplay4u\.net|playdrive|voe\.sx|voe\.to|voe-unblock|\/embed\//i.test(trimmed)) return false;
   try {
-    if (resolveUniversalVideoSource(url.trim()).type === 'iframe') return false;
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    const isOkHost = /(?:^|\.)(?:ok\.ru|odnoklassniki\.ru|okcdn\.ru)$/i.test(host);
+    if (!isOkHost) return false;
+    if (/\/videoembed\//i.test(parsed.pathname)) return false;
+  } catch {
+    return false;
+  }
+  try {
+    if (resolveUniversalVideoSource(trimmed).type === 'iframe') return false;
   } catch {
     return false;
   }
@@ -1746,6 +1778,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   onToggleEpisodeWatched,
   onMoveToFront,
   isAdminAuthenticated = false,
+  isOwnerRole = false,
   isTopOne = false,
   customLogoUrl,
   onReportIssue,
@@ -1765,6 +1798,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const { t } = useAppTranslation();
   const effectiveInstalledApp = isInstalledApp ?? isRunningInInstalledApp();
   const playerContainerRef = useRef<HTMLDivElement>(null);
+  const embedCinemaFrameRef = useRef<HTMLDivElement>(null);
+  const iosFocusDropsRef = useRef<number[]>([]);
   const modalScrollRef = useRef<HTMLDivElement>(null);
   const delogoCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const downloadAbortMapRef = useRef<Record<string, AbortController>>({});
@@ -1819,7 +1854,13 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   }
 
   const isAdmin = Boolean(isAdminAuthenticated);
+  const isStrictOwner = Boolean(isOwnerRole);
   const effectiveCaptureBypass = canBypassCaptureProtection || isAdmin;
+  const isIosDevice = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /iPad|iPhone|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  }, []);
   const isBlockedUnder18User = useMemo(() => {
     if (typeof isUnder18 === 'boolean') return isUnder18;
     try {
@@ -2883,6 +2924,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const effectivePlaybackRate = Number((playbackSpeed * (activeEditProfile?.speedRate || 1)).toFixed(2));
   const [isFullscreenActive, setIsFullscreenActive] = useState<boolean>(false);
   const [isIosCssFullscreen, setIsIosCssFullscreen] = useState<boolean>(false);
+  const [isIosFocusBlackout, setIsIosFocusBlackout] = useState<boolean>(false);
+  const [isEmbedLightsOff, setIsEmbedLightsOff] = useState<boolean>(false);
+  const [embedPopupShieldOn, setEmbedPopupShieldOn] = useState<boolean>(true);
+  const [embedPicturePreset, setEmbedPicturePreset] = useState<'normal' | 'vivid' | 'warm' | 'night'>('normal');
+  const [embedFrameZoom, setEmbedFrameZoom] = useState<100 | 108 | 116>(100);
   const [isDevToolsShieldOpen, setIsDevToolsShieldOpen] = useState<boolean>(false);
   const [isScreenCaptureBlurred, setIsScreenCaptureBlurred] = useState<boolean>(false);
   const [watermarkPosIdx, setWatermarkPosIdx] = useState<number>(0);
@@ -3428,6 +3474,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     setIsVideoPlaying(false);
     setIsVideoLoading(true);
     setIsFallbackIframeLoading(true);
+    setIsIosFocusBlackout(false);
     setVideoPlaybackError(null);
     setIsVideoFrameReady(false);
     activeWatchSecondsStreakRef.current = 0;
@@ -4434,6 +4481,70 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }, 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  // External iframe loading safety timeout (auto-hide blurred backdrop overlay after 4s max)
+  useEffect(() => {
+    if (!isFallbackIframeLoading) return;
+    const t = window.setTimeout(() => setIsFallbackIframeLoading(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [isFallbackIframeLoading, activeStreamEp, activeMirrorIndex, streamReloadNonce]);
+
+  // Hardened iOS / iPhone Focus-Loss Blackout Shield (no visible user/email watermark on iOS)
+  useEffect(() => {
+    if (!isIosDevice || !drama || activeStreamEp === null || !isStreamUnlocked || isMiniPlayer) return;
+    if (isStrictOwner || effectiveCaptureBypass) return;
+
+    const triggerIosBlackout = (reasonLabel: string) => {
+      const vid = videoRef.current;
+      const aud = audioRef.current;
+      const wasPlaying = Boolean(
+        (vid && !vid.paused) || (aud && !aud.paused) || isVideoPlaying
+      );
+      if (!wasPlaying && reasonLabel === 'blur') return;
+      try {
+        if (vid) {
+          vid.muted = true;
+          vid.pause();
+        }
+        if (aud) {
+          aud.muted = true;
+          aud.pause();
+        }
+        voiceEngineRef.current?.onPausedOrEnded();
+      } catch {}
+      setIsIosFocusBlackout(true);
+      const now = Date.now();
+      iosFocusDropsRef.current = [...iosFocusDropsRef.current.filter((ts) => now - ts < 25_000), now];
+      if (iosFocusDropsRef.current.length >= 2) {
+        iosFocusDropsRef.current = [];
+        void logPolicyViolationEvent({
+          violationType: 'violation_capture',
+          severity: 'high',
+          title: `iOS Focus Drop (${reasonLabel}): ${drama?.title || 'Player'}`,
+          details: `Playback focus dropped >=2 times in 25s on iOS during ${/movie/i.test(drama?.category || '') ? 'Full Movie' : `Ep ${activeStreamEp || 1}`}`,
+        });
+      }
+    };
+
+    const onBlur = () => triggerIosBlackout('blur');
+    const onVisibility = () => {
+      if (document.hidden) triggerIosBlackout('visibilitychange');
+    };
+    const onPageHide = () => triggerIosBlackout('pagehide');
+    const onEndFs = () => triggerIosBlackout('webkitendfullscreen');
+
+    const vidEl = videoRef.current;
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    vidEl?.addEventListener('webkitendfullscreen', onEndFs);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      vidEl?.removeEventListener('webkitendfullscreen', onEndFs);
+    };
+  }, [isIosDevice, drama?.id, drama?.title, drama?.category, activeStreamEp, isStreamUnlocked, isMiniPlayer, isStrictOwner, effectiveCaptureBypass, isVideoPlaying]);
 
   // Desktop Anti-Theft: block DevTools shortcuts, PrintScreen blur, and 1.5s DevTools detector overlay (NEVER on mobile/touch/APK)
   useEffect(() => {
@@ -7701,7 +7812,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return;
     }
 
-    const target = playerContainerRef.current as (HTMLDivElement & {
+    const target = (
+      (resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive
+        ? embedCinemaFrameRef.current
+        : playerContainerRef.current) || playerContainerRef.current
+    ) as (HTMLDivElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
     }) | null;
     if (!target) return;
@@ -8752,6 +8867,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     audioRef,
     voiceEngineRef,
     onBlocked: (reason) => showHudFeedback(reason),
+    onCaptureViolation: (reason, type) => {
+      if (isStrictOwner || effectiveCaptureBypass) return;
+      void logPolicyViolationEvent({
+        violationType: 'violation_capture',
+        severity: 'high',
+        title: `iOS Capture (${type || 'capture'}): ${drama?.title || 'Player'}`,
+        details: `${reason} during ${isMovie ? 'Full Movie' : `Ep ${activeStreamEp || 1}`}`,
+      });
+    },
   });
 
   const seriesCaptionFontFamily = useMemo(() => {
@@ -9857,24 +9981,49 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             </div>
           )}
 
-          {/* DRM Screen-Recording Limit Reached — 100% Pitch Black #000000 Blackout Shield */}
-          {(drmShield.isQuotaExhausted || drmShield.isBlackoutActive) && (
+          {/* DRM Screen-Recording Limit Reached / iOS Focus Blackout — 100% Pitch Black #000000 Shield */}
+          {(drmShield.isQuotaExhausted || drmShield.isBlackoutActive || isIosFocusBlackout) && (
             <div className="absolute inset-0 z-[85] bg-[#000000] flex flex-col items-center justify-center p-6 text-center gap-3 select-none">
               <div className="w-12 h-12 rounded-2xl bg-[#e50914]/20 border border-[#e50914]/50 flex items-center justify-center">
                 <Lock className="w-6 h-6 text-[#ff1e56]" />
               </div>
               <p className="text-sm sm:text-base font-black text-white max-w-md">
-                🛡️ Daily Screen Recording Limit Reached (6 Min / Day)
+                {drmShield.isIosCapturedBlackout
+                  ? 'Protected Playback Paused'
+                  : isIosFocusBlackout
+                  ? 'Playback Paused for Protection'
+                  : '🛡️ Daily Screen Recording Limit Reached (6 Min / Day)'}
               </p>
               <p className="text-xs text-zinc-400 max-w-sm leading-relaxed">
-                Your 5–7 minute daily screen-recording allowance for reporting issues has been used for today. Please stop your screen recorder to resume watching.
+                {drmShield.isIosCapturedBlackout
+                  ? 'Stop screen recording or capture to continue watching.'
+                  : isIosFocusBlackout
+                  ? 'Tap Play below to resume your episode.'
+                  : 'Your 5–7 minute daily screen-recording allowance for reporting issues has been used for today. Please stop your screen recorder to resume watching.'}
               </p>
               <button
                 type="button"
-                onClick={() => drmShield.dismissBlackout()}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black cursor-pointer"
+                onClick={() => {
+                  if (isIosFocusBlackout) {
+                    setIsIosFocusBlackout(false);
+                    try {
+                      if (videoRef.current) {
+                        videoRef.current.muted = shouldMuteVideoForExternalAudio || userMasterMuted;
+                        videoRef.current.play().catch(() => {});
+                      }
+                      if (audioRef.current && isExternalAudioActive) {
+                        audioRef.current.muted = userMasterMuted;
+                        audioRef.current.play().catch(() => {});
+                      }
+                    } catch {}
+                  } else {
+                    drmShield.dismissBlackout();
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black cursor-pointer inline-flex items-center gap-1.5"
               >
-                Check Status / Resume
+                <Play className="w-3.5 h-3.5 fill-white" />
+                <span>{isIosFocusBlackout ? 'Tap to Resume' : 'Check Status / Resume'}</span>
               </button>
             </div>
           )}
@@ -10188,6 +10337,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 disablePictureInPicture
                 disableRemotePlayback
                 x-webkit-airplay="deny"
+                draggable={false}
                 onContextMenu={(e) => e.preventDefault()}
                 onDragStart={(e) => e.preventDefault()}
                 preload={
@@ -10200,6 +10350,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 }
                 autoPlay={!isCinematicIntroPlaying}
                 playsInline
+                {...({ 'webkit-playsinline': 'true' } as React.VideoHTMLAttributes<HTMLVideoElement>)}
                 muted={shouldMuteVideoForExternalAudio || userMasterMuted}
                 onLoadStart={() => {
                   setIsVideoFrameReady(false);
@@ -11187,8 +11338,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Netflix-Style Stealth Forensic Watermark (invisible to eyes, recoverable if leaked & brightened) */}
-              {!effectiveCaptureBypass && isStreamUnlocked && (
+              {/* Netflix-Style Stealth Forensic Watermark (disabled on iOS so zero user/email/ID overlays appear) */}
+              {!isIosDevice && !effectiveCaptureBypass && isStreamUnlocked && (
                 <div
                   aria-hidden="true"
                   className={`pointer-events-none select-none absolute z-[24] opacity-[0.018] mix-blend-soft-light text-[9px] font-mono tracking-[0.2em] text-white transition-all duration-1000 whitespace-nowrap ${
@@ -11699,8 +11850,22 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 /player\.vimeo\.com\/video\/|odysee\.com\/\$\/embed\/|\/videos\/embed\/|youtube-nocookie\.com\/embed\/|dailymotion\.com\/embed\//i.test(
                   baseIframeSrc || ''
                 );
+              const embedPresetFilter =
+                embedPicturePreset === 'vivid'
+                  ? 'contrast(1.12) saturate(1.22) brightness(1.03)'
+                  : embedPicturePreset === 'warm'
+                  ? 'sepia(0.16) saturate(1.1) contrast(1.04) brightness(0.98)'
+                  : embedPicturePreset === 'night'
+                  ? 'brightness(0.84) contrast(1.06) sepia(0.22)'
+                  : '';
+              const finalEmbedFilter = [
+                combinedVideoFilter && combinedVideoFilter !== 'none' ? combinedVideoFilter : '',
+                embedPresetFilter,
+              ]
+                .filter(Boolean)
+                .join(' ');
               const isExternalEmbed =
-                !isCleanResponsiveEmbed && /playdrive\.vip|\/e\/|\/embed\//i.test(baseIframeSrc || '');
+                !isCleanResponsiveEmbed && /hdplay4u\.net|playdrive\.vip|\/e\/|\/embed\//i.test(baseIframeSrc || '');
               const effectiveScalePct = Math.max(
                 100,
                 Math.min(
@@ -11717,69 +11882,88 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 const sep = baseIframeSrc.includes('?') ? '&' : '?';
                 return `${baseIframeSrc}${sep}muted=1&volume=0`;
               })();
+              const isHdPlay4u = /hdplay4u\.net/i.test(baseIframeSrc || '');
               return (
-                <div
-                  style={{
-                    filter:
-                      combinedVideoFilter && combinedVideoFilter !== 'none'
-                        ? combinedVideoFilter
-                        : undefined,
-                  }}
-                  className="relative w-full h-full aspect-video overflow-hidden bg-black transition-[filter] duration-300"
-                >
-                  <iframe
-                    ref={iframeRef}
-                    key={`${baseIframeSrc}-${activeMirrorIndex}-${streamReloadNonce}-${isExternalAudioActive ? 'muted' : 'audio'}`}
-                    src={finalIframeSrc}
-                    scrolling={isNonScrollLockedHost ? 'no' : undefined}
-                    onLoad={(e) => {
-                      setIsFallbackIframeLoading(false);
-                      if (isExternalAudioActive) {
-                        try {
-                          e.currentTarget.contentWindow?.postMessage(
-                            JSON.stringify({ method: 'setVolume', value: 0 }),
-                            '*'
-                          );
-                        } catch {
-                          // Ignore cross-origin iframe restriction
-                        }
-                      }
+                <div className="relative w-full h-full flex flex-col bg-[#06070d]">
+                  <div
+                    style={{
+                      filter: finalEmbedFilter || undefined,
+                      transform: embedFrameZoom > 100 ? `scale(${embedFrameZoom / 100})` : undefined,
+                      transformOrigin: 'center center',
                     }}
-                    title={`${drama.title} Ep ${activeStreamEp}`}
-                    style={
-                      isExternalEmbed
-                        ? {
-                            width: `${effectiveScalePct}%`,
-                            height: `${effectiveScalePct}%`,
-                            transform: `scale(${100 / effectiveScalePct})`,
-                            transformOrigin: 'top left',
-                            border: 'none',
+                    className="relative flex-1 min-h-0 w-full overflow-hidden bg-black transition-[filter,transform] duration-300"
+                  >
+                    <iframe
+                      ref={iframeRef}
+                      key={`${baseIframeSrc}-${activeMirrorIndex}-${streamReloadNonce}-${isExternalAudioActive ? 'muted' : 'audio'}-${embedPopupShieldOn ? 'shield' : 'open'}`}
+                      src={finalIframeSrc}
+                      scrolling={isNonScrollLockedHost ? 'no' : undefined}
+                      sandbox={
+                        embedPopupShieldOn
+                          ? 'allow-scripts allow-same-origin allow-presentation allow-forms'
+                          : undefined
+                      }
+                      onLoad={(e) => {
+                        setIsFallbackIframeLoading(false);
+                        if (isExternalAudioActive) {
+                          try {
+                            e.currentTarget.contentWindow?.postMessage(
+                              JSON.stringify({ method: 'setVolume', value: 0 }),
+                              '*'
+                            );
+                          } catch {
+                            // Ignore cross-origin iframe restriction
                           }
-                        : {
-                            position: 'absolute',
-                            inset: 0,
-                            width: '100%',
-                            height: '100%',
-                            border: 'none',
-                            overflow: isNonScrollLockedHost ? 'hidden' : undefined,
-                          }
-                    }
-                    className="border-0 bg-black block"
-                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    referrerPolicy="no-referrer-when-downgrade"
-                  />
-                  {isFallbackIframeLoading && (
-                    <div className="pointer-events-none absolute inset-0 z-[24] flex flex-col items-center justify-center gap-2.5 bg-black/70">
-                      <div className="relative w-12 h-12 flex items-center justify-center">
-                        <div className="absolute inset-0 rounded-full border-2 border-white/10 border-t-[#ff1e56] animate-spin" />
-                        <div className="absolute inset-1.5 rounded-full border-2 border-white/5 border-b-amber-400 afp-cinema-ring-reverse" />
+                        }
+                      }}
+                      title={`${drama.title} Ep ${activeStreamEp}`}
+                      style={
+                        isExternalEmbed && !isHdPlay4u
+                          ? {
+                              width: `${effectiveScalePct}%`,
+                              height: `${effectiveScalePct}%`,
+                              transform: `scale(${100 / effectiveScalePct})`,
+                              transformOrigin: 'top left',
+                              border: 'none',
+                            }
+                          : {
+                              position: 'absolute',
+                              inset: 0,
+                              width: '100%',
+                              height: '100%',
+                              border: 'none',
+                              overflow: isNonScrollLockedHost ? 'hidden' : undefined,
+                            }
+                      }
+                      className="border-0 bg-black block"
+                      allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                      allowFullScreen
+                      referrerPolicy="no-referrer-when-downgrade"
+                    />
+                    {/* Branded Blurred-Backdrop Loading Overlay (pointer-events-none, fades onLoad or 4s timeout) */}
+                    <div
+                      className={`pointer-events-none absolute inset-0 z-[24] flex flex-col items-center justify-center gap-2.5 transition-opacity duration-500 ${
+                        isFallbackIframeLoading ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    >
+                      {(drama.backdrop || drama.poster) && (
+                        <img
+                          src={drama.backdrop || drama.poster}
+                          alt=""
+                          aria-hidden="true"
+                          className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45"
+                        />
+                      )}
+                      <div className="absolute inset-0 bg-[#06070d]/70" />
+                      <div className="relative z-10 w-12 h-12 flex items-center justify-center">
+                        <div className="absolute inset-0 rounded-full border-2 border-white/15 border-t-[#ff1e56] animate-spin" />
+                        <div className="absolute inset-1.5 rounded-full border-2 border-white/10 border-b-amber-400 afp-cinema-ring-reverse" />
                       </div>
-                      <span className="text-[11px] font-bold text-zinc-200 tracking-wide">
-                        Loading Stream Player...
+                      <span className="relative z-10 text-[11px] font-black text-white tracking-wide drop-shadow">
+                        AsiaFlix Prime · Loading Stream...
                       </span>
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })()
@@ -12389,22 +12573,33 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       return null;
     }
 
-    // For external embeds / iframe players, render a compact clean single-row bar directly below the 16:9 frame
+    // For external embeds / iframe players, render a sleek solid #080a12 bottom bar strictly OUTSIDE clickable iframe
     if (resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive) {
       const embedOpenHref = sanitizeHttpUrl(
         (isIframeFallbackActive ? asyncResolvedStream.src : resolvedPlayerSource?.src) ||
           currentPlayingStream?.streamUrl ||
           ''
       );
+      const presetOptions: Array<{ key: 'normal' | 'vivid' | 'warm' | 'night'; label: string }> = [
+        { key: 'normal', label: 'Normal' },
+        { key: 'vivid', label: 'Vivid HD' },
+        { key: 'warm', label: 'Warm Cinema' },
+        { key: 'night', label: 'Night Care' },
+      ];
+      const zoomOptions: Array<{ val: 100 | 108 | 116; label: string }> = [
+        { val: 100, label: '100% Fit' },
+        { val: 108, label: '108% Fill' },
+        { val: 116, label: '116% Wide' },
+      ];
       return (
         <div
           ref={hudControlDeckRef}
           data-afp-no-click-ad="true"
           onClick={(e) => e.stopPropagation()}
-          className="w-full bg-gradient-to-r from-[#0e0e18]/95 via-[#131120]/95 to-[#0e0e18]/95 border-t border-white/[0.08] rounded-b-2xl px-3 sm:px-4 py-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] relative z-40"
+          className="w-full bg-[#080a12] border-t border-white/10 px-3 sm:px-4 py-2 relative z-40"
         >
           <div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto no-scrollbar whitespace-nowrap py-0.5">
-            <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
               {!isMovie && (
                 <>
                   <button
@@ -12414,7 +12609,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       handleOpenStream(prevStreamItem.epNum, activeAudio, prevStreamItem.episodeKey, e)
                     }
                     disabled={!prevStreamItem}
-                    className={`px-3 h-7.5 rounded-full text-[10.5px] font-black border whitespace-nowrap shrink-0 flex items-center gap-1 transition-all ${
+                    className={`px-2.5 h-7 rounded-lg text-[10.5px] font-black border whitespace-nowrap shrink-0 flex items-center gap-1 transition-all ${
                       prevStreamItem
                         ? 'bg-white/[0.08] hover:bg-white/[0.16] text-white border-white/15 cursor-pointer'
                         : 'bg-white/[0.02] text-zinc-600 border-white/5 cursor-not-allowed'
@@ -12430,9 +12625,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       handleOpenStream(nextStreamItem.epNum, activeAudio, nextStreamItem.episodeKey, e)
                     }
                     disabled={!nextStreamItem}
-                    className={`px-3 h-7.5 rounded-full text-[10.5px] font-black border whitespace-nowrap shrink-0 flex items-center gap-1 transition-all ${
+                    className={`px-2.5 h-7 rounded-lg text-[10.5px] font-black border whitespace-nowrap shrink-0 flex items-center gap-1 transition-all ${
                       nextStreamItem
-                        ? 'bg-gradient-to-r from-[#ff1e56] to-[#e50914] hover:brightness-110 text-white border-pink-300/45 shadow-[0_0_16px_rgba(255,30,86,0.4)] cursor-pointer'
+                        ? 'bg-gradient-to-r from-[#ff1e56] to-[#e50914] hover:brightness-110 text-white border-pink-300/45 shadow-[0_0_12px_rgba(255,30,86,0.35)] cursor-pointer'
                         : 'bg-white/[0.02] text-zinc-600 border-white/5 cursor-not-allowed'
                     }`}
                   >
@@ -12442,70 +12637,78 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </>
               )}
 
-              <button
-                type="button"
-                onClick={handleReloadStream}
-                className="px-3 h-7.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-zinc-100 border border-white/15 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-all"
-              >
-                <RotateCw className="w-3 h-3" />
-                <span>Reload</span>
-              </button>
+              <span className="h-4 w-px bg-white/10 mx-0.5 shrink-0" />
+
+              {presetOptions.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  onClick={() => setEmbedPicturePreset(preset.key)}
+                  className={`px-2.5 h-7 rounded-lg text-[10px] font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                    embedPicturePreset === preset.key
+                      ? 'bg-amber-400 text-black border-amber-200'
+                      : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 border-white/10'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+
+              <span className="h-4 w-px bg-white/10 mx-0.5 shrink-0" />
+
+              {zoomOptions.map((z) => (
+                <button
+                  key={z.val}
+                  type="button"
+                  onClick={() => setEmbedFrameZoom(z.val)}
+                  className={`px-2 h-7 rounded-lg text-[10px] font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                    embedFrameZoom === z.val
+                      ? 'bg-sky-400 text-black border-sky-200'
+                      : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 border-white/10'
+                  }`}
+                >
+                  {z.label}
+                </button>
+              ))}
 
               {embedOpenHref &&
-                !/ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru|archive\.org|mycdn|okcdn|playdrive|voe\.sx|voe\.to|voe-unblock/i.test(embedOpenHref) && (
+                !/ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru|archive\.org|mycdn|okcdn|playdrive|hdplay4u|voe\.sx|voe\.to|voe-unblock/i.test(embedOpenHref) && (
                 <a
                   href={embedOpenHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 h-7.5 rounded-full bg-white/[0.08] hover:bg-[#e50914] text-zinc-100 border border-white/15 flex items-center gap-1 text-[10.5px] font-black shrink-0 whitespace-nowrap transition-colors"
+                  className="px-2.5 h-7 rounded-lg bg-white/[0.08] hover:bg-[#e50914] text-zinc-100 border border-white/15 flex items-center gap-1 text-[10px] font-bold shrink-0 whitespace-nowrap transition-colors"
                 >
                   <ExternalLink className="w-3 h-3" />
-                  <span>↗ Open in Chrome</span>
+                  <span>Open</span>
                 </a>
               )}
-
-              <button
-                type="button"
-                onClick={() => setIsLightsOff((prev) => !prev)}
-                className={`px-3 h-7.5 rounded-full text-[10.5px] font-black border whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 transition-all ${
-                  isLightsOff
-                    ? 'bg-amber-400 text-black border-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
-                    : 'bg-white/[0.08] hover:bg-white/[0.16] text-zinc-200 border-white/15'
-                }`}
-              >
-                <Lightbulb className="w-3 h-3" />
-                <span>{isLightsOff ? 'Lights On' : 'Lights Off'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  bumpPlayerControlsActivity();
-                  setIsCinemaFocusMode((prev) => !prev);
-                }}
-                className={`px-3 h-7.5 rounded-full text-[10.5px] font-black border whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 transition-all ${
-                  isCinemaFocusMode
-                    ? 'bg-gradient-to-r from-[#ff1e56] to-[#e50914] text-white border-pink-300/50 shadow-[0_0_14px_rgba(255,30,86,0.45)]'
-                    : 'bg-white/[0.08] hover:bg-white/[0.16] text-zinc-200 border-white/15'
-                }`}
-              >
-                <Maximize2 className="w-3 h-3" />
-                <span>Focus</span>
-              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                bumpPlayerControlsActivity();
-                handleFullscreen();
-              }}
-              className="px-3 h-7.5 rounded-full bg-white/12 hover:bg-[#e50914] text-white border border-white/20 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-colors"
-              aria-label="Fullscreen"
-            >
-              <Maximize className="w-3 h-3" />
-              <span>{isFullscreenActive ? 'Exit Fullscreen' : 'Fullscreen'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setEmbedPopupShieldOn((prev) => !prev)}
+                title={embedPopupShieldOn ? 'Popup Shield ON (toggle off if player blocks sandbox)' : 'Popup Shield OFF (unsandboxed fallback active)'}
+                className={`px-2.5 h-7 rounded-lg text-[10px] font-black border flex items-center gap-1 shrink-0 cursor-pointer whitespace-nowrap transition-all ${
+                  embedPopupShieldOn
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                    : 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                }`}
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>{embedPopupShieldOn ? 'Shield ON' : 'Shield OFF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleFullscreen()}
+                className="px-2.5 h-7 rounded-lg bg-white/12 hover:bg-[#e50914] text-white border border-white/20 flex items-center gap-1 text-[10px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-colors"
+                aria-label="Fullscreen"
+              >
+                <Maximize className="w-3 h-3" />
+                <span>{isFullscreenActive ? 'Exit' : 'Fullscreen'}</span>
+              </button>
+            </div>
           </div>
         </div>
       );
@@ -17132,14 +17335,84 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               </div>
             )}
 
+            {/* Lights Off dimmer backdrop for external embed cinema frame */}
+            {isEmbedLightsOff && (resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive) && (
+              <div
+                onClick={() => setIsEmbedLightsOff(false)}
+                className="fixed inset-0 z-[90] bg-black/90 cursor-pointer"
+                aria-label="Turn lights back on"
+              />
+            )}
+
             {/* Mobile-Only Sticky 16:9 Video + Control Bar Below (OLED Focus Mode turns fixed #000000 without unmounting <video>) */}
             <div
+              ref={embedCinemaFrameRef}
               className={
                 isCinemaFocusMode
                   ? 'fixed inset-0 w-screen h-[100dvh] z-[100080] bg-[#000000] flex flex-col items-center justify-center overflow-hidden'
+                  : resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive
+                  ? `max-md:shrink-0 md:relative w-full bg-[#06070d] rounded-2xl overflow-hidden border border-white/12 border-t-2 border-t-[#ff1e56]/80 shadow-[0_24px_80px_rgba(0,0,0,0.85)] ${isEmbedLightsOff ? 'relative z-[95]' : ''}`
                   : 'max-md:shrink-0 md:relative w-full bg-[#07070c] md:rounded-2xl overflow-hidden md:border border-white/[0.1] shadow-[0_24px_80px_rgba(0,0,0,0.85)]'
               }
             >
+              {(resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive) && !isCinemaFocusMode && currentPlayingStream && (
+                <div className="w-full bg-[#080a12] border-b border-white/10 px-2.5 sm:px-3.5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-[#ff1e56] shrink-0" />
+                    <span className="text-[11px] font-black text-white truncate">
+                      {drama.title}
+                    </span>
+                    {!isMovie && (
+                      <span className="text-[10px] font-bold text-zinc-400 shrink-0">
+                        Ep {activeStreamEp || 1}
+                      </span>
+                    )}
+                    <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded bg-white/10 text-amber-300 shrink-0">
+                      {activeAudio}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsEmbedLightsOff((prev) => !prev)}
+                      title="Lights Off"
+                      className={`px-2 h-6 rounded-md text-[10px] font-bold border flex items-center gap-1 cursor-pointer ${
+                        isEmbedLightsOff ? 'bg-amber-400 text-black border-amber-200' : 'bg-white/[0.06] text-zinc-200 border-white/10'
+                      }`}
+                    >
+                      <Lightbulb className="w-3 h-3" />
+                      <span className="hidden sm:inline">{isEmbedLightsOff ? 'Lights On' : 'Lights Off'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleReloadStream}
+                      title="Reload Stream"
+                      className="px-2 h-6 rounded-md bg-white/[0.06] hover:bg-white/[0.15] text-zinc-200 border border-white/10 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEmbedPopupShieldOn((prev) => !prev)}
+                      title="Toggle Popup Shield"
+                      className={`px-2 h-6 rounded-md text-[10px] font-bold border flex items-center gap-1 cursor-pointer ${
+                        embedPopupShieldOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35' : 'bg-amber-500/20 text-amber-200 border-amber-400/35'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span className="hidden sm:inline">{embedPopupShieldOn ? 'Shield ON' : 'Shield OFF'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFullscreen()}
+                      title="Fullscreen"
+                      className="px-2 h-6 rounded-md bg-white/10 hover:bg-[#e50914] text-white border border-white/15 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Maximize className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              )}
               {renderVideoViewport()}
               {!isCinemaFocusMode && renderPlayerControlDeck()}
             </div>
@@ -17255,7 +17528,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     synopsis: wikiDetails?.storyParagraphs?.[0] || drama.synopsis,
                   }}
                   isSaved={isWatchlisted}
-                  isOwnerRole={isAdmin}
+                  isOwnerRole={isStrictOwner}
                   onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                   onShare={handleShare}
                   onDownload={
@@ -17896,13 +18169,79 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         </div>
                       </div>
                     )}
+                    {isEmbedLightsOff && (resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive) && (
+                      <div
+                        onClick={() => setIsEmbedLightsOff(false)}
+                        className="fixed inset-0 z-[90] bg-black/90 cursor-pointer"
+                        aria-label="Turn lights back on"
+                      />
+                    )}
                     <div
+                      ref={embedCinemaFrameRef}
                       className={
                         isCinemaFocusMode
                           ? 'fixed inset-0 w-screen h-[100dvh] z-[100080] bg-[#000000] flex flex-col items-center justify-center overflow-hidden'
+                          : resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive
+                          ? `max-md:shrink-0 md:relative w-full bg-[#06070d] rounded-2xl overflow-hidden border border-white/12 border-t-2 border-t-[#ff1e56]/80 shadow-[0_24px_80px_rgba(0,0,0,0.85)] ${isEmbedLightsOff ? 'relative z-[95]' : ''}`
                           : 'max-md:shrink-0 md:relative w-full bg-black'
                       }
                     >
+                      {(resolvedPlayerSource?.type === 'iframe' || isExternalEmbedActive) && !isCinemaFocusMode && currentPlayingStream && (
+                        <div className="w-full bg-[#080a12] border-b border-white/10 px-3.5 py-2 flex items-center justify-between gap-2 shrink-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-2 h-2 rounded-full bg-[#ff1e56] shrink-0" />
+                            <span className="text-xs font-black text-white truncate">
+                              {drama.title}
+                            </span>
+                            {!isMovie && (
+                              <span className="text-[11px] font-bold text-zinc-400 shrink-0">
+                                Ep {activeStreamEp || 1}
+                              </span>
+                            )}
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded bg-white/10 text-amber-300 shrink-0">
+                              {activeAudio}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setIsEmbedLightsOff((prev) => !prev)}
+                              className={`px-2.5 h-7 rounded-lg text-[10.5px] font-bold border flex items-center gap-1 cursor-pointer ${
+                                isEmbedLightsOff ? 'bg-amber-400 text-black border-amber-200' : 'bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 border-white/10'
+                              }`}
+                            >
+                              <Lightbulb className="w-3 h-3" />
+                              <span>{isEmbedLightsOff ? 'Lights On' : 'Lights Off'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleReloadStream}
+                              className="px-2.5 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 border border-white/10 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCw className="w-3 h-3" />
+                              <span>Reload</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEmbedPopupShieldOn((prev) => !prev)}
+                              className={`px-2.5 h-7 rounded-lg text-[10.5px] font-bold border flex items-center gap-1 cursor-pointer ${
+                                embedPopupShieldOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35' : 'bg-amber-500/20 text-amber-200 border-amber-400/35'
+                              }`}
+                            >
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>{embedPopupShieldOn ? 'Popup Shield ON' : 'Popup Shield OFF'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleFullscreen()}
+                              className="px-2.5 h-7 rounded-lg bg-white/10 hover:bg-[#e50914] text-white border border-white/15 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Maximize className="w-3 h-3" />
+                              <span>{isFullscreenActive ? 'Exit' : 'Fullscreen'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {renderVideoViewport()}
                       {!isCinemaFocusMode && renderPlayerControlDeck()}
                     </div>
@@ -18162,7 +18501,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         synopsis: wikiDetails?.storyParagraphs?.[0] || drama.synopsis,
                       }}
                       isSaved={isWatchlisted}
-                      isOwnerRole={isAdmin}
+                      isOwnerRole={isStrictOwner}
                       onToggleSave={onToggleWatchlist ? () => onToggleWatchlist(drama) : undefined}
                       onShare={handleShare}
                       onDownload={

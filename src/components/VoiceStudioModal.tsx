@@ -28,23 +28,32 @@ import {
   Copy,
   Check,
   ShieldCheck,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 import {
+  AudioWatermarkConfig,
   DEFAULT_VOICE_STUDIO_OPTIONS,
   DubPartClip,
   ExportBitrateKbps,
   ExportFormat,
+  FullTrackTimingReport,
   MissingDialogueGap,
   MonitorMode,
   OriginalSongZone,
+  PitchGlitchZone,
   VoiceStudioAnalysisOptions,
   VoiceStudioMediaTrack,
   applyGentleDeClipper,
   autoAlignDubClipsToOriginal,
+  autoCutOverlappingSeams,
   buildLiveMixBuffer,
   buildStitchedDubAnalysisMono,
+  compareFullTrackTiming,
   compressAnyAudioFileToM4a,
+  computeWatermarkTimestamps,
   decodeMediaToAudioBuffer,
+  detectAudioPitchAndGlitchZones,
   detectMissingDialogues,
   detectOriginalSongZones,
   estimateCompressedSizeMB,
@@ -68,6 +77,7 @@ import {
 
 type StudioMode = 'editor' | 'compressor' | 'video_compressor';
 type InspectorTab = 'media' | 'crop' | 'filters' | 'text' | 'audio';
+type BottomInspectorTab = 'missing_voice' | 'pitch_fix' | 'audio_watermark';
 type AspectPreset = 'original' | '16:9' | '9:16' | '4:3' | '1:1';
 type FilterPresetId = 'none' | 'cinema' | 'vivid' | 'warm_kdrama' | 'cool_noir' | 'vintage';
 
@@ -101,6 +111,7 @@ interface TextOverlayItem {
   color: string;
   bgPill: boolean;
   bold: boolean;
+  animStyle?: 'none' | 'fade' | 'pop' | 'slide_up' | 'typewriter';
 }
 
 interface VoiceStudioModalProps {
@@ -138,6 +149,26 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
   const [options, setOptions] = useState<VoiceStudioAnalysisOptions>({ ...DEFAULT_VOICE_STUDIO_OPTIONS });
   const [introCutInput, setIntroCutInput] = useState('');
 
+  // Full-Track Timing, Pitch/Glitch Detector & Custom Audio Watermark
+  const [timingReport, setTimingReport] = useState<FullTrackTimingReport | null>(null);
+  const [pitchIssues, setPitchIssues] = useState<PitchGlitchZone[]>([]);
+  const [globalPitchSt, setGlobalPitchSt] = useState(0);
+  const [bottomTab, setBottomTab] = useState<BottomInspectorTab>('missing_voice');
+  const [wmStartInput, setWmStartInput] = useState('01:00');
+  const [wmIntervalMin, setWmIntervalMin] = useState(8);
+  const [watermarkConfig, setWatermarkConfig] = useState<AudioWatermarkConfig>({
+    enabled: false,
+    fileName: '',
+    buffer: null,
+    volume: 0.55,
+    placementMode: 'smart_gaps',
+    startOffsetSec: 60,
+    intervalSec: 480,
+    manualTimestampsSec: [],
+    duckMainAudioPct: 18,
+    fadeMs: 20,
+  });
+
   // Track controls
   const [origMuted, setOrigMuted] = useState(false);
   const [dubMuted, setDubMuted] = useState(false);
@@ -159,6 +190,9 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     hPct: 10,
     blurPx: 14,
   });
+  const [extraWatermarks, setExtraWatermarks] = useState<Array<WatermarkCover & { id: string; label: string }>>([]);
+  const [undoDepth, setUndoDepth] = useState(0);
+  const [redoDepth, setRedoDepth] = useState(0);
 
   // Video Filters
   const [videoFilter, setVideoFilter] = useState<VideoFilterState>({
@@ -221,9 +255,12 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
 
   // Refs
   const origInputRef = useRef<HTMLInputElement>(null);
+  const fullDubInputRef = useRef<HTMLInputElement>(null);
   const clipsInputRef = useRef<HTMLInputElement>(null);
+  const wmAudioInputRef = useRef<HTMLInputElement>(null);
   const compInputRef = useRef<HTMLInputElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
+  const dubPreviewVideoRef = useRef<HTMLVideoElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const timelineCanvasRef = useRef<HTMLCanvasElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -236,11 +273,34 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
   const videoOutUrlRef = useRef<string | null>(null);
   const compOutUrlRef = useRef<string | null>(null);
   const mediaObjectUrlsRef = useRef<Set<string>>(new Set());
+  const historyPastRef = useRef<Array<{
+    dubClips: DubPartClip[];
+    watermark: WatermarkCover;
+    extraWatermarks: Array<WatermarkCover & { id: string; label: string }>;
+    textOverlays: TextOverlayItem[];
+  }>>([]);
+  const historyFutureRef = useRef<Array<{
+    dubClips: DubPartClip[];
+    watermark: WatermarkCover;
+    extraWatermarks: Array<WatermarkCover & { id: string; label: string }>;
+    textOverlays: TextOverlayItem[];
+  }>>([]);
   const dragRef = useRef<{
     clipId: string;
+    mode: 'move' | 'trim_left' | 'trim_right';
     startClientX: number;
     origStartSec: number;
+    origTrimStartSec: number;
+    origTrimEndSec: number;
+    speed: number;
+    durationSec: number;
     maxStartSec: number;
+    plotWidthPx: number;
+    timelineDur: number;
+  } | null>(null);
+  const gapDragRef = useRef<{
+    gapId: string;
+    edge: 'left' | 'right';
     plotWidthPx: number;
     timelineDur: number;
   } | null>(null);
@@ -254,6 +314,59 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     () => dubClips.find((c) => c.id === selectedClipId) || null,
     [dubClips, selectedClipId]
   );
+
+  // Active dubbed .mp4 video clip at playhead (fallback when original .mkv cannot decode frames)
+  const activeDubVideoClip = useMemo(() => {
+    const exact = dubClips.find(
+      (c) =>
+        Boolean(c.isVideo && c.objectUrl) &&
+        playheadSec >= c.alignedStartSec - 0.1 &&
+        playheadSec <= c.alignedStartSec + getClipEffectiveDuration(c) + 0.1
+    );
+    return exact || dubClips.find((c) => Boolean(c.isVideo && c.objectUrl)) || null;
+  }, [dubClips, playheadSec]);
+
+  const stitchedDubMonoForWm = useMemo(() => {
+    if (dubClips.length === 0) return null;
+    if (originalTrack) {
+      return buildStitchedDubAnalysisMono(originalTrack.analysisMono.length, originalTrack.analysisRate, dubClips, 80);
+    }
+    return dubClips[0]?.analysisMono || null;
+  }, [originalTrack, dubClips]);
+
+  // Computed watermark timestamps across the timeline (smart quiet pauses / fixed interval / manual)
+  const wmComputedTimestamps = useMemo(() => {
+    const refDur = originalTrack?.durationSec || dubClips.reduce((mx, c) => Math.max(mx, c.alignedStartSec + getClipEffectiveDuration(c)), 0);
+    if (refDur <= 0) return [];
+    const sr = originalTrack?.analysisRate || dubClips[0]?.analysisRate || 12000;
+    return computeWatermarkTimestamps(
+      {
+        enabled: true,
+        fileName: watermarkConfig.fileName,
+        buffer: watermarkConfig.buffer,
+        volume: 1,
+        placementMode: watermarkConfig.placementMode,
+        startOffsetSec: watermarkConfig.startOffsetSec,
+        intervalSec: watermarkConfig.intervalSec,
+        manualTimestampsSec: watermarkConfig.manualTimestampsSec,
+        duckMainAudioPct: 0,
+        fadeMs: 20,
+      },
+      stitchedDubMonoForWm,
+      sr,
+      refDur
+    );
+  }, [
+    originalTrack,
+    dubClips,
+    stitchedDubMonoForWm,
+    watermarkConfig.fileName,
+    watermarkConfig.buffer,
+    watermarkConfig.placementMode,
+    watermarkConfig.startOffsetSec,
+    watermarkConfig.intervalSec,
+    watermarkConfig.manualTimestampsSec,
+  ]);
 
   // Patch blocks derived from uncovered intro/outro + enabled missing dialogue gaps
   const patchBlocks = useMemo(() => {
@@ -273,7 +386,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       blocks.push({ startSec: cursor, endSec: originalTrack.durationSec, label: 'Outro Fill' });
     }
     missingGaps.filter((g) => g.enabled).forEach((g) => {
-      blocks.push({ startSec: g.startSec, endSec: g.endSec, label: 'Missing Dlg' });
+      blocks.push({ startSec: g.startSec, endSec: g.endSec, label: g.reason === 'bgm_only' ? 'BGM Only Fix' : 'Silent Fix' });
     });
     return blocks;
   }, [originalTrack, dubClips, missingGaps]);
@@ -291,12 +404,66 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
         previewVideoRef.current.pause();
       } catch {}
     }
+    if (dubPreviewVideoRef.current) {
+      try {
+        dubPreviewVideoRef.current.pause();
+      } catch {}
+    }
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
     }
     setIsPlaying(false);
   }, []);
+
+  const pushUndoSnapshot = useCallback(() => {
+    historyPastRef.current.push({
+      dubClips: dubClips.map((c) => ({ ...c })),
+      watermark: { ...watermark },
+      extraWatermarks: extraWatermarks.map((w) => ({ ...w })),
+      textOverlays: textOverlays.map((t) => ({ ...t })),
+    });
+    if (historyPastRef.current.length > 30) {
+      historyPastRef.current.shift();
+    }
+    historyFutureRef.current = [];
+    setUndoDepth(historyPastRef.current.length);
+    setRedoDepth(0);
+  }, [dubClips, watermark, extraWatermarks, textOverlays]);
+
+  const handleUndo = useCallback(() => {
+    const prev = historyPastRef.current.pop();
+    if (!prev) return;
+    historyFutureRef.current.push({
+      dubClips: dubClips.map((c) => ({ ...c })),
+      watermark: { ...watermark },
+      extraWatermarks: extraWatermarks.map((w) => ({ ...w })),
+      textOverlays: textOverlays.map((t) => ({ ...t })),
+    });
+    setDubClips(prev.dubClips);
+    setWatermark(prev.watermark);
+    setExtraWatermarks(prev.extraWatermarks);
+    setTextOverlays(prev.textOverlays);
+    setUndoDepth(historyPastRef.current.length);
+    setRedoDepth(historyFutureRef.current.length);
+  }, [dubClips, watermark, extraWatermarks, textOverlays]);
+
+  const handleRedo = useCallback(() => {
+    const next = historyFutureRef.current.pop();
+    if (!next) return;
+    historyPastRef.current.push({
+      dubClips: dubClips.map((c) => ({ ...c })),
+      watermark: { ...watermark },
+      extraWatermarks: extraWatermarks.map((w) => ({ ...w })),
+      textOverlays: textOverlays.map((t) => ({ ...t })),
+    });
+    setDubClips(next.dubClips);
+    setWatermark(next.watermark);
+    setExtraWatermarks(next.extraWatermarks);
+    setTextOverlays(next.textOverlays);
+    setUndoDepth(historyPastRef.current.length);
+    setRedoDepth(historyFutureRef.current.length);
+  }, [dubClips, watermark, extraWatermarks, textOverlays]);
 
   // True unmount-only resource cleanup
   useEffect(() => {
@@ -352,8 +519,12 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const vid = previewVideoRef.current;
-      const hasLiveVid = Boolean(originalTrack?.isVideo && vid && vid.readyState >= 2 && vid.videoWidth > 0);
+      const origVid = previewVideoRef.current;
+      const dubVid = dubPreviewVideoRef.current;
+      const origHasFrame = Boolean(originalTrack?.isVideo && origVid && origVid.readyState >= 2 && origVid.videoWidth > 0);
+      const dubHasFrame = Boolean(activeDubVideoClip?.isVideo && dubVid && dubVid.readyState >= 2 && dubVid.videoWidth > 0);
+      const vid = origHasFrame ? origVid : dubHasFrame ? dubVid : null;
+      const hasLiveVid = Boolean(vid);
       const srcW = hasLiveVid ? vid!.videoWidth : 1280;
       const srcH = hasLiveVid ? vid!.videoHeight : 720;
 
@@ -404,18 +575,20 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
         ctx.drawImage(vid, dx, dy, dw, dh);
         ctx.filter = 'none';
 
-        // Top-Right Watermark Blur/Cover Box
-        if (watermark.enabled) {
-          const bx = (watermark.xPct / 100) * outW;
-          const by = (watermark.yPct / 100) * outH;
-          const bw = (watermark.wPct / 100) * outW;
-          const bh = (watermark.hPct / 100) * outH;
-          if (watermark.style === 'blur') {
+        // Multi-box Watermark Blur / Solid Covers (primary + extra boxes)
+        const allBoxes: WatermarkCover[] = [watermark, ...extraWatermarks];
+        for (const box of allBoxes) {
+          if (!box.enabled) continue;
+          const bx = (box.xPct / 100) * outW;
+          const by = (box.yPct / 100) * outH;
+          const bw = (box.wPct / 100) * outW;
+          const bh = (box.hPct / 100) * outH;
+          if (box.style === 'blur') {
             ctx.save();
             ctx.beginPath();
             ctx.rect(bx, by, bw, bh);
             ctx.clip();
-            ctx.filter = `blur(${watermark.blurPx}px)`;
+            ctx.filter = `blur(${box.blurPx}px)`;
             ctx.drawImage(vid, dx, dy, dw, dh);
             ctx.filter = 'none';
             ctx.fillStyle = 'rgba(0,0,0,0.18)';
@@ -427,7 +600,6 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
           }
         }
       } else {
-        // Clean audio-only monitor display
         const grad = ctx.createLinearGradient(0, 0, outW, outH);
         grad.addColorStop(0, '#0f172a');
         grad.addColorStop(1, '#1e1b2e');
@@ -442,61 +614,101 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
         ctx.fillText(formatTimestamp(timeSec, true), outW / 2, outH / 2 + 28);
       }
 
-      // Live Text Overlays
+      // Live Animated Text Overlays
       for (const ov of textOverlays) {
         if (timeSec < ov.startSec || timeSec > ov.endSec) continue;
+        const elapsed = timeSec - ov.startSec;
+        const rem = ov.endSec - timeSec;
+        const anim = ov.animStyle || 'none';
+        let alpha = 1;
+        let scale = 1;
+        let yOffset = 0;
+        let displayText = ov.text;
+
+        if (anim === 'fade') {
+          alpha = Math.min(1, Math.min(elapsed / 0.45, rem / 0.45));
+        } else if (anim === 'pop') {
+          const p = Math.min(1, elapsed / 0.28);
+          scale = 0.65 + 0.35 * (1 - Math.pow(1 - p, 3));
+          alpha = Math.min(1, rem / 0.25);
+        } else if (anim === 'slide_up') {
+          const p = Math.min(1, elapsed / 0.4);
+          yOffset = (1 - (1 - Math.pow(1 - p, 3))) * 46;
+          alpha = Math.min(1, Math.min(elapsed / 0.3, rem / 0.3));
+        } else if (anim === 'typewriter') {
+          const reveal = Math.min(ov.text.length, Math.max(1, Math.floor((elapsed / 1.2) * ov.text.length)));
+          displayText = ov.text.slice(0, reveal);
+        }
+
         const tx = (ov.xPct / 100) * outW;
-        const ty = (ov.yPct / 100) * outH;
+        const ty = (ov.yPct / 100) * outH + yOffset;
         const fpx = Math.max(16, Math.round((ov.fontSize / 720) * outH));
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.translate(tx, ty);
+        ctx.scale(scale, scale);
         ctx.font = `${ov.bold ? '800' : '600'} ${fpx}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const metrics = ctx.measureText(ov.text);
+        const metrics = ctx.measureText(displayText);
         if (ov.bgPill) {
           const padX = Math.round(fpx * 0.55);
           const padY = Math.round(fpx * 0.3);
           ctx.fillStyle = 'rgba(0,0,0,0.72)';
-          const rx = tx - metrics.width / 2 - padX;
-          const ry = ty - fpx / 2 - padY;
+          const rx = -metrics.width / 2 - padX;
+          const ry = -fpx / 2 - padY;
           ctx.beginPath();
           ctx.roundRect(rx, ry, metrics.width + padX * 2, fpx + padY * 2, 10);
           ctx.fill();
         } else {
           ctx.lineWidth = Math.max(3, Math.round(fpx * 0.14));
           ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-          ctx.strokeText(ov.text, tx, ty);
+          ctx.strokeText(displayText, 0, 0);
         }
         ctx.fillStyle = ov.color;
-        ctx.fillText(ov.text, tx, ty);
+        ctx.fillText(displayText, 0, 0);
+        ctx.restore();
       }
 
       ctx.restore();
     },
-    [originalTrack, aspectPreset, zoomPct, panX, panY, watermark, videoFilter, textOverlays]
+    [originalTrack, activeDubVideoClip, aspectPreset, zoomPct, panX, panY, watermark, extraWatermarks, videoFilter, textOverlays]
   );
 
-  // Sync video element seek when scrubbing while paused
+  // Sync original + backing dubbed video elements when scrubbing while paused
   useEffect(() => {
     const vid = previewVideoRef.current;
-    if (!originalTrack?.isVideo || !vid || isPlaying) {
-      drawMonitorFrame(playheadSec);
-      return;
-    }
-    if (Math.abs(vid.currentTime - playheadSec) > 0.08) {
+    if (originalTrack?.isVideo && vid && !isPlaying && Math.abs(vid.currentTime - playheadSec) > 0.08) {
       try {
         vid.currentTime = Math.max(0, Math.min(originalTrack.durationSec, playheadSec));
       } catch {}
     }
+    const dubVid = dubPreviewVideoRef.current;
+    if (activeDubVideoClip?.isVideo && dubVid && !isPlaying) {
+      const targetLocal = Math.max(
+        0,
+        Math.min(
+          activeDubVideoClip.durationSec,
+          (activeDubVideoClip.trimStartSec || 0) +
+            Math.max(0, playheadSec - activeDubVideoClip.alignedStartSec) * (activeDubVideoClip.speed ?? 1)
+        )
+      );
+      if (Math.abs(dubVid.currentTime - targetLocal) > 0.1) {
+        try {
+          dubVid.currentTime = targetLocal;
+        } catch {}
+      }
+    }
     drawMonitorFrame(playheadSec);
-  }, [playheadSec, originalTrack, isPlaying, drawMonitorFrame]);
+  }, [playheadSec, originalTrack, activeDubVideoClip, isPlaying, drawMonitorFrame]);
 
   // Redraw monitor whenever visual FX change
   useEffect(() => {
     drawMonitorFrame(playheadSec);
-  }, [aspectPreset, zoomPct, panX, panY, watermark, videoFilter, textOverlays, playheadSec, drawMonitorFrame]);
+  }, [aspectPreset, zoomPct, panX, panY, watermark, extraWatermarks, videoFilter, textOverlays, playheadSec, drawMonitorFrame]);
 
   const startPlaybackFrom = useCallback(
-    (offsetSec: number, durLimitSec = 120, overrideMonitor?: MonitorMode) => {
+    (offsetSec: number, durLimitSec = 120, overrideMonitor?: MonitorMode, bypassPitchFix = false) => {
       if (!originalTrack) return;
       stopTransport();
       const ctx = ensureAudioCtx();
@@ -513,7 +725,14 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
         mode,
         options,
         origMuted ? 0 : origVol,
-        dubMuted ? 0 : dubVol
+        dubMuted ? 0 : dubVol,
+        {
+          watermarkConfig,
+          watermarkTimestamps: wmComputedTimestamps,
+          pitchIssueZones: pitchIssues,
+          globalPitchSemitones: globalPitchSt,
+          bypassPitchFix,
+        }
       );
       const src = ctx.createBufferSource();
       src.buffer = mixBuf;
@@ -526,6 +745,17 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
           vid.muted = true;
           vid.currentTime = clampedStart;
           void vid.play().catch(() => {});
+        } catch {}
+      }
+      const dubVid = dubPreviewVideoRef.current;
+      if (dubVid && activeDubVideoClip?.isVideo) {
+        try {
+          dubVid.muted = true;
+          const localStart =
+            (activeDubVideoClip.trimStartSec || 0) +
+            Math.max(0, clampedStart - activeDubVideoClip.alignedStartSec) * (activeDubVideoClip.speed ?? 1);
+          dubVid.currentTime = Math.max(0, Math.min(activeDubVideoClip.durationSec, localStart));
+          void dubVid.play().catch(() => {});
         } catch {}
       }
 
@@ -552,7 +782,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [originalTrack, dubClips, missingGaps, songZones, monitorMode, options, origMuted, origVol, dubMuted, dubVol, totalDur, stopTransport, ensureAudioCtx, drawMonitorFrame]
+    [originalTrack, activeDubVideoClip, dubClips, missingGaps, songZones, monitorMode, options, origMuted, origVol, dubMuted, dubVol, watermarkConfig, wmComputedTimestamps, pitchIssues, globalPitchSt, totalDur, stopTransport, ensureAudioCtx, drawMonitorFrame]
   );
 
   // Upload Original Episode
@@ -579,6 +809,8 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       setPlayheadSec(0);
       setMissingGaps([]);
       setSongZones([]);
+      setTimingReport(null);
+      setPitchIssues([]);
       showToast(`Loaded Original: ${file.name} (${formatTimestamp(decoded.durationSec, false)})`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load original media.');
@@ -586,6 +818,97 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       setIsBusy(false);
     }
   };
+
+  // Upload Full Fan-Dubbed Audio (primary single-track workflow)
+  const handleUploadFullDub = async (file?: File) => {
+    if (!file) return;
+    stopTransport();
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const objUrl = URL.createObjectURL(file);
+      mediaObjectUrlsRef.current.add(objUrl);
+      const decoded = await decodeMediaToAudioBuffer(file, (st, pct) => {
+        setProgressStage(`Decoding Full Fan-Dub: ${st}`);
+        setProgressPct(pct);
+      });
+      const fullClip: DubPartClip = {
+        id: `fulldub-${Date.now()}`,
+        name: file.name,
+        order: 0,
+        file,
+        objectUrl: objUrl,
+        isVideo: isVideoFile(file),
+        ...decoded,
+        alignedStartSec: 0,
+        offsetMs: 0,
+        trimStartSec: 0,
+        trimEndSec: decoded.durationSec,
+        matchConfidence: 0,
+        isSequentialFallback: false,
+        syncLabel: 'Full Track Loaded',
+        speed: 1.0,
+        pitchSemitones: 0,
+        gain: 1.0,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+      };
+      setDubClips([fullClip]);
+      setSelectedClipId(fullClip.id);
+      setMissingGaps([]);
+      setTimingReport(null);
+      setPitchIssues([]);
+      showToast(`Loaded Full Fan-Dub: ${file.name} (${formatTimestamp(decoded.durationSec, false)})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load full fan-dub audio.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Upload Custom Audio Watermark (.mp3, .wav, .m4a, .ogg)
+  const handleUploadWatermarkAudio = async (file?: File) => {
+    if (!file) return;
+    stopTransport();
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      const decoded = await decodeMediaToAudioBuffer(file, (st, pct) => {
+        setProgressStage(`Loading Watermark: ${st}`);
+        setProgressPct(pct);
+      });
+      setWatermarkConfig((prev) => ({
+        ...prev,
+        enabled: true,
+        fileName: file.name,
+        buffer: decoded.buffer,
+      }));
+      showToast(`Audio Watermark loaded: ${file.name} (${decoded.durationSec.toFixed(1)}s)`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load watermark audio.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Apply timing offset / nudge to all dub clips cleanly
+  const applyOffsetToDubClips = useCallback((deltaSec: number, label?: string) => {
+    if (dubClips.length === 0 || !Number.isFinite(deltaSec) || Math.abs(deltaSec) < 0.001) return;
+    pushUndoSnapshot();
+    setDubClips((prev) =>
+      prev.map((c) => {
+        const nextStart = Math.max(0, Number((c.alignedStartSec + deltaSec).toFixed(3)));
+        return {
+          ...c,
+          alignedStartSec: nextStart,
+          offsetMs: Math.round(nextStart * 1000),
+          manualLocked: true,
+          syncLabel: label || `Shifted ${nextStart.toFixed(2)}s`,
+        };
+      })
+    );
+    showToast(`Applied sync shift (${deltaSec >= 0 ? '+' : ''}${deltaSec.toFixed(2)}s)`);
+  }, [dubClips.length, pushUndoSnapshot]);
 
   // Upload Multi-Part Dubbed Clips (natural-sorted by trailing part number!)
   const handleAddDubClips = async (fileList?: FileList | null) => {
@@ -641,10 +964,10 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     }
   };
 
-  // Visual Frame Auto-Sync + Missing Dialogue Scan
-  const handleAutoSyncAndAnalyze = async () => {
+  // Full Audio Comparison + Vocal-vs-BGM Missing Voice + Pitch/Glitch Scan
+  const handleAutoSyncAndAnalyze = async (skipVisualAlign = false) => {
     if (!originalTrack || dubClips.length === 0) {
-      setErrorMsg('Upload both the Original Episode and at least 1 Fan-Dub clip first.');
+      setErrorMsg('Upload both the Original Episode and a Fan-Dub track/clip first.');
       return;
     }
     stopTransport();
@@ -655,24 +978,27 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       const runOpts: VoiceStudioAnalysisOptions = { ...options, introCutSec: introSec };
       setOptions(runOpts);
 
-      const useVisual = Boolean(originalTrack.isVideo && originalTrack.objectUrl && dubClips.every((c) => c.isVideo && c.objectUrl));
-      let aligned: DubPartClip[];
-      if (useVisual) {
-        aligned = await visualAutoAlignVideoClipsToOriginal(originalTrack, dubClips, (st, pct) => {
-          setProgressStage(st);
-          setProgressPct(Math.round(pct * 0.72));
-        });
-      } else {
-        aligned = await autoAlignDubClipsToOriginal(
-          originalTrack.analysisMono,
-          originalTrack.analysisRate,
-          dubClips,
-          runOpts.introCutSec,
-          (st, pct) => {
+      let aligned = dubClips;
+      const isSingleFullTrack = dubClips.length === 1 && dubClips[0].durationSec >= originalTrack.durationSec * 0.72;
+      if (!skipVisualAlign && !isSingleFullTrack) {
+        const useVisual = Boolean(originalTrack.isVideo && originalTrack.objectUrl && dubClips.every((c) => c.isVideo && c.objectUrl));
+        if (useVisual) {
+          aligned = await visualAutoAlignVideoClipsToOriginal(originalTrack, dubClips, (st, pct) => {
             setProgressStage(st);
-            setProgressPct(Math.round(pct * 0.72));
-          }
-        );
+            setProgressPct(Math.round(pct * 0.45));
+          });
+        } else {
+          aligned = await autoAlignDubClipsToOriginal(
+            originalTrack.analysisMono,
+            originalTrack.analysisRate,
+            dubClips,
+            runOpts.introCutSec,
+            (st, pct) => {
+              setProgressStage(st);
+              setProgressPct(Math.round(pct * 0.45));
+            }
+          );
+        }
       }
 
       // Optional crackle repair ONLY if user explicitly checked it (OFF by default)
@@ -693,14 +1019,24 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       setDubClips(aligned);
       if (aligned[0]) setSelectedClipId(aligned[0].id);
 
-      setProgressStage('Scanning missing dialogues...');
-      setProgressPct(80);
       const stitchedMono = buildStitchedDubAnalysisMono(
         originalTrack.analysisMono.length,
         originalTrack.analysisRate,
         aligned,
         runOpts.crossfadeMs
       );
+
+      setProgressStage('Comparing full-track BGM timing (5 windows)...');
+      setProgressPct(52);
+      const tReport = await compareFullTrackTiming(
+        originalTrack.analysisMono,
+        stitchedMono,
+        originalTrack.analysisRate
+      );
+      setTimingReport(tReport);
+
+      setProgressStage('Detecting vocal-vs-BGM missing voice...');
+      setProgressPct(68);
       const gaps = await detectMissingDialogues(
         originalTrack.analysisMono,
         stitchedMono,
@@ -714,8 +1050,18 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       );
       setMissingGaps(gaps);
 
+      setProgressStage('Scanning pitch spikes, crackle & distortion...');
+      setProgressPct(84);
+      const primaryFullCh = aligned.length === 1 ? [aligned[0].buffer.getChannelData(0)] : null;
+      const pZones = await detectAudioPitchAndGlitchZones(
+        stitchedMono,
+        primaryFullCh,
+        originalTrack.analysisRate
+      );
+      setPitchIssues(pZones);
+
       setProgressStage('Checking OST / song zones...');
-      setProgressPct(92);
+      setProgressPct(94);
       const songs = await detectOriginalSongZones(
         originalTrack.analysisMono,
         originalTrack.analysisRate,
@@ -726,17 +1072,21 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       );
       setSongZones(songs.map((s) => ({ ...s, enabled: runOpts.keepOriginalSongs })));
 
+      if (gaps.length > 0) setBottomTab('missing_voice');
+      else if (pZones.length > 0) setBottomTab('pitch_fix');
+
+      const bgmOnlyCount = gaps.filter((g) => g.reason === 'bgm_only').length;
       showToast(
-        `${useVisual ? 'Visual Frame Sync ✓' : 'Audio Envelope Sync ✓'} · ${aligned.length} clip(s) ordered · ${gaps.length} missing dialogue(s) found`
+        `Analysis ✓ · ${tReport.offsetSec >= 0 ? '+' : ''}${tReport.offsetSec.toFixed(2)}s offset · ${gaps.length} missing (${bgmOnlyCount} BGM-only) · ${pZones.length} pitch/glitch issue(s)`
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Auto-sync failed.');
+      setErrorMsg(err instanceof Error ? err.message : 'Audio comparison failed.');
     } finally {
       setIsBusy(false);
     }
   };
 
-  // Timeline drawing
+  // Dual-Waveform Timeline drawing with Missing Voice (Red/Amber), Pitch (Purple) & Watermark (Cyan) markers
   useEffect(() => {
     const canvas = timelineCanvasRef.current;
     if (!canvas || studioMode !== 'editor') return;
@@ -772,37 +1122,38 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
 
     // Lane backgrounds
     const lanes = [
-      { y: 28, h: 46, bg: 'rgba(56,189,248,0.06)' }, // T1 Video & Orig
+      { y: 28, h: 46, bg: 'rgba(56,189,248,0.06)' }, // T1 Original
       { y: 78, h: 52, bg: 'rgba(244,63,94,0.06)' }, // T2 Fan-Dub
-      { y: 134, h: 40, bg: 'rgba(245,158,11,0.06)' }, // T3 Patches
-      { y: 178, h: 38, bg: 'rgba(168,85,247,0.06)' }, // T4 Text
+      { y: 134, h: 40, bg: 'rgba(245,158,11,0.06)' }, // T3 Applied Cuts / Missing Voice
+      { y: 178, h: 38, bg: 'rgba(168,85,247,0.06)' }, // T4 Text / Markers
     ];
     lanes.forEach((l) => {
       ctx.fillStyle = l.bg;
       ctx.fillRect(0, l.y, widthPx, l.h);
     });
 
-    // T1 Waveform
+    // T1 Original Waveform
     if (originalTrack) {
       const endX = (originalTrack.durationSec / totalDur) * widthPx;
-      ctx.fillStyle = 'rgba(14,165,233,0.22)';
+      ctx.fillStyle = 'rgba(14,165,233,0.18)';
       ctx.fillRect(0, 30, endX, 42);
       ctx.fillStyle = '#38bdf8';
       const peaks = originalTrack.peaks;
       const barW = Math.max(1, endX / peaks.length);
-      for (let i = 0; i < peaks.length; i += Math.max(1, Math.floor(peaks.length / (endX / 2)))) {
+      const step = Math.max(1, Math.floor(peaks.length / Math.max(1, endX / 2)));
+      for (let i = 0; i < peaks.length; i += step) {
         const h = Math.max(2, peaks[i] * 34);
         ctx.fillRect(i * barW, 51 - h / 2, 1.5, h);
       }
     }
 
-    // T2 Fan-Dub Clips
+    // T2 Fan-Dub Clips + inner waveform + draggable left/right trim handles
     dubClips.forEach((c) => {
       const effDur = getClipEffectiveDuration(c);
       const x = (c.alignedStartSec / totalDur) * widthPx;
-      const w = Math.max(14, (effDur / totalDur) * widthPx);
+      const w = Math.max(18, (effDur / totalDur) * widthPx);
       const isSel = c.id === selectedClipId;
-      ctx.fillStyle = isSel ? 'rgba(244,63,94,0.55)' : 'rgba(225,29,72,0.34)';
+      ctx.fillStyle = isSel ? 'rgba(244,63,94,0.38)' : 'rgba(225,29,72,0.24)';
       ctx.strokeStyle = isSel ? '#fde047' : '#fb7185';
       ctx.lineWidth = isSel ? 2 : 1;
       ctx.beginPath();
@@ -810,29 +1161,114 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       ctx.fill();
       ctx.stroke();
 
+      // Inner waveform for Fan-Dub clip
+      if (c.peaks && c.peaks.length > 0 && w > 24) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x + 7, 84, Math.max(0, w - 14), 40);
+        ctx.clip();
+        ctx.fillStyle = 'rgba(253,164,175,0.65)';
+        const pStep = Math.max(1, Math.floor(c.peaks.length / Math.max(1, (w - 14) / 2)));
+        for (let i = 0; i < c.peaks.length; i += pStep) {
+          const px = x + 7 + (i / c.peaks.length) * (w - 14);
+          const ph = Math.max(2, c.peaks[i] * 32);
+          ctx.fillRect(px, 104 - ph / 2, 1.5, ph);
+        }
+        ctx.restore();
+      }
+
+      // Left & Right Trim Handles
+      ctx.fillStyle = isSel ? '#fde047' : 'rgba(255,255,255,0.65)';
+      ctx.fillRect(x + 1, 86, 5, 36);
+      ctx.fillRect(x + w - 6, 86, 5, 36);
+
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x + 4, 84, Math.max(0, w - 8), 40);
+      ctx.rect(x + 8, 84, Math.max(0, w - 16), 40);
       ctx.clip();
       ctx.fillStyle = '#fff';
-      ctx.font = 'bold 11px system-ui, sans-serif';
-      ctx.fillText(c.name, x + 6, 98);
+      ctx.font = 'bold 10.5px system-ui, sans-serif';
+      ctx.fillText(c.name, x + 10, 96);
       ctx.fillStyle = '#fecdd3';
-      ctx.font = '500 9.5px ui-monospace, monospace';
-      ctx.fillText(`${formatTimestamp(c.alignedStartSec, false)} · ${c.syncLabel || ''}`, x + 6, 114);
+      ctx.font = '500 9px ui-monospace, monospace';
+      ctx.fillText(`${formatTimestamp(c.alignedStartSec, false)} · ${c.seamNote || c.syncLabel || ''}`, x + 10, 120);
       ctx.restore();
     });
 
-    // T3 Patches
+    // T3 Base Applied Patches
     patchBlocks.forEach((b) => {
       const x = (b.startSec / totalDur) * widthPx;
       const w = Math.max(4, ((b.endSec - b.startSec) / totalDur) * widthPx);
-      ctx.fillStyle = 'rgba(245,158,11,0.45)';
-      ctx.strokeStyle = '#fbbf24';
+      ctx.fillStyle = 'rgba(245,158,11,0.32)';
+      ctx.strokeStyle = 'rgba(251,191,36,0.75)';
       ctx.lineWidth = 1;
       ctx.fillRect(x, 140, w, 28);
       ctx.strokeRect(x, 140, w, 28);
     });
+
+    // Missing Voice vertical red/amber marker bands + draggable edges
+    missingGaps.forEach((g) => {
+      const lx = (g.startSec / totalDur) * widthPx;
+      const rx = (g.endSec / totalDur) * widthPx;
+      const w = Math.max(6, rx - lx);
+      const isBgmOnly = g.reason === 'bgm_only';
+      ctx.fillStyle = g.enabled
+        ? isBgmOnly
+          ? 'rgba(245,158,11,0.48)'
+          : 'rgba(239,68,68,0.52)'
+        : isBgmOnly
+        ? 'rgba(245,158,11,0.22)'
+        : 'rgba(239,68,68,0.24)';
+      ctx.fillRect(lx, 137, w, 34);
+      // Vertical guide lines spanning dual waveforms
+      ctx.strokeStyle = isBgmOnly ? '#fbbf24' : '#ef4444';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(lx, 26);
+      ctx.lineTo(lx, 174);
+      ctx.stroke();
+      // Edge handles in T3
+      ctx.fillStyle = isBgmOnly ? '#fde047' : '#fca5a5';
+      ctx.fillRect(lx, 137, 3, 34);
+      ctx.fillRect(lx + w - 3, 137, 3, 34);
+    });
+
+    // Pitch / Glitch purple vertical marker lines
+    pitchIssues.forEach((z) => {
+      const x = (z.startSec / totalDur) * widthPx;
+      ctx.strokeStyle = z.enabled ? '#c084fc' : 'rgba(192,132,252,0.4)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, 78);
+      ctx.lineTo(x, 174);
+      ctx.stroke();
+      ctx.fillStyle = '#a855f7';
+      ctx.beginPath();
+      ctx.arc(x, 178, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Audio Watermark cyan marker pins
+    if (watermarkConfig.enabled && wmComputedTimestamps.length > 0) {
+      wmComputedTimestamps.forEach((wt) => {
+        const x = (wt / totalDur) * widthPx;
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, 26);
+        ctx.lineTo(x, heightPx);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#06b6d4';
+        ctx.beginPath();
+        ctx.moveTo(x - 5, 26);
+        ctx.lineTo(x + 5, 26);
+        ctx.lineTo(x, 34);
+        ctx.closePath();
+        ctx.fill();
+      });
+    }
 
     // T4 Text Overlays
     textOverlays.forEach((ov) => {
@@ -865,7 +1301,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     ctx.lineTo(px, 10);
     ctx.closePath();
     ctx.fill();
-  }, [studioMode, originalTrack, dubClips, selectedClipId, patchBlocks, textOverlays, totalDur, timelineZoom, playheadSec]);
+  }, [studioMode, originalTrack, dubClips, selectedClipId, patchBlocks, missingGaps, pitchIssues, watermarkConfig.enabled, wmComputedTimestamps, textOverlays, totalDur, timelineZoom, playheadSec]);
 
   const handleTimelinePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = timelineCanvasRef.current;
@@ -875,15 +1311,76 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     const y = e.clientY - rect.top;
     const clickedSec = Math.max(0, Math.min(totalDur, (x / Math.max(1, rect.width)) * totalDur));
 
+    // Draggable left/right edges of missing-voice regions inside T3 lane
+    if (y >= 134 && y <= 176 && missingGaps.length > 0) {
+      for (const g of missingGaps) {
+        const lx = (g.startSec / totalDur) * rect.width;
+        const rx = (g.endSec / totalDur) * rect.width;
+        if (Math.abs(x - lx) <= 8) {
+          gapDragRef.current = { gapId: g.id, edge: 'left', plotWidthPx: rect.width, timelineDur: totalDur };
+          setBottomTab('missing_voice');
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+        if (Math.abs(x - rx) <= 8) {
+          gapDragRef.current = { gapId: g.id, edge: 'right', plotWidthPx: rect.width, timelineDur: totalDur };
+          setBottomTab('missing_voice');
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+        if (x >= lx && x <= rx) {
+          setPlayheadSec(g.startSec);
+          setBottomTab('missing_voice');
+          return;
+        }
+      }
+    }
+
+    // Click near watermark pin to jump playhead
+    if (watermarkConfig.enabled && wmComputedTimestamps.length > 0 && y <= 40) {
+      const hitWm = wmComputedTimestamps.find((wt) => Math.abs((wt / totalDur) * rect.width - x) <= 8);
+      if (hitWm !== undefined) {
+        setPlayheadSec(hitWm);
+        setBottomTab('audio_watermark');
+        return;
+      }
+    }
+
+    // Click near pitch marker dot to jump playhead
+    if (pitchIssues.length > 0 && y >= 170 && y <= 186) {
+      const hitP = pitchIssues.find((z) => Math.abs((z.startSec / totalDur) * rect.width - x) <= 8);
+      if (hitP) {
+        setPlayheadSec(hitP.startSec);
+        setBottomTab('pitch_fix');
+        return;
+      }
+    }
+
     if (y >= 78 && y <= 130 && dubClips.length > 0) {
-      const hit = dubClips.find((c) => clickedSec >= c.alignedStartSec && clickedSec <= c.alignedStartSec + getClipEffectiveDuration(c));
+      const hit = dubClips.find((c) => {
+        const eff = getClipEffectiveDuration(c);
+        const lx = (c.alignedStartSec / totalDur) * rect.width;
+        const rx = ((c.alignedStartSec + eff) / totalDur) * rect.width;
+        return x >= lx - 10 && x <= rx + 10;
+      });
       if (hit) {
+        pushUndoSnapshot();
+        const eff = getClipEffectiveDuration(hit);
+        const lx = (hit.alignedStartSec / totalDur) * rect.width;
+        const rx = ((hit.alignedStartSec + eff) / totalDur) * rect.width;
+        const mode: 'move' | 'trim_left' | 'trim_right' =
+          Math.abs(x - lx) <= 10 ? 'trim_left' : Math.abs(x - rx) <= 10 ? 'trim_right' : 'move';
         setSelectedClipId(hit.id);
         dragRef.current = {
           clipId: hit.id,
+          mode,
           startClientX: e.clientX,
           origStartSec: hit.alignedStartSec,
-          maxStartSec: Math.max(0, totalDur - getClipEffectiveDuration(hit)),
+          origTrimStartSec: hit.trimStartSec || 0,
+          origTrimEndSec: hit.trimEndSec > (hit.trimStartSec || 0) ? hit.trimEndSec : hit.durationSec,
+          speed: Math.max(0.5, Math.min(2.0, hit.speed ?? 1.0)),
+          durationSec: hit.durationSec,
+          maxStartSec: Math.max(0, totalDur - eff),
           plotWidthPx: rect.width,
           timelineDur: totalDur,
         };
@@ -896,10 +1393,67 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
   };
 
   const handleTimelinePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const gapDrag = gapDragRef.current;
+    if (gapDrag) {
+      const canvas = timelineCanvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const tSec = Math.max(0, Math.min(gapDrag.timelineDur, ((e.clientX - rect.left) / Math.max(1, rect.width)) * gapDrag.timelineDur));
+      setMissingGaps((prev) =>
+        prev.map((g) => {
+          if (g.id !== gapDrag.gapId) return g;
+          const nextStart = gapDrag.edge === 'left' ? Math.max(0, Math.min(g.endSec - 0.3, Number(tSec.toFixed(2)))) : g.startSec;
+          const nextEnd = gapDrag.edge === 'right' ? Math.min(gapDrag.timelineDur, Math.max(g.startSec + 0.3, Number(tSec.toFixed(2)))) : g.endSec;
+          return { ...g, startSec: nextStart, endSec: nextEnd, durationSec: Number((nextEnd - nextStart).toFixed(2)) };
+        })
+      );
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag) return;
     const deltaPx = e.clientX - drag.startClientX;
     const deltaSec = (deltaPx / Math.max(1, drag.plotWidthPx)) * drag.timelineDur;
+
+    if (drag.mode === 'trim_left') {
+      const srcDelta = deltaSec * drag.speed;
+      const nextTrimStart = Math.max(0, Math.min(drag.origTrimEndSec - 0.5, drag.origTrimStartSec + srcDelta));
+      const actualTimelineDelta = (nextTrimStart - drag.origTrimStartSec) / drag.speed;
+      const nextStart = Math.max(0, drag.origStartSec + actualTimelineDelta);
+      setDubClips((prev) =>
+        prev.map((c) =>
+          c.id === drag.clipId
+            ? {
+                ...c,
+                trimStartSec: Number(nextTrimStart.toFixed(2)),
+                alignedStartSec: Number(nextStart.toFixed(2)),
+                manualLocked: true,
+                syncLabel: `Trimmed In @ ${formatTimestamp(nextStart, false)}`,
+              }
+            : c
+        )
+      );
+      return;
+    }
+
+    if (drag.mode === 'trim_right') {
+      const srcDelta = deltaSec * drag.speed;
+      const nextTrimEnd = Math.max(drag.origTrimStartSec + 0.5, Math.min(drag.durationSec, drag.origTrimEndSec + srcDelta));
+      setDubClips((prev) =>
+        prev.map((c) =>
+          c.id === drag.clipId
+            ? {
+                ...c,
+                trimEndSec: Number(nextTrimEnd.toFixed(2)),
+                manualLocked: true,
+                syncLabel: `Trimmed Out (${formatTimestamp(nextTrimEnd - (c.trimStartSec || 0), false)})`,
+              }
+            : c
+        )
+      );
+      return;
+    }
+
     const nextStart = Math.max(0, Math.min(drag.maxStartSec, Number((drag.origStartSec + deltaSec).toFixed(2))));
     setDubClips((prev) =>
       prev.map((c) => (c.id === drag.clipId ? { ...c, alignedStartSec: nextStart, manualLocked: true, syncLabel: `Dragged @ ${formatTimestamp(nextStart, false)}` } : c))
@@ -907,6 +1461,12 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
   };
 
   const handleTimelinePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (gapDragRef.current) {
+      try {
+        timelineCanvasRef.current?.releasePointerCapture(e.pointerId);
+      } catch {}
+      gapDragRef.current = null;
+    }
     if (dragRef.current) {
       try {
         timelineCanvasRef.current?.releasePointerCapture(e.pointerId);
@@ -926,12 +1486,14 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       setErrorMsg('Move the playhead inside the clip (away from the edges) to split.');
       return;
     }
+    pushUndoSnapshot();
     setDubClips(next);
     showToast(`Split clip at ${formatTimestamp(playheadSec, true)}`);
   };
 
   const handleAutoJoinClips = () => {
     if (dubClips.length < 2) return;
+    pushUndoSnapshot();
     const sorted = [...dubClips].sort((a, b) => a.alignedStartSec - b.alignedStartSec);
     let cursor = sorted[0].alignedStartSec;
     const joined = sorted.map((c, idx) => {
@@ -943,7 +1505,52 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     showToast('Joined all dubbed clips seamlessly end-to-end.');
   };
 
-  // Export Master Audio (.M4A / .WAV)
+  const handleAutoCutSeams = () => {
+    if (dubClips.length < 2) return;
+    pushUndoSnapshot();
+    const cut = autoCutOverlappingSeams(dubClips);
+    const notes = cut.filter((c) => Boolean(c.seamNote)).length;
+    setDubClips(cut);
+    showToast(notes > 0 ? `Auto-cut ${notes} overlapping seam(s) at quiet RMS pauses.` : 'No small overlaps (0.1s–12s) found.');
+  };
+
+  // NLE Keyboard Shortcuts (Space: Play/Pause, S: Split, Delete: Remove Clip, Ctrl+Z/Y: Undo/Redo)
+  useEffect(() => {
+    if (!isOpen || studioMode !== 'editor') return;
+    const onShortcut = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (isPlaying) stopTransport();
+        else if (originalTrack) startPlaybackFrom(playheadSec);
+      } else if (key === 's' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleSplitSelected();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedClipId) {
+        e.preventDefault();
+        pushUndoSnapshot();
+        setDubClips((prev) => prev.filter((c) => c.id !== selectedClipId));
+        setSelectedClipId(null);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [isOpen, studioMode, isPlaying, originalTrack, playheadSec, selectedClipId, handleUndo, handleRedo, stopTransport, startPlaybackFrom, pushUndoSnapshot]);
+
+  // Export Master Audio (.M4A / .WAV) baking in Original cuts, pitch/glitch repairs & custom audio watermark
   const handleExportAudio = async () => {
     if (!originalTrack || dubClips.length === 0) return;
     stopTransport();
@@ -960,6 +1567,12 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
         (st, pct) => {
           setProgressStage(st);
           setProgressPct(pct);
+        },
+        {
+          watermarkConfig,
+          watermarkTimestamps: wmComputedTimestamps,
+          pitchIssueZones: pitchIssues,
+          globalPitchSemitones: globalPitchSt,
         }
       );
       if (masterOutUrlRef.current) URL.revokeObjectURL(masterOutUrlRef.current);
@@ -1016,7 +1629,13 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
         'master',
         options,
         origMuted ? 0 : origVol,
-        dubMuted ? 0 : dubVol
+        dubMuted ? 0 : dubVol,
+        {
+          watermarkConfig,
+          watermarkTimestamps: wmComputedTimestamps,
+          pitchIssueZones: pitchIssues,
+          globalPitchSemitones: globalPitchSt,
+        }
       );
       const audioSrc = ctx.createBufferSource();
       audioSrc.buffer = mixBuf;
@@ -1197,7 +1816,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       role="dialog"
       aria-label="Voice Studio PRO Video and Audio Editor"
     >
-      {/* Hidden backing video element for live canvas compositing */}
+      {/* Offscreen live video elements (never display:none so browser decodes video frames reliably!) */}
       {originalTrack?.isVideo && originalTrack.objectUrl && (
         <video
           ref={previewVideoRef}
@@ -1205,8 +1824,23 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
           playsInline
           muted
           preload="auto"
-          className="hidden"
+          className="fixed -left-[9999px] top-0 w-80 h-44 opacity-0 pointer-events-none"
           onLoadedData={() => drawMonitorFrame(playheadSec)}
+          onCanPlay={() => drawMonitorFrame(playheadSec)}
+          onSeeked={() => drawMonitorFrame(playheadSec)}
+        />
+      )}
+      {activeDubVideoClip?.isVideo && activeDubVideoClip.objectUrl && (
+        <video
+          ref={dubPreviewVideoRef}
+          src={activeDubVideoClip.objectUrl}
+          playsInline
+          muted
+          preload="auto"
+          className="fixed -left-[9999px] top-0 w-80 h-44 opacity-0 pointer-events-none"
+          onLoadedData={() => drawMonitorFrame(playheadSec)}
+          onCanPlay={() => drawMonitorFrame(playheadSec)}
+          onSeeked={() => drawMonitorFrame(playheadSec)}
         />
       )}
 
@@ -1344,9 +1978,9 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
       )}
 
       {studioMode === 'editor' ? (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
           {/* 2. UPPER SPLIT WORKSPACE */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+          <div className="min-h-[300px] lg:min-h-[340px] flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
             {/* LEFT PANEL: Media Bin & Inspector */}
             <aside className="lg:col-span-5 xl:col-span-4 min-h-0 flex flex-col border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0b0e16]">
               {/* Inspector Tabs */}
@@ -1402,6 +2036,27 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                       }}
                     />
 
+                    <input
+                      ref={fullDubInputRef}
+                      type="file"
+                      accept="video/*,audio/*,.mkv,.mp4,.mov,.webm,.mp3,.wav,.m4a,.ogg"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadFullDub(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                    <input
+                      ref={wmAudioInputRef}
+                      type="file"
+                      accept="audio/*,.mp3,.wav,.m4a,.ogg"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadWatermarkAudio(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+
                     <button
                       type="button"
                       disabled={isBusy}
@@ -1411,7 +2066,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                       <Upload className="w-4 h-4 text-sky-300 shrink-0" />
                       <div className="min-w-0">
                         <div className="font-semibold text-sky-200 truncate">
-                          {originalTrack ? originalTrack.name : 'Upload Full Original Episode'}
+                          {originalTrack ? originalTrack.name : '1. Upload Original Video / Audio'}
                         </div>
                         <div className="text-[10px] text-zinc-400 tabular-nums">
                           {originalTrack
@@ -1424,32 +2079,94 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => clipsInputRef.current?.click()}
-                      className="w-full p-2.5 rounded-lg border border-dashed border-rose-400/45 bg-rose-500/[0.08] hover:bg-rose-500/[0.14] flex items-center gap-2.5 text-left cursor-pointer disabled:opacity-50"
+                      onClick={() => fullDubInputRef.current?.click()}
+                      className="w-full p-2.5 rounded-lg border border-dashed border-emerald-400/45 bg-emerald-500/[0.08] hover:bg-emerald-500/[0.14] flex items-center gap-2.5 text-left cursor-pointer disabled:opacity-50"
                     >
-                      <Plus className="w-4 h-4 text-rose-300 shrink-0" />
+                      <Music2 className="w-4 h-4 text-emerald-300 shrink-0" />
                       <div className="min-w-0">
-                        <div className="font-semibold text-rose-200">Add Fan-Dub Part Clips ({dubClips.length})</div>
-                        <div className="text-[10px] text-zinc-400">Multi-select allowed · auto natural-sorted by Part #</div>
+                        <div className="font-semibold text-emerald-200 truncate">
+                          {dubClips.length === 1 ? dubClips[0].name : '2. Upload Full Fan-Dubbed Audio'}
+                        </div>
+                        <div className="text-[10px] text-zinc-400">
+                          Ready single full episode track (MP3, WAV, M4A, MP4)
+                        </div>
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => clipsInputRef.current?.click()}
+                      className="w-full p-2 rounded-lg border border-dashed border-rose-400/35 bg-rose-500/[0.05] hover:bg-rose-500/[0.11] flex items-center gap-2 text-left cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-rose-200 text-[11px]">Or Add Multi-Part Clips ({dubClips.length})</div>
+                        <div className="text-[9.5px] text-zinc-400">Multi-select allowed · auto natural-sorted by Part #</div>
+                      </div>
+                    </button>
+
+                    {/* Timing Comparison Bar */}
+                    <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/10 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-semibold text-zinc-200">Timing Comparison</span>
+                        {timingReport && (
+                          <span className="text-amber-300 font-mono tabular-nums text-[10px]">
+                            {timingReport.offsetSec >= 0 ? '+' : ''}{timingReport.offsetSec.toFixed(2)}s ({Math.round(timingReport.confidence * 100)}%)
+                          </span>
+                        )}
+                      </div>
+                      {timingReport ? (
+                        <div className="text-[10px] text-zinc-300 space-y-1">
+                          <div>{timingReport.statusText}</div>
+                          <div className="text-zinc-400 tabular-nums">
+                            Orig {formatTimestamp(timingReport.origDurationSec, false)} vs Dub {formatTimestamp(timingReport.dubDurationSec, false)}
+                            {Math.abs(timingReport.driftMsPerMin) > 0 ? ` · Drift ${timingReport.driftMsPerMin > 0 ? '+' : ''}${timingReport.driftMsPerMin} ms/min` : ''}
+                          </div>
+                          {Math.abs(timingReport.offsetSec) >= 0.05 && (
+                            <button
+                              type="button"
+                              onClick={() => applyOffsetToDubClips(timingReport.offsetSec, `Offset Applied (${timingReport.offsetSec >= 0 ? '+' : ''}${timingReport.offsetSec.toFixed(2)}s)`)}
+                              className="w-full py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-[10.5px] cursor-pointer"
+                            >
+                              Apply Sync Offset ({timingReport.offsetSec >= 0 ? '+' : ''}{timingReport.offsetSec.toFixed(2)}s)
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-zinc-500">Compare tracks below to measure BGM sync offset & drift.</div>
+                      )}
+                      <div className="flex items-center gap-1 pt-0.5">
+                        {([-0.5, -0.05, 0.05, 0.5] as const).map((step) => (
+                          <button
+                            key={step}
+                            type="button"
+                            disabled={dubClips.length === 0}
+                            onClick={() => applyOffsetToDubClips(step)}
+                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-[9.5px] font-bold tabular-nums text-zinc-200 cursor-pointer disabled:opacity-40"
+                          >
+                            {step > 0 ? `+${step}s` : `${step}s`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
                       <input
                         type="text"
                         value={introCutInput}
                         onChange={(e) => setIntroCutInput(e.target.value)}
-                        placeholder="Intro Cut (MM:SS)"
-                        className="w-32 px-2.5 py-2 rounded-md bg-black/50 border border-white/15 text-[11px] tabular-nums outline-none focus:border-sky-400"
+                        placeholder="Intro (MM:SS)"
+                        className="w-24 px-2 py-2 rounded-md bg-black/50 border border-white/15 text-[10.5px] tabular-nums outline-none focus:border-sky-400"
                       />
                       <button
                         type="button"
                         disabled={isBusy || !originalTrack || dubClips.length === 0}
-                        onClick={() => void handleAutoSyncAndAnalyze()}
-                        className="flex-1 py-2 px-3 rounded-md bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                        onClick={() => void handleAutoSyncAndAnalyze(false)}
+                        className="flex-1 py-2 px-2.5 rounded-md bg-amber-500 hover:bg-amber-400 text-black font-bold text-[10.5px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 leading-tight text-center"
                       >
-                        <Zap className="w-3.5 h-3.5" />
-                        <span>Visual Frame Auto-Sync</span>
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                        <span>Compare Audio &amp; Detect Missing Voice + Pitch Issues</span>
                       </button>
                     </div>
 
@@ -1461,34 +2178,58 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                           No dubbed clips added yet.
                         </div>
                       ) : (
-                        dubClips.map((c) => {
+                        dubClips.map((c, idx) => {
                           const isSel = c.id === selectedClipId;
                           return (
                             <div
                               key={c.id}
                               onClick={() => setSelectedClipId(c.id)}
-                              className={`p-2 rounded-lg border flex items-center justify-between gap-2 cursor-pointer ${
+                              className={`p-2 rounded-lg border flex flex-col gap-1.5 cursor-pointer ${
                                 isSel ? 'bg-rose-500/15 border-rose-400/60' : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.06]'
                               }`}
                             >
-                              <div className="min-w-0">
-                                <div className="font-semibold text-zinc-100 truncate text-[11px]">{c.name}</div>
-                                <div className="text-[10px] text-zinc-400 tabular-nums">
-                                  @{formatTimestamp(c.alignedStartSec, false)} · {formatTimestamp(getClipEffectiveDuration(c), false)} · {c.syncLabel || 'Ready'}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-zinc-100 truncate text-[11px]">{c.name}</div>
+                                  <div className="text-[10px] text-zinc-400 tabular-nums">
+                                    @{formatTimestamp(c.alignedStartSec, false)} · {formatTimestamp(getClipEffectiveDuration(c), false)} · {c.syncLabel || 'Ready'}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {idx >= 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        const startCheck = Math.max(0, c.alignedStartSec - 2.5);
+                                        setPlayheadSec(startCheck);
+                                        startPlaybackFrom(startCheck, 5.0, 'master');
+                                      }}
+                                      className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200 text-[9.5px] font-bold cursor-pointer whitespace-nowrap"
+                                    >
+                                      Check Cut
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      pushUndoSnapshot();
+                                      setDubClips((prev) => prev.filter((x) => x.id !== c.id));
+                                      if (selectedClipId === c.id) setSelectedClipId(null);
+                                    }}
+                                    aria-label={`Remove ${c.name}`}
+                                    className="p-1 rounded hover:bg-red-600/40 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDubClips((prev) => prev.filter((x) => x.id !== c.id));
-                                  if (selectedClipId === c.id) setSelectedClipId(null);
-                                }}
-                                aria-label={`Remove ${c.name}`}
-                                className="p-1 rounded hover:bg-red-600/40 text-zinc-400 hover:text-white cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {c.seamNote && (
+                                <div className="text-[9.5px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 rounded px-1.5 py-0.5">
+                                  {c.seamNote}
+                                </div>
+                              )}
                             </div>
                           );
                         })
@@ -1627,6 +2368,80 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                           />
                         </label>
                       ))}
+                      <div className="pt-2 border-t border-white/10 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-zinc-300">Extra Blur Boxes ({extraWatermarks.length})</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              pushUndoSnapshot();
+                              setExtraWatermarks((prev) => [
+                                ...prev,
+                                {
+                                  id: `wm-${Date.now()}`,
+                                  label: `Box ${prev.length + 2}`,
+                                  enabled: true,
+                                  style: 'blur',
+                                  xPct: 4,
+                                  yPct: 4,
+                                  wPct: 22,
+                                  hPct: 9,
+                                  blurPx: 14,
+                                },
+                              ]);
+                            }}
+                            className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200 text-[10px] font-bold cursor-pointer"
+                          >
+                            + Add Box
+                          </button>
+                        </div>
+                        {extraWatermarks.map((box) => (
+                          <div key={box.id} className="p-2 rounded-lg bg-white/[0.03] border border-white/10 space-y-1.5 text-[10px]">
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-zinc-200">{box.label}</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setExtraWatermarks((prev) => prev.map((b) => (b.id === box.id ? { ...b, style: b.style === 'blur' ? 'solid' : 'blur' } : b)))}
+                                  className="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer"
+                                >
+                                  {box.style === 'blur' ? 'Blur' : 'Solid'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    pushUndoSnapshot();
+                                    setExtraWatermarks((prev) => prev.filter((b) => b.id !== box.id));
+                                  }}
+                                  className="p-0.5 rounded hover:bg-red-600/40 text-zinc-400 hover:text-white cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {([
+                                ['xPct', 'X', 0, 90],
+                                ['yPct', 'Y', 0, 90],
+                                ['wPct', 'W', 4, 50],
+                                ['hPct', 'H', 4, 30],
+                              ] as const).map(([k, lbl, mn, mx]) => (
+                                <label key={k} className="block">
+                                  <span className="text-zinc-400">{lbl} {box[k]}%</span>
+                                  <input
+                                    type="range"
+                                    min={mn}
+                                    max={mx}
+                                    value={box[k]}
+                                    onChange={(e) => setExtraWatermarks((prev) => prev.map((b) => (b.id === box.id ? { ...b, [k]: Number(e.target.value) } : b)))}
+                                    className="w-full accent-amber-400"
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1774,12 +2589,31 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                           </div>
                           <div className="flex items-center justify-between gap-2 text-[10px]">
                             <input type="color" value={ov.color} onChange={(e) => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, color: e.target.value } : x)))} className="w-7 h-5 bg-transparent border-0 cursor-pointer" />
+                            <select
+                              value={ov.animStyle || 'none'}
+                              onChange={(e) =>
+                                setTextOverlays((prev) =>
+                                  prev.map((x) =>
+                                    x.id === ov.id
+                                      ? { ...x, animStyle: e.target.value as TextOverlayItem['animStyle'] }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-[10px] text-zinc-200"
+                            >
+                              <option value="none">Static</option>
+                              <option value="fade">Fade</option>
+                              <option value="pop">Pop In</option>
+                              <option value="slide_up">Slide Up</option>
+                              <option value="typewriter">Typewriter</option>
+                            </select>
                             <button
                               type="button"
                               onClick={() => setTextOverlays((prev) => prev.map((x) => (x.id === ov.id ? { ...x, bgPill: !x.bgPill } : x)))}
                               className={`px-2 py-0.5 rounded font-bold cursor-pointer ${ov.bgPill ? 'bg-white text-black' : 'bg-white/10 text-zinc-300'}`}
                             >
-                              BG Box
+                              BG
                             </button>
                             <button
                               type="button"
@@ -1892,9 +2726,39 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                       )}
                     </div>
 
-                    {/* Audio DSP Toggles (Safe defaults: songs OFF, crackle repair OFF) */}
+                    {/* Audio DSP Mastering: Auto-Loudness, Soft Noise Gate & 3-Band EQ */}
                     <div className="pt-2 border-t border-white/10 space-y-2 text-[11px]">
                       <label className="flex items-center justify-between cursor-pointer">
+                        <span>Auto-Loudness (-14 LUFS Match)</span>
+                        <input
+                          type="checkbox"
+                          checked={options.enableLoudnessNorm !== false}
+                          onChange={(e) => setOptions((o) => ({ ...o, enableLoudnessNorm: e.target.checked }))}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <span>Soft Noise Gate (Between Lines)</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(options.enableNoiseGate)}
+                          onChange={(e) => setOptions((o) => ({ ...o, enableNoiseGate: e.target.checked }))}
+                        />
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px]">
+                        <label className="space-y-0.5">
+                          <span className="text-zinc-400">Bass ({options.eqBassDb ?? 0}dB)</span>
+                          <input type="range" min={-12} max={12} step={1} value={options.eqBassDb ?? 0} onChange={(e) => setOptions((o) => ({ ...o, eqBassDb: Number(e.target.value) }))} className="w-full accent-sky-400" />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-zinc-400">Voice ({options.eqPresenceDb ?? 0}dB)</span>
+                          <input type="range" min={-12} max={12} step={1} value={options.eqPresenceDb ?? 0} onChange={(e) => setOptions((o) => ({ ...o, eqPresenceDb: Number(e.target.value) }))} className="w-full accent-amber-400" />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-zinc-400">Treble ({options.eqTrebleDb ?? 0}dB)</span>
+                          <input type="range" min={-12} max={12} step={1} value={options.eqTrebleDb ?? 0} onChange={(e) => setOptions((o) => ({ ...o, eqTrebleDb: Number(e.target.value) }))} className="w-full accent-rose-400" />
+                        </label>
+                      </div>
+                      <label className="flex items-center justify-between cursor-pointer pt-1">
                         <span>Keep Original Songs / OST</span>
                         <input type="checkbox" checked={options.keepOriginalSongs} onChange={(e) => setOptions((o) => ({ ...o, keepOriginalSongs: e.target.checked }))} />
                       </label>
@@ -1976,8 +2840,26 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={handleSplitSelected} className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={undoDepth === 0}
+                    onClick={handleUndo}
+                    title="Undo (Ctrl+Z)"
+                    className="p-1.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer disabled:opacity-35"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={redoDepth === 0}
+                    onClick={handleRedo}
+                    title="Redo (Ctrl+Y)"
+                    className="p-1.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer disabled:opacity-35"
+                  >
+                    <Redo2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button type="button" onClick={handleSplitSelected} title="Split at playhead (S)" className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
                     <Scissors className="w-3.5 h-3.5" /> Split
                   </button>
                   <button
@@ -1985,15 +2867,20 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                     disabled={!selectedClipId}
                     onClick={() => {
                       if (!selectedClipId) return;
+                      pushUndoSnapshot();
                       setDubClips((prev) => prev.filter((c) => c.id !== selectedClipId));
                       setSelectedClipId(null);
                     }}
+                    title="Delete selected clip (Delete)"
                     className="px-2.5 py-1 rounded bg-white/10 hover:bg-red-600/50 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Delete
                   </button>
                   <button type="button" onClick={handleAutoJoinClips} className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
                     <Link2 className="w-3.5 h-3.5" /> Join
+                  </button>
+                  <button type="button" onClick={handleAutoCutSeams} title="Auto-cut small 0.1s–12s overlaps at quiet RMS pause" className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                    <Scissors className="w-3 h-3" /> Cut Overlaps
                   </button>
 
                   <div className="hidden sm:flex items-center gap-0.5 ml-1 p-0.5 rounded bg-black/50 border border-white/10">
@@ -2022,10 +2909,40 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
             </main>
           </div>
 
-          {/* 3. BOTTOM FULL-WIDTH MULTI-TRACK NLE TIMELINE */}
+          {/* 3. BOTTOM FULL-WIDTH DUAL-WAVEFORM TIMELINE */}
           <section className="shrink-0 h-[256px] bg-[#0a0d14] border-t border-white/15 flex flex-col">
-            <div className="shrink-0 h-8 px-3 bg-[#0e121c] border-b border-white/10 flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="font-semibold text-zinc-300">Multi-Track Timeline · Drag clips to align · Click ruler to scrub</span>
+            <div className="shrink-0 min-h-8 px-3 py-1 bg-[#0e121c] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-semibold text-zinc-300">Dual-Waveform Timeline · Drag cut edges in T3 · Click markers to jump</span>
+                <button
+                  type="button"
+                  disabled={!originalTrack}
+                  onClick={() => {
+                    const s = Number(playheadSec.toFixed(2));
+                    const e = Number(Math.min(totalDur, s + 2.5).toFixed(2));
+                    setMissingGaps((prev) => [
+                      ...prev,
+                      {
+                        id: `custom-${Date.now()}`,
+                        startSec: s,
+                        endSec: e,
+                        durationSec: Number((e - s).toFixed(2)),
+                        reason: 'bgm_only',
+                        origVocalDb: -20,
+                        dubVocalDb: -32,
+                        vocalDropDb: 12,
+                        enabled: true,
+                        padMs: 80,
+                      },
+                    ]);
+                    setBottomTab('missing_voice');
+                    showToast(`Added custom Original cut at ${formatTimestamp(s, true)}`);
+                  }}
+                  className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200 font-bold text-[10px] cursor-pointer disabled:opacity-40"
+                >
+                  + Mark Custom Cut Here
+                </button>
+              </div>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => setOrigMuted((m) => !m)} className="inline-flex items-center gap-1 text-sky-300 cursor-pointer">
                   {origMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />} Orig
@@ -2042,10 +2959,10 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
             <div className="flex-1 min-h-0 flex overflow-hidden">
               <div className="w-28 shrink-0 bg-[#0d1018] border-r border-white/10 text-[10px] font-semibold select-none">
                 <div className="h-[28px] px-2 flex items-center text-zinc-500 border-b border-white/10">Time</div>
-                <div className="h-[48px] px-2 flex items-center text-sky-300 border-b border-white/5">T1 Video / Orig</div>
-                <div className="h-[54px] px-2 flex items-center text-rose-300 border-b border-white/5">T2 Fan-Dub</div>
-                <div className="h-[42px] px-2 flex items-center text-amber-300 border-b border-white/5">T3 Patches</div>
-                <div className="h-[40px] px-2 flex items-center text-purple-300">T4 Text</div>
+                <div className="h-[48px] px-2 flex items-center text-sky-300 border-b border-white/5">Original</div>
+                <div className="h-[54px] px-2 flex items-center text-rose-300 border-b border-white/5">Fan-Dub</div>
+                <div className="h-[42px] px-2 flex items-center text-amber-300 border-b border-white/5">Applied Cuts</div>
+                <div className="h-[40px] px-2 flex items-center text-purple-300">Pitch / Text</div>
               </div>
               <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
                 <canvas
@@ -2056,6 +2973,394 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                   className="block cursor-crosshair touch-none"
                 />
               </div>
+            </div>
+          </section>
+
+          {/* 4. THREE CLEAN INSPECTOR TABS BELOW THE TIMELINE */}
+          <section className="shrink-0 bg-[#0b0e16] border-t border-white/15">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#090c13] border-b border-white/10 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1">
+                {([
+                  { id: 'missing_voice', label: `Missing Voice (BGM Only) (${missingGaps.length})`, color: 'amber' },
+                  { id: 'pitch_fix', label: `Pitch & Audio Fix (${pitchIssues.length})`, color: 'purple' },
+                  { id: 'audio_watermark', label: `Audio Watermark (${watermarkConfig.enabled ? wmComputedTimestamps.length : 'Off'})`, color: 'cyan' },
+                ] as const).map((t) => {
+                  const active = bottomTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setBottomTab(t.id)}
+                      className={`px-3 py-1.5 rounded-md text-[11px] font-bold whitespace-nowrap cursor-pointer border ${
+                        active
+                          ? t.color === 'amber'
+                            ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                            : t.color === 'purple'
+                            ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
+                            : 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                          : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-zinc-400 shrink-0">
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> BGM-Only</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> Silent</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-purple-400" /> Pitch/Glitch</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-cyan-400" /> Watermark</span>
+              </div>
+            </div>
+
+            <div className="p-3 max-h-[260px] overflow-y-auto text-xs">
+              {bottomTab === 'missing_voice' && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] text-zinc-300">
+                      Detected sections where Original has speech while Fan-Dub has BGM-only or silence. Approved cuts use loudness-matched 80 ms crossfades.
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={missingGaps.length === 0}
+                        onClick={() => setMissingGaps((prev) => prev.map((g) => ({ ...g, enabled: true })))}
+                        className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-black text-[10.5px] font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        Fix All
+                      </button>
+                      <button
+                        type="button"
+                        disabled={missingGaps.length === 0}
+                        onClick={() => setMissingGaps((prev) => prev.map((g) => ({ ...g, enabled: false })))}
+                        className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 text-[10.5px] font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
+                  {missingGaps.length === 0 ? (
+                    <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 text-zinc-500 text-[11px]">
+                      Click <strong>Compare Audio &amp; Detect Missing Voice + Pitch Issues</strong> or use <strong>+ Mark Custom Cut Here</strong> on the timeline.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                      {missingGaps.map((g) => (
+                        <div key={g.id} className={`p-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[10.5px] ${g.enabled ? 'bg-amber-500/10 border-amber-400/45' : 'bg-white/[0.03] border-white/10'}`}>
+                          <div className="flex items-center gap-2 flex-wrap min-w-0">
+                            <span className={`px-1.5 py-0.5 rounded font-bold text-[9.5px] uppercase ${g.reason === 'bgm_only' ? 'bg-amber-500/25 text-amber-200' : 'bg-red-500/25 text-red-200'}`}>
+                              {g.reason === 'bgm_only' ? 'BGM Only' : 'Silent'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPlayheadSec(g.startSec)}
+                              className="font-mono tabular-nums text-zinc-100 hover:text-amber-300 cursor-pointer"
+                            >
+                              {formatTimestamp(g.startSec, true)} → {formatTimestamp(g.endSec, true)}
+                            </button>
+                            <span className="text-[9.5px] text-zinc-400 tabular-nums">Drop {g.vocalDropDb.toFixed(1)} dB</span>
+                          </div>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <input
+                              type="number"
+                              step={0.1}
+                              value={g.startSec}
+                              onChange={(e) => {
+                                const ns = Math.max(0, Math.min(g.endSec - 0.2, Number(e.target.value)));
+                                setMissingGaps((prev) => prev.map((x) => (x.id === g.id ? { ...x, startSec: Number(ns.toFixed(2)), durationSec: Number((x.endSec - ns).toFixed(2)) } : x)));
+                              }}
+                              className="w-14 px-1 py-0.5 rounded bg-black/50 border border-white/15 tabular-nums text-[10px]"
+                              title="Start seconds"
+                            />
+                            <input
+                              type="number"
+                              step={0.1}
+                              value={g.endSec}
+                              onChange={(e) => {
+                                const ne = Math.min(totalDur, Math.max(g.startSec + 0.2, Number(e.target.value)));
+                                setMissingGaps((prev) => prev.map((x) => (x.id === g.id ? { ...x, endSec: Number(ne.toFixed(2)), durationSec: Number((ne - x.startSec).toFixed(2)) } : x)));
+                              }}
+                              className="w-14 px-1 py-0.5 rounded bg-black/50 border border-white/15 tabular-nums text-[10px]"
+                              title="End seconds"
+                            />
+                            <button type="button" onClick={() => startPlaybackFrom(Math.max(0, g.startSec - 0.3), g.durationSec + 1.2, 'original')} className="px-1.5 py-0.5 rounded bg-sky-600/40 text-sky-100 cursor-pointer font-semibold">Orig</button>
+                            <button type="button" onClick={() => startPlaybackFrom(Math.max(0, g.startSec - 0.3), g.durationSec + 1.2, 'raw_dub')} className="px-1.5 py-0.5 rounded bg-rose-600/40 text-rose-100 cursor-pointer font-semibold">Dub</button>
+                            <button type="button" onClick={() => startPlaybackFrom(Math.max(0, g.startSec - 0.3), g.durationSec + 1.2, 'master')} className="px-1.5 py-0.5 rounded bg-amber-500/45 text-amber-100 cursor-pointer font-semibold">Fixed</button>
+                            <button
+                              type="button"
+                              onClick={() => setMissingGaps((prev) => prev.map((x) => (x.id === g.id ? { ...x, enabled: !x.enabled } : x)))}
+                              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${g.enabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-zinc-200 hover:bg-white/20'}`}
+                            >
+                              {g.enabled ? 'Cut & Fix ON' : 'Cut & Fix from Original'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {bottomTab === 'pitch_fix' && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <span className="text-[11px] font-semibold text-zinc-200">Global Pitch Shift</span>
+                      <input
+                        type="range"
+                        min={-6}
+                        max={6}
+                        step={0.5}
+                        value={globalPitchSt}
+                        onChange={(e) => setGlobalPitchSt(Number(e.target.value))}
+                        className="w-32 accent-purple-400"
+                      />
+                      <span className="text-[11px] font-mono tabular-nums text-purple-200">{globalPitchSt >= 0 ? `+${globalPitchSt}` : globalPitchSt} st</span>
+                      {Math.abs(globalPitchSt) > 0 && (
+                        <button type="button" onClick={() => setGlobalPitchSt(0)} className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] cursor-pointer">Reset</button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={pitchIssues.length === 0}
+                        onClick={() => setPitchIssues((prev) => prev.map((z) => ({ ...z, enabled: true, pitchSemitones: z.suggestedPitchSemitones })))}
+                        className="px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white text-[10.5px] font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        Auto-Fix All
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pitchIssues.length === 0}
+                        onClick={() => setPitchIssues((prev) => prev.map((z) => ({ ...z, enabled: false, pitchSemitones: 0 })))}
+                        className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-zinc-200 text-[10.5px] font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        Disable All
+                      </button>
+                    </div>
+                  </div>
+
+                  {pitchIssues.length === 0 ? (
+                    <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 text-zinc-500 text-[11px]">
+                      No clipped peaks, harsh 4.5–9 kHz screech spikes, or pitch glitches detected yet.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                      {pitchIssues.map((z) => (
+                        <div key={z.id} className={`p-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[10.5px] ${z.enabled ? 'bg-purple-500/10 border-purple-400/45' : 'bg-white/[0.03] border-white/10'}`}>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-purple-500/25 text-purple-200 text-[9.5px] font-bold uppercase">{z.kind.replace('_', ' ')}</span>
+                              <button type="button" onClick={() => setPlayheadSec(z.startSec)} className="font-mono tabular-nums text-zinc-100 hover:text-purple-300 cursor-pointer">
+                                {formatTimestamp(z.startSec, true)} → {formatTimestamp(z.endSec, true)}
+                              </button>
+                            </div>
+                            <div className="text-[9.5px] text-zinc-400 mt-0.5">{z.note}</div>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <label className="inline-flex items-center gap-1 text-[9.5px] text-zinc-300">
+                              <span>Pitch</span>
+                              <input
+                                type="range"
+                                min={-6}
+                                max={6}
+                                step={0.5}
+                                value={z.pitchSemitones}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  setPitchIssues((prev) => prev.map((x) => (x.id === z.id ? { ...x, pitchSemitones: v, enabled: true } : x)));
+                                }}
+                                className="w-16 accent-purple-400"
+                              />
+                              <span className="w-8 tabular-nums">{z.pitchSemitones >= 0 ? `+${z.pitchSemitones}` : z.pitchSemitones}</span>
+                            </label>
+                            <button type="button" onClick={() => startPlaybackFrom(Math.max(0, z.startSec - 0.4), Math.max(2.0, z.durationSec + 1.2), 'master', true)} className="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer">Before</button>
+                            <button type="button" onClick={() => startPlaybackFrom(Math.max(0, z.startSec - 0.4), Math.max(2.0, z.durationSec + 1.2), 'master', false)} className="px-1.5 py-0.5 rounded bg-purple-600/50 text-purple-100 cursor-pointer">After</button>
+                            <button
+                              type="button"
+                              onClick={() => setPitchIssues((prev) => prev.map((x) => (x.id === z.id ? { ...x, enabled: !x.enabled } : x)))}
+                              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${z.enabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-zinc-300'}`}
+                            >
+                              {z.enabled ? 'Fix ON' : 'Fix OFF'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {bottomTab === 'audio_watermark' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                    <div className="lg:col-span-5 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => wmAudioInputRef.current?.click()}
+                          className="flex-1 px-3 py-2 rounded-lg border border-dashed border-cyan-400/45 bg-cyan-500/[0.08] hover:bg-cyan-500/[0.15] text-cyan-200 font-semibold text-[11px] flex items-center gap-2 cursor-pointer truncate"
+                        >
+                          <Upload className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {watermarkConfig.fileName || 'Upload Watermark Audio (.mp3 / .wav / .m4a / .ogg)'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!watermarkConfig.buffer}
+                          onClick={() => setWatermarkConfig((w) => ({ ...w, enabled: !w.enabled }))}
+                          className={`px-3 py-2 rounded-lg font-bold text-[11px] cursor-pointer disabled:opacity-40 ${
+                            watermarkConfig.enabled ? 'bg-cyan-400 text-black' : 'bg-white/10 text-zinc-300'
+                          }`}
+                        >
+                          {watermarkConfig.enabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-zinc-200 font-semibold">Watermark Volume</span>
+                          <span className="font-mono tabular-nums text-cyan-300">{Math.round(watermarkConfig.volume * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={200}
+                          step={5}
+                          value={Math.round(watermarkConfig.volume * 100)}
+                          onChange={(e) => setWatermarkConfig((w) => ({ ...w, volume: Number(e.target.value) / 100 }))}
+                          className="w-full accent-cyan-400"
+                        />
+                      </label>
+
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-zinc-200 font-semibold">Main Audio Ducking</span>
+                          <span className="font-mono tabular-nums text-amber-300">{watermarkConfig.duckMainAudioPct}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={50}
+                          step={1}
+                          value={watermarkConfig.duckMainAudioPct}
+                          onChange={(e) => setWatermarkConfig((w) => ({ ...w, duckMainAudioPct: Number(e.target.value) }))}
+                          className="w-full accent-amber-400"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="lg:col-span-4 space-y-2">
+                      <div className="text-[11px] font-semibold text-zinc-300">Placement Mode</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {([
+                          ['smart_gaps', 'Smart Quiet Gaps'],
+                          ['interval', 'Fixed Interval'],
+                          ['manual', 'Manual'],
+                        ] as const).map(([mode, lbl]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setWatermarkConfig((w) => ({ ...w, placementMode: mode }))}
+                            className={`py-1.5 px-1.5 rounded text-[10px] font-bold cursor-pointer ${
+                              watermarkConfig.placementMode === mode ? 'bg-cyan-500 text-black' : 'bg-white/10 text-zinc-300'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[10.5px]">
+                        <label className="space-y-0.5">
+                          <span className="text-zinc-400">Start After (MM:SS)</span>
+                          <input
+                            type="text"
+                            value={wmStartInput}
+                            onChange={(e) => {
+                              setWmStartInput(e.target.value);
+                              const sec = parseTimestampToSeconds(e.target.value);
+                              if (sec !== null) setWatermarkConfig((w) => ({ ...w, startOffsetSec: Math.max(0, sec) }));
+                            }}
+                            className="w-full px-2 py-1 rounded bg-black/50 border border-white/15 tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-zinc-400">Repeat Every (Min)</span>
+                          <input
+                            type="number"
+                            min={0.5}
+                            max={60}
+                            step={0.5}
+                            value={wmIntervalMin}
+                            onChange={(e) => {
+                              const mins = Math.max(0.5, Number(e.target.value) || 1);
+                              setWmIntervalMin(mins);
+                              setWatermarkConfig((w) => ({ ...w, intervalSec: Math.round(mins * 60) }));
+                            }}
+                            className="w-full px-2 py-1 rounded bg-black/50 border border-white/15 tabular-nums"
+                          />
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const t = Number(playheadSec.toFixed(2));
+                          setWatermarkConfig((w) => ({
+                            ...w,
+                            enabled: w.buffer ? true : w.enabled,
+                            placementMode: 'manual',
+                            manualTimestampsSec: Array.from(new Set([...w.manualTimestampsSec, t])).sort((a, b) => a - b),
+                          }));
+                          showToast(`Added watermark pin at ${formatTimestamp(t, true)}`);
+                        }}
+                        className="w-full py-1.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 font-bold text-[10.5px] cursor-pointer"
+                      >
+                        + Add Watermark at Playhead ({formatTimestamp(playheadSec, false)})
+                      </button>
+                    </div>
+
+                    <div className="lg:col-span-3 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-zinc-300">Timestamps ({wmComputedTimestamps.length})</div>
+                      <div className="max-h-28 overflow-y-auto space-y-1">
+                        {wmComputedTimestamps.length === 0 ? (
+                          <div className="text-[10px] text-zinc-500">Upload watermark audio to preview placement times.</div>
+                        ) : (
+                          wmComputedTimestamps.map((ts) => (
+                            <div key={ts} className="px-2 py-1 rounded bg-white/[0.04] border border-white/10 flex items-center justify-between gap-1 text-[10px]">
+                              <span className="font-mono tabular-nums text-cyan-200">{formatTimestamp(ts, false)}</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={!originalTrack || !watermarkConfig.buffer}
+                                  onClick={() => startPlaybackFrom(Math.max(0, ts - 1.2), 5.0, 'master')}
+                                  className="px-1.5 py-0.5 rounded bg-cyan-600/40 text-cyan-100 font-bold cursor-pointer disabled:opacity-40"
+                                >
+                                  Test Play
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setWatermarkConfig((w) => ({
+                                      ...w,
+                                      placementMode: 'manual',
+                                      manualTimestampsSec: (w.placementMode === 'manual' ? w.manualTimestampsSec : wmComputedTimestamps).filter((x) => Math.abs(x - ts) > 0.05),
+                                    }));
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-red-600/50 text-zinc-300 hover:text-white cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </section>
         </div>

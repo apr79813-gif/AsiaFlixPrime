@@ -560,8 +560,10 @@ export function useDrmCaptureShield(options: {
   audioRef?: RefObject<HTMLAudioElement | HTMLVideoElement | null>;
   voiceEngineRef?: RefObject<SubtitleVoiceEngine | null>;
   onBlocked?: (reason: string) => void;
+  onCaptureViolation?: (reason: string, type?: 'recording' | 'screenshot' | 'capture') => void;
 }): {
   isBlackoutActive: boolean;
+  isIosCapturedBlackout: boolean;
   isRecordingPromptOpen: boolean;
   isQuotaExhausted: boolean;
   isTimerRunning: boolean;
@@ -574,10 +576,11 @@ export function useDrmCaptureShield(options: {
   dismissPrompt: () => void;
   dismissBlackout: () => void;
 } {
-  const { active, isAdminBypass = false, videoRef, audioRef, voiceEngineRef, onBlocked } = options;
+  const { active, isAdminBypass = false, videoRef, audioRef, voiceEngineRef, onBlocked, onCaptureViolation } = options;
   const [usedSeconds, setUsedSeconds] = useState<number>(() => readDailyScreenRecordUsedSeconds());
   const [isRecordingPromptOpen, setIsRecordingPromptOpen] = useState(false);
   const [isQuotaExhausted, setIsQuotaExhausted] = useState(false);
+  const [isIosCapturedBlackout, setIsIosCapturedBlackout] = useState(false);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [blockReason, setBlockReason] = useState<string | null>(null);
 
@@ -653,6 +656,7 @@ export function useDrmCaptureShield(options: {
     if (!active || isAdminBypass || typeof window === 'undefined') {
       setIsRecordingPromptOpen(false);
       setIsQuotaExhausted(false);
+      setIsIosCapturedBlackout(false);
       setIsTimerRunning(false);
       setBlockReason(null);
       return;
@@ -721,12 +725,57 @@ export function useDrmCaptureShield(options: {
       }
     };
 
+    const handleIosCaptureSignal = (isCaptured: boolean, type?: 'recording' | 'screenshot') => {
+      if (isAdminBypass) return;
+      if (isCaptured) {
+        const msg =
+          type === 'screenshot'
+            ? 'Screen capture detected on iOS device.'
+            : 'Screen recording detected on iOS device.';
+        setIsIosCapturedBlackout(true);
+        setBlockReason(msg);
+        try {
+          if (videoRef?.current) {
+            videoRef.current.muted = true;
+            videoRef.current.pause();
+          }
+          if (audioRef?.current) {
+            audioRef.current.muted = true;
+            audioRef.current.pause();
+          }
+          voiceEngineRef?.current?.onPausedOrEnded();
+        } catch {}
+        onBlocked?.(msg);
+        onCaptureViolation?.(msg, type || 'recording');
+      } else {
+        setIsIosCapturedBlackout(false);
+        setBlockReason((prev) => (prev && /iOS device/i.test(prev) ? null : prev));
+      }
+    };
+
+    const w = window as unknown as {
+      __ASIAFLIX_ON_IOS_CAPTURE__?: (isCaptured: boolean, type?: 'recording' | 'screenshot') => void;
+    };
+    const prevIosHandler = w.__ASIAFLIX_ON_IOS_CAPTURE__;
+    w.__ASIAFLIX_ON_IOS_CAPTURE__ = handleIosCaptureSignal;
+
+    const onIosCaptureEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ isCaptured?: boolean; type?: 'recording' | 'screenshot' }>).detail;
+      const isCap = detail?.isCaptured !== false;
+      handleIosCaptureSignal(isCap, detail?.type);
+    };
+
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('asiaflix-ios-screen-captured', onIosCaptureEvent);
     vid?.remote?.addEventListener?.('connecting', onRemoteState);
     vid?.remote?.addEventListener?.('connect', onRemoteState);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('asiaflix-ios-screen-captured', onIosCaptureEvent);
+      if (w.__ASIAFLIX_ON_IOS_CAPTURE__ === handleIosCaptureSignal) {
+        w.__ASIAFLIX_ON_IOS_CAPTURE__ = prevIosHandler;
+      }
       vid?.remote?.removeEventListener?.('connecting', onRemoteState);
       vid?.remote?.removeEventListener?.('connect', onRemoteState);
     };
@@ -735,7 +784,8 @@ export function useDrmCaptureShield(options: {
   const remainingSeconds = Math.max(0, DAILY_SCREEN_RECORD_QUOTA_SECONDS - usedSeconds);
 
   return {
-    isBlackoutActive: isQuotaExhausted && !isAdminBypass,
+    isBlackoutActive: (isQuotaExhausted || isIosCapturedBlackout) && !isAdminBypass,
+    isIosCapturedBlackout: isIosCapturedBlackout && !isAdminBypass,
     isRecordingPromptOpen: isRecordingPromptOpen && !isAdminBypass,
     isQuotaExhausted: isQuotaExhausted && !isAdminBypass,
     isTimerRunning: isTimerRunning && !isAdminBypass,
@@ -775,6 +825,7 @@ export function useDrmCaptureShield(options: {
     },
     dismissBlackout: () => {
       setIsQuotaExhausted(false);
+      setIsIosCapturedBlackout(false);
       setIsRecordingPromptOpen(false);
       setIsTimerRunning(false);
       setBlockReason(null);

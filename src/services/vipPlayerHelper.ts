@@ -1544,7 +1544,19 @@ export function sanitizeExternalAudioUrl(rawUrl?: string): string | undefined {
 }
 
 export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): UniversalResolvedVideo {
-  let trimmed = unwrapGoogleRedirectUrl(rawUrl);
+  let rawInput = String(rawUrl || '').trim();
+  if (/<\s*iframe\b/i.test(rawInput)) {
+    const srcMatch = rawInput.match(/<\s*iframe\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>]+))/i);
+    const extracted = (srcMatch?.[1] || srcMatch?.[2] || srcMatch?.[3] || '')
+      .replace(/&amp;/gi, '&')
+      .trim();
+    if (/^\/\//.test(extracted)) {
+      rawInput = `https:${extracted}`;
+    } else if (/^https?:\/\//i.test(extracted)) {
+      rawInput = extracted;
+    }
+  }
+  let trimmed = unwrapGoogleRedirectUrl(rawInput);
   if (/(?:huggingface\.co|hf\.co)/i.test(trimmed) && /\/blob\//i.test(trimmed)) {
     trimmed = trimmed.replace(/\/blob\//i, '/resolve/');
   }
@@ -1553,6 +1565,17 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
   const ghBlobMatch = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/i);
   if (ghBlobMatch) {
     trimmed = `https://raw.githubusercontent.com/${ghBlobMatch[1]}/${ghBlobMatch[2]}/${ghBlobMatch[3]}`;
+  }
+
+  // hdplay4u.net partner embeds -> external iframe embed inside AsiaFlix Prime cinema frame
+  if (/^https?:\/\/(?:[\w-]+\.)?hdplay4u\.net\b/i.test(trimmed)) {
+    return {
+      type: 'iframe',
+      src: trimmed,
+      mirrors: [{ label: '🇮🇳 HD Stream Server', url: trimmed }],
+      isDirectVideo: false,
+      isExternalEmbed: true,
+    };
   }
 
   // Already-proxied /api/okru-proxy streams -> native HTML5 <video> immediately

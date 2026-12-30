@@ -4464,6 +4464,7 @@ function AppContent() {
   const normalizeDirectMediaUrl = (rawUrl: string): string => {
     const trimmed = (rawUrl || '').trim();
     if (!trimmed) return '';
+    if (trimmed.startsWith('afp_vault://')) return trimmed;
     if (/[?&](?:vcode|tg_file_id)=/i.test(trimmed) || trimmed.startsWith('/api/okru-proxy')) {
       return trimmed;
     }
@@ -4550,7 +4551,7 @@ function AppContent() {
     // 1. Extract numbered Es1, S2 Ep 1, S2 Es1, Stream 1 links across entire cell
     const streamMap = new Map<string, { seasonNumber: number; epNum: number; url: string }>();
     const numberedStreamRegex =
-      /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+      /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
     let sm: RegExpExecArray | null;
     while ((sm = numberedStreamRegex.exec(rawText)) !== null) {
       const sNum = sm[1] ? Math.max(1, parseInt(sm[1], 10)) : defaultSeasonNumber;
@@ -4564,11 +4565,11 @@ function AppContent() {
 
     // 2. Extract unnumbered single-cell / movie stream link (e.g. "Es = https://..." or "Stream: https://...")
     const textWithoutNumberedStreams = rawText.replace(
-      /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+      /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi,
       ' '
     );
     const unnumberedStreamMatch = textWithoutNumberedStreams.match(
-      /\b(?:es|stream)\b\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/i
+      /\b(?:es|stream)\b\s*[:=\-|]*\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i
     );
     const unnumberedStreamUrl = unnumberedStreamMatch ? normalizeDirectMediaUrl(unnumberedStreamMatch[1]) : undefined;
 
@@ -4578,12 +4579,12 @@ function AppContent() {
     rawLines.forEach((line, idx) => {
       // Strip Es/Stream clauses from line before extracting Telegram URL so Es URLs are never misread as Telegram URLs
       const lineForTelegram = line
-        .replace(/(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
+        .replace(/(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi, ' ')
         .trim();
 
       if (!lineForTelegram) return;
 
-      const urlMatch = lineForTelegram.match(/https?:\/\/[^\s"',|<>]+/);
+      const urlMatch = lineForTelegram.match(/(?:https?|afp_vault):\/\/[^\s"',|<>]+/);
       if (!urlMatch) return;
       const rawMatchedUrl = urlMatch[0];
       const isTelegramVaultStream = /[?&](?:vcode|tg_file_id)=/i.test(rawMatchedUrl);
@@ -4650,8 +4651,8 @@ function AppContent() {
         const telegramOnlyLineCount = rawLines.filter(
           (l) =>
             l
-              .replace(/(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
-              .match(/https?:\/\/[^\s"',|<>]+/) !== null
+              .replace(/(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi, ' ')
+              .match(/(?:https?|afp_vault):\/\/[^\s"',|<>]+/) !== null
         ).length;
         const isMulti = telegramOnlyLineCount > 1;
         const fallbackEp = isFilm ? 'Full Movie' : isMulti ? idx + 1 : 'Full Series Batch';
@@ -5181,9 +5182,10 @@ function AppContent() {
         const tFanDub = telegramFanDubIdx >= 0 ? row[telegramFanDubIdx]?.trim() || '' : '';
         const tOrig = telegramOrigIdx >= 0 ? row[telegramOrigIdx]?.trim() || '' : '';
 
-        const hasHindiHttp = Boolean(tHindi && (tHindi.startsWith('http') || tHindi.includes('http')));
-        const hasFanDubHttp = Boolean(tFanDub && (tFanDub.startsWith('http') || tFanDub.includes('http')));
-        const hasOrigHttp = Boolean(tOrig && (tOrig.startsWith('http') || tOrig.includes('http')));
+        const hasLinkToken = (v?: string) => Boolean(v && /(?:https?|afp_vault):\/\//i.test(v));
+        const hasHindiHttp = hasLinkToken(tHindi);
+        const hasFanDubHttp = hasLinkToken(tFanDub);
+        const hasOrigHttp = hasLinkToken(tOrig);
 
         const isComingSoonPattern = /coming\s*soon|upcoming|soon/i;
         const isHindiComingSoon = !hasHindiHttp && isComingSoonPattern.test(tHindi);
@@ -5196,12 +5198,12 @@ function AppContent() {
         const rawTeraBoxCell = teraBoxIdx >= 0 ? row[teraBoxIdx]?.trim() || '' : '';
         const rawFileNextCell = fileNextIdx >= 0 ? row[fileNextIdx]?.trim() || '' : '';
         const rawDownloadCell = downloadIdx >= 0 ? row[downloadIdx]?.trim() || '' : '';
-        const hasAudioCellHttp = Boolean(rawAudioCell && rawAudioCell.toLowerCase().includes('http'));
-        const hasClipsCellHttp = Boolean(rawClipsCell && rawClipsCell.toLowerCase().includes('http'));
-        const hasPixelDrainHttp = Boolean(rawPixelDrainCell && rawPixelDrainCell.toLowerCase().includes('http'));
-        const hasTeraBoxHttp = Boolean(rawTeraBoxCell && rawTeraBoxCell.toLowerCase().includes('http'));
-        const hasFileNextHttp = Boolean(rawFileNextCell && rawFileNextCell.toLowerCase().includes('http'));
-        const hasDownloadHttp = Boolean(rawDownloadCell && rawDownloadCell.toLowerCase().includes('http'));
+        const hasAudioCellHttp = hasLinkToken(rawAudioCell);
+        const hasClipsCellHttp = hasLinkToken(rawClipsCell);
+        const hasPixelDrainHttp = hasLinkToken(rawPixelDrainCell);
+        const hasTeraBoxHttp = hasLinkToken(rawTeraBoxCell);
+        const hasFileNextHttp = hasLinkToken(rawFileNextCell);
+        const hasDownloadHttp = hasLinkToken(rawDownloadCell);
         const hasAnyHttp =
           hasHindiHttp ||
           hasFanDubHttp ||
@@ -5453,12 +5455,12 @@ function AppContent() {
 
         const extractFirstUrl = (text: string) => {
           const withoutStreams = text.replace(
-            /\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            /\b(?:es|stream)\s*(?:[-_#]?\s*\d+)?\s*[:=\-|]*\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi,
             ' '
           );
-          const telegramM = withoutStreams.match(/https?:\/\/[^\s"',|<>]+/);
+          const telegramM = withoutStreams.match(/(?:https?|afp_vault):\/\/[^\s"',|<>]+/);
           if (telegramM) return telegramM[0];
-          const anyM = text.match(/https?:\/\/[^\s"',|<>]+/);
+          const anyM = text.match(/(?:https?|afp_vault):\/\/[^\s"',|<>]+/);
           return anyM ? anyM[0] : text;
         };
 
@@ -6177,7 +6179,7 @@ function AppContent() {
           const activeList: NonNullable<DramaItem['activeTrackSchedules']> = [];
 
           tracksConfig.forEach((tr) => {
-            const hasHttpLink = Boolean(tr.rawVal && tr.rawVal.toLowerCase().includes('http'));
+            const hasHttpLink = Boolean(tr.rawVal && /(?:https?|afp_vault):\/\//i.test(tr.rawVal));
             const stats = computeTrackStats(tr.eps);
             const trackMaxEp = stats.maxEp;
             const isFullPack = stats.isFullPack;

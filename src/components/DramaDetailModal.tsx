@@ -1294,10 +1294,20 @@ function renderCircularDownloadRing(pct: number, size = 16) {
   );
 }
 
+function sanitizeMediaOrVaultUrl(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^afp_vault:\/\/[A-Za-z0-9_.-]+$/i.test(trimmed)) return trimmed;
+  return sanitizeHttpUrl(trimmed);
+}
+
 function canShowOfflineSaveButton(url?: string, _isFanDub = false): boolean {
   if (!url || !url.trim()) return false;
   const trimmed = url.trim();
   if (/<\s*iframe\b/i.test(trimmed)) return false;
+  if (trimmed.startsWith('afp_vault://')) {
+    return trimmed.startsWith('afp_vault://ok.');
+  }
 
   // Proxy endpoints: ONLY allow when pointing strictly to an OK.ru source
   if (/^\/api\/okru-(?:stream|proxy)\b/i.test(trimmed) || /^https?:\/\/[^/]+\/api\/okru-(?:stream|proxy)\b/i.test(trimmed)) {
@@ -1504,6 +1514,7 @@ const TERABOX_HOST_RE =
 
 function isTeraBoxHostUrl(rawUrl?: string | null): boolean {
   if (!rawUrl) return false;
+  if (rawUrl.trim().startsWith('afp_vault://tb.')) return true;
   try {
     const parsed = new URL(rawUrl);
     return TERABOX_HOST_RE.test(parsed.hostname.toLowerCase());
@@ -1540,6 +1551,7 @@ const FILENEXT_HOST_RE = /(?:^|\.)(?:filenext\.(?:in|com|net)|openfile\.one)$/i;
 
 function isFileNextHostUrl(rawUrl?: string | null): boolean {
   if (!rawUrl) return false;
+  if (rawUrl.trim().startsWith('afp_vault://fn.')) return true;
   try {
     const parsed = new URL(rawUrl);
     return FILENEXT_HOST_RE.test(parsed.hostname.toLowerCase());
@@ -2366,7 +2378,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     epLabel: string,
     qualityBadge?: string
   ) => {
-    const safeTarget = sanitizeHttpUrl(rawPxUrl);
+    const safeTarget = sanitizeMediaOrVaultUrl(rawPxUrl);
     if (!safeTarget) {
       showHudFeedback('❌ Invalid external link');
       return;
@@ -8861,19 +8873,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     const directMatches = pool.filter((ep) => {
       const hasAnyDownloadLink =
-        Boolean(sanitizeHttpUrl(ep.fileNextUrl)) ||
-        Boolean(sanitizeHttpUrl(ep.teraBoxUrl)) ||
-        Boolean(sanitizeHttpUrl(ep.pixelDrainUrl)) ||
+        Boolean(sanitizeMediaOrVaultUrl(ep.fileNextUrl)) ||
+        Boolean(sanitizeMediaOrVaultUrl(ep.teraBoxUrl)) ||
+        Boolean(sanitizeMediaOrVaultUrl(ep.pixelDrainUrl)) ||
         Boolean(
           ep.downloadLinks &&
-            (sanitizeHttpUrl(ep.downloadLinks.q480) ||
-              sanitizeHttpUrl(ep.downloadLinks.q720) ||
-              sanitizeHttpUrl(ep.downloadLinks.q1080))
+            (sanitizeMediaOrVaultUrl(ep.downloadLinks.q480) ||
+              sanitizeMediaOrVaultUrl(ep.downloadLinks.q720) ||
+              sanitizeMediaOrVaultUrl(ep.downloadLinks.q1080))
         );
       if (activeAudio === 'Hindi Fan Dubbed' || activeAudio === 'Fan Dubbed') {
         const hasRealFanLink =
-          Boolean(ep.hindiFanDubStreamLink && /^https?:\/\//i.test(ep.hindiFanDubStreamLink)) ||
-          Boolean(ep.fanDubCustomAudioLink && /^https?:\/\//i.test(ep.fanDubCustomAudioLink));
+          Boolean(ep.hindiFanDubStreamLink && /^(?:https?|afp_vault):\/\//i.test(ep.hindiFanDubStreamLink)) ||
+          Boolean(ep.fanDubCustomAudioLink && /^(?:https?|afp_vault):\/\//i.test(ep.fanDubCustomAudioLink));
         return (ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed')
           ? hasRealFanLink || hasAnyDownloadLink || Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl))
           : hasRealFanLink;
@@ -8887,48 +8899,48 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     episodesForActiveAudio.length > 1 ||
     episodesForActiveAudio.some(
       (ep) =>
-        Boolean(getStreamLinkForTrack(ep, activeAudio, drama)?.startsWith('http')) ||
-        Boolean(sanitizeHttpUrl(ep.pixelDrainUrl)) ||
-        Boolean(sanitizeHttpUrl(ep.teraBoxUrl)) ||
-        Boolean(sanitizeHttpUrl(ep.fileNextUrl)) ||
+        Boolean(getStreamLinkForTrack(ep, activeAudio, drama)?.match(/^(?:https?|afp_vault):\/\//i)) ||
+        Boolean(sanitizeMediaOrVaultUrl(ep.pixelDrainUrl)) ||
+        Boolean(sanitizeMediaOrVaultUrl(ep.teraBoxUrl)) ||
+        Boolean(sanitizeMediaOrVaultUrl(ep.fileNextUrl)) ||
         Boolean(
           ep.downloadLinks &&
-            (sanitizeHttpUrl(ep.downloadLinks.q480) ||
-              sanitizeHttpUrl(ep.downloadLinks.q720) ||
-              sanitizeHttpUrl(ep.downloadLinks.q1080))
+            (sanitizeMediaOrVaultUrl(ep.downloadLinks.q480) ||
+              sanitizeMediaOrVaultUrl(ep.downloadLinks.q720) ||
+              sanitizeMediaOrVaultUrl(ep.downloadLinks.q1080))
         ) ||
         typeof ep.episodeNumber === 'number'
     );
 
   const hasCompleteZipDownloads = Boolean(
     drama.completeZipDownloads &&
-      (sanitizeHttpUrl(drama.completeZipDownloads.q480) ||
-        sanitizeHttpUrl(drama.completeZipDownloads.q720) ||
-        sanitizeHttpUrl(drama.completeZipDownloads.q1080))
+      (sanitizeMediaOrVaultUrl(drama.completeZipDownloads.q480) ||
+        sanitizeMediaOrVaultUrl(drama.completeZipDownloads.q720) ||
+        sanitizeMediaOrVaultUrl(drama.completeZipDownloads.q1080))
   );
   const hasMovieDownloadLinks = Boolean(
     drama.movieDownloadLinks &&
-      (sanitizeHttpUrl(drama.movieDownloadLinks.q480) ||
-        sanitizeHttpUrl(drama.movieDownloadLinks.q720) ||
-        sanitizeHttpUrl(drama.movieDownloadLinks.q1080))
+      (sanitizeMediaOrVaultUrl(drama.movieDownloadLinks.q480) ||
+        sanitizeMediaOrVaultUrl(drama.movieDownloadLinks.q720) ||
+        sanitizeMediaOrVaultUrl(drama.movieDownloadLinks.q1080))
   );
   const hasEpisodeDownloadLinks = episodesForActiveAudio.some((ep) =>
     Boolean(
       (ep.downloadLinks &&
-        (sanitizeHttpUrl(ep.downloadLinks.q480) ||
-          sanitizeHttpUrl(ep.downloadLinks.q720) ||
-          sanitizeHttpUrl(ep.downloadLinks.q1080))) ||
-        sanitizeHttpUrl(ep.pixelDrainUrl) ||
-        sanitizeHttpUrl(ep.teraBoxUrl) ||
-        sanitizeHttpUrl(ep.fileNextUrl)
+        (sanitizeMediaOrVaultUrl(ep.downloadLinks.q480) ||
+          sanitizeMediaOrVaultUrl(ep.downloadLinks.q720) ||
+          sanitizeMediaOrVaultUrl(ep.downloadLinks.q1080))) ||
+        sanitizeMediaOrVaultUrl(ep.pixelDrainUrl) ||
+        sanitizeMediaOrVaultUrl(ep.teraBoxUrl) ||
+        sanitizeMediaOrVaultUrl(ep.fileNextUrl)
     )
   );
   const hasMovieHostDownloads = Boolean(
     hasEpisodeDownloadLinks ||
       (isMovie &&
-        (sanitizeHttpUrl(drama.moviePixelDrainUrl) ||
-          sanitizeHttpUrl(drama.movieTeraBoxUrl) ||
-          sanitizeHttpUrl(drama.movieFileNextUrl)))
+        (sanitizeMediaOrVaultUrl(drama.moviePixelDrainUrl) ||
+          sanitizeMediaOrVaultUrl(drama.movieTeraBoxUrl) ||
+          sanitizeMediaOrVaultUrl(drama.movieFileNextUrl)))
   );
   const hasAnyHindiDownloadCenterData =
     hasEpisodeDownloadLinks ||
@@ -8937,8 +8949,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   const hasHindiWatchableStreams = episodesForActiveAudio.some(
     (ep) =>
-      Boolean(getStreamLinkForTrack(ep, activeAudio, drama)?.startsWith('http')) ||
-      Boolean(activeAudio === 'Hindi Dubbed' && sanitizeHttpUrl(ep.pixelDrainUrl))
+      Boolean(getStreamLinkForTrack(ep, activeAudio, drama)?.match(/^(?:https?|afp_vault):\/\//i)) ||
+      Boolean(activeAudio === 'Hindi Dubbed' && sanitizeMediaOrVaultUrl(ep.pixelDrainUrl))
   );
 
   useEffect(() => {
@@ -15495,8 +15507,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               { id: 'director', label: 'Director' },
               { id: 'episodes', label: isMovie ? 'Audio & Play' : 'Episodes' },
               ...(activeAudio === 'Hindi Dubbed' &&
-              (episodesForActiveAudio.some((ep) => Boolean(sanitizeHttpUrl(ep.pixelDrainUrl))) ||
-                (isMovie && Boolean(sanitizeHttpUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl))))
+              (episodesForActiveAudio.some((ep) => Boolean(sanitizeMediaOrVaultUrl(ep.pixelDrainUrl))) ||
+                (isMovie && Boolean(sanitizeMediaOrVaultUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl))))
                 ? [{ id: 'download' as const, label: 'Download' }]
                 : []),
               { id: 'similar', label: 'Similar Series' },
@@ -16083,11 +16095,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   const list: DlBtn[] = [];
                   const seen = new Set<string>();
                   const pushUrl = (raw: string | undefined, forcedHost?: DlBtn['host'], customLabel?: string) => {
-                    const clean = sanitizeHttpUrl(raw);
+                    const clean = sanitizeMediaOrVaultUrl(raw);
                     if (!clean || seen.has(clean)) return;
                     const isTb = forcedHost === 'terabox' || isTeraBoxHostUrl(clean);
                     const isFn = forcedHost === 'filenext' || isFileNextHostUrl(clean);
-                    const isPx = forcedHost === 'pixeldrain' || /pixeldrain\.|pd\./i.test(clean);
+                    const isPx = forcedHost === 'pixeldrain' || clean.startsWith('afp_vault://pd.') || /pixeldrain\.|pd\./i.test(clean);
                     const host: DlBtn['host'] = isTb ? 'terabox' : isFn ? 'filenext' : isPx ? 'pixeldrain' : 'generic';
                     seen.add(clean);
                     list.push({
@@ -16237,8 +16249,8 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               {(() => {
                 const streamableList = episodesForActiveAudio.filter((ep) => {
                   const sUrl = getStreamLinkForTrack(ep, activeAudio, drama);
-                  const hasStream = Boolean(sUrl && /^https?:\/\//i.test(sUrl));
-                  const pUrl = activeAudio === 'Hindi Dubbed' ? sanitizeHttpUrl(ep.pixelDrainUrl) : null;
+                  const hasStream = Boolean(sUrl && /^(?:https?|afp_vault):\/\//i.test(sUrl));
+                  const pUrl = activeAudio === 'Hindi Dubbed' ? sanitizeMediaOrVaultUrl(ep.pixelDrainUrl) : null;
                   return hasStream || !pUrl;
                 });
                 if (streamableList.length === 0) {
@@ -16247,7 +16259,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 return streamableList.map((ep) => {
                 const isWatched = watchedEpisodes.includes(ep.episodeNumber) || watchedEpisodes.includes('all');
                 const streamUrl = getStreamLinkForTrack(ep, activeAudio, drama);
-                const hasStreamLink = Boolean(streamUrl && /^https?:\/\//i.test(streamUrl));
+                const hasStreamLink = Boolean(streamUrl && /^(?:https?|afp_vault):\/\//i.test(streamUrl));
                 const hasTelegramLink =
                   !hideTelegramSeriesLinks && Boolean(ep.telegramUrl && /^https?:\/\//i.test(ep.telegramUrl));
                 const numericEp = extractNumericEp(ep.episodeNumber);
@@ -16259,7 +16271,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 const isSavedOffline = offlineItems.some((it) => it.key === epVaultKey);
                 const dlPct = downloadProgressMap[epVaultKey];
                 const epAudioLink = resolveTrackAudioForEpisode(numericEp, activeAudio);
-                const pxUrl = activeAudio === 'Hindi Dubbed' ? sanitizeHttpUrl(ep.pixelDrainUrl) : null;
+                const pxUrl = activeAudio === 'Hindi Dubbed' ? sanitizeMediaOrVaultUrl(ep.pixelDrainUrl) : null;
                 const hideSaveForHost = !canShowOfflineSaveButton(streamUrl);
                 const triggerRowPrimaryAction = (e: React.MouseEvent) => {
                   if (hasStreamLink) {
@@ -16642,7 +16654,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       verifyFlowState.targetUrl.match(/\/api\/file\/([a-zA-Z0-9_-]+)/i) ||
       verifyFlowState.targetUrl.match(/\/d\/([a-zA-Z0-9_-]+)/i) ||
       verifyFlowState.targetUrl.match(/pixeldrain\.[^/]+\/([a-zA-Z0-9_-]{4,24})/i);
-    const pdDirectStreamCopyUrl = /\/api\/file\/|cdn\d*\.pixeldrain\./i.test(verifyFlowState.targetUrl)
+    const pdDirectStreamCopyUrl = verifyFlowState.targetUrl.startsWith('afp_vault://')
+      ? `${typeof window !== 'undefined' ? window.location.origin : ''}/api/pd-stream?url=${encodeURIComponent(verifyFlowState.targetUrl)}`
+      : /\/api\/file\/|cdn\d*\.pixeldrain\./i.test(verifyFlowState.targetUrl)
       ? verifyFlowState.targetUrl
       : pdFileIdMatch?.[1]
       ? `https://pixeldrain.net/api/file/${pdFileIdMatch[1]}`
@@ -16652,7 +16666,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const isPixelDrainTarget =
       !isTeraBoxTarget &&
       !isFileNextTarget &&
-      (/pixeldrain\.|pd\./i.test(verifyFlowState.targetUrl) || Boolean(pdFileIdMatch?.[1]));
+      (verifyFlowState.targetUrl.startsWith('afp_vault://pd.') ||
+        /pixeldrain\.|pd\./i.test(verifyFlowState.targetUrl) ||
+        Boolean(pdFileIdMatch?.[1]));
 
     const posterThumbUrl = activeHeroArtworkSrc || drama.poster || drama.backdrop || '';
     const epBadgeText = `${
@@ -17580,7 +17596,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 {(() => {
                   const moviePxHero =
                     isMovie && activeAudio === 'Hindi Dubbed'
-                      ? sanitizeHttpUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl)
+                      ? sanitizeMediaOrVaultUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl)
                       : null;
                   if (moviePxHero) {
                     const isTbHero = isTeraBoxHostUrl(moviePxHero);
@@ -18344,7 +18360,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 {(() => {
                   const moviePxDesktop =
                     isMovie && activeAudio === 'Hindi Dubbed'
-                      ? sanitizeHttpUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl)
+                      ? sanitizeMediaOrVaultUrl(drama.moviePixelDrainUrl || episodesForActiveAudio[0]?.pixelDrainUrl)
                       : null;
                   if (moviePxDesktop) {
                     const isTbDesk = isTeraBoxHostUrl(moviePxDesktop);

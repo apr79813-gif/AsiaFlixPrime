@@ -1060,6 +1060,7 @@ export function buildRawAudioFallbackUrl(rawUrl?: string): string {
 export function normalizeUniversalAssetUrl(rawUrl: string): string {
   let trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';
+  if (trimmed.startsWith('afp_vault://')) return trimmed;
 
   // 1. Hugging Face /blob/ -> /resolve/ and strip ?download=true for direct HTTP 206 streaming
   if (/(?:huggingface\.co|hf\.co)/i.test(trimmed)) {
@@ -2472,16 +2473,16 @@ export function parseSheetAudioCell(rawAudioCell: string): {
 
   // Normalize wrapped lines where URL appears on the line after = or :
   const normalizedAudio = rawAudioCell
-    .replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2')
+    .replace(/([=:])\s*[\r\n]+\s*((?:https?|afp_vault):\/\/)/gi, '$1 $2')
     // Exclude AFM{N} Music Video audio URLs so they stay dedicated to AsiaFlix Music
-    .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]+\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ');
+    .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]+\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi, ' ');
 
   // Strip subtitle tags & .srt/.vtt links before audio extraction (preserve Hin/FD/AD/ED/HD/H/D/F/O/OD/OS/Ep/Es/A/Audio audio links)
   const cellWithoutSubtitles = normalizedAudio
-    .replace(/\b(?:sub|subtitle|subtitles|srt)\s*[-_#\s]*ep(?:isode)?\s*[-_#]?\s*\d*\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
-    .replace(/\b(?:[a-zA-Z0-9\s_-]{1,24})\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi, ' ')
-    .replace(/\b(?:eng|en|english|kor|ko|korean|urd|urdu|ben|bengali|mai|maithili|bho|bhojpuri|tam|tamil|tel|telugu|mar|marathi|guj|gujarati|pan|punjabi|chi|chinese|jpn|japanese|tha|thai|ind|ara|spa|fre|ger|ita|por|rus|vie|tur)\s*[-_#]?\s*\d*\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
-    .replace(/https?:\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi, ' ');
+    .replace(/\b(?:sub|subtitle|subtitles|srt)\s*[-_#\s]*ep(?:isode)?\s*[-_#]?\s*\d*\s*[:=\-|]*\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi, ' ')
+    .replace(/\b(?:[a-zA-Z0-9\s_-]{1,24})\s*[:=\-|]*\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi, ' ')
+    .replace(/\b(?:eng|en|english|kor|ko|korean|urd|urdu|ben|bengali|mai|maithili|bho|bhojpuri|tam|tamil|tel|telugu|mar|marathi|guj|gujarati|pan|punjabi|chi|chinese|jpn|japanese|tha|thai|ind|ara|spa|fre|ger|ita|por|rus|vie|tur)\s*[-_#]?\s*\d*\s*[:=\-|]*\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi, ' ')
+    .replace(/(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+\.(?:md\.srt|srt|vtt)(?:[?#][^\s,\n|"'<>]*)?/gi, ' ');
 
   const normalizeAudioTarget = (u: string): string => {
     const trimmed = u.trim().replace(/[,;]+$/, '');
@@ -2538,7 +2539,7 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     .replace(adPattern, ' ')
     .replace(fdPattern, ' ')
     .replace(osPattern, ' ');
-  const epAudioRegex = /\b(?:ep(?:isode)?|es|audio|a)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+  const epAudioRegex = /\b(?:ep(?:isode)?|es|audio|a)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
   while ((am = epAudioRegex.exec(withoutTrackAudio)) !== null) {
     const epNum = parseInt(am[1], 10);
     const aUrl = normalizeAudioTarget(am[2]);
@@ -2548,18 +2549,18 @@ export function parseSheetAudioCell(rawAudioCell: string): {
   }
 
   // Bare numbered episode audio fallback: `1 = https://.../ep1.mp3?download=true`
-  const bareLineAudioRegex = /^\s*(\d+)\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gm;
+  const bareLineAudioRegex = /^\s*(\d+)\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gm;
   while ((am = bareLineAudioRegex.exec(withoutTrackAudio)) !== null) {
     const epNum = parseInt(am[1], 10);
     const rawCandidate = am[2].trim().replace(/[,;]+$/, '');
-    if (!Number.isNaN(epNum) && isExternalAudioFileUrl(rawCandidate) && !defaultAudioMap.has(epNum)) {
+    if (!Number.isNaN(epNum) && (rawCandidate.startsWith('afp_vault://') || isExternalAudioFileUrl(rawCandidate)) && !defaultAudioMap.has(epNum)) {
       const aUrl = normalizeAudioTarget(rawCandidate);
       if (aUrl) defaultAudioMap.set(epNum, aUrl);
     }
   }
 
   // S01E01 filename fallback
-  const allRawAudioUrls = withoutTrackAudio.match(/https?:\/\/[^\s,\n|"'<>]+/g) || [];
+  const allRawAudioUrls = withoutTrackAudio.match(/(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/g) || [];
   allRawAudioUrls.forEach((rawUrl) => {
     const seMatch = rawUrl.match(/S\d{1,2}E(\d{1,3})/i);
     if (seMatch) {
@@ -2571,27 +2572,27 @@ export function parseSheetAudioCell(rawAudioCell: string): {
     }
   });
 
-  const hdUnnumbered = cellWithoutSubtitles.match(/\b(?:hd|hindi(?:\s*dub(?:bed)?)?|hin)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const hdUnnumbered = cellWithoutSubtitles.match(/\b(?:hd|hindi(?:\s*dub(?:bed)?)?|hin)\b\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
   if (hdUnnumbered && !hindiAudioMap.has(1)) {
     hindiAudioMap.set(1, normalizeAudioTarget(hdUnnumbered[1]));
   }
-  const fdUnnumbered = cellWithoutSubtitles.match(/\b(?:hfd|fd|ed|fan(?:\s*dub(?:bed)?)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const fdUnnumbered = cellWithoutSubtitles.match(/\b(?:hfd|fd|ed|fan(?:\s*dub(?:bed)?)?)\b\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
   if (fdUnnumbered && !fanDubAudioMap.has(1)) {
     fanDubAudioMap.set(1, normalizeAudioTarget(fdUnnumbered[1]));
     fanDubAudioModeMap.set(1, 'full');
   }
-  const adUnnumbered = cellWithoutSubtitles.match(/\b(?:ad|asiaflix\s*dub(?:bed)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const adUnnumbered = cellWithoutSubtitles.match(/\b(?:ad|asiaflix\s*dub(?:bed)?)\b\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
   if (adUnnumbered && !fanDubAudioMap.has(1)) {
     fanDubAudioMap.set(1, normalizeAudioTarget(adUnnumbered[1]));
     fanDubAudioModeMap.set(1, 'voice_only');
   }
-  const osUnnumbered = cellWithoutSubtitles.match(/\b(?:os|od|orig(?:inal)?)\b\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+  const osUnnumbered = cellWithoutSubtitles.match(/\b(?:os|od|orig(?:inal)?)\b\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
   if (osUnnumbered && !origAudioMap.has(1)) {
     origAudioMap.set(1, normalizeAudioTarget(osUnnumbered[1]));
   }
 
   if (hindiAudioMap.size === 0 && fanDubAudioMap.size === 0 && origAudioMap.size === 0 && defaultAudioMap.size === 0) {
-    const singleRawAudio = cellWithoutSubtitles.match(/https?:\/\/[^\s,\n|"'<>]+/);
+    const singleRawAudio = cellWithoutSubtitles.match(/(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/);
     if (singleRawAudio) {
       defaultAudioMap.set(1, normalizeAudioTarget(singleRawAudio[0]));
     }
@@ -2976,8 +2977,8 @@ export function parseSheetClipsCell(rawClipsCell: string): ParsedSheetClipEntry[
   if (!rawClipsCell || !rawClipsCell.trim()) return [];
   // Strictly strip AFM{N} Music Video lines/entries so they NEVER appear in regular Clips/Reels
   const withoutAfm = rawClipsCell
-    .replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2')
-    .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]*\s*https?:\/\/[^\s,\n|"'<>]+/gi, ' ')
+    .replace(/([=:])\s*[\r\n]+\s*((?:https?|afp_vault):\/\/)/gi, '$1 $2')
+    .replace(/\bafm\s*[-_#]?\s*\d+\s*(?:\([^)]*\))?\s*[:=\-|]*\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi, ' ')
     .replace(/^\s*afm\s*[-_#]?\s*\d+\b[^\n]*$/gim, ' ');
   if (!withoutAfm.trim()) return [];
 
@@ -2987,13 +2988,13 @@ export function parseSheetClipsCell(rawClipsCell: string): ParsedSheetClipEntry[
 
   const pushClip = (index: number, label: string, rawUrl: string) => {
     const cleanUrl = normalizeUniversalAssetUrl(rawUrl);
-    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl) || seenUrls.has(cleanUrl)) return;
+    if (!cleanUrl || !/^(?:https?|afp_vault):\/\//i.test(cleanUrl) || seenUrls.has(cleanUrl)) return;
     seenUrls.add(cleanUrl);
     results.push({ index, label, url: cleanUrl });
   };
 
   // Match Cs1 = ..., Clip 1 = ..., C1 = ...
-  const taggedRegex = /\b(?:cs|clip\s*s?|c)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+  const taggedRegex = /\b(?:cs|clip\s*s?|c)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
   let m: RegExpExecArray | null;
   while ((m = taggedRegex.exec(normalized)) !== null) {
     const num = parseInt(m[1], 10);
@@ -3001,12 +3002,16 @@ export function parseSheetClipsCell(rawClipsCell: string): ParsedSheetClipEntry[
   }
 
   // Also capture any bare direct video/extractor URLs in the Clips column
-  const bareUrls = normalized.match(/https?:\/\/[^\s,\n|"'<>]+/gi) || [];
+  const bareUrls = normalized.match(/(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi) || [];
   let autoIdx = results.length + 1;
   bareUrls.forEach((raw) => {
     const norm = normalizeUniversalAssetUrl(raw);
     if (!norm || seenUrls.has(norm)) return;
-    if (/\.(mp4|m4v|webm|mov|m3u8)(\?|$)/i.test(norm) || /(?:ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru|archive\.org|catbox\.moe|huggingface\.co|hf\.co)/i.test(norm)) {
+    if (
+      norm.startsWith('afp_vault://') ||
+      /\.(mp4|m4v|webm|mov|m3u8)(\?|$)/i.test(norm) ||
+      /(?:ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru|archive\.org|catbox\.moe|huggingface\.co|hf\.co)/i.test(norm)
+    ) {
       pushClip(autoIdx, `VIP Clip #${autoIdx}`, raw);
       autoIdx++;
     }
@@ -3032,10 +3037,10 @@ export function parseSheetMusicVideosCell(
   }
 ): MusicVideoItem[] {
   if (!rawClipsCell || !rawClipsCell.trim()) return [];
-  const normClips = rawClipsCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
+  const normClips = rawClipsCell.replace(/([=:])\s*[\r\n]+\s*((?:https?|afp_vault):\/\/)/gi, '$1 $2');
 
   const afmVideoRegex =
-    /\bafm\s*[-_#]?\s*(\d+)\s*(?:\(([^)]+)\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    /\bafm\s*[-_#]?\s*(\d+)\s*(?:\(([^)]+)\))?\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
   const videoMatches: Array<{ index: number; songTitle: string; streamUrl: string }> = [];
   let vm: RegExpExecArray | null;
   while ((vm = afmVideoRegex.exec(normClips)) !== null) {
@@ -3043,7 +3048,7 @@ export function parseSheetMusicVideosCell(
     if (Number.isNaN(index)) continue;
     const rawTitle = (vm[2] || '').trim();
     const cleanUrl = normalizeUniversalAssetUrl(vm[3]);
-    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) continue;
+    if (!cleanUrl || !/^(?:https?|afp_vault):\/\//i.test(cleanUrl)) continue;
     videoMatches.push({
       index,
       songTitle: rawTitle || `${dramaMeta.dramaTitle} — OST #${index}`,
@@ -3055,20 +3060,24 @@ export function parseSheetMusicVideosCell(
 
   const afmAudioMap = new Map<number, string>();
   if (rawAudioCell && rawAudioCell.trim()) {
-    const normAud = rawAudioCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
-    const afmAudioRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    const normAud = rawAudioCell.replace(/([=:])\s*[\r\n]+\s*((?:https?|afp_vault):\/\/)/gi, '$1 $2');
+    const afmAudioRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
     let am: RegExpExecArray | null;
     while ((am = afmAudioRe.exec(normAud)) !== null) {
       const idx = parseInt(am[1], 10);
-      const u = isExtractorAudioUrl(am[2]) ? am[2].trim() : normalizeUniversalAssetUrl(am[2]);
+      const u = am[2].trim().startsWith('afp_vault://')
+        ? am[2].trim()
+        : isExtractorAudioUrl(am[2])
+        ? am[2].trim()
+        : normalizeUniversalAssetUrl(am[2]);
       if (!Number.isNaN(idx) && u && !afmAudioMap.has(idx)) afmAudioMap.set(idx, u);
     }
   }
 
   const afmThumbMap = new Map<number, string>();
   if (rawThumbnailCell && rawThumbnailCell.trim()) {
-    const normTh = rawThumbnailCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
-    const afmThumbRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    const normTh = rawThumbnailCell.replace(/([=:])\s*[\r\n]+\s*((?:https?|afp_vault):\/\/)/gi, '$1 $2');
+    const afmThumbRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
     let tm: RegExpExecArray | null;
     while ((tm = afmThumbRe.exec(normTh)) !== null) {
       const idx = parseInt(tm[1], 10);
@@ -3080,8 +3089,8 @@ export function parseSheetMusicVideosCell(
   const afmSubUrlMap = new Map<number, string>();
   const afmSubTextMap = new Map<number, string>();
   if (rawSubtitleCell && rawSubtitleCell.trim()) {
-    const normSub = rawSubtitleCell.replace(/([=:])\s*[\r\n]+\s*(https?:\/\/)/gi, '$1 $2');
-    const afmSubUrlRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+    const normSub = rawSubtitleCell.replace(/([=:])\s*[\r\n]+\s*((?:https?|afp_vault):\/\/)/gi, '$1 $2');
+    const afmSubUrlRe = /\bafm\s*[-_#]?\s*(\d+)\s*(?:\([^)]*\))?\s*[:=\-|]+\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
     let sm: RegExpExecArray | null;
     while ((sm = afmSubUrlRe.exec(normSub)) !== null) {
       const idx = parseInt(sm[1], 10);
@@ -3094,7 +3103,7 @@ export function parseSheetMusicVideosCell(
     while ((im = afmInlineRe.exec(rawSubtitleCell)) !== null) {
       const idx = parseInt(im[1], 10);
       const body = (im[2] || '').trim();
-      if (!Number.isNaN(idx) && body && !/^https?:\/\//i.test(body) && !afmSubTextMap.has(idx)) {
+      if (!Number.isNaN(idx) && body && !/^(?:https?|afp_vault):\/\//i.test(body) && !afmSubTextMap.has(idx)) {
         afmSubTextMap.set(idx, body);
       }
     }

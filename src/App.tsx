@@ -3003,7 +3003,7 @@ function AppContent() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (!adConfig?.enabled || !adConfig?.popunderGlobalMode || isAdminAuthenticated) return;
+    if (!adConfig?.enabled || !adConfig?.popunderGlobalMode || isAdminAuthenticated || tgGateOpen) return;
     const isStandalonePwa =
       window.matchMedia?.('(display-mode: standalone)').matches ||
       (navigator as unknown as { standalone?: boolean }).standalone === true;
@@ -3041,7 +3041,7 @@ function AppContent() {
     } catch {
       // Ignore script injection errors cleanly
     }
-  }, [adConfig?.enabled, adConfig?.popunderGlobalMode, adConfig?.popunderScriptCode, isAdminAuthenticated]);
+  }, [adConfig?.enabled, adConfig?.popunderGlobalMode, adConfig?.popunderScriptCode, isAdminAuthenticated, tgGateOpen]);
 
   // Non-admin anti-theft shield: block Inspect/DevTools/Save/View-Source shortcuts & right-click on video/modal stages
   useEffect(() => {
@@ -3104,6 +3104,7 @@ function AppContent() {
       !adConfig?.smartClickAdEnabled ||
       isAdminAuthenticated ||
       isAdminOpen ||
+      tgGateOpen ||
       rotatingDirectAdUrls.length === 0
     ) {
       return;
@@ -3160,6 +3161,7 @@ function AppContent() {
     adConfig?.smartClickAdMaxPerSession,
     isAdminAuthenticated,
     isAdminOpen,
+    tgGateOpen,
     rotatingDirectAdUrls,
   ]);
 

@@ -206,10 +206,76 @@ export const TelegramChannelGateModal: React.FC<TelegramChannelGateModalProps> =
     }
   }, [deviceInstallId, onVerified, pollSessionStatus, sessionCode, stopPolling]);
 
+  const returnCheckInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen || status !== 'waiting' || !sessionCode) return;
+
+    const triggerInstantReturnCheck = () => {
+      if (returnCheckInFlightRef.current) return;
+      returnCheckInFlightRef.current = true;
+      void (async () => {
+        try {
+          await pollSessionStatus(sessionCode);
+          const resp = await fetch('/api/telegram/verify-member', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'recheck',
+              deviceInstallId,
+              forceFresh: true,
+            }),
+          });
+          if (!resp.ok) return;
+          const data = (await resp.json().catch(() => ({}))) as {
+            verified?: boolean;
+            status?: string;
+            member?: { telegramUserId?: string; telegramUsername?: string; telegramName?: string };
+          };
+          if (data.verified) {
+            stopPolling();
+            setStatus('verified');
+            window.setTimeout(() => {
+              onVerified(data.member);
+            }, 300);
+          } else if (data.status === 'revoked') {
+            stopPolling();
+            setStatus('revoked');
+          } else if (data.status === 'device_locked') {
+            stopPolling();
+            setStatus('device_locked');
+          } else if (data.status === 'not_subscribed') {
+            setStatus('not_subscribed');
+          }
+        } catch {
+          // Silent retry on next poll tick
+        } finally {
+          window.setTimeout(() => {
+            returnCheckInFlightRef.current = false;
+          }, 500);
+        }
+      })();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerInstantReturnCheck();
+      }
+    };
+
+    window.addEventListener('focus', triggerInstantReturnCheck);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', triggerInstantReturnCheck);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [deviceInstallId, isOpen, onVerified, pollSessionStatus, sessionCode, status, stopPolling]);
+
   if (!isOpen) return null;
 
   return (
     <div
+      data-afp-no-click-ad="true"
       className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/95 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
@@ -267,6 +333,7 @@ export const TelegramChannelGateModal: React.FC<TelegramChannelGateModalProps> =
             href={channelInviteUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
             className="w-full py-3 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-white font-bold text-sm flex items-center justify-between transition-colors"
           >
             <span className="flex items-center gap-2.5">
@@ -281,7 +348,10 @@ export const TelegramChannelGateModal: React.FC<TelegramChannelGateModalProps> =
           <button
             type="button"
             disabled={status === 'initializing' || status === 'verified' || status === 'revoked'}
-            onClick={() => void startVerification()}
+            onClick={(e) => {
+              e.stopPropagation();
+              void startVerification();
+            }}
             className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:brightness-110 disabled:opacity-50 text-white font-black text-sm flex items-center justify-between cursor-pointer transition-all"
           >
             <span className="flex items-center gap-2.5">
@@ -309,6 +379,7 @@ export const TelegramChannelGateModal: React.FC<TelegramChannelGateModalProps> =
                 href={deepLink}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-400 hover:underline pt-1"
               >
                 Open verification link <ExternalLink className="w-3 h-3" />
@@ -322,7 +393,10 @@ export const TelegramChannelGateModal: React.FC<TelegramChannelGateModalProps> =
           <button
             type="button"
             disabled={isRechecking || status === 'verified'}
-            onClick={() => void handleManualRecheck()}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleManualRecheck();
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/12 text-[11px] font-bold text-zinc-200 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRechecking ? 'animate-spin' : ''}`} />

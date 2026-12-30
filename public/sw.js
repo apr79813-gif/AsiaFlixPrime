@@ -1,7 +1,7 @@
 // AsiaFlix Prime Background Service Worker for Native OS Push Notifications
 // Runs even when tabs are minimized or closed.
 
-const CACHE_NAME = 'asiaflix-prime-v5.0.0';
+const CACHE_NAME = 'asiaflix-prime-v5.1.0';
 const IMAGE_CACHE_NAME = 'asiaflix-img-cache-v1';
 const IMAGE_CACHE_MAX_ENTRIES = 220;
 const OFFLINE_VAULT_CACHE = 'asiaflix_offline_vault';
@@ -39,7 +39,7 @@ let SUPABASE_ANON_KEY = 'sb_publishable_JndNcOb-db3xo84Me6FEXA_QqUn2ocY';
 const DB_NAME = 'asiaflix_sw_notif_db';
 const STORE_NAME = 'shown_ids';
 const CHECK_INTERVAL_MS = 45000;
-const MAX_AGE_MS = 48 * 60 * 60 * 1000;
+const MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 const shownSwNotifIds = new Set();
 let dbLoaded = false;
@@ -140,6 +140,13 @@ function isInternalRecord(heading) {
     '__USER_ACCOUNT__',
     '__ADMIN_NOTICE__',
     '__SYSTEM_SHEET_SNAPSHOT',
+    '__OWNER_EXCLUDED_DEVICES__',
+    '__REAL_METRICS_GLOBAL__',
+    '__REAL_ITEM_STAT__:',
+    '__REAL_INSTALL_DIR__',
+    '__USER_ACTIVITY_STREAM__:',
+    '__VIOLATION_ALERTS_LOG__',
+    '__SUSPENDED_USERS_LIST__',
   ];
   return internalTokens.some((token) => h.includes(token));
 }
@@ -225,7 +232,7 @@ async function checkSupabaseNotificationsInBackground() {
         image: posterUrl || undefined,
         badge: BADGE_URL,
         tag: id,
-        renotify: true,
+        renotify: false,
         silent: false,
         vibrate: [200, 100, 200],
         data: {
@@ -266,7 +273,13 @@ self.addEventListener('install', (event) => {
         )
       )
       .catch(() => undefined)
-      .then(() => self.skipWaiting())
+      .then(() => {
+        // Only activate immediately on first install; on updates stay in 'waiting' so the Update popup shows cleanly
+        if (!self.registration || !self.registration.active) {
+          return self.skipWaiting();
+        }
+        return undefined;
+      })
   );
 });
 
@@ -284,11 +297,6 @@ self.addEventListener('activate', (event) => {
       .catch(() => undefined)
       .then(() => self.clients.claim())
       .then(() => loadShownIdsFromDB())
-      .then(() => {
-        if (!swNotifsDisabled) {
-          startBackgroundPolling();
-        }
-      })
   );
 });
 
@@ -463,7 +471,7 @@ self.addEventListener('push', (event) => {
         image: posterUrl || undefined,
         badge: BADGE_URL,
         tag: String(tag),
-        renotify: true,
+        renotify: false,
         silent: false,
         vibrate: [200, 100, 200],
         data: {
@@ -533,11 +541,7 @@ self.addEventListener('message', (event) => {
   if (data.type === 'CONFIG') {
     if (data.supabaseUrl) SUPABASE_URL = data.supabaseUrl;
     if (data.supabaseKey) SUPABASE_ANON_KEY = data.supabaseKey;
-    event.waitUntil(
-      loadShownIdsFromDB().then(() => {
-        if (!swNotifsDisabled) startBackgroundPolling();
-      })
-    );
+    event.waitUntil(loadShownIdsFromDB());
   } else if (data.type === 'MARK_SHOWN' && Array.isArray(data.ids)) {
     event.waitUntil(
       loadShownIdsFromDB().then(() => persistShownIdsToDB(data.ids))
@@ -557,7 +561,7 @@ self.addEventListener('message', (event) => {
           image: p.image || p.icon || undefined,
           badge: BADGE_URL,
           tag,
-          renotify: true,
+          renotify: false,
           silent: false,
           vibrate: [200, 100, 200],
           data: {

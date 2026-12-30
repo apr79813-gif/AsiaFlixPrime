@@ -462,7 +462,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
               onViewAll?.({ title, dramas: uniqueList, rowAudio });
             }
           }}
-          className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
+          className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 max-md:bg-[#0c0e18] hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
         >
           <span>View All ({uniqueList.length})</span>
           <ChevronRight className="w-3.5 h-3.5 text-[#ff3b6b]" />
@@ -818,7 +818,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 max-md:bg-[#0c0e18]/95 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
           aria-label="Search Dramas"
         >
           <Search className="w-4 h-4" />
@@ -869,7 +869,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenNotifications}
-          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 max-md:bg-[#0c0e18]/95 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
           aria-label="Notifications"
         >
           <Bell className="w-4 h-4" />
@@ -911,7 +911,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppMenu}
-          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 hover:bg-[#e50914] backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 max-md:bg-[#0c0e18]/95 hover:bg-[#e50914] backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           aria-label="Open Categories & Tools Menu"
           title="Categories & Guide Menu"
         >
@@ -952,7 +952,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             className={`px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
               isActive
                 ? 'bg-[#e50914] text-white font-bold border-[#e50914] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-                : 'bg-white/[0.06] backdrop-blur-md text-zinc-200 font-semibold border-white/15 hover:border-[#ff1e56]/40'
+                : 'bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md text-zinc-200 font-semibold border-white/15 hover:border-[#ff1e56]/40'
             }`}
           >
             {pill.label}
@@ -963,7 +963,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenStreamTab}
-          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer bg-white/[0.06] backdrop-blur-md text-rose-200 border-[#ff1e56]/35 hover:bg-[#e50914] hover:text-white hover:border-[#e50914]"
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md text-rose-200 border-[#ff1e56]/35 hover:bg-[#e50914] hover:text-white hover:border-[#e50914]"
         >
           📡 Stream
         </button>
@@ -975,7 +975,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
             isMusicOpen
               ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-              : 'bg-white/[0.06] backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+              : 'bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
           }`}
           title="Open AsiaFlix Music OST Studio"
         >
@@ -986,7 +986,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenWatchlist}
-          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.06] backdrop-blur-md text-gray-300 border-white/10 hover:bg-white/[0.12] hover:text-white transition-all cursor-pointer"
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md text-gray-300 border-white/10 hover:bg-white/[0.12] hover:text-white transition-all cursor-pointer"
         >
           ⭐ {t('myList')}
         </button>
@@ -998,7 +998,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
           className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border inline-flex items-center gap-1 transition-all cursor-pointer ${
             isRouletteOpen
               ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-              : 'bg-white/[0.06] backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+              : 'bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
           }`}
           title="Play a surprise top-rated series or movie"
         >
@@ -1022,7 +1022,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   return (
     <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-transparent">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
-      <div className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all">
+      <div className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all">
         <header className="max-w-[1440px] mx-auto w-full px-2.5 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3 overflow-hidden">
           <button
             type="button"
@@ -1339,7 +1339,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
               if (displayedFiltered.length === 0) {
                 return (
-                  <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/15 space-y-3">
+                  <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.05] max-md:bg-[#0c0e18] backdrop-blur-xl border border-white/15 space-y-3">
                     <p className="text-sm font-bold text-zinc-200">No titles match this filter.</p>
                     <div className="flex items-center justify-center gap-2">
                       <button
@@ -1620,7 +1620,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 onClick={() =>
                   onSelectDrama(primaryContinueDrama, primaryContinueTs?.ep || 1)
                 }
-                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 shadow-xl cursor-pointer group transition-all"
+                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl bg-white/[0.05] max-md:bg-[#0c0e18] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 shadow-xl cursor-pointer group transition-all"
               >
                 <div className="relative w-32 sm:w-44 aspect-video rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
                   <SmartImage
@@ -1715,7 +1715,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 <button
                   type="button"
                   onClick={() => openCategoryExplorer({ title: t('top10Trending'), dramas: top10Spotlight })}
-                  className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
+                  className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 max-md:bg-[#0c0e18] hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
                 >
                   <span>View All ({top10Spotlight.length})</span>
                   <ChevronRight className="w-3.5 h-3.5 text-[#ff3b6b]" />
@@ -2260,11 +2260,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
       {/* Full-Screen Frosted Category Explorer Grid Modal */}
       {expandedRow && (
         <div
-          className="fixed inset-0 z-[100060] bg-black/88 backdrop-blur-2xl flex flex-col overflow-hidden"
+          className="fixed inset-0 z-[100060] bg-black/88 max-md:bg-[#06070d] backdrop-blur-2xl flex flex-col overflow-hidden"
           role="dialog"
           aria-modal="true"
         >
-          <div className="shrink-0 bg-[#080a12]/92 backdrop-blur-2xl border-b border-white/[0.1] px-3 sm:px-6 py-3 space-y-2.5">
+          <div className="shrink-0 bg-[#080a12]/92 max-md:bg-[#07080f] backdrop-blur-2xl border-b border-white/[0.1] px-3 sm:px-6 py-3 space-y-2.5">
             <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="w-1 h-6 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0" />

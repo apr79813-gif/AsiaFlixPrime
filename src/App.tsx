@@ -162,6 +162,11 @@ import {
   fetchDeviceQuotaRecord,
   syncDeviceCaptureQuotaToCloud,
   checkAndRecordDailyDeviceSignup,
+  recordRealAppVisit,
+  markCurrentDeviceAsOwnerExcluded,
+  syncInstalledDeviceUserIdentity,
+  checkIfCurrentDeviceOrUserSuspended,
+  logPolicyViolationEvent,
 } from './services/supabaseService';
 import {
   supabase,
@@ -1468,6 +1473,7 @@ function AppContent() {
   } | null>(null);
   const installFinishTimerRef = useRef<number | null>(null);
   const [vipProfile, setVipProfile] = useState<VipProfile | null>(() => loadVipProfile());
+  const [suspendedNotice, setSuspendedNotice] = useState<{ suspended: boolean; reason?: string } | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
   const [isAuthSessionHydrated, setIsAuthSessionHydrated] = useState<boolean>(false);
@@ -2019,6 +2025,7 @@ function AppContent() {
     const syncTimestamps = () => setWatchTimestampsVersion((v) => v + 1);
     const syncDisplayMode = () => setIsInstalledApp(detectInstalledAppMode());
     syncDisplayMode();
+    void recordRealAppVisit();
     if (detectInstalledAppMode()) {
       void recordAppInstallEvent('standalone');
     } else {
@@ -2562,6 +2569,13 @@ function AppContent() {
           const quotaRes = await checkAndRecordDailyDeviceSignup(normalizedEmail);
           if (cancelled) return;
           if (!quotaRes.allowed) {
+            void logPolicyViolationEvent({
+              violationType: 'violation_device_limit',
+              severity: 'medium',
+              title: 'Daily Signup Quota Hit (2/2)',
+              details: quotaRes.error || `Blocked signup for ${normalizedEmail}`,
+              email: normalizedEmail,
+            });
             try { await signOutFromSupabase(); } catch {}
             try { clearVipProfile(); } catch {}
             setVipProfile(null);
@@ -2698,6 +2712,14 @@ function AppContent() {
 
         // Immediately sync screenshot changes or recording hitting cap (600s)
         if (pendingScreenshots > lastSyncedScreenshots || pendingRecSec >= 600) {
+          if (pendingScreenshots > lastSyncedScreenshots) {
+            void logPolicyViolationEvent({
+              violationType: 'violation_capture',
+              severity: 'high',
+              title: 'Screen Capture Detected (App)',
+              details: `Screenshots used: ${pendingScreenshots}, recording seconds: ${pendingRecSec}s`,
+            });
+          }
           flushQuotaSync(pendingScreenshots, pendingRecSec);
           return;
         }
@@ -2748,6 +2770,13 @@ function AppContent() {
             `Signed out because your account was opened on another ${res.slot === 'mobile' ? 'Phone' : 'Laptop'}.`
           );
         } else {
+          void logPolicyViolationEvent({
+            violationType: 'violation_device_limit',
+            severity: 'medium',
+            title: '2-Device Login Conflict',
+            details: `Account ${activeLockEmail} blocked on ${res.slot} slot`,
+            email: activeLockEmail,
+          });
           setDeviceLockConflict({
             email: activeLockEmail,
             slot: res.slot,
@@ -3058,6 +3087,10 @@ function AppContent() {
     }
     safeSessionSet('asiaflix_admin_view_mode', 'admin');
     savePersistedAdminSession(role, normalizedCoAdmin, 'admin');
+    if (role === 'owner') {
+      void markCurrentDeviceAsOwnerExcluded();
+      setSuspendedNotice(null);
+    }
   };
 
   const handleAdminAuthLogout = () => {
@@ -3914,6 +3947,30 @@ function AppContent() {
       isInstalled: isInstalledApp || isAlreadyInstalledDevice,
       totalWatchMinutes: vipStats.totalMinutes,
     });
+    if (vipProfile?.contact && isOwnerAdminEmail(vipProfile.contact)) {
+      void markCurrentDeviceAsOwnerExcluded();
+      setSuspendedNotice(null);
+      return;
+    }
+    if (vipProfile?.name || vipProfile?.contact || vipProfile?.username) {
+      void syncInstalledDeviceUserIdentity({
+        name: vipProfile?.name,
+        username: vipProfile?.username,
+        email: vipProfile?.contact,
+      });
+    }
+    let alive = true;
+    void checkIfCurrentDeviceOrUserSuspended(vipProfile?.contact).then((res) => {
+      if (!alive) return;
+      if (res.suspended) {
+        setSuspendedNotice({ suspended: true, reason: res.reason });
+      } else {
+        setSuspendedNotice(null);
+      }
+    });
+    return () => {
+      alive = false;
+    };
   }, [
     vipProfile?.id,
     vipProfile?.contact,
@@ -8147,6 +8204,27 @@ function AppContent() {
         appLockState.isLocked && !isAdminOpen ? 'overflow-hidden max-h-screen' : ''
       }`}
     >
+      {suspendedNotice?.suspended && !isAdminAuthenticated && (
+        <div
+          className="fixed inset-0 z-[100200] bg-[#05060b] flex items-center justify-center p-6 text-center"
+          role="alertdialog"
+          aria-label="Account suspended"
+        >
+          <div className="max-w-md w-full rounded-2xl bg-[#0e111b] border border-rose-500/40 p-6 space-y-3 shadow-2xl">
+            <div className="w-12 h-12 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-300 flex items-center justify-center mx-auto text-xl font-black">
+              !
+            </div>
+            <h2 className="text-xl font-black text-white">Access Suspended</h2>
+            <p className="text-sm text-zinc-300 leading-relaxed">
+              {suspendedNotice.reason ||
+                'Your account or device has been temporarily blocked due to a policy violation.'}
+            </p>
+            <p className="text-xs text-zinc-500">
+              If you believe this was a mistake, please contact AsiaFlix Prime support.
+            </p>
+          </div>
+        </div>
+      )}
       {/* Global 0ms GPU Alpha-Key SVG Filter for Black-Background Logos */}
       <svg width="0" height="0" className="absolute pointer-events-none opacity-0" aria-hidden="true">
         <defs>

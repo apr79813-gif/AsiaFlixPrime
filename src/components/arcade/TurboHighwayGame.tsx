@@ -17,6 +17,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { triggerArcadeHaptic } from '../../services/arcadeService';
+import { LandscapeGameStage } from './LandscapeGameStage';
 
 interface TurboHighwayGameProps {
   skinPrimary: string;
@@ -585,7 +586,9 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
 
   const enterImmersiveFullscreen = useCallback(() => {
     try {
-      const el = stageRef.current || document.documentElement;
+      const mobile = window.innerWidth < 1024 ||
+        (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+      const el = mobile ? document.documentElement : stageRef.current || document.documentElement;
       if (el && !document.fullscreenElement && el.requestFullscreen) {
         el.requestFullscreen().catch(() => {});
       }
@@ -925,6 +928,11 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
     };
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('orientationchange', resizeCanvas);
+    const ro = typeof ResizeObserver !== 'undefined' && canvas.parentElement
+      ? new ResizeObserver(() => resizeCanvas())
+      : null;
+    if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
 
     let rafId = 0;
     let lastTs = performance.now();
@@ -1753,6 +1761,8 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
     rafId = requestAnimationFrame(loop);
     return () => {
       window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('orientationchange', resizeCanvas);
+      ro?.disconnect();
       cancelAnimationFrame(rafId);
     };
   }, [phase, skinPrimary, skinSecondary, finishRace]);
@@ -1894,23 +1904,32 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
         </div>
       )}
 
-      {phase !== 'menu' && (
-        <div
-          ref={stageRef}
-          className="fixed inset-0 z-[100200] w-screen h-[100dvh] bg-black overflow-hidden flex items-center justify-center"
-        >
-          <canvas ref={canvasRef} className="w-full h-full block touch-none" />
+      {phase !== 'menu' && (() => {
+        const useLandscapeStage =
+          typeof window !== 'undefined' &&
+          (window.innerWidth < 1024 ||
+            (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+        const raceStageNode = (
+          <div
+            ref={stageRef}
+            className={
+              useLandscapeStage
+                ? 'relative w-full h-full bg-black overflow-hidden flex items-center justify-center'
+                : 'fixed inset-0 z-[100200] w-screen h-[100dvh] bg-black overflow-hidden flex items-center justify-center'
+            }
+          >
+            <canvas ref={canvasRef} className="w-full h-full block touch-none" />
 
-          {/* Top Racing HUD */}
-          {phase === 'racing' && (
-            <div
-              className="pointer-events-none absolute top-0 left-0 right-0 flex items-start justify-between gap-2"
-              style={{
-                paddingTop: 'max(0.65rem, env(safe-area-inset-top))',
-                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
-                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
-              }}
-            >
+            {/* Top Racing HUD */}
+            {phase === 'racing' && (
+              <div
+                className="pointer-events-none absolute top-0 left-0 right-0 flex items-start justify-between gap-2"
+                style={{
+                  paddingTop: useLandscapeStage ? '2.75rem' : 'max(0.65rem, env(safe-area-inset-top))',
+                  paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                  paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+                }}
+              >
               {/* Left Cluster: Position / Lap / Mode Info */}
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/75 border border-white/15">
@@ -2107,7 +2126,21 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
             </div>
           )}
         </div>
-      )}
+        );
+        return (
+          <LandscapeGameStage
+            title="Prime Nitro"
+            active={useLandscapeStage}
+            onExit={() => {
+              if (simRef.current) simRef.current.running = false;
+              exitImmersiveFullscreen();
+              setPhase('menu');
+            }}
+          >
+            {raceStageNode}
+          </LandscapeGameStage>
+        );
+      })()}
     </div>
   );
 };

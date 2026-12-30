@@ -108,7 +108,7 @@ function addArcadeCoinsLocal(amount: number): ArcadeProfile {
 
 function hasConfiguredRewardedVideoAd(adConfig?: AdConfig): boolean {
   if (!adConfig || !adConfig.enabled || adConfig.showVideoAds === false) return false;
-  if (adConfig.vastTagUrl && /^https?:\/\//i.test(adConfig.vastTagUrl.trim())) return true;
+  if (splitVastTagUrls(adConfig.vastTagUrl).length > 0) return true;
   if (
     Array.isArray(adConfig.videoAdUrls) &&
     adConfig.videoAdUrls.some((u) => /^https?:\/\//i.test((u || '').trim()))
@@ -154,6 +154,56 @@ function normalizeVastUrl(raw?: string | null): string {
   if (!trimmed) return '';
   const withProto = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
   return /^https?:\/\//i.test(withProto) ? withProto : '';
+}
+
+function splitVastTagUrls(raw?: string | null): string[] {
+  if (!raw || typeof raw !== 'string') return [];
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\r\n,\s]+/)
+        .map((u) => normalizeVastUrl(u))
+        .filter(Boolean)
+    )
+  ).slice(0, 5);
+}
+
+interface RewardedVastMediaCandidate {
+  url: string;
+  type: string;
+  width: number;
+  height: number;
+}
+
+function pickBestRewardedMediaFile(candidates: RewardedVastMediaCandidate[]): RewardedVastMediaCandidate | undefined {
+  if (candidates.length === 0) return undefined;
+  const formatRank = (m: RewardedVastMediaCandidate): number => {
+    if (/mp4|webm|video\/mp4|video\/webm/i.test(m.type) || /\.(mp4|webm)(\?|$)/i.test(m.url)) return 0;
+    if (/mpegurl|m3u8/i.test(m.type) || /\.m3u8(\?|$)/i.test(m.url)) return 1;
+    if (m.type.startsWith('video/') || /\.(mov|m4v|ogv)(\?|$)/i.test(m.url)) return 2;
+    return 3;
+  };
+  const orientationRank = (m: RewardedVastMediaCandidate): number => {
+    if (m.width > 0 && m.height > 0) {
+      return m.width > m.height ? 0 : 2;
+    }
+    return 1;
+  };
+  const sorted = [...candidates].sort((a, b) => {
+    const oA = orientationRank(a);
+    const oB = orientationRank(b);
+    if (oA !== oB) return oA - oB;
+    if (oA === 0 && a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0) {
+      const diffA = Math.abs(a.width / a.height - 16 / 9);
+      const diffB = Math.abs(b.width / b.height - 16 / 9);
+      if (Math.abs(diffA - diffB) > 0.08) return diffA - diffB;
+    }
+    const fA = formatRank(a);
+    const fB = formatRank(b);
+    if (fA !== fB) return fA - fB;
+    return b.width * b.height - a.width * a.height;
+  });
+  return sorted[0];
 }
 
 function isPlayableVastMedia(url: string, type: string): boolean {
@@ -218,7 +268,7 @@ function parseRewardedVastDuration(raw?: string | null): number {
 async function resolveRewardedVideoCreative(adConfig?: AdConfig): Promise<RewardedCreative | null> {
   if (!adConfig || !adConfig.enabled || adConfig.showVideoAds === false) return null;
   const fallbackClick = normalizeVastUrl(adConfig.videoAdClickUrl);
-  const vastUrl = normalizeVastUrl(adConfig.vastTagUrl);
+  const vastUrls = splitVastTagUrls(adConfig.vastTagUrl);
   const emptyTracking = (): RewardedVastTracking => ({
     impression: [],
     start: [],
@@ -229,67 +279,69 @@ async function resolveRewardedVideoCreative(adConfig?: AdConfig): Promise<Reward
     clickTracking: [],
   });
 
-  if (vastUrl && typeof DOMParser !== 'undefined') {
-    try {
-      const tracking = emptyTracking();
-      let currentUrl = vastUrl;
-      const visited = new Set<string>();
-      for (let hop = 0; hop < 5; hop++) {
-        if (!currentUrl || visited.has(currentUrl)) break;
-        visited.add(currentUrl);
-        const xmlText = await fetchRewardedVastXml(currentUrl);
-        if (!xmlText) break;
-        const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
-        for (const el of Array.from(doc.querySelectorAll('Impression'))) {
-          const u = normalizeVastUrl(el.textContent);
-          if (u && !tracking.impression.includes(u)) tracking.impression.push(u);
+  if (vastUrls.length > 0 && typeof DOMParser !== 'undefined') {
+    for (const startVastUrl of vastUrls) {
+      try {
+        const tracking = emptyTracking();
+        let currentUrl = startVastUrl;
+        const visited = new Set<string>();
+        for (let hop = 0; hop < 5; hop++) {
+          if (!currentUrl || visited.has(currentUrl)) break;
+          visited.add(currentUrl);
+          const xmlText = await fetchRewardedVastXml(currentUrl);
+          if (!xmlText) break;
+          const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+          for (const el of Array.from(doc.querySelectorAll('Impression'))) {
+            const u = normalizeVastUrl(el.textContent);
+            if (u && !tracking.impression.includes(u)) tracking.impression.push(u);
+          }
+          for (const el of Array.from(doc.querySelectorAll('Tracking'))) {
+            const evt = (el.getAttribute('event') || '').trim();
+            const u = normalizeVastUrl(el.textContent);
+            if (!u) continue;
+            if (evt === 'start' && !tracking.start.includes(u)) tracking.start.push(u);
+            else if (evt === 'firstQuartile' && !tracking.firstQuartile.includes(u)) tracking.firstQuartile.push(u);
+            else if (evt === 'midpoint' && !tracking.midpoint.includes(u)) tracking.midpoint.push(u);
+            else if (evt === 'thirdQuartile' && !tracking.thirdQuartile.includes(u)) tracking.thirdQuartile.push(u);
+            else if (evt === 'complete' && !tracking.complete.includes(u)) tracking.complete.push(u);
+          }
+          for (const el of Array.from(doc.querySelectorAll('VideoClicks > ClickTracking, ClickTracking'))) {
+            const u = normalizeVastUrl(el.textContent);
+            if (u && !tracking.clickTracking.includes(u)) tracking.clickTracking.push(u);
+          }
+          const mediaFiles: RewardedVastMediaCandidate[] = Array.from(doc.querySelectorAll('MediaFile'))
+            .map((el) => ({
+              url: normalizeVastUrl(el.textContent),
+              type: (el.getAttribute('type') || '').toLowerCase(),
+              width: Number(el.getAttribute('width') || 0),
+              height: Number(el.getAttribute('height') || 0),
+            }))
+            .filter((m) => m.url && isPlayableVastMedia(m.url, m.type));
+          const picked = pickBestRewardedMediaFile(mediaFiles);
+          if (picked) {
+            const clickThrough =
+              normalizeVastUrl(doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent) ||
+              fallbackClick;
+            const durText = doc.querySelector('Linear > Duration, Duration')?.textContent;
+            return {
+              videoUrl: picked.url,
+              isHls: /\.m3u8(\?|$)/i.test(picked.url) || /mpegurl/i.test(picked.type),
+              clickThroughUrl: clickThrough,
+              durationSec: parseRewardedVastDuration(durText),
+              tracking,
+            };
+          }
+          const nextTag = normalizeVastUrl(doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent);
+          if (nextTag) {
+            currentUrl = nextTag;
+            continue;
+          }
+          break;
         }
-        for (const el of Array.from(doc.querySelectorAll('Tracking'))) {
-          const evt = (el.getAttribute('event') || '').trim();
-          const u = normalizeVastUrl(el.textContent);
-          if (!u) continue;
-          if (evt === 'start' && !tracking.start.includes(u)) tracking.start.push(u);
-          else if (evt === 'firstQuartile' && !tracking.firstQuartile.includes(u)) tracking.firstQuartile.push(u);
-          else if (evt === 'midpoint' && !tracking.midpoint.includes(u)) tracking.midpoint.push(u);
-          else if (evt === 'thirdQuartile' && !tracking.thirdQuartile.includes(u)) tracking.thirdQuartile.push(u);
-          else if (evt === 'complete' && !tracking.complete.includes(u)) tracking.complete.push(u);
-        }
-        for (const el of Array.from(doc.querySelectorAll('VideoClicks > ClickTracking, ClickTracking'))) {
-          const u = normalizeVastUrl(el.textContent);
-          if (u && !tracking.clickTracking.includes(u)) tracking.clickTracking.push(u);
-        }
-        const mediaFiles = Array.from(doc.querySelectorAll('MediaFile'))
-          .map((el) => ({
-            url: normalizeVastUrl(el.textContent),
-            type: (el.getAttribute('type') || '').toLowerCase(),
-          }))
-          .filter((m) => m.url && isPlayableVastMedia(m.url, m.type));
-        const picked =
-          mediaFiles.find((m) => /mp4|webm|video\/mp4|video\/webm/i.test(m.type) || /\.(mp4|webm)(\?|$)/i.test(m.url)) ||
-          mediaFiles.find((m) => /mpegurl|m3u8/i.test(m.type) || /\.m3u8(\?|$)/i.test(m.url)) ||
-          mediaFiles.find((m) => m.type.startsWith('video/') || /\.(mov|m4v|ogv)(\?|$)/i.test(m.url)) ||
-          mediaFiles[0];
-        if (picked) {
-          const clickThrough =
-            normalizeVastUrl(doc.querySelector('VideoClicks > ClickThrough, ClickThrough')?.textContent) ||
-            fallbackClick;
-          const durText = doc.querySelector('Linear > Duration, Duration')?.textContent;
-          return {
-            videoUrl: picked.url,
-            isHls: /\.m3u8(\?|$)/i.test(picked.url) || /mpegurl/i.test(picked.type),
-            clickThroughUrl: clickThrough,
-            durationSec: parseRewardedVastDuration(durText),
-            tracking,
-          };
-        }
-        const nextTag = normalizeVastUrl(doc.querySelector('Wrapper > VASTAdTagURI, VASTAdTagURI')?.textContent);
-        if (nextTag) {
-          currentUrl = nextTag;
-          continue;
-        }
-        break;
+      } catch {
+        // Continue waterfall to next VAST tag
       }
-    } catch {}
+    }
   }
 
   const directUrls = Array.isArray(adConfig.videoAdUrls)
@@ -317,6 +369,7 @@ export const RewardedVideoAdModal: React.FC<{
   onClaimReward: () => void;
 }> = ({ open, adConfig, rewardCoins, titleLabel, onClose, onClaimReward }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const ambientCanvasRef = useRef<HTMLCanvasElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const firedRef = useRef<Set<string>>(new Set());
   const [status, setStatus] = useState<'loading' | 'playing' | 'partner' | 'ready'>('loading');
@@ -324,10 +377,33 @@ export const RewardedVideoAdModal: React.FC<{
   const [targetSec, setTargetSec] = useState(12);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [isVerticalAd, setIsVerticalAd] = useState(false);
   const [isPartnerMode, setIsPartnerMode] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
   const sponsorFallbackUrl = normalizeVastUrl(adConfig?.videoAdClickUrl);
+
+  useEffect(() => {
+    if (!open || !isVerticalAd || (status !== 'playing' && status !== 'ready')) return;
+    let corsTainted = false;
+    const drawAmbientFrame = () => {
+      if (corsTainted) return;
+      const vid = videoRef.current;
+      const canvas = ambientCanvasRef.current;
+      if (!vid || !canvas || vid.readyState < 2) return;
+      try {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        ctx.getImageData(0, 0, 1, 1);
+      } catch {
+        corsTainted = true;
+      }
+    };
+    drawAmbientFrame();
+    const timer = window.setInterval(drawAmbientFrame, 250);
+    return () => window.clearInterval(timer);
+  }, [open, isVerticalAd, status, creative?.videoUrl]);
 
   useEffect(() => {
     if (!open) return;
@@ -338,6 +414,7 @@ export const RewardedVideoAdModal: React.FC<{
     setElapsedSec(0);
     setTargetSec(12);
     setMuted(false);
+    setIsVerticalAd(false);
     setIsPartnerMode(false);
 
     void resolveRewardedVideoCreative(adConfig).then((res) => {
@@ -542,6 +619,21 @@ export const RewardedVideoAdModal: React.FC<{
 
           {(status === 'playing' || status === 'ready') && creative && (
             <>
+              {isVerticalAd && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-br from-zinc-900 via-[#1f131b] to-zinc-950 scale-110 pointer-events-none"
+                  />
+                  <canvas
+                    ref={ambientCanvasRef}
+                    width={64}
+                    height={36}
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl brightness-50 pointer-events-none"
+                  />
+                </>
+              )}
               <video
                 ref={videoRef}
                 autoPlay
@@ -550,7 +642,11 @@ export const RewardedVideoAdModal: React.FC<{
                 controlsList="nodownload noplaybackrate noremoteplayback"
                 disablePictureInPicture
                 onLoadedMetadata={(e) => {
-                  const dur = e.currentTarget.duration;
+                  const el = e.currentTarget;
+                  const isVertical =
+                    el.videoWidth > 0 && el.videoHeight > 0 && el.videoWidth / el.videoHeight < 1.15;
+                  setIsVerticalAd(isVertical);
+                  const dur = el.duration;
                   if (Number.isFinite(dur) && dur >= 3) {
                     setTargetSec(Math.min(15, Math.max(Math.min(10, Math.round(dur)), Math.round(dur))));
                   }
@@ -611,10 +707,14 @@ export const RewardedVideoAdModal: React.FC<{
                     window.open(creative.clickThroughUrl, '_blank', 'noopener,noreferrer');
                   }
                 }}
-                className={`w-full h-full object-contain bg-black ${creative.clickThroughUrl ? 'cursor-pointer' : ''}`}
+                className={`${
+                  isVerticalAd
+                    ? 'relative z-10 h-full w-auto max-w-full mx-auto object-contain shadow-[0_0_40px_rgba(0,0,0,0.85)]'
+                    : 'w-full h-full object-cover'
+                } ${creative.clickThroughUrl ? 'cursor-pointer' : ''}`}
               />
 
-              <div className="absolute top-2.5 right-2.5 flex items-center gap-2">
+              <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-2">
                 {creative.clickThroughUrl && (
                   <a
                     href={creative.clickThroughUrl}

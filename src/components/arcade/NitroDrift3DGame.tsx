@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Volume2, VolumeX, RotateCcw, Play, Zap, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LandscapeGameStage } from './LandscapeGameStage';
 
 interface NitroDrift3DGameProps {
   onFinish: (result: { won: boolean; score: number }) => void;
@@ -33,9 +34,11 @@ function playBeep(ctx: AudioContext | null, freq: number, dur = 0.08, type: Osci
 
 export const NitroDrift3DGame: React.FC<NitroDrift3DGameProps> = ({ onFinish }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<AudioContext | null>(null);
   const [phase, setPhase] = useState<'title' | 'playing' | 'finished'>('title');
   const [muted, setMuted] = useState(false);
+  const [isLandscapeFullscreen, setIsLandscapeFullscreen] = useState(false);
   const [hud, setHud] = useState({ speed: 0, lap: 1, pos: 4, nitro: 100, timeSec: 0, score: 0, won: false });
 
   const stateRef = useRef({
@@ -86,8 +89,21 @@ export const NitroDrift3DGame: React.FC<NitroDrift3DGameProps> = ({ onFinish }) 
     ];
     setHud({ speed: 90, lap: 1, pos: 4, nitro: 100, timeSec: 0, score: 0, won: false });
     setPhase('playing');
+    if (typeof window !== 'undefined') {
+      const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      if (window.innerWidth < 1024 || coarse) {
+        setIsLandscapeFullscreen(true);
+      }
+    }
     playBeep(getAudio(), 520, 0.14, 'sawtooth', 0.07);
   }, [getAudio]);
+
+  const handleExitLandscape = useCallback(() => {
+    stateRef.current.running = false;
+    stateRef.current.keys = { left: false, right: false, nitro: false };
+    setIsLandscapeFullscreen(false);
+    setPhase('title');
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -127,6 +143,26 @@ export const NitroDrift3DGame: React.FC<NitroDrift3DGameProps> = ({ onFinish }) 
     let raf = 0;
     let lastTime = performance.now();
     let hudTimer = 0;
+
+    const syncCanvasSize = () => {
+      const host = containerRef.current || canvas.parentElement;
+      const cw = host?.clientWidth || 960;
+      const ch = host?.clientHeight || 540;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const targetW = Math.max(480, Math.min(1440, Math.round(cw * dpr)));
+      const targetH = Math.max(270, Math.min(860, Math.round(ch * dpr)));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+    };
+    syncCanvasSize();
+    window.addEventListener('resize', syncCanvasSize);
+    window.addEventListener('orientationchange', syncCanvasSize);
+    const ro = typeof ResizeObserver !== 'undefined' && containerRef.current
+      ? new ResizeObserver(() => syncCanvasSize())
+      : null;
+    if (ro && containerRef.current) ro.observe(containerRef.current);
 
     const getCurve = (z: number) => Math.sin(z * 0.00075) * 0.85 + Math.cos(z * 0.00032) * 0.55;
 
@@ -425,16 +461,33 @@ export const NitroDrift3DGame: React.FC<NitroDrift3DGameProps> = ({ onFinish }) 
     };
 
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', syncCanvasSize);
+      window.removeEventListener('orientationchange', syncCanvasSize);
+      ro?.disconnect();
+    };
   }, [getAudio, onFinish]);
 
   return (
-    <div className="relative w-full h-[500px] sm:h-[540px] rounded-2xl overflow-hidden bg-[#060913] border border-white/15 select-none">
-      <canvas ref={canvasRef} width={960} height={540} className="w-full h-full object-cover" />
+    <LandscapeGameStage title="Nitro Drift 3D" active={isLandscapeFullscreen} onExit={handleExitLandscape}>
+      <div
+        ref={containerRef}
+        className={
+          isLandscapeFullscreen
+            ? 'relative w-full h-full bg-[#060913] overflow-hidden select-none'
+            : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-[#060913] border border-white/15 select-none'
+        }
+      >
+        <canvas ref={canvasRef} width={960} height={540} className="w-full h-full block" />
 
       {/* Top HUD */}
       {phase === 'playing' && (
-        <div className="pointer-events-none absolute top-3 inset-x-3 flex items-start justify-between gap-2">
+        <div
+          className={`pointer-events-none absolute top-3 right-3 flex items-start justify-between gap-2 ${
+            isLandscapeFullscreen ? 'left-36 sm:left-40' : 'left-3'
+          }`}
+        >
           <div className="px-3 py-1.5 rounded-xl bg-black/70 border border-white/15 flex items-center gap-4 text-xs font-bold tabular-nums">
             <div>
               <div className="text-[9px] text-zinc-400">LAP</div>
@@ -549,7 +602,8 @@ export const NitroDrift3DGame: React.FC<NitroDrift3DGameProps> = ({ onFinish }) 
           </button>
         </div>
       )}
-    </div>
+      </div>
+    </LandscapeGameStage>
   );
 };
 

@@ -40,7 +40,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     const navBar = (
       <nav
         aria-label="App Navigation Bar"
-        className="fixed bottom-0 left-0 right-0 z-[70] min-h-[64px] h-[calc(64px+env(safe-area-inset-bottom))] bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-t border-[var(--glass-border)] px-1.5 pt-1 pb-[env(safe-area-inset-bottom)] grid grid-cols-6 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.45)]"
+        className="fixed bottom-0 left-0 right-0 z-[70] min-h-[64px] h-[calc(64px+env(safe-area-inset-bottom))] bg-[var(--glass-surface-strong)] max-md:bg-[#07080f] backdrop-blur-2xl border-t border-[var(--glass-border)] max-md:border-white/12 px-1.5 pt-1 pb-[env(safe-area-inset-bottom)] grid grid-cols-6 items-center shadow-[0_-10px_35px_rgba(0,0,0,0.45)]"
       >
         <button
           type="button"
@@ -143,7 +143,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   return (
     <aside
       aria-label="Quick Navigation Dock"
-      className="fixed bottom-6 right-5 z-40 p-1.5 rounded-2xl bg-[var(--glass-surface-strong)] backdrop-blur-2xl border border-[var(--glass-border)] shadow-[0_12px_40px_rgba(229,9,20,0.28)] flex items-center gap-2"
+      className="fixed bottom-6 right-5 z-40 p-1.5 rounded-2xl bg-[var(--glass-surface-strong)] max-md:bg-[#07080f] backdrop-blur-2xl border border-[var(--glass-border)] max-md:border-white/12 shadow-[0_12px_40px_rgba(229,9,20,0.28)] flex items-center gap-2"
     >
       <button
         onClick={onGoHome}

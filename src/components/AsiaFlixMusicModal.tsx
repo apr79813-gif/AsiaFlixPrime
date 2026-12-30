@@ -854,11 +854,11 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
       className={`afp-app-modal-frame fixed inset-0 z-[99999] text-white flex flex-col overflow-y-auto overscroll-contain touch-pan-y ${
         viewMode === 'watch' && activeTrack && allMusicVideos.length > 0
           ? 'bg-[#070811]'
-          : 'bg-[#070811]/90 backdrop-blur-2xl'
+          : 'bg-[#070811]/90 max-md:bg-[#07080f] backdrop-blur-2xl'
       }`}
     >
       {/* Clean 3-Part Glass Top Studio Header */}
-      <header className="sticky top-0 z-40 h-13 px-3 sm:px-6 bg-white/[0.06] backdrop-blur-2xl border-b border-white/10 grid grid-cols-3 items-center gap-2 shrink-0">
+      <header className="sticky top-0 z-40 h-13 px-3 sm:px-6 bg-white/[0.06] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-white/10 grid grid-cols-3 items-center gap-2 shrink-0">
         <div className="flex items-center justify-start min-w-0">
           {viewMode === 'watch' ? (
             <button
@@ -1366,7 +1366,7 @@ export const AsiaFlixMusicModal: React.FC<AsiaFlixMusicModalProps> = ({
                         onClick={(e) => e.stopPropagation()}
                         className="absolute inset-0 z-[88] bg-black/75 backdrop-blur-xl flex flex-col items-center justify-center p-5 text-center select-none"
                       >
-                        <div className="max-w-md w-full rounded-2xl bg-[#0b0d17]/80 backdrop-blur-2xl border border-[#ff1e56]/55 p-5 space-y-3">
+                        <div className="max-w-md w-full rounded-2xl bg-[#0b0d17]/80 max-md:bg-[#07080f] backdrop-blur-2xl border border-[#ff1e56]/55 p-5 space-y-3">
                           <Camera className="w-7 h-7 text-[#ff1e56] mx-auto" />
                           <h4 className="text-sm font-black text-white">
                             🎥 Screen Recording Detected — Daily Support Quota

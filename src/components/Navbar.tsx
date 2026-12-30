@@ -171,7 +171,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     ];
 
     return (
-      <header className="sticky top-0 z-50 w-full bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_8px_30px_rgba(0,0,0,0.28)]">
+      <header className="sticky top-0 z-50 w-full bg-[var(--glass-surface-strong)] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_8px_30px_rgba(0,0,0,0.28)]">
         {/* Main Native App Top Bar */}
         <div className="max-w-[1440px] mx-auto h-14 px-3 md:px-4 flex items-center justify-between gap-2 w-full">
           {/* Left: Official Brand Emblem + Title */}
@@ -327,7 +327,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--glass-surface-strong)] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_10px_30px_rgba(0,0,0,0.28)] transition-all max-w-full overflow-x-clip">
+    <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--glass-surface-strong)] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_10px_30px_rgba(0,0,0,0.28)] transition-all max-w-full overflow-x-clip">
       <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2.5 w-full">
         {/* Brand */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
@@ -400,7 +400,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             {showVipPopover && (
-              <div className="fixed right-3 top-14 w-72 rounded-2xl bg-[#0e101c]/80 backdrop-blur-2xl border border-amber-400/35 shadow-[0_20px_50px_rgba(0,0,0,0.75)] p-4 z-[60] space-y-3 animate-fade-in">
+              <div className="fixed right-3 top-14 w-72 rounded-2xl bg-[#0e101c]/80 max-md:bg-[#0d101c] backdrop-blur-2xl border border-amber-400/35 shadow-[0_20px_50px_rgba(0,0,0,0.75)] p-4 z-[60] space-y-3 animate-fade-in">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Trophy className="w-4 h-4 text-amber-400" />

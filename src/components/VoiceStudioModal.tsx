@@ -25,6 +25,9 @@ import {
   VolumeX,
   Zap,
   Plus,
+  Copy,
+  Check,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   DEFAULT_VOICE_STUDIO_OPTIONS,
@@ -54,8 +57,16 @@ import {
   splitClipAtTime,
   visualAutoAlignVideoClipsToOriginal,
 } from '../services/voiceStudioEngine';
+import {
+  VideoCompressionMeta,
+  VideoCompressionProgress,
+  VideoCompressionResult,
+  calculateCompressionPlan,
+  compressVideoPreserveResolution,
+  inspectVideoFileForCompression,
+} from '../services/videoCompressorEngine';
 
-type StudioMode = 'editor' | 'compressor';
+type StudioMode = 'editor' | 'compressor' | 'video_compressor';
 type InspectorTab = 'media' | 'crop' | 'filters' | 'text' | 'audio';
 type AspectPreset = 'original' | '16:9' | '9:16' | '4:3' | '1:1';
 type FilterPresetId = 'none' | 'cinema' | 'vivid' | 'warm_kdrama' | 'cool_noir' | 'vintage';
@@ -190,6 +201,23 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
   const [compFile, setCompFile] = useState<File | null>(null);
   const [compBitrate, setCompBitrate] = useState<ExportBitrateKbps>(160);
   const [compOut, setCompOut] = useState<{ url: string; ext: 'm4a' | 'wav'; origSizeMB: number; sizeMB: number; name: string } | null>(null);
+
+  // 4K-Safe Video Compressor (<1 GB)
+  const [vidFile, setVidFile] = useState<File | null>(null);
+  const [vidMeta, setVidMeta] = useState<VideoCompressionMeta | null>(null);
+  const [vidInspecting, setVidInspecting] = useState(false);
+  const [vidTargetMB, setVidTargetMB] = useState<number>(850);
+  const [vidLockRes, setVidLockRes] = useState<boolean>(true);
+  const [vidAudioKbps, setVidAudioKbps] = useState<number>(160);
+  const [vidBusy, setVidBusy] = useState(false);
+  const [vidProgress, setVidProgress] = useState<VideoCompressionProgress | null>(null);
+  const [vidResult, setVidResult] = useState<VideoCompressionResult | null>(null);
+  const [vidError, setVidError] = useState<string | null>(null);
+  const [showFfmpegBox, setShowFfmpegBox] = useState(false);
+  const [copiedFfmpeg, setCopiedFfmpeg] = useState(false);
+  const vidInputRef = useRef<HTMLInputElement>(null);
+  const vidAbortRef = useRef<AbortController | null>(null);
+  const vidResultUrlRef = useRef<string | null>(null);
 
   // Refs
   const origInputRef = useRef<HTMLInputElement>(null);
@@ -1082,6 +1110,85 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     }
   };
 
+  // 4K-Safe Video Compressor (<1 GB)
+  const vidPlan = useMemo(() => {
+    if (!vidMeta) return null;
+    return calculateCompressionPlan(vidMeta, vidTargetMB, vidAudioKbps, vidLockRes);
+  }, [vidMeta, vidTargetMB, vidAudioKbps, vidLockRes]);
+
+  const handleSelectVideoForCompression = async (file: File | null) => {
+    if (!file) return;
+    if (vidResultUrlRef.current) {
+      URL.revokeObjectURL(vidResultUrlRef.current);
+      vidResultUrlRef.current = null;
+    }
+    setVidFile(file);
+    setVidMeta(null);
+    setVidResult(null);
+    setVidError(null);
+    setVidProgress(null);
+    setVidInspecting(true);
+    try {
+      const meta = await inspectVideoFileForCompression(file);
+      setVidMeta(meta);
+    } catch (err) {
+      setVidError(err instanceof Error ? err.message : 'Could not inspect this video file.');
+    } finally {
+      setVidInspecting(false);
+    }
+  };
+
+  const handleStartVideoCompression = async () => {
+    if (!vidFile || !vidPlan || vidBusy) return;
+    setVidBusy(true);
+    setVidError(null);
+    setVidResult(null);
+    setVidProgress(null);
+    if (vidResultUrlRef.current) {
+      URL.revokeObjectURL(vidResultUrlRef.current);
+      vidResultUrlRef.current = null;
+    }
+    const controller = new AbortController();
+    vidAbortRef.current = controller;
+    try {
+      const res = await compressVideoPreserveResolution(
+        vidFile,
+        vidPlan,
+        { preferDiskStream: true },
+        (prog) => setVidProgress(prog),
+        controller.signal
+      );
+      if (res.downloadUrl) {
+        vidResultUrlRef.current = res.downloadUrl;
+      }
+      setVidResult(res);
+      showToast(
+        res.savedToDisk
+          ? `Saved directly to disk: ${res.fileName} (${res.outputSizeMB.toFixed(1)} MB)`
+          : `Compressed video ready (${res.outputSizeMB.toFixed(1)} MB)`
+      );
+    } catch (err) {
+      if (controller.signal.aborted) {
+        setVidError('Compression canceled.');
+      } else {
+        setVidError(err instanceof Error ? err.message : 'Video compression failed.');
+      }
+    } finally {
+      vidAbortRef.current = null;
+      setVidBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (vidResultUrlRef.current) {
+        URL.revokeObjectURL(vidResultUrlRef.current);
+        vidResultUrlRef.current = null;
+      }
+      vidAbortRef.current?.abort();
+    };
+  }, []);
+
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
@@ -1130,6 +1237,18 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
               }`}
             >
               Audio Compressor
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopTransport();
+                setStudioMode('video_compressor');
+              }}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                studioMode === 'video_compressor' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              🎬 Video Compressor (&lt;1 GB)
             </button>
           </nav>
         </div>
@@ -1940,7 +2059,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
             </div>
           </section>
         </div>
-      ) : (
+      ) : studioMode === 'compressor' ? (
         /* STANDALONE AUDIO COMPRESSOR (800 MB -> 70-120 MB .M4A) */
         <div className="flex-1 flex items-center justify-center p-4 sm:p-8 overflow-y-auto">
           <div className="w-full max-w-lg rounded-2xl bg-[#0e111b] border border-white/10 p-6 space-y-4">
@@ -2007,6 +2126,275 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                 >
                   Download Compressed .{compOut.ext.toUpperCase()}
                 </a>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* 4K-SAFE VIDEO COMPRESSOR (<1 GB, DIRECT-TO-DISK STREAMING) */
+        <div className="flex-1 flex items-start justify-center p-4 sm:p-8 overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl bg-[#0e111b] border border-white/10 p-5 sm:p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center shrink-0">
+                  <Film className="w-5 h-5 text-rose-400" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-white">Video Compressor (&lt;1 GB)</h2>
+                  <p className="text-xs text-zinc-400">
+                    Shrink 1–4 GB+ 4K/1080p episodes under 1 GB while locking exact native sharpness. Streams directly to disk with zero RAM spikes.
+                  </p>
+                </div>
+              </div>
+              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-bold text-emerald-300 shrink-0">
+                <ShieldCheck className="w-3 h-3" />
+                <span>4K-Safe</span>
+              </span>
+            </div>
+
+            <input
+              ref={vidInputRef}
+              type="file"
+              accept="video/*,.mp4,.mkv,.mov,.webm,.avi,.m4v"
+              className="hidden"
+              onChange={(e) => void handleSelectVideoForCompression(e.target.files?.[0] || null)}
+            />
+
+            <button
+              type="button"
+              onClick={() => vidInputRef.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const dropped = e.dataTransfer.files?.[0] || null;
+                void handleSelectVideoForCompression(dropped);
+              }}
+              disabled={vidBusy}
+              className="w-full p-6 rounded-xl border border-dashed border-rose-400/45 bg-rose-500/[0.06] hover:bg-rose-500/[0.11] disabled:opacity-50 flex flex-col items-center gap-2 cursor-pointer transition-colors"
+            >
+              {vidInspecting ? (
+                <Loader2 className="w-6 h-6 text-rose-300 animate-spin" />
+              ) : (
+                <Upload className="w-6 h-6 text-rose-300" />
+              )}
+              <span className="text-sm font-semibold text-white text-center break-all">
+                {vidInspecting
+                  ? 'Reading video resolution & bitrate...'
+                  : vidFile
+                  ? vidFile.name
+                  : 'Drop or Choose Large Video File (1–4 GB+ supported)'}
+              </span>
+              {vidMeta && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1">
+                  <span className="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[11px] font-bold text-amber-300 tabular-nums">
+                    {vidMeta.resolutionLabel} · {vidMeta.width}×{vidMeta.height}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[11px] font-bold text-sky-300 tabular-nums">
+                    {vidMeta.origSizeMB.toFixed(1)} MB
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[11px] font-bold text-zinc-200 tabular-nums">
+                    {vidMeta.currentBitrateMbps.toFixed(2)} Mbps
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[11px] font-bold text-zinc-300 tabular-nums">
+                    {formatTimestamp(vidMeta.durationSec)}
+                  </span>
+                </div>
+              )}
+            </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Target Max Size (MB)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[950, 850, 700, 500].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={vidBusy}
+                      onClick={() => setVidTargetMB(preset)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer tabular-nums ${
+                        vidTargetMB === preset ? 'bg-rose-600 text-white' : 'bg-white/10 text-zinc-300 hover:bg-white/15'
+                      }`}
+                    >
+                      {preset} MB
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={80}
+                  max={4096}
+                  step={10}
+                  disabled={vidBusy}
+                  value={vidTargetMB}
+                  onChange={(e) => setVidTargetMB(Math.max(80, Math.min(4096, Number(e.target.value) || 850)))}
+                  className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs font-bold text-white outline-none focus:border-rose-400 tabular-nums"
+                  placeholder="Custom MB (e.g. 850)"
+                />
+              </div>
+
+              <div className="space-y-3">
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Audio Bitrate (AAC / Opus)
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[128, 160, 192, 256].map((kbps) => (
+                      <button
+                        key={kbps}
+                        type="button"
+                        disabled={vidBusy}
+                        onClick={() => setVidAudioKbps(kbps)}
+                        className={`py-1.5 rounded-md text-xs font-bold cursor-pointer tabular-nums ${
+                          vidAudioKbps === kbps ? 'bg-amber-400 text-black' : 'bg-white/10 text-zinc-300 hover:bg-white/15'
+                        }`}
+                      >
+                        {kbps}k
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-white/[0.04] border border-white/10 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-bold text-white">Keep Exact Original Resolution</div>
+                    <div className="text-[10.5px] text-zinc-400">Locked ON to preserve crisp 4K / 1080p edges</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={vidLockRes}
+                    disabled={vidBusy}
+                    onChange={(e) => setVidLockRes(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-500 cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {vidMeta && vidPlan && (
+              <div className="p-4 rounded-xl bg-black/45 border border-white/10 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-white tabular-nums">
+                    {vidMeta.origSizeMB.toFixed(1)} MB ({vidMeta.width}×{vidMeta.height}) →{' '}
+                    <span className="text-emerald-300">
+                      ~{vidPlan.estimatedOutMB.toFixed(0)} MB ({vidPlan.outWidth}×{vidPlan.outHeight})
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 text-[10.5px] font-bold text-emerald-200">
+                    {vidPlan.sharpnessBadge} · {vidPlan.savingsPct}% smaller
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400 tabular-nums">
+                  <span>Video: <strong className="text-zinc-200">{vidPlan.videoKbps} kbps</strong></span>
+                  <span>Audio: <strong className="text-zinc-200">{vidPlan.audioKbps} kbps</strong></span>
+                  <span>Container: <strong className="text-zinc-200">.{vidPlan.recommendedExtension.toUpperCase()}</strong></span>
+                </div>
+              </div>
+            )}
+
+            {vidError && (
+              <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-400/40 text-xs text-rose-200 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{vidError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!vidFile || !vidPlan || vidBusy || vidInspecting}
+                onClick={() => void handleStartVideoCompression()}
+                className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold cursor-pointer disabled:opacity-40 flex items-center justify-center gap-2"
+              >
+                {vidBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{vidProgress ? `Compressing ${vidProgress.pct}%...` : 'Starting stream...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Zap className="w-4 h-4" />
+                    <span>Compress Video (Direct to Disk)</span>
+                  </>
+                )}
+              </button>
+              {vidBusy && (
+                <button
+                  type="button"
+                  onClick={() => vidAbortRef.current?.abort()}
+                  className="px-4 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/15 text-xs font-bold text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+
+            {vidProgress && vidBusy && (
+              <div className="space-y-1.5">
+                <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 transition-all duration-300"
+                    style={{ width: `${Math.max(2, Math.min(100, vidProgress.pct))}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-300 tabular-nums">
+                  <span>{vidProgress.stageLabel}</span>
+                  <span>
+                    {vidProgress.writtenMB.toFixed(1)} MB written · ETA {formatTimestamp(Math.max(0, vidProgress.etaSec))}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {vidResult && (
+              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-400/35 space-y-2.5">
+                <div className="text-xs font-bold text-emerald-200 tabular-nums">
+                  ✅ Finished! {vidMeta?.origSizeMB.toFixed(1) || '?'} MB → {vidResult.outputSizeMB.toFixed(1)} MB
+                  {vidResult.savedToDisk ? ' • Saved directly to your selected folder.' : ''}
+                </div>
+                {vidResult.downloadUrl && (
+                  <a
+                    href={vidResult.downloadUrl}
+                    download={vidResult.fileName}
+                    className="block w-full text-center py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs"
+                  >
+                    Download {vidResult.fileName} ({vidResult.outputSizeMB.toFixed(1)} MB)
+                  </a>
+                )}
+              </div>
+            )}
+
+            {vidPlan && (
+              <div className="rounded-xl bg-white/[0.03] border border-white/10 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowFfmpegBox((v) => !v)}
+                  className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  <span>PC Ultra-Fast 4K H.265 / HEVC Command (FFmpeg)</span>
+                  <span className="text-[11px] text-amber-300">{showFfmpegBox ? 'Hide' : 'Show'}</span>
+                </button>
+                {showFfmpegBox && (
+                  <div className="px-4 pb-3.5 space-y-2 border-t border-white/10 pt-2.5">
+                    <pre className="p-2.5 rounded-lg bg-black/70 border border-white/10 text-[11px] text-emerald-300 overflow-x-auto whitespace-pre-wrap break-all font-mono">
+                      {vidPlan.ffmpegCommand}
+                    </pre>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(vidPlan.ffmpegCommand).catch(() => {});
+                        setCopiedFfmpeg(true);
+                        window.setTimeout(() => setCopiedFfmpeg(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white cursor-pointer"
+                    >
+                      {copiedFfmpeg ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedFfmpeg ? 'Copied Command!' : 'Copy FFmpeg Command'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

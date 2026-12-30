@@ -3792,6 +3792,11 @@ async function executeOfflineEpisodeDownload(
 
   try {
     requestPersistentAppStorageSilently();
+    try {
+      void navigator.storage?.persist?.().catch(() => false);
+    } catch {
+      // ignore storage persist rejection
+    }
     pushState({ pct: 1, status: 'downloading' });
     // Upfront quota check to avoid hanging at 90%+ when phone storage is full
     if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
@@ -3912,6 +3917,7 @@ async function executeOfflineEpisodeDownload(
       targetVideoUrl = meta.src;
     }
 
+    let hlsMode = false;
     if (/\.m3u8(\?|$)/i.test(unwrapProxyUrl(targetVideoUrl))) {
       try {
         const m3u8FetchUrl = buildProxiedMediaUrl(targetVideoUrl);
@@ -3946,15 +3952,7 @@ async function executeOfflineEpisodeDownload(
       } catch {
         // fallback to original m3u8
       }
-    }
-
-    if (isHlsUrl(targetVideoUrl)) {
-      activeOfflineTransfers.delete(key);
-      broadcastActiveOfflineTransfers();
-      return {
-        ok: false,
-        error: 'HLS playlist (.m3u8) cannot be saved offline directly. Please pick a direct MP4 source.',
-      };
+      hlsMode = isHlsUrl(targetVideoUrl);
     }
 
     if (!/^https?:\/\/|^\//i.test(targetVideoUrl)) {
@@ -3963,11 +3961,220 @@ async function executeOfflineEpisodeDownload(
       return { ok: false, error: 'No direct stream URL available to download offline.' };
     }
 
-    pushState({ pct: 8 });
+    // Helper: download full paired Fan-Dub audio with progress reporting
+    const fetchFullFanDubAudio = async (audioEndpoint: string): Promise<Blob | null> => {
+      const audioAc = new AbortController();
+      const onMainAbort = () => {
+        try {
+          audioAc.abort();
+        } catch {}
+      };
+      controller.signal.addEventListener('abort', onMainAbort, { once: true });
+      const tenMinTimer = window.setTimeout(() => {
+        try {
+          audioAc.abort();
+        } catch {}
+      }, 10 * 60 * 1000);
+      try {
+        const resp = await fetch(audioEndpoint, { signal: audioAc.signal });
+        if (!resp.ok && resp.status !== 206) return null;
+        const aType = (resp.headers.get('content-type') || '').toLowerCase();
+        if (aType.includes('text/html') || aType.includes('mpegurl') || aType.includes('application/json')) return null;
+        const aTotal = Number(resp.headers.get('content-length') || 0);
+        if (resp.body && typeof resp.body.getReader === 'function') {
+          const reader = resp.body.getReader();
+          const aChunks: Uint8Array[] = [];
+          let aGot = 0;
+          let lastAudPush = Date.now();
+          while (true) {
+            if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              aChunks.push(value);
+              aGot += value.byteLength;
+              const now = Date.now();
+              if (now - lastAudPush >= 180) {
+                lastAudPush = now;
+                const audPct =
+                  aTotal > 0
+                    ? Math.min(18, 4 + Math.round((aGot / aTotal) * 14))
+                    : Math.min(17, 4 + Math.round(aGot / (1024 * 1024)));
+                pushState({
+                  pct: audPct,
+                  loadedBytes: aGot,
+                  totalBytes: Math.max(aTotal, aGot),
+                  status: 'downloading',
+                  statusLabel: 'Saving Hindi Fan-Dub Audio...',
+                });
+              }
+            }
+          }
+          const b = new Blob(aChunks as BlobPart[], { type: aType || 'audio/mp4' });
+          return b.size > 10_000 ? b : null;
+        }
+        const b = await resp.blob();
+        const bType = (b?.type || '').toLowerCase();
+        if (!b || b.size <= 10_000 || bType.includes('text/html')) return null;
+        return b;
+      } catch {
+        if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+        return null;
+      } finally {
+        window.clearTimeout(tenMinTimer);
+        controller.signal.removeEventListener('abort', onMainAbort);
+      }
+    };
+
+    // STEP 1: GUARANTEED FAN-DUB AUDIO FIRST (3 fallback paths × 3 retries each — NEVER silently fall back to original audio!)
+    let cachedAudioUrl: string | undefined;
+    let savedAudioBytes = 0;
+    const isFanDubTrackWanted = Boolean(rawAudioUrl && /^https?:\/\//i.test(rawAudioUrl));
+    if (isFanDubTrackWanted && rawAudioUrl) {
+      pushState({
+        pct: 4,
+        loadedBytes: 0,
+        totalBytes: 0,
+        status: 'downloading',
+        statusLabel: 'Saving Hindi Fan-Dub Audio...',
+      });
+      const audioCandidates: string[] = [];
+      try {
+        const audioRes = await resolveExternalAudioStream(rawAudioUrl);
+        if (audioRes.ok && audioRes.src) {
+          audioCandidates.push(audioRes.src);
+          const proxiedResolved = audioRes.src.includes('/api/okru-proxy')
+            ? audioRes.src
+            : `/api/okru-proxy?mode=download&url=${encodeURIComponent(audioRes.src)}`;
+          if (!audioCandidates.includes(proxiedResolved)) audioCandidates.push(proxiedResolved);
+        }
+      } catch {
+        // continue with raw proxied fallbacks
+      }
+      const rawProxied = `/api/okru-proxy?mode=download&url=${encodeURIComponent(buildProxiedMediaUrl(rawAudioUrl).replace(/^\/api\/okru-proxy\?.*url=([^&]+).*$/, (_, u) => decodeURIComponent(u)))}`;
+      if (!audioCandidates.includes(rawProxied)) audioCandidates.push(rawProxied);
+      const rawDirectProxy = `/api/okru-proxy?mode=download&url=${encodeURIComponent(rawAudioUrl)}`;
+      if (!audioCandidates.includes(rawDirectProxy)) audioCandidates.push(rawDirectProxy);
+
+      let verifiedAudioBlob: Blob | null = null;
+      for (const candidate of audioCandidates.slice(0, 3)) {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+          try {
+            const candidateBlob = await fetchFullFanDubAudio(candidate);
+            if (candidateBlob && candidateBlob.size > 10_000) {
+              const head = await candidateBlob.slice(0, 64).text().catch(() => '');
+              if (!/<!doctype html|<html/i.test(head)) {
+                verifiedAudioBlob = candidateBlob;
+                break;
+              }
+            }
+          } catch (err) {
+            if (controller.signal.aborted) throw err;
+          }
+          await new Promise((r) => window.setTimeout(r, 400 * (attempt + 1)));
+        }
+        if (verifiedAudioBlob) break;
+      }
+
+      if (!verifiedAudioBlob) {
+        activeOfflineTransfers.delete(key);
+        broadcastActiveOfflineTransfers(true);
+        return {
+          ok: false,
+          error: 'Fan-Dub audio could not be downloaded. Please check connection and tap Retry.',
+        };
+      }
+
+      const offlineAudioIdbKey = `offline_audio::${key}`;
+      savedAudioBytes = verifiedAudioBlob.size;
+      cachedAudioUrl = offlineAudioIdbKey;
+      await saveBlobToOfflineIdb(offlineAudioIdbKey, verifiedAudioBlob);
+    }
+
+    pushState({ pct: isFanDubTrackWanted ? 20 : 8, loadedBytes: savedAudioBytes, statusLabel: 'Downloading video...' });
     const cacheSafeVideoUrl = buildProxiedMediaUrl(targetVideoUrl);
     const downloadProxyUrl = targetVideoUrl.includes('/api/okru-proxy')
       ? targetVideoUrl
       : `/api/okru-proxy?mode=download&url=${encodeURIComponent(targetVideoUrl)}`;
+
+    // HLS .m3u8 -> IndexedDB offline video blob downloader (batches of 3 segments, 2x retry per segment)
+    const downloadHlsToOfflineBlob = async (playlistUrl: string): Promise<{ blob: Blob; sizeBytes: number }> => {
+      const realBase = unwrapProxyUrl(playlistUrl);
+      const manifestFetchUrl = buildProxiedMediaUrl(playlistUrl);
+      const res = await fetch(manifestFetchUrl, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HLS playlist HTTP ${res.status}`);
+      const text = await res.text();
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const segUrls: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith('#')) continue;
+        try {
+          segUrls.push(new URL(line, realBase).toString());
+        } catch {
+          // ignore malformed segment line
+        }
+      }
+      if (segUrls.length === 0) {
+        throw new Error('HLS playlist contains no downloadable video segments.');
+      }
+      const segBlobs = new Array<Blob>(segUrls.length);
+      let completedSegs = 0;
+      let totalSegBytes = 0;
+      const startPct = isFanDubTrackWanted ? 20 : 8;
+      const spanPct = 95 - startPct;
+      let nextIdx = 0;
+      const fetchSeg = async (idx: number) => {
+        const segUrl = segUrls[idx];
+        const candidates = [
+          segUrl,
+          `/api/okru-proxy?mode=download&url=${encodeURIComponent(segUrl)}`,
+        ];
+        let lastErr: unknown;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          for (const c of candidates) {
+            if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+            try {
+              const r = await fetch(c, { signal: controller.signal });
+              if (!r.ok && r.status !== 206) throw new Error(`Seg ${idx} HTTP ${r.status}`);
+              const b = await r.blob();
+              if (!b || b.size === 0) throw new Error(`Seg ${idx} empty`);
+              segBlobs[idx] = b;
+              completedSegs += 1;
+              totalSegBytes += b.size;
+              const pct = Math.min(95, startPct + Math.round((completedSegs / segUrls.length) * spanPct));
+              pushState({
+                pct,
+                loadedBytes: savedAudioBytes + totalSegBytes,
+                totalBytes: savedAudioBytes + Math.round((totalSegBytes / Math.max(1, completedSegs)) * segUrls.length),
+                status: 'downloading',
+                statusLabel: `Downloading video (${completedSegs}/${segUrls.length})...`,
+              });
+              return;
+            } catch (e) {
+              if (controller.signal.aborted) throw e;
+              lastErr = e;
+            }
+          }
+          await new Promise((r) => window.setTimeout(r, 350 * (attempt + 1)));
+        }
+        throw lastErr instanceof Error ? lastErr : new Error(`Segment ${idx} failed`);
+      };
+      const workerCount = Math.min(3, segUrls.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (true) {
+            if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+            const myIdx = nextIdx;
+            nextIdx += 1;
+            if (myIdx >= segUrls.length) break;
+            await fetchSeg(myIdx);
+          }
+        })
+      );
+      const merged = new Blob(segBlobs, { type: 'video/mp2t' });
+      return { blob: merged, sizeBytes: merged.size };
+    };
 
     const fetchWithFallback = async (urlToFetch: string, init?: RequestInit): Promise<Response> => {
       const candidateUrls = [
@@ -4199,33 +4406,96 @@ async function executeOfflineEpisodeDownload(
       }
     }
 
-    if (parallelSucceeded) {
+    if (hlsMode) {
+      const hlsRes = await downloadHlsToOfflineBlob(targetVideoUrl);
+      mergedBlob = hlsRes.blob;
+      finalSizeBytes = hlsRes.sizeBytes;
+    } else if (parallelSucceeded) {
       finalSizeBytes = totalReceived;
       mergedBlob = new Blob(parallelBlobs, { type: detectedContentType });
     } else {
-      const videoResp = await fetchWithFallback(bestVideoEndpoint);
-      const contentLength = Number(videoResp.headers.get('content-length') || totalBytesKnown || 0);
-      const contentType = videoResp.headers.get('content-type') || detectedContentType || 'video/mp4';
+      // Progressive download with automatic Range-header resume + 3x exponential-backoff retries
+      const resumeChunks: Blob[] = [];
+      let receivedSoFar = 0;
+      let knownTotal = totalBytesKnown;
+      let contentType = detectedContentType || 'video/mp4';
+      let lastErr: unknown = new Error('Download failed');
+      let completed = false;
 
-      if (videoResp.body && typeof videoResp.body.getReader === 'function') {
-        const reader = videoResp.body.getReader();
-        const chunks: Uint8Array[] = [];
-        while (true) {
-          if (controller.signal.aborted) throw new Error('Download paused/cancelled');
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value && value.byteLength > 0) {
-            chunks.push(value);
-            recordProgressSample(value.byteLength, contentLength);
+      for (let retry = 0; retry < 3 && !completed; retry += 1) {
+        if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+        try {
+          const headers: Record<string, string> = {};
+          if (receivedSoFar > 0) headers.Range = `bytes=${receivedSoFar}-`;
+          const videoResp = await fetchWithFallback(bestVideoEndpoint, { headers });
+          contentType = videoResp.headers.get('content-type') || contentType;
+          const cr = videoResp.headers.get('content-range') || '';
+          const crMatch = cr.match(/\/(\d+)$/);
+          if (crMatch?.[1]) {
+            knownTotal = Number(crMatch[1]) || knownTotal;
+          } else if (receivedSoFar === 0) {
+            knownTotal = Number(videoResp.headers.get('content-length') || knownTotal || 0);
+          }
+
+          if (receivedSoFar > 0 && videoResp.status === 200) {
+            // Server ignored Range header; restart buffer cleanly
+            resumeChunks.length = 0;
+            receivedSoFar = 0;
+            totalReceived = 0;
+          }
+
+          if (videoResp.body && typeof videoResp.body.getReader === 'function') {
+            const reader = videoResp.body.getReader();
+            const partArrays: Uint8Array[] = [];
+            try {
+              while (true) {
+                if (controller.signal.aborted) throw new Error('Download paused/cancelled');
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value && value.byteLength > 0) {
+                  partArrays.push(value);
+                  receivedSoFar += value.byteLength;
+                  recordProgressSample(value.byteLength, knownTotal);
+                }
+              }
+              if (partArrays.length > 0) {
+                resumeChunks.push(new Blob(partArrays as BlobPart[], { type: contentType }));
+                partArrays.length = 0;
+              }
+              completed = true;
+            } catch (readErr) {
+              if (partArrays.length > 0) {
+                resumeChunks.push(new Blob(partArrays as BlobPart[], { type: contentType }));
+                partArrays.length = 0;
+              }
+              throw readErr;
+            }
+          } else {
+            const b = await videoResp.blob();
+            resumeChunks.push(b);
+            receivedSoFar += b.size;
+            recordProgressSample(b.size, Math.max(knownTotal, receivedSoFar), true);
+            completed = true;
+          }
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          lastErr = err;
+          if (retry < 2) {
+            pushState({
+              statusLabel: `Reconnecting video (${retry + 2}/3)...`,
+              loadedBytes: savedAudioBytes + receivedSoFar,
+              totalBytes: savedAudioBytes + knownTotal,
+            });
+            await new Promise((r) => window.setTimeout(r, 700 * Math.pow(2, retry)));
           }
         }
-        finalSizeBytes = totalReceived;
-        mergedBlob = new Blob(chunks as BlobPart[], { type: contentType });
-      } else {
-        mergedBlob = await videoResp.blob();
-        finalSizeBytes = mergedBlob.size;
-        recordProgressSample(finalSizeBytes, Math.max(contentLength, finalSizeBytes), true);
       }
+
+      if (!completed && resumeChunks.length === 0) {
+        throw lastErr instanceof Error ? lastErr : new Error('Failed to download video stream');
+      }
+      mergedBlob = new Blob(resumeChunks, { type: contentType });
+      finalSizeBytes = mergedBlob.size;
     }
 
     const contentLength = Math.max(totalBytesKnown, finalSizeBytes);
@@ -4233,15 +4503,18 @@ async function executeOfflineEpisodeDownload(
     // Reject broken .m3u8 text, HTML error pages, or tiny (< 1 MB) payloads
     const blobMime = (mergedBlob.type || detectedContentType || '').toLowerCase();
     const isBadMime =
-      blobMime.includes('text/plain') ||
-      blobMime.includes('text/html') ||
-      blobMime.includes('mpegurl') ||
-      blobMime.includes('application/json');
+      !hlsMode &&
+      (blobMime.includes('text/plain') ||
+        blobMime.includes('text/html') ||
+        blobMime.includes('mpegurl') ||
+        blobMime.includes('application/json'));
     let startsLikeM3u8 = false;
-    try {
-      const headText = await mergedBlob.slice(0, 16).text();
-      startsLikeM3u8 = headText.trimStart().startsWith('#EXTM3U');
-    } catch {}
+    if (!hlsMode) {
+      try {
+        const headText = await mergedBlob.slice(0, 16).text();
+        startsLikeM3u8 = headText.trimStart().startsWith('#EXTM3U');
+      } catch {}
+    }
 
     if (isBadMime || startsLikeM3u8 || mergedBlob.size < 1024 * 1024) {
       activeOfflineTransfers.delete(key);
@@ -4256,13 +4529,14 @@ async function executeOfflineEpisodeDownload(
     }
 
     pushState({
-      pct: rawAudioUrl ? 85 : 95,
-      loadedBytes: finalSizeBytes,
-      totalBytes: Math.max(contentLength, finalSizeBytes),
-      statusLabel: rawAudioUrl ? 'Saving Hindi Fan-Dub Audio...' : 'Finalizing video...',
+      pct: 96,
+      loadedBytes: savedAudioBytes + finalSizeBytes,
+      totalBytes: savedAudioBytes + Math.max(contentLength, finalSizeBytes),
+      statusLabel: 'Finalizing video...',
     });
-    // Store single copy in IndexedDB ONLY (no duplicate CacheStorage write that doubles memory & stalls mobile at 90%+)
+    // Store single copy in IndexedDB ONLY
     await saveBlobToOfflineIdb(cacheSafeVideoUrl, mergedBlob);
+    finalSizeBytes += savedAudioBytes;
 
     const fetchOptionalWithTimeout = async (url: string, timeoutMs = 30000): Promise<Blob | null> => {
       const ac = new AbortController();
@@ -4283,100 +4557,7 @@ async function executeOfflineEpisodeDownload(
       }
     };
 
-    const fetchFullFanDubAudio = async (audioEndpoint: string): Promise<Blob | null> => {
-      const audioAc = new AbortController();
-      const onMainAbort = () => {
-        try {
-          audioAc.abort();
-        } catch {}
-      };
-      controller.signal.addEventListener('abort', onMainAbort, { once: true });
-      const tenMinTimer = window.setTimeout(() => {
-        try {
-          audioAc.abort();
-        } catch {}
-      }, 10 * 60 * 1000);
-      try {
-        const resp = await fetch(audioEndpoint, { signal: audioAc.signal });
-        if (!resp.ok) return null;
-        const aType = (resp.headers.get('content-type') || '').toLowerCase();
-        if (aType.includes('text/html') || aType.includes('mpegurl')) return null;
-        const aTotal = Number(resp.headers.get('content-length') || 0);
-        if (resp.body && typeof resp.body.getReader === 'function') {
-          const reader = resp.body.getReader();
-          const aChunks: Uint8Array[] = [];
-          let aGot = 0;
-          let lastAudPush = Date.now();
-          while (true) {
-            if (controller.signal.aborted) throw new Error('Download paused/cancelled');
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength > 0) {
-              aChunks.push(value);
-              aGot += value.byteLength;
-              const now = Date.now();
-              if (now - lastAudPush >= 180) {
-                lastAudPush = now;
-                const audPct =
-                  aTotal > 0
-                    ? Math.min(98, 85 + Math.round((aGot / aTotal) * 13))
-                    : Math.min(97, 86 + Math.round(aGot / (1024 * 1024)));
-                pushState({
-                  pct: audPct,
-                  loadedBytes: finalSizeBytes + aGot,
-                  totalBytes: Math.max(contentLength + aTotal, finalSizeBytes + aGot),
-                  status: 'downloading',
-                  statusLabel: 'Saving Hindi Fan-Dub Audio...',
-                });
-              }
-            }
-          }
-          const b = new Blob(aChunks as BlobPart[], { type: aType || 'audio/mp4' });
-          return b.size > 0 ? b : null;
-        }
-        const b = await resp.blob();
-        return b && b.size > 0 ? b : null;
-      } catch {
-        if (controller.signal.aborted) throw new Error('Download paused/cancelled');
-        return null;
-      } finally {
-        window.clearTimeout(tenMinTimer);
-        controller.signal.removeEventListener('abort', onMainAbort);
-      }
-    };
-
-    let cachedAudioUrl: string | undefined;
-    if (rawAudioUrl && /^https?:\/\//i.test(rawAudioUrl)) {
-      pushState({
-        pct: 85,
-        loadedBytes: finalSizeBytes,
-        totalBytes: Math.max(contentLength, finalSizeBytes),
-        statusLabel: 'Saving Hindi Fan-Dub Audio...',
-      });
-      try {
-        const audioRes = await resolveExternalAudioStream(rawAudioUrl);
-        if (audioRes.ok && audioRes.src) {
-          let audBlob = await fetchFullFanDubAudio(audioRes.src);
-          if (!audBlob) {
-            const proxiedAudioUrl = audioRes.src.includes('/api/okru-proxy')
-              ? audioRes.src
-              : `/api/okru-proxy?mode=download&url=${encodeURIComponent(audioRes.src)}`;
-            if (proxiedAudioUrl !== audioRes.src) {
-              audBlob = await fetchFullFanDubAudio(proxiedAudioUrl);
-            }
-          }
-          if (audBlob && audBlob.size > 0) {
-            const offlineAudioIdbKey = `offline_audio::${key}`;
-            finalSizeBytes += audBlob.size;
-            cachedAudioUrl = offlineAudioIdbKey;
-            await saveBlobToOfflineIdb(offlineAudioIdbKey, audBlob);
-          }
-        }
-      } catch (err) {
-        if (controller.signal.aborted) throw err;
-        // optional audio cache failure is non-fatal
-      }
-    }
+    // Fan-Dub audio was already downloaded & verified before the video step (guaranteed sync!)
 
     pushState({
       pct: 98,

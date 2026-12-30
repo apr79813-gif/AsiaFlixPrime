@@ -85,6 +85,18 @@ import {
   saveCoAdminsToSupabase,
   getLocalCoAdmins,
   resetAllUserDeviceSlots,
+  isAdminRealModeEnabled,
+  setAdminRealModeEnabled,
+  markCurrentDeviceAsOwnerExcluded,
+  excludeDeviceIdFromAnalytics,
+  fetchAllRealAnalyticsSummary,
+  RealAnalyticsDashboardSummary,
+  fetchInstalledUsersWithActivitySummary,
+  InstalledUserActivitySummary,
+  fetchCompleteUserActivityReport,
+  fetchAllPolicyViolationsReport,
+  setUserSuspensionStatus,
+  logPolicyViolationEvent,
 } from '../services/supabaseService';
 import { OWNER_ADMIN_EMAIL } from '../lib/supabase';
 import {
@@ -474,7 +486,17 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [selectedDirectoryUser, setSelectedDirectoryUser] = useState<AppUserDirectoryRow | null>(null);
   const [selectedUserActivityLogs, setSelectedUserActivityLogs] = useState<UserActivityLogRow[]>([]);
   const [isLoadingUserActivity, setIsLoadingUserActivity] = useState(false);
-  const [activityFilter, setActivityFilter] = useState<'all' | 'watched' | 'watchlist' | 'opens'>('all');
+  const [activityFilter, setActivityFilter] = useState<
+    'all' | 'violations' | 'watched' | 'downloads' | 'searches' | 'comments' | 'opens'
+  >('all');
+  const [adminRealModeOn, setAdminRealModeOn] = useState<boolean>(() => isAdminRealModeEnabled());
+  const [usersSubTab, setUsersSubTab] = useState<'directory' | 'violations'>('directory');
+  const [usersFilterChip, setUsersFilterChip] = useState<'all' | 'installed' | 'today' | 'flagged' | 'blocked'>('all');
+  const [violationTypeFilter, setViolationTypeFilter] = useState<string>('all');
+  const [realAnalyticsSummary, setRealAnalyticsSummary] = useState<RealAnalyticsDashboardSummary | null>(null);
+  const [installedSummaryList, setInstalledSummaryList] = useState<InstalledUserActivitySummary[]>([]);
+  const [violationsFeed, setViolationsFeed] = useState<UserActivityLogRow[]>([]);
+  const [installSearchQuery, setInstallSearchQuery] = useState<string>('');
 
   // Owner-only Co-Admin Team Manager state
   const [coAdminsList, setCoAdminsList] = useState<CoAdminAccount[]>(() => getLocalCoAdmins());
@@ -587,9 +609,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setIsLoadingAppUsers(true);
     setAppUsersError(null);
     try {
-      const res = await fetchAllAppUsersFromSupabase();
+      const [res, realSum, instSummary, viols] = await Promise.all([
+        fetchAllAppUsersFromSupabase(),
+        fetchAllRealAnalyticsSummary(),
+        fetchInstalledUsersWithActivitySummary(),
+        fetchAllPolicyViolationsReport(),
+      ]);
       const cloudRows = [...res.users];
-      // Also merge any local-only profiles not yet synced to app_users
       try {
         const raw = localStorage.getItem('asiaflix_registered_users');
         const parsed = raw ? JSON.parse(raw) : [];
@@ -619,12 +645,13 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             });
           }
         }
-      } catch {
-        // ignore localStorage read issues
-      }
+      } catch {}
       setAppUsersList(cloudRows);
       setAppUsersSource(res.source);
       if (res.cloudError) setAppUsersError(res.cloudError);
+      setRealAnalyticsSummary(realSum);
+      setInstalledSummaryList(instSummary);
+      setViolationsFeed(viols);
     } finally {
       setIsLoadingAppUsers(false);
     }
@@ -635,7 +662,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setActivityFilter('all');
     setIsLoadingUserActivity(true);
     try {
-      const res = await fetchUserActivityHistoryFromSupabase(
+      const res = await fetchCompleteUserActivityReport(
         userRow.user_id,
         userRow.device_install_id
       );
@@ -644,6 +671,12 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       setIsLoadingUserActivity(false);
     }
   };
+
+  useEffect(() => {
+    const syncMode = () => setAdminRealModeOn(isAdminRealModeEnabled());
+    window.addEventListener('asiaflix-admin-real-mode-changed', syncMode);
+    return () => window.removeEventListener('asiaflix-admin-real-mode-changed', syncMode);
+  }, []);
 
   useEffect(() => {
     if (isOpen && activeTab === 'users') {
@@ -2252,6 +2285,15 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       localStorage.setItem('asiaflix_failed_attempts', String(nextFailed));
     } catch {}
 
+    if (nextFailed >= 2) {
+      void logPolicyViolationEvent({
+        violationType: 'violation_admin_probe',
+        severity: 'high',
+        title: 'Admin Studio Unauthorized Attempt',
+        details: `Failed Admin Studio login attempt #${nextFailed}${emailInput ? ` (email: ${emailInput.trim().toLowerCase().slice(0, 80)})` : ' (PIN mode)'}`,
+      });
+    }
+
     if (nextFailed >= 5) {
       const lockTime = Date.now() + 60000; // 60s lockdown
       setLockoutUntil(lockTime);
@@ -2312,6 +2354,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       setIsAuthenticated(true);
       savePersistedAdminSession('owner', null, 'admin');
       setAuthError(null);
+      void markCurrentDeviceAsOwnerExcluded();
       onAuthSuccess?.();
     } else {
       recordFailedAttempt();
@@ -2347,6 +2390,9 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     setSessionAdminRole(nextRole);
     setSessionCoAdmin(nextCoAdmin);
     savePersistedAdminSession(nextRole, nextCoAdmin || null, 'admin');
+    if (nextRole === 'owner') {
+      void markCurrentDeviceAsOwnerExcluded();
+    }
     setAuthError(null);
     onAuthSuccess?.(nextRole, nextCoAdmin);
   };
@@ -3225,11 +3271,11 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   return (
     <div
       data-afp-no-click-ad="true"
-      className="fixed inset-0 z-[10020] flex items-center justify-center p-2 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-[10020] flex items-center justify-center p-2 sm:p-5 bg-black/80 max-md:bg-[#07080f] backdrop-blur-md animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl bg-[#0b0d17]/90 backdrop-blur-2xl border border-white/15 shadow-2xl relative flex flex-col overflow-x-hidden rounded-2xl p-3 sm:p-6 max-h-[94vh]"
+        className="w-full max-w-4xl bg-[#0b0d17]/90 max-md:bg-[#07080f] backdrop-blur-2xl border border-white/15 shadow-2xl relative flex flex-col overflow-x-hidden rounded-2xl p-3 sm:p-6 max-h-[94vh]"
       >
         <button
           onClick={onClose}
@@ -3384,7 +3430,30 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                {isOwnerRole && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !adminRealModeOn;
+                      setAdminRealModeOn(next);
+                      setAdminRealModeEnabled(next);
+                      setSuccessMessage(
+                        next
+                          ? '🟢 Real Data Mode ON (Admin Only — real stats & comments shown)'
+                          : '👁️ Public Audience Mode ON (standard viewer display)'
+                      );
+                      window.setTimeout(() => setSuccessMessage(null), 2600);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] font-black cursor-pointer whitespace-nowrap transition-all ${
+                      adminRealModeOn
+                        ? 'bg-emerald-500/20 border-emerald-400/55 text-emerald-200'
+                        : 'bg-white/[0.08] border-white/15 text-zinc-200 hover:bg-white/[0.14]'
+                    }`}
+                  >
+                    {adminRealModeOn ? '🟢 Real Data (Admin Only)' : '👁️ View: Public (Audience)'}
+                  </button>
+                )}
                 {onOpenPhonePreview && (
                   <button
                     type="button"
@@ -3530,7 +3599,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     key={row.id}
                     type="button"
                     onClick={() => setActiveTab(row.id)}
-                    className="w-full p-3.5 rounded-2xl bg-white/[0.06] backdrop-blur-xl hover:bg-white/[0.11] border border-white/10 hover:border-[#ff1e56]/50 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+                    className="w-full p-3.5 rounded-2xl bg-white/[0.06] max-md:bg-[#111422] backdrop-blur-xl hover:bg-white/[0.11] border border-white/10 hover:border-[#ff1e56]/50 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <span className="w-10 h-10 rounded-xl bg-black/50 border border-white/10 flex items-center justify-center text-lg shrink-0">
@@ -3652,7 +3721,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             {/* TAB: APP INSTALL CONTROLLER */}
             {activeTab === 'install_controller' && (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-3">
+                <div className="p-4 rounded-2xl bg-white/[0.06] max-md:bg-[#111422] backdrop-blur-xl border border-white/12 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <h4 className="text-sm font-black text-white flex items-center gap-2">
@@ -3884,7 +3953,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 </div>
 
                 {/* App Install Analytics Card */}
-                <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-4">
+                <div className="p-4 rounded-2xl bg-white/[0.06] max-md:bg-[#111422] backdrop-blur-xl border border-white/12 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h4 className="text-sm font-black text-white flex items-center gap-2 flex-wrap">
@@ -4047,63 +4116,122 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     );
                   })()}
 
-                  {/* Recent Installs List */}
-                  <div className="rounded-xl bg-[#0B0D14] border border-white/10 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                  {/* Recent Installs List (Owner Excluded, Real Device Models & User Identity) */}
+                  <div className="rounded-xl bg-[#0B0D14] border border-white/10 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h5 className="text-[11px] font-black uppercase tracking-wider text-zinc-300">
-                        Recent Device Installs (Latest {installAnalytics?.recentInstalls?.length ?? 0})
+                        Real Device Installs (Owner Excluded • Latest {installAnalytics?.recentInstalls?.length ?? 0})
                       </h5>
-                      <span className="text-[10px] text-zinc-500 font-mono">
-                        Unique Device Hash
-                      </span>
+                      <input
+                        type="text"
+                        value={installSearchQuery}
+                        onChange={(e) => setInstallSearchQuery(e.target.value)}
+                        placeholder="Search device, user, email..."
+                        className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/12 text-[11px] text-white outline-none focus:border-emerald-400"
+                      />
                     </div>
-                    {!installAnalytics || installAnalytics.recentInstalls.length === 0 ? (
-                      <p className="text-xs text-zinc-500 py-2 text-center">
-                        No install events logged yet.
-                      </p>
-                    ) : (
-                      <div className="max-h-52 overflow-y-auto divide-y divide-white/5 pr-1">
-                        {installAnalytics.recentInstalls.map((item) => {
-                          const parsedDt = new Date(item.installedAt);
-                          const dateStr = Number.isNaN(parsedDt.getTime())
-                            ? item.installedAt
-                            : parsedDt.toLocaleString(undefined, {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              });
-                          const platformIcon =
-                            item.platform === 'Android'
-                              ? '🤖'
-                              : item.platform === 'iOS'
-                                ? '🍎'
-                                : '💻';
-                          return (
-                            <div
-                              key={item.deviceInstallId}
-                              className="py-2 flex items-center justify-between gap-2 flex-wrap text-[11px]"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span>{platformIcon}</span>
-                                <span className="font-bold text-white shrink-0">{item.platform}</span>
-                                {item.sourceTag && (
-                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-black uppercase text-zinc-300 shrink-0">
-                                    {item.sourceTag}
+                    {(() => {
+                      const q = installSearchQuery.trim().toLowerCase();
+                      const filteredInstalls = (installAnalytics?.recentInstalls || []).filter((item) => {
+                        if (!q) return true;
+                        return (
+                          (item.deviceName || '').toLowerCase().includes(q) ||
+                          (item.userName || '').toLowerCase().includes(q) ||
+                          (item.username || '').toLowerCase().includes(q) ||
+                          (item.email || '').toLowerCase().includes(q) ||
+                          (item.platform || '').toLowerCase().includes(q) ||
+                          (item.shortHash || '').toLowerCase().includes(q)
+                        );
+                      });
+                      if (filteredInstalls.length === 0) {
+                        return (
+                          <p className="text-xs text-zinc-500 py-2 text-center">
+                            No matching real install events recorded yet.
+                          </p>
+                        );
+                      }
+                      return (
+                        <div className="max-h-64 overflow-y-auto divide-y divide-white/5 pr-1">
+                          {filteredInstalls.map((item) => {
+                            const parsedDt = new Date(item.installedAt);
+                            const dateStr = Number.isNaN(parsedDt.getTime())
+                              ? item.installedAt
+                              : parsedDt.toLocaleString(undefined, {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                });
+                            const lastActiveStr = item.lastActiveAt
+                              ? new Date(item.lastActiveAt).toLocaleDateString(undefined, {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })
+                              : '';
+                            const platformIcon =
+                              item.platform === 'Android'
+                                ? '🤖'
+                                : item.platform === 'iOS'
+                                  ? '🍎'
+                                  : '💻';
+                            return (
+                              <div
+                                key={item.deviceInstallId}
+                                className="py-2.5 flex items-center justify-between gap-2 flex-wrap text-[11px]"
+                              >
+                                <div className="flex items-start gap-2 min-w-0 flex-1">
+                                  <span className="mt-0.5">{platformIcon}</span>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-bold text-white truncate">
+                                        {item.deviceName || item.platform}
+                                      </span>
+                                      {item.sourceTag && (
+                                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-black uppercase text-zinc-300 shrink-0">
+                                          {item.sourceTag}
+                                        </span>
+                                      )}
+                                      {item.visitCount && item.visitCount > 1 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-[9px] font-bold text-sky-300">
+                                          {item.visitCount} visits
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[10px] text-zinc-400 truncate">
+                                      {item.userName || item.username || 'Guest Viewer'}
+                                      {item.email ? ` • ${item.email}` : ''}
+                                      {lastActiveStr ? ` • Active ${lastActiveStr}` : ''}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                                  <span className="text-zinc-400 whitespace-nowrap">{dateStr}</span>
+                                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-emerald-300 whitespace-nowrap">
+                                    #{item.shortHash}
                                   </span>
-                                )}
+                                  {isOwnerRole && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const ok = await excludeDeviceIdFromAnalytics(item.deviceInstallId);
+                                        if (ok) {
+                                          setSuccessMessage('🚫 Device excluded from real analytics.');
+                                          window.setTimeout(() => setSuccessMessage(null), 2400);
+                                          void loadInstallAnalytics();
+                                        }
+                                      }}
+                                      className="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/35 text-[9.5px] font-bold text-rose-200 cursor-pointer whitespace-nowrap"
+                                    >
+                                      🚫 Exclude
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                              <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto">
-                                <span className="text-zinc-400 whitespace-nowrap">{dateStr}</span>
-                                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-emerald-300 whitespace-nowrap">
-                                  #{item.shortHash}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -4112,7 +4240,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
             {/* TAB: APP MASTER PIN LOCK SHIELD */}
             {activeTab === 'app_lock' && (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-4">
+                <div className="p-4 rounded-2xl bg-white/[0.06] max-md:bg-[#111422] backdrop-blur-xl border border-white/12 space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <h4 className="text-sm font-black text-white flex items-center gap-2">
@@ -4222,29 +4350,89 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
               </div>
             )}
 
-            {/* TAB: CLOUD ALL-USERS DIRECTORY & CLICK-TO-INSPECT ACTIVITY HISTORY */}
+            {/* TAB: REAL ANALYTICS, INSTALLED USERS DIRECTORY & SECURITY VIOLATIONS */}
             {activeTab === 'users' && (() => {
               const todayStr = new Date().toDateString();
-              const installedUsersCount = appUsersList.filter((u) => u.is_installed).length;
-              const activeTodayCount = appUsersList.filter(
-                (u) => u.last_active_at && new Date(u.last_active_at).toDateString() === todayStr
+              const summaryByDev = new Map(installedSummaryList.map((s) => [s.deviceInstallId, s]));
+              const summaryByEmail = new Map(
+                installedSummaryList.filter((s) => s.email).map((s) => [s.email.toLowerCase(), s])
+              );
+              const lookupSummary = (u: AppUserDirectoryRow) =>
+                summaryByDev.get(u.device_install_id) ||
+                summaryByDev.get(u.user_id) ||
+                (u.email ? summaryByEmail.get(u.email.toLowerCase()) : undefined);
+
+              const mergedUsersForDir: AppUserDirectoryRow[] = (() => {
+                const seen = new Set<string>();
+                const list: AppUserDirectoryRow[] = [];
+                for (const u of appUsersList) {
+                  const k = (u.device_install_id || u.user_id || '').trim();
+                  if (k) seen.add(k);
+                  list.push(u);
+                }
+                for (const s of installedSummaryList) {
+                  if (seen.has(s.deviceInstallId) || seen.has(s.userId)) continue;
+                  seen.add(s.deviceInstallId);
+                  list.push({
+                    user_id: s.userId,
+                    device_install_id: s.deviceInstallId,
+                    email: s.email,
+                    username: s.username,
+                    first_name: s.name,
+                    last_name: '',
+                    name: s.name,
+                    dob: '',
+                    avatar: '',
+                    platform: s.platform,
+                    is_installed: true,
+                    total_watch_minutes: s.totalWatchMinutes,
+                    last_active_at: s.lastActiveAt,
+                  });
+                }
+                return list;
+              })();
+
+              const installedUsersCount = installedSummaryList.length || appUsersList.filter((u) => u.is_installed).length;
+              const activeTodayCount = installedSummaryList.filter(
+                (u) => u.lastActiveAt && new Date(u.lastActiveAt).toDateString() === todayStr
               ).length;
-              const filteredDirectoryUsers = appUsersList.filter((u) => {
+              const flaggedUsersCount = installedSummaryList.filter((u) => u.riskStatus === 'flagged' || u.violationCount > 0).length;
+              const cleanUsersCount = Math.max(0, installedSummaryList.length - flaggedUsersCount);
+
+              const filteredDirectoryUsers = mergedUsersForDir.filter((u) => {
+                const meta = lookupSummary(u);
+                if (usersFilterChip === 'installed' && !u.is_installed && !meta) return false;
+                if (usersFilterChip === 'today') {
+                  const dt = meta?.lastActiveAt || u.last_active_at;
+                  if (!dt || new Date(dt).toDateString() !== todayStr) return false;
+                }
+                if (usersFilterChip === 'flagged' && (!meta || (meta.riskStatus !== 'flagged' && meta.violationCount === 0))) return false;
+                if (usersFilterChip === 'blocked' && !meta?.isSuspended) return false;
+
                 const q = usersSearchQuery.trim().toLowerCase();
                 if (!q) return true;
                 return (
                   (u.name || '').toLowerCase().includes(q) ||
                   (u.username || '').toLowerCase().includes(q) ||
                   (u.email || '').toLowerCase().includes(q) ||
+                  (meta?.deviceName || '').toLowerCase().includes(q) ||
                   (u.device_install_id || '').toLowerCase().includes(q) ||
                   (u.user_id || '').toLowerCase().includes(q)
                 );
               });
 
+              const filteredViolations = violationsFeed.filter((v) => {
+                if (violationTypeFilter === 'all') return true;
+                return v.activity_type === violationTypeFilter;
+              });
+
               const filteredActivityLogs = selectedUserActivityLogs.filter((log) => {
                 if (activityFilter === 'all') return true;
+                if (activityFilter === 'violations') return log.activity_type.startsWith('violation_');
                 if (activityFilter === 'watched') return log.activity_type === 'watch_start';
-                if (activityFilter === 'watchlist') return log.activity_type === 'watchlist_add';
+                if (activityFilter === 'downloads') return log.activity_type === 'download_click';
+                if (activityFilter === 'searches') return log.activity_type === 'search';
+                if (activityFilter === 'comments') return log.activity_type === 'comment_post';
                 if (activityFilter === 'opens') {
                   return (
                     log.activity_type === 'app_open' ||
@@ -4255,39 +4443,271 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 return true;
               });
 
+              const exportFullCsvReport = () => {
+                const headers = ['User', 'Username', 'Email', 'Device Model', 'Platform', 'Source', 'Visits', 'Watch Min', 'Violations', 'Status', 'Last Active'];
+                const esc = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+                const rows = installedSummaryList.map((s) =>
+                  [
+                    s.name,
+                    s.username,
+                    s.email,
+                    s.deviceName,
+                    s.platform,
+                    s.source,
+                    s.visitCount,
+                    s.totalWatchMinutes,
+                    s.violationCount,
+                    s.isSuspended ? 'BLOCKED' : s.riskStatus.toUpperCase(),
+                    s.lastActiveAt,
+                  ]
+                    .map(esc)
+                    .join(',')
+                );
+                const csv = [headers.map(esc).join(','), ...rows].join('\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `asiaflix_real_users_report_${new Date().toISOString().slice(0, 10)}.csv`;
+                a.click();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+              };
+
+              const selectedMeta = selectedDirectoryUser ? lookupSummary(selectedDirectoryUser) : undefined;
+              const globalStats = realAnalyticsSummary?.global;
+
               return (
                 <div className="space-y-4">
-                  {/* Top Summary Metrics */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
-                      <p className="text-[10px] font-bold text-zinc-400 uppercase">Total Users</p>
-                      <p className="text-lg font-black text-white mt-0.5">{appUsersList.length}</p>
+                  {/* Top Live Real Analytics Strip (Owner Excluded) */}
+                  <div className="p-4 rounded-2xl bg-white/[0.05] max-md:bg-[#111422] border border-emerald-400/25 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-black text-white flex items-center gap-2">
+                          <span>🟢 Real Live Analytics (Owner Excluded)</span>
+                        </h4>
+                        <p className="text-[11px] text-zinc-400">
+                          Zero-SQL cloud tracking • Real devices, visits, views, downloads &amp; security alerts
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={exportFullCsvReport}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs font-black text-emerald-200 cursor-pointer"
+                        >
+                          📥 Export CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void refreshAppUsersDirectory()}
+                          disabled={isLoadingAppUsers}
+                          className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isLoadingAppUsers ? 'animate-spin' : ''}`} />
+                          <span>Refresh Live</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
-                      <p className="text-[10px] font-bold text-zinc-400 uppercase">Installed App Users</p>
-                      <p className="text-lg font-black text-emerald-300 mt-0.5">{installedUsersCount}</p>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+                      <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/10">
+                        <p className="text-[9.5px] font-bold text-zinc-400 uppercase">App Visits (Today)</p>
+                        <p className="text-base font-black text-sky-300 tabular-nums">{globalStats?.todayVisits ?? 0}</p>
+                        <p className="text-[9.5px] text-zinc-500 tabular-nums">All: {globalStats?.totalVisits ?? 0}</p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/10">
+                        <p className="text-[9.5px] font-bold text-zinc-400 uppercase">Unique Devices</p>
+                        <p className="text-base font-black text-white tabular-nums">{globalStats?.uniqueVisitorDeviceIds?.length ?? 0}</p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/10">
+                        <p className="text-[9.5px] font-bold text-zinc-400 uppercase">📲 Installed</p>
+                        <p className="text-base font-black text-emerald-300 tabular-nums">{installedUsersCount}</p>
+                        <p className="text-[9.5px] text-zinc-500 tabular-nums">Active Today: {activeTodayCount}</p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/10">
+                        <p className="text-[9.5px] font-bold text-zinc-400 uppercase">✅ Clean Users</p>
+                        <p className="text-base font-black text-emerald-200 tabular-nums">{cleanUsersCount}</p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/10">
+                        <p className="text-[9.5px] font-bold text-zinc-400 uppercase">🚨 Flagged</p>
+                        <p className="text-base font-black text-rose-400 tabular-nums">{flaggedUsersCount}</p>
+                        <p className="text-[9.5px] text-zinc-500 tabular-nums">Alerts: {violationsFeed.length}</p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#0B0D14] border border-white/10">
+                        <p className="text-[9.5px] font-bold text-zinc-400 uppercase">Views / Likes / DL</p>
+                        <p className="text-xs font-black text-amber-300 tabular-nums mt-1">
+                          {globalStats?.totalEpisodeViews ?? 0} / {globalStats?.totalLikes ?? 0} / {globalStats?.totalDownloads ?? 0}
+                        </p>
+                      </div>
                     </div>
-                    <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
-                      <p className="text-[10px] font-bold text-zinc-400 uppercase">Active Today</p>
-                      <p className="text-lg font-black text-amber-300 mt-0.5">{activeTodayCount}</p>
-                    </div>
-                    <div className="p-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10">
-                      <p className="text-[10px] font-bold text-zinc-400 uppercase">Directory Sync</p>
-                      <p className="text-sm font-black text-sky-300 mt-1">
-                        {appUsersSource === 'supabase' ? '☁️ Supabase Live' : '💾 Local Fallback'}
-                      </p>
-                    </div>
+
+                    {realAnalyticsSummary && realAnalyticsSummary.topItems.length > 0 && (
+                      <div className="rounded-xl bg-[#0B0D14] border border-white/10 p-2.5 space-y-1.5">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                          Top Watched &amp; Downloaded Titles (Real Data)
+                        </p>
+                        <div className="max-h-32 overflow-y-auto divide-y divide-white/5 text-[11px]">
+                          {realAnalyticsSummary.topItems.slice(0, 8).map((it) => (
+                            <div key={it.itemId} className="py-1.5 flex items-center justify-between gap-2">
+                              <span className="font-bold text-zinc-100 truncate">{it.title || it.itemId}</span>
+                              <span className="text-[10.5px] text-zinc-400 tabular-nums shrink-0">
+                                👁 {it.views} · 👍 {it.likes} · 📥 {it.downloads} · 💬 {it.comments}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sub-Tab Switcher */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUsersSubTab('directory');
+                        setSelectedDirectoryUser(null);
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer border transition-all ${
+                        usersSubTab === 'directory'
+                          ? 'bg-[#e50914] text-white border-red-400/60'
+                          : 'bg-white/[0.06] text-zinc-300 border-white/12 hover:bg-white/[0.1]'
+                      }`}
+                    >
+                      👥 Installed Users &amp; Activity Directory ({mergedUsersForDir.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUsersSubTab('violations')}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer border transition-all ${
+                        usersSubTab === 'violations'
+                          ? 'bg-rose-600 text-white border-rose-300/60'
+                          : 'bg-white/[0.06] text-zinc-300 border-white/12 hover:bg-white/[0.1]'
+                      }`}
+                    >
+                      🚨 Security &amp; Policy Violations ({violationsFeed.length})
+                    </button>
                   </div>
 
                   {appUsersError && (
                     <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200 font-semibold">
-                      Cloud notice: {appUsersError} (Showing cached entries where available.)
+                      Cloud notice: {appUsersError} (Zero-SQL real stream data still active.)
                     </div>
                   )}
 
-                  {/* Click-to-Inspect User Activity & History Inspector */}
-                  {selectedDirectoryUser ? (
-                    <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-[#ff1e56]/40 space-y-4">
+                  {usersSubTab === 'violations' ? (
+                    <div className="p-4 rounded-2xl bg-white/[0.05] max-md:bg-[#111422] border border-rose-500/30 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-sm font-black text-white">🚨 Security &amp; Policy Violations Feed</h4>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[
+                            { id: 'all', label: 'All' },
+                            { id: 'violation_capture', label: 'Capture' },
+                            { id: 'violation_devtools', label: 'DevTools' },
+                            { id: 'violation_spam', label: 'Spam' },
+                            { id: 'violation_device_limit', label: 'Device Limit' },
+                            { id: 'violation_admin_probe', label: 'Admin Probe' },
+                          ].map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setViolationTypeFilter(f.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer ${
+                                violationTypeFilter === f.id
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {filteredViolations.length === 0 ? (
+                        <p className="text-xs text-zinc-400 py-8 text-center">
+                          No security or policy violations recorded for this filter.
+                        </p>
+                      ) : (
+                        <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                          {filteredViolations.map((v, idx) => (
+                            <div
+                              key={v.id || `${v.created_at}-${idx}`}
+                              className="p-3 rounded-xl bg-black/50 border border-rose-500/25 flex flex-wrap items-start justify-between gap-2.5 text-xs"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                                      v.severity === 'high'
+                                        ? 'bg-rose-600 text-white'
+                                        : 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                                    }`}
+                                  >
+                                    {v.severity || 'MEDIUM'}
+                                  </span>
+                                  <span className="font-black text-white">{v.title}</span>
+                                </div>
+                                <p className="text-[11px] text-zinc-300">{v.details}</p>
+                                <p className="text-[10px] text-zinc-400">
+                                  User: {v.user_name || v.email || 'Guest'} · Device: {v.device_name || v.device_install_id} ·{' '}
+                                  {new Date(v.created_at).toLocaleString()}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setUsersSubTab('directory');
+                                    void handleInspectDirectoryUser({
+                                      user_id: v.user_id || v.device_install_id,
+                                      device_install_id: v.device_install_id,
+                                      email: v.email || '',
+                                      username: '',
+                                      first_name: v.user_name || 'Guest',
+                                      last_name: '',
+                                      name: v.user_name || 'Guest Viewer',
+                                      dob: '',
+                                      avatar: '',
+                                      platform: 'Desktop',
+                                      is_installed: true,
+                                      total_watch_minutes: 0,
+                                      last_active_at: v.created_at,
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white cursor-pointer"
+                                >
+                                  Inspect
+                                </button>
+                                {isOwnerRole && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const ok = await setUserSuspensionStatus(
+                                        v.device_install_id,
+                                        v.email,
+                                        true,
+                                        `Blocked due to policy violation: ${v.title}`
+                                      );
+                                      if (ok) {
+                                        setSuccessMessage('🚫 User/device blocked successfully.');
+                                        window.setTimeout(() => setSuccessMessage(null), 2600);
+                                        void refreshAppUsersDirectory();
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600 border border-rose-400/50 text-[10px] font-black text-rose-100 cursor-pointer"
+                                  >
+                                    Block
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : selectedDirectoryUser ? (
+                    <div className="p-4 rounded-2xl bg-white/[0.06] max-md:bg-[#111422] backdrop-blur-xl border border-[#ff1e56]/40 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                         <button
                           type="button"
@@ -4300,111 +4720,121 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           <ArrowLeft className="w-3.5 h-3.5" />
                           <span>Back to All Users</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleInspectDirectoryUser(selectedDirectoryUser)}
-                          disabled={isLoadingUserActivity}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-zinc-200 cursor-pointer disabled:opacity-50"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${isLoadingUserActivity ? 'animate-spin' : ''}`} />
-                          <span>Refresh Logs</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isOwnerRole && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const nextBlocked = !selectedMeta?.isSuspended;
+                                  const ok = await setUserSuspensionStatus(
+                                    selectedDirectoryUser.device_install_id,
+                                    selectedDirectoryUser.email,
+                                    nextBlocked,
+                                    nextBlocked ? 'Suspended by Admin Audit.' : ''
+                                  );
+                                  if (ok) {
+                                    setSuccessMessage(nextBlocked ? '🚫 User blocked.' : '✅ User unblocked.');
+                                    window.setTimeout(() => setSuccessMessage(null), 2400);
+                                    void refreshAppUsersDirectory();
+                                  }
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer ${
+                                  selectedMeta?.isSuspended
+                                    ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                                    : 'bg-rose-600/30 border border-rose-400/50 text-rose-100 hover:bg-rose-600'
+                                }`}
+                              >
+                                {selectedMeta?.isSuspended ? '✅ Unblock User' : '🚫 Block User'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await excludeDeviceIdFromAnalytics(
+                                    selectedDirectoryUser.device_install_id || selectedDirectoryUser.user_id
+                                  );
+                                  if (ok) {
+                                    setSuccessMessage('🚫 Excluded test device from real stats.');
+                                    window.setTimeout(() => setSuccessMessage(null), 2400);
+                                    setSelectedDirectoryUser(null);
+                                    void refreshAppUsersDirectory();
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-zinc-200 cursor-pointer"
+                              >
+                                🚫 Exclude Device
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleInspectDirectoryUser(selectedDirectoryUser)}
+                            disabled={isLoadingUserActivity}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-zinc-200 cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingUserActivity ? 'animate-spin' : ''}`} />
+                            <span>Refresh</span>
+                          </button>
+                        </div>
                       </div>
 
-                      {/* Full Profile Details Card */}
                       <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10 space-y-3">
                         <div className="flex items-center gap-3">
                           <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-base font-black text-white overflow-hidden shrink-0">
-                            {selectedDirectoryUser.avatar &&
-                            (selectedDirectoryUser.avatar.startsWith('data:image') ||
-                              /^https?:\/\//i.test(selectedDirectoryUser.avatar)) ? (
-                              <img
-                                src={selectedDirectoryUser.avatar}
-                                alt={selectedDirectoryUser.name}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              (selectedDirectoryUser.name?.[0] || 'U').toUpperCase()
-                            )}
+                            {(selectedDirectoryUser.name?.[0] || 'U').toUpperCase()}
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <h5 className="text-sm font-black text-white truncate">
-                                {selectedDirectoryUser.name ||
-                                  `${selectedDirectoryUser.first_name} ${selectedDirectoryUser.last_name}`.trim() ||
-                                  'Guest Viewer'}
+                                {selectedDirectoryUser.name || 'Guest Viewer'}
                               </h5>
-                              {selectedDirectoryUser.is_installed && (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black">
-                                  📲 Installed App
-                                </span>
-                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  selectedMeta?.isSuspended
+                                    ? 'bg-rose-600 text-white'
+                                    : selectedMeta?.riskStatus === 'flagged'
+                                      ? 'bg-rose-500/25 border border-rose-400/50 text-rose-200'
+                                      : 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
+                                }`}
+                              >
+                                {selectedMeta?.isSuspended
+                                  ? '🚫 BLOCKED'
+                                  : selectedMeta?.riskStatus === 'flagged'
+                                    ? `🚨 FLAGGED (${selectedMeta.violationCount})`
+                                    : '✅ CLEAN'}
+                              </span>
                             </div>
                             <p className="text-xs text-zinc-400 truncate">
-                              @{selectedDirectoryUser.username || 'guest'} •{' '}
-                              {selectedDirectoryUser.email || 'Guest Device (Not Signed In)'}
+                              {selectedMeta?.deviceName || selectedDirectoryUser.platform} •{' '}
+                              {selectedDirectoryUser.email || 'Guest Device'}
                             </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
-                          <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
-                            <span className="text-zinc-500 block font-bold">Date of Birth</span>
-                            <span className="text-white font-bold">
-                              {selectedDirectoryUser.dob || 'Not Provided'}
-                            </span>
-                          </div>
-                          <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
-                            <span className="text-zinc-500 block font-bold">Platform</span>
-                            <span className="text-sky-300 font-bold">
-                              {selectedDirectoryUser.platform || 'Desktop'}
-                            </span>
-                          </div>
-                          <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
-                            <span className="text-zinc-500 block font-bold">Total Watch Time</span>
-                            <span className="text-amber-300 font-bold">
-                              {selectedDirectoryUser.total_watch_minutes || 0} min
-                            </span>
-                          </div>
-                          <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5 col-span-2 sm:col-span-2">
-                            <span className="text-zinc-500 block font-bold">Device / User ID</span>
-                            <span className="text-zinc-300 font-mono text-[10px] break-all">
-                              {selectedDirectoryUser.device_install_id || selectedDirectoryUser.user_id}
-                            </span>
-                          </div>
-                          <div className="p-2 rounded-xl bg-white/[0.04] border border-white/5">
-                            <span className="text-zinc-500 block font-bold">Last Active</span>
-                            <span className="text-zinc-200 font-semibold">
-                              {selectedDirectoryUser.last_active_at
-                                ? new Date(selectedDirectoryUser.last_active_at).toLocaleString()
-                                : 'Recently'}
-                            </span>
                           </div>
                         </div>
                       </div>
 
-                      {/* Chronological In-App Activity History */}
                       <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <h6 className="text-xs font-black text-white flex items-center gap-1.5">
                             <Activity className="w-4 h-4 text-[#ff1e56]" />
-                            <span>In-App Watch &amp; Activity History ({filteredActivityLogs.length})</span>
+                            <span>Chronological Activity &amp; Violation Audit ({filteredActivityLogs.length})</span>
                           </h6>
                           <div className="flex flex-wrap items-center gap-1.5">
                             {(
                               [
                                 { id: 'all', label: 'All' },
+                                { id: 'violations', label: '🚨 Violations' },
                                 { id: 'watched', label: 'Watched' },
-                                { id: 'watchlist', label: 'Watchlist' },
-                                { id: 'opens', label: 'App Opens' },
+                                { id: 'downloads', label: 'Downloads' },
+                                { id: 'searches', label: 'Searches' },
+                                { id: 'comments', label: 'Comments' },
+                                { id: 'opens', label: 'Installs & Logins' },
                               ] as const
                             ).map((tab) => (
                               <button
                                 key={tab.id}
                                 type="button"
                                 onClick={() => setActivityFilter(tab.id)}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
                                   activityFilter === tab.id
                                     ? 'bg-[#e50914] text-white shadow'
                                     : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
@@ -4423,196 +4853,159 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                           </div>
                         ) : filteredActivityLogs.length === 0 ? (
                           <p className="text-xs text-zinc-400 py-6 text-center bg-black/30 rounded-xl border border-white/5">
-                            No matching in-app activity recorded for this filter yet.
+                            No matching activity recorded for this filter yet.
                           </p>
                         ) : (
-                          <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                            {filteredActivityLogs.map((log, idx) => {
-                              const typeBadgeMap: Record<
-                                string,
-                                { label: string; cls: string }
-                              > = {
-                                watch_start: {
-                                  label: '🎬 Watched',
-                                  cls: 'bg-[#e50914]/20 text-rose-200 border-[#e50914]/40',
-                                },
-                                watchlist_add: {
-                                  label: '🔖 Watchlist',
-                                  cls: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
-                                },
-                                app_install: {
-                                  label: '📲 Installed',
-                                  cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
-                                },
-                                app_open: {
-                                  label: '🚀 App Open',
-                                  cls: 'bg-sky-500/20 text-sky-200 border-sky-400/40',
-                                },
-                                sign_in: {
-                                  label: '🔐 Sign In',
-                                  cls: 'bg-purple-500/20 text-purple-200 border-purple-400/40',
-                                },
-                                search: {
-                                  label: '🔍 Search',
-                                  cls: 'bg-zinc-500/20 text-zinc-200 border-zinc-400/40',
-                                },
-                              };
-                              const badge = typeBadgeMap[log.activity_type] || {
-                                label: log.activity_type,
-                                cls: 'bg-white/10 text-zinc-200 border-white/20',
-                              };
-                              return (
-                                <div
-                                  key={log.id || `${log.created_at}-${idx}`}
-                                  className="p-2.5 rounded-xl bg-black/40 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs"
-                                >
-                                  <div className="min-w-0 flex-1 space-y-0.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span
-                                        className={`px-2 py-0.5 rounded-md border text-[10px] font-black ${badge.cls}`}
-                                      >
-                                        {badge.label}
+                          <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                            {filteredActivityLogs.map((log, idx) => (
+                              <div
+                                key={log.id || `${log.created_at}-${idx}`}
+                                className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                                  log.activity_type.startsWith('violation_')
+                                    ? 'bg-rose-950/40 border-rose-500/40'
+                                    : 'bg-black/40 border-white/10'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-black text-amber-200">
+                                      {log.activity_type}
+                                    </span>
+                                    <span className="font-bold text-white truncate">{log.title || 'Event'}</span>
+                                    {log.episode_label && (
+                                      <span className="px-1.5 py-0.5 rounded bg-white/10 text-sky-200 text-[10px] font-bold">
+                                        {log.episode_label}
                                       </span>
-                                      <span className="font-bold text-white truncate">
-                                        {log.title || 'In-App Event'}
-                                      </span>
-                                      {log.episode_label && (
-                                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-amber-200 text-[10px] font-bold">
-                                          {log.episode_label}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {log.details && (
-                                      <p className="text-[10.5px] text-zinc-400 truncate">
-                                        {log.details}
-                                      </p>
                                     )}
                                   </div>
-                                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">
-                                    {new Date(log.created_at).toLocaleString()}
-                                  </span>
+                                  {log.details && (
+                                    <p className="text-[10.5px] text-zinc-400 truncate">{log.details}</p>
+                                  )}
                                 </div>
-                              );
-                            })}
+                                <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                                  {new Date(log.created_at).toLocaleString()}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>
                     </div>
                   ) : (
-                    /* All-Users Directory List */
-                    <div className="p-4 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/12 space-y-3">
+                    <div className="p-4 rounded-2xl bg-white/[0.06] max-md:bg-[#111422] backdrop-blur-xl border border-white/12 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="text-sm font-black text-white flex items-center gap-2">
-                          <Users className="w-4 h-4 text-[#ff1e56]" />
-                          <span>Cloud All-Users Directory (Click any user to inspect)</span>
-                        </h4>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            value={usersSearchQuery}
-                            onChange={(e) => setUsersSearchQuery(e.target.value)}
-                            placeholder="Search name, @handle, email, device ID..."
-                            className="px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void refreshAppUsersDirectory()}
-                            disabled={isLoadingAppUsers}
-                            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
-                          >
-                            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingAppUsers ? 'animate-spin' : ''}`} />
-                            <span>Refresh</span>
-                          </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              { id: 'all', label: 'All' },
+                              { id: 'installed', label: 'Installed App' },
+                              { id: 'today', label: 'Active Today' },
+                              { id: 'flagged', label: '🚨 Flagged' },
+                              { id: 'blocked', label: '🚫 Blocked' },
+                            ] as const
+                          ).map((chip) => (
+                            <button
+                              key={chip.id}
+                              type="button"
+                              onClick={() => setUsersFilterChip(chip.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer ${
+                                usersFilterChip === chip.id
+                                  ? 'bg-[#e50914] text-white'
+                                  : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                              }`}
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
                         </div>
+                        <input
+                          type="text"
+                          value={usersSearchQuery}
+                          onChange={(e) => setUsersSearchQuery(e.target.value)}
+                          placeholder="Search name, email, device model..."
+                          className="px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/12 text-xs text-white outline-none focus:border-[#ff1e56]"
+                        />
                       </div>
 
-                      {isLoadingAppUsers && appUsersList.length === 0 ? (
+                      {isLoadingAppUsers && mergedUsersForDir.length === 0 ? (
                         <div className="py-8 flex items-center justify-center gap-2 text-xs text-zinc-400">
                           <Loader2 className="w-4 h-4 animate-spin text-[#ff1e56]" />
-                          <span>Syncing cloud user directory...</span>
+                          <span>Syncing real user directory...</span>
                         </div>
                       ) : filteredDirectoryUsers.length === 0 ? (
                         <p className="text-xs text-zinc-400 py-6 text-center">
-                          No users match your search yet.
+                          No users match this filter yet.
                         </p>
                       ) : (
-                        <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                          {filteredDirectoryUsers.map((u) => (
-                            <div
-                              key={u.user_id}
-                              className="w-full p-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 hover:border-[#ff1e56]/50 flex items-center justify-between gap-2.5 transition-all"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => void handleInspectDirectoryUser(u)}
-                                className="flex-1 text-left flex items-center gap-2.5 min-w-0 cursor-pointer"
+                        <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                          {filteredDirectoryUsers.map((u) => {
+                            const meta = lookupSummary(u);
+                            return (
+                              <div
+                                key={`${u.user_id}-${u.device_install_id}`}
+                                className="w-full p-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 hover:border-[#ff1e56]/50 flex items-center justify-between gap-2.5 transition-all"
                               >
-                                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-xs font-black text-white overflow-hidden shrink-0">
-                                  {u.avatar &&
-                                  (u.avatar.startsWith('data:image') || /^https?:\/\//i.test(u.avatar)) ? (
-                                    <img
-                                      src={u.avatar}
-                                      alt={u.name}
-                                      referrerPolicy="no-referrer"
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    (u.name?.[0] || 'U').toUpperCase()
-                                  )}
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <p className="text-xs font-black text-white truncate">
-                                      {u.name || `${u.first_name} ${u.last_name}`.trim() || 'Guest Viewer'}{' '}
-                                      <span className="text-zinc-400 font-semibold">
-                                        @{u.username || 'guest'}
-                                      </span>
-                                    </p>
-                                    {u.is_installed && (
-                                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-black">
-                                        APP
-                                      </span>
-                                    )}
-                                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px] font-bold">
-                                      {u.platform || 'Desktop'}
-                                    </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleInspectDirectoryUser(u)}
+                                  className="flex-1 text-left flex items-center gap-2.5 min-w-0 cursor-pointer"
+                                >
+                                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e50914] to-[#ff7a00] flex items-center justify-center text-xs font-black text-white shrink-0">
+                                    {(u.name?.[0] || 'U').toUpperCase()}
                                   </div>
-                                  <p className="text-[10.5px] text-zinc-400 truncate">
-                                    {u.email || `Device: ${(u.device_install_id || u.user_id).slice(0, 12)}`}
-                                    {u.dob ? ` • 🎂 ${u.dob}` : ''}
-                                    {` • ⏱ ${u.total_watch_minutes || 0}m`}
-                                  </p>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <p className="text-xs font-black text-white truncate">
+                                        {u.name || 'Guest Viewer'}
+                                      </p>
+                                      {meta?.isSuspended ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black">
+                                          BLOCKED
+                                        </span>
+                                      ) : meta && meta.violationCount > 0 ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 text-[9px] font-black">
+                                          🚨 {meta.violationCount}
+                                        </span>
+                                      ) : (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-bold">
+                                          CLEAN
+                                        </span>
+                                      )}
+                                      <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px] font-bold">
+                                        {meta?.deviceName || u.platform || 'Desktop'}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10.5px] text-zinc-400 truncate">
+                                      {u.email || `Device: ${(u.device_install_id || u.user_id).slice(0, 12)}`}
+                                      {meta?.visitCount ? ` • ${meta.visitCount} visits` : ''}
+                                      {` • ⏱ ${u.total_watch_minutes || 0}m`}
+                                    </p>
+                                  </div>
+                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {isOwnerRole && u.email && u.email.includes('@') && (
+                                    <button
+                                      type="button"
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
+                                        const res = await resetAllUserDeviceSlots(u.email!);
+                                        setSuccessMessage(
+                                          res.success
+                                            ? `✅ Reset all device slots for ${u.email}`
+                                            : `⚠️ ${res.error || 'Could not reset device slots'}`
+                                        );
+                                        window.setTimeout(() => setSuccessMessage(null), 2800);
+                                      }}
+                                      className="px-2 py-1 rounded-lg bg-[#e50914]/20 hover:bg-[#e50914] border border-red-400/40 text-[10px] font-black text-rose-100 cursor-pointer whitespace-nowrap"
+                                    >
+                                      Reset Devices
+                                    </button>
+                                  )}
+                                  <ChevronRight className="w-4 h-4 text-zinc-500" />
                                 </div>
-                              </button>
-                              <div className="flex items-center gap-2 shrink-0">
-                                {isOwnerRole && u.email && u.email.includes('@') && (
-                                  <button
-                                    type="button"
-                                    onClick={async (e) => {
-                                      e.stopPropagation();
-                                      const res = await resetAllUserDeviceSlots(u.email!);
-                                      setSuccessMessage(
-                                        res.success
-                                          ? `✅ Reset all device slots for ${u.email}`
-                                          : `⚠️ ${res.error || 'Could not reset device slots'}`
-                                      );
-                                      window.setTimeout(() => setSuccessMessage(null), 2800);
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-[#e50914]/20 hover:bg-[#e50914] border border-red-400/40 text-[10px] font-black text-rose-100 cursor-pointer whitespace-nowrap transition-colors"
-                                    title="Clear Phone & Laptop device lock slots for this user"
-                                  >
-                                    Reset Devices
-                                  </button>
-                                )}
-                                <span className="text-[10px] font-mono text-zinc-400 hidden sm:inline">
-                                  {u.last_active_at
-                                    ? new Date(u.last_active_at).toLocaleDateString()
-                                    : ''}
-                                </span>
-                                <ChevronRight className="w-4 h-4 text-zinc-500" />
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -8713,15 +9106,18 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                          Third-Party VAST Video Ad Tag URL (VAST 2.0 / 3.0 XML)
+                          Third-Party VAST Video Ad Tag URLs (VAST 2.0 / 3.0 XML)
                         </label>
-                        <input
-                          type="url"
+                        <textarea
+                          rows={2}
                           value={adDraft.vastTagUrl || ''}
                           onChange={(e) => setAdDraft((prev) => ({ ...prev, vastTagUrl: e.target.value }))}
-                          placeholder="https://example.com/vast.xml"
-                          className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400"
+                          placeholder={'https://example1.com/vast.xml\nhttps://example2.com/vast.xml'}
+                          className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white font-mono text-xs outline-none focus:border-amber-400 resize-y"
                         />
+                        <p className="text-[10px] text-zinc-400 mt-1">
+                          Add 1 or more VAST URLs (one per line) for automatic waterfall fallback — e.g. Clickadu + HilltopAds
+                        </p>
                       </div>
 
                       <div>

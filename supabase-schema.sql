@@ -209,6 +209,76 @@ GRANT ALL ON TABLE public.poster_mirror_cache TO anon, authenticated, service_ro
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
 
+-- ------------------------------------------------------------------------------
+-- 6D. Create 'app_users' table (Registered Users & Real Device Directory)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS app_users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT UNIQUE NOT NULL,
+  device_install_id TEXT,
+  email TEXT,
+  username TEXT,
+  first_name TEXT,
+  last_name TEXT,
+  name TEXT,
+  dob TEXT,
+  avatar TEXT,
+  platform TEXT,
+  is_installed BOOLEAN DEFAULT FALSE,
+  total_watch_minutes INTEGER DEFAULT 0,
+  last_active_at TIMESTAMPTZ DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_users_last_active ON app_users (last_active_at DESC);
+CREATE INDEX IF NOT EXISTS idx_app_users_email ON app_users (email);
+CREATE INDEX IF NOT EXISTS idx_app_users_device_id ON app_users (device_install_id);
+
+ALTER TABLE app_users ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow read app_users" ON app_users;
+CREATE POLICY "Allow read app_users" ON app_users
+  FOR SELECT USING (TRUE);
+
+DROP POLICY IF EXISTS "Allow write app_users" ON app_users;
+CREATE POLICY "Allow write app_users" ON app_users
+  FOR ALL USING (TRUE) WITH CHECK (TRUE);
+
+-- ------------------------------------------------------------------------------
+-- 6E. Create 'user_activity_logs' table (Activity & Policy Violations Audit Log)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_activity_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT,
+  device_install_id TEXT,
+  activity_type TEXT NOT NULL,
+  severity TEXT DEFAULT 'info',
+  device_name TEXT,
+  user_name TEXT,
+  email TEXT,
+  title TEXT,
+  episode_label TEXT,
+  details TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_activity_logs_user ON user_activity_logs (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_activity_logs_device ON user_activity_logs (device_install_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_activity_logs_type ON user_activity_logs (activity_type, created_at DESC);
+
+ALTER TABLE user_activity_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow read user_activity_logs" ON user_activity_logs;
+CREATE POLICY "Allow read user_activity_logs" ON user_activity_logs
+  FOR SELECT USING (TRUE);
+
+DROP POLICY IF EXISTS "Allow write user_activity_logs" ON user_activity_logs;
+CREATE POLICY "Allow write user_activity_logs" ON user_activity_logs
+  FOR ALL USING (TRUE) WITH CHECK (TRUE);
+
+GRANT ALL ON TABLE public.app_users TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.user_activity_logs TO anon, authenticated, service_role;
+
 -- ==============================================================================
 -- DONE! Your Supabase database & Storage Vault are now 100% ready for AsiaFlix Prime!
 -- Next step: Open Admin Studio -> Database Sync -> Click "Sync Master Catalog"

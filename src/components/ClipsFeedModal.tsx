@@ -1195,7 +1195,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               setAutoplayMutedFallback(false);
               onUnmuteFromAutoplayNotice();
             }}
-            className="absolute top-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 text-white text-[11px] font-black shadow-[0_8px_24px_rgba(0,0,0,0.22)] cursor-pointer"
+            className="absolute top-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.12] max-md:bg-black/80 backdrop-blur-2xl border border-white/25 text-white text-[11px] font-black shadow-[0_8px_24px_rgba(0,0,0,0.22)] cursor-pointer"
           >
             <VolumeX className="w-3.5 h-3.5 text-[#ff1e56]" />
             <span>Tap for Sound</span>
@@ -1206,7 +1206,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
         {isActive && isBuffering && resolvedType === 'video' && (
           <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2">
             <div className="w-11 h-11 rounded-full border-3 border-white/20 border-t-[#ff1e56] animate-spin" />
-            <span className="px-2.5 py-0.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-[11px] font-black text-white tabular-nums tracking-wide">
+            <span className="px-2.5 py-0.5 rounded-full bg-white/[0.12] max-md:bg-black/80 backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-[11px] font-black text-white tabular-nums tracking-wide">
               Loading {Math.min(100, Math.max(1, loadPercent))}%
             </span>
           </div>
@@ -1403,7 +1403,7 @@ const ClipSlide: React.FC<ClipSlideProps> = ({
               @asiaflix.prime
             </span>
             {clip.audio && (
-              <span className="px-2 py-0.5 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-emerald-200 text-[9px] font-extrabold">
+              <span className="px-2 py-0.5 rounded-full bg-white/[0.12] max-md:bg-black/80 backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-emerald-200 text-[9px] font-extrabold">
                 {clip.audio === 'Hindi Dubbed'
                   ? '🇮🇳 Hindi'
                   : clip.audio === 'Hindi Fan Dubbed'
@@ -1673,12 +1673,12 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
       {/* Clean Minimal Top Header Bar (with Frosted Liquid-Glass Pills) */}
       <div className="absolute top-0 inset-x-0 z-40 px-4 sm:px-6 py-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 via-black/25 to-transparent pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-white">
+          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.12] max-md:bg-black/80 backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-white">
             <Clapperboard className="w-3.5 h-3.5 text-[#ff1e56]" />
             <span className="text-xs sm:text-sm font-black tracking-tight">🎬 Clips</span>
           </div>
           {isAdminAuthenticated && (
-            <div className="bg-white/[0.12] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/90 font-medium tabular-nums">
+            <div className="bg-white/[0.12] max-md:bg-black/80 backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] text-white/90 font-medium tabular-nums">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               <span>{(reelSpeedMbps / 8).toFixed(1)} MB/s</span>
               <span className="opacity-50">•</span>
@@ -1690,7 +1690,7 @@ export const ClipsFeedModal: React.FC<ClipsFeedModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="pointer-events-auto w-10 h-10 rounded-full bg-white/[0.12] hover:bg-[#e50914] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="pointer-events-auto w-10 h-10 rounded-full bg-white/[0.12] max-md:bg-black/80 hover:bg-[#e50914] backdrop-blur-2xl border border-white/25 shadow-[0_8px_24px_rgba(0,0,0,0.22)] text-white flex items-center justify-center transition-colors cursor-pointer"
           aria-label="Close Clips Feed"
         >
           <X className="w-5 h-5" />

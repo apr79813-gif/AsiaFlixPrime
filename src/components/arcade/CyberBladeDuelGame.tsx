@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Play, RotateCcw, Volume2, VolumeX, Flame, Maximize2, Minimize2, ArrowLeft } from 'lucide-react';
 import { triggerArcadeHaptic } from '../../services/arcadeService';
+import { LandscapeGameStage } from './LandscapeGameStage';
 
 export type StrikeAction = 'left' | 'right' | 'jump' | 'light' | 'heavy' | 'block' | 'dash' | 'surge';
 export type AiDifficulty = 'rookie' | 'ronin' | 'ace';
@@ -203,7 +204,9 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
 
   const enterImmersiveFullscreen = useCallback(() => {
     try {
-      const el = stageRef.current || document.documentElement;
+      const mobile = window.innerWidth < 1024 ||
+        (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+      const el = mobile ? document.documentElement : stageRef.current || document.documentElement;
       if (el && !document.fullscreenElement && el.requestFullscreen) {
         el.requestFullscreen().catch(() => {});
       }
@@ -1417,13 +1420,20 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
   );
 
   const activeFull = status === 'playing' || isFullscreen;
+  const useLandscapeStage =
+    activeFull &&
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 1024 ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
 
-  return (
+  const duelNode = (
     <div
       ref={stageRef}
       className={
         activeFull
-          ? 'fixed inset-0 z-[100200] w-screen h-[100dvh] bg-black overflow-hidden flex flex-col items-center justify-center'
+          ? useLandscapeStage
+            ? 'relative w-full h-full bg-black overflow-hidden flex flex-col items-center justify-center'
+            : 'fixed inset-0 z-[100200] w-screen h-[100dvh] bg-black overflow-hidden flex flex-col items-center justify-center'
           : 'flex flex-col items-center gap-2.5 w-full'
       }
     >
@@ -1437,7 +1447,7 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
           activeFull
             ? {
                 paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
-                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingLeft: useLandscapeStage ? '9.25rem' : 'max(0.75rem, env(safe-area-inset-left))',
                 paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
               }
             : undefined
@@ -1562,5 +1572,19 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
         {twoPlayerLocal && !onlineSync && renderControls(1, 'Player 2 — Energy Gauntlets', '#06b6d4')}
       </div>
     </div>
+  );
+
+  return (
+    <LandscapeGameStage
+      title="Prime Strike"
+      active={useLandscapeStage}
+      onExit={() => {
+        simRef.current.running = false;
+        exitImmersiveFullscreen();
+        setStatus('ready');
+      }}
+    >
+      {duelNode}
+    </LandscapeGameStage>
   );
 };

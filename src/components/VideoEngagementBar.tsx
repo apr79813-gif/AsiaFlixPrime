@@ -30,6 +30,14 @@ import {
   toggleVideoLikeByMe,
 } from '../services/vipPlayerHelper';
 import { loadVipProfile } from './UserProfileModal';
+import {
+  RealItemStat,
+  fetchRealItemStats,
+  isAdminRealModeEnabled,
+  logPolicyViolationEvent,
+  logUserInAppActivity,
+  recordRealItemEvent,
+} from '../services/supabaseService';
 
 interface VideoEngagementBarProps {
   itemId: string;
@@ -44,6 +52,7 @@ interface VideoEngagementBarProps {
   onToggleSave?: () => void;
   onShare?: () => void;
   onDownload?: () => void;
+  isOwnerRole?: boolean;
 }
 
 export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
@@ -59,6 +68,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   onToggleSave,
   onShare,
   onDownload,
+  isOwnerRole = false,
 }) => {
   const baseMetrics = useMemo(
     () =>
@@ -83,6 +93,11 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   const [commentLimit, setCommentLimit] = useState<number>(25);
   const [isLoadingMoreComments, setIsLoadingMoreComments] = useState<boolean>(false);
   const loadMoreTimerRef = useRef<number | null>(null);
+  const commentPostTimestampsRef = useRef<number[]>([]);
+  const [commentNotice, setCommentNotice] = useState<string | null>(null);
+  const [isAdminRealModeOn, setIsAdminRealModeOn] = useState<boolean>(() => isAdminRealModeEnabled());
+  const [realStats, setRealStats] = useState<RealItemStat | null>(null);
+  const showRealOwnerStats = Boolean(isOwnerRole && isAdminRealModeOn);
 
   const [comments, setComments] = useState<VideoCommentEntry[]>(() =>
     getSeededVideoComments({
@@ -146,6 +161,26 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   }, [commentLimit]);
 
   useEffect(() => {
+    const syncRealMode = () => setIsAdminRealModeOn(isAdminRealModeEnabled());
+    window.addEventListener('asiaflix-admin-real-mode-changed', syncRealMode);
+    return () => window.removeEventListener('asiaflix-admin-real-mode-changed', syncRealMode);
+  }, []);
+
+  useEffect(() => {
+    if (!showRealOwnerStats) {
+      setRealStats(null);
+      return;
+    }
+    let alive = true;
+    void fetchRealItemStats(itemId).then((st) => {
+      if (alive) setRealStats(st);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [showRealOwnerStats, itemId]);
+
+  useEffect(() => {
     return () => {
       if (loadMoreTimerRef.current) window.clearTimeout(loadMoreTimerRef.current);
     };
@@ -172,16 +207,29 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
     }
   };
 
-  const userAddedCount = useMemo(
-    () => comments.filter((c) => c.id.startsWith('uc-')).length,
+  const userAddedComments = useMemo(
+    () => comments.filter((c) => c.id.startsWith('uc-')),
     [comments]
   );
+  const visibleComments = showRealOwnerStats ? userAddedComments : comments;
+  const userAddedCount = userAddedComments.length;
 
-  const displayedLikes = baseMetrics.likes + (liked ? 1 : 0);
-  const displayedComments = baseMetrics.commentsCount + userAddedCount;
-  const displayedShares = baseMetrics.sharesCount + (sharedPulse ? 1 : 0);
-  const displayedSaves = baseMetrics.savesCount + (isSaved ? 1 : 0);
-  const displayedDownloads = baseMetrics.downloadsCount + (downloadedStat || isDownloadedOffline ? 1 : 0);
+  const displayedLikes = showRealOwnerStats
+    ? realStats?.likes ?? 0
+    : baseMetrics.likes + (liked ? 1 : 0);
+  const displayedComments = showRealOwnerStats
+    ? realStats?.comments ?? userAddedCount
+    : baseMetrics.commentsCount + userAddedCount;
+  const displayedShares = showRealOwnerStats
+    ? realStats?.shares ?? 0
+    : baseMetrics.sharesCount + (sharedPulse ? 1 : 0);
+  const displayedSaves = showRealOwnerStats
+    ? (isSaved ? 1 : 0)
+    : baseMetrics.savesCount + (isSaved ? 1 : 0);
+  const displayedDownloads = showRealOwnerStats
+    ? realStats?.downloads ?? 0
+    : baseMetrics.downloadsCount + (downloadedStat || isDownloadedOffline ? 1 : 0);
+  const displayedViews = showRealOwnerStats ? realStats?.views ?? 0 : baseMetrics.viewsCount;
 
   const activeProfileMeta = useMemo(() => {
     const prof = loadVipProfile();
@@ -196,11 +244,13 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
   const handleLikeToggle = () => {
     const next = toggleVideoLikeByMe(itemId);
     setLiked(next);
+    void recordRealItemEvent(itemId, title, next ? 'like' : 'unlike');
   };
 
   const handleShareClick = () => {
     setSharedPulse(true);
     window.setTimeout(() => setSharedPulse(false), 2000);
+    void recordRealItemEvent(itemId, title, 'share');
     onShare?.();
   };
 
@@ -214,9 +264,39 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
     e.preventDefault();
     const clean = commentText.trim();
     if (!clean) return;
+
+    const now = Date.now();
+    commentPostTimestampsRef.current = commentPostTimestampsRef.current.filter((t) => now - t < 60_000);
+    const hasSpamLinkOrAbuse =
+      /(https?:\/\/|www\.|t\.me\/|bit\.ly\/|free\s+money|whatsapp\s*\+?\d|casino|betting|porn|xxx|fuck|bitch|motherfucker|madarchod|bhenchod|chutiya|gaandu|harami)/i.test(
+        clean
+      );
+    if (commentPostTimestampsRef.current.length >= 4 || hasSpamLinkOrAbuse) {
+      const reason = hasSpamLinkOrAbuse
+        ? 'Blocked spam link or abusive language in comment.'
+        : 'Comment rate limit exceeded (more than 4 comments in 60s).';
+      setCommentNotice(`⚠️ ${reason}`);
+      window.setTimeout(() => setCommentNotice(null), 4500);
+      void logPolicyViolationEvent({
+        violationType: 'violation_spam',
+        severity: 'medium',
+        title: `Comment Spam: ${title}`,
+        details: `${reason} Text: "${clean.slice(0, 80)}"`,
+      });
+      return;
+    }
+
+    commentPostTimestampsRef.current.push(now);
+    setCommentNotice(null);
     addUserVideoComment(itemId, activeProfileMeta.displayName, clean, {
       username: activeProfileMeta.username,
       avatarUrl: activeProfileMeta.avatarUrl || undefined,
+    });
+    void recordRealItemEvent(itemId, title, 'comment');
+    void logUserInAppActivity({
+      activityType: 'comment_post',
+      title,
+      details: clean.slice(0, 140),
     });
     setCommentText('');
     setComments(
@@ -357,8 +437,13 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
           </button>
         )}
 
-        <span className="ml-auto hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-zinc-400 shrink-0 pl-2">
-          <span>{formatCompactMetric(baseMetrics.viewsCount)} streams</span>
+        <span className="ml-auto hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-400 shrink-0 pl-2">
+          {showRealOwnerStats && (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[9.5px] font-black text-emerald-300 uppercase tracking-wider">
+              🟢 Real Stats (Admin Only)
+            </span>
+          )}
+          <span>{formatCompactMetric(displayedViews)} streams</span>
         </span>
       </div>
 
@@ -369,13 +454,20 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
             <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
               <span>Comments</span>
               <span className="text-[#ff7a00]">{formatCompactMetric(displayedComments)}</span>
+              {showRealOwnerStats && (
+                <span className="sm:hidden px-1.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[9px] font-black text-emerald-300 normal-case">
+                  🟢 Real
+                </span>
+              )}
             </h4>
             <span className="text-[10.5px] font-semibold text-zinc-400">
-              {comments.length === 0
-                ? 'Fresh release'
-                : hasMoreComments
-                  ? `${comments.length} loaded · Scroll for more`
-                  : `${comments.length} comment${comments.length === 1 ? '' : 's'}`}
+              {showRealOwnerStats
+                ? `${visibleComments.length} real comment${visibleComments.length === 1 ? '' : 's'}`
+                : visibleComments.length === 0
+                  ? 'Fresh release'
+                  : hasMoreComments
+                    ? `${visibleComments.length} loaded · Scroll for more`
+                    : `${visibleComments.length} comment${visibleComments.length === 1 ? '' : 's'}`}
             </span>
           </div>
 
@@ -410,17 +502,23 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
             </button>
           </form>
 
+          {commentNotice && (
+            <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[11px] font-bold text-amber-200">
+              {commentNotice}
+            </div>
+          )}
+
           {/* Infinite Scroll Comments Feed */}
           <div
             onScroll={handleCommentsScroll}
             className="space-y-3 max-h-72 overflow-y-auto pr-1"
           >
-            {comments.length === 0 ? (
+            {visibleComments.length === 0 ? (
               <p className="text-xs text-zinc-400 text-center py-4 font-semibold">
-                Be the first to comment on {title}!
+                {showRealOwnerStats ? 'No real viewer comments recorded yet for this title.' : `Be the first to comment on ${title}!`}
               </p>
             ) : (
-              comments.map((c) => (
+              visibleComments.map((c) => (
               <div
                 key={c.id}
                 className={`space-y-1.5 ${
@@ -530,7 +628,7 @@ export const VideoEngagementBar: React.FC<VideoEngagementBarProps> = ({
               ))
             )}
 
-            {hasMoreComments && (
+            {!showRealOwnerStats && hasMoreComments && (
               <div className="pt-1 flex justify-center">
                 <button
                   type="button"

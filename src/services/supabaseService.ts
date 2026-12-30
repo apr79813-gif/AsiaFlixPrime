@@ -440,8 +440,8 @@ export async function fetchNotificationsFromSupabase(): Promise<ReleaseNotificat
 
     if (error || !data || data.length === 0) return null;
 
-    // Hide any system snapshot or user account rows
-    const publicNotifs = data.filter((n) => !n.heading?.startsWith('__'));
+    // Hide any system snapshot, user account, analytics, or violation rows
+    const publicNotifs = data.filter((n) => !isInternalRecord(n.heading));
 
     return publicNotifs.map((n) => {
       const heading = n.heading || '';
@@ -706,10 +706,24 @@ function normalizeAdConfig(raw: any): AdConfig {
     )
   ).slice(0, 30);
 
-  const cleanVastTagUrl =
-    typeof raw.vastTagUrl === 'string' && /^https?:\/\//i.test(raw.vastTagUrl.trim())
-      ? raw.vastTagUrl.trim()
-      : '';
+  const rawVastCandidates: string[] = Array.isArray(raw.vastTagUrl)
+    ? raw.vastTagUrl
+    : typeof raw.vastTagUrl === 'string'
+    ? raw.vastTagUrl.split(/[\r\n,\s]+/)
+    : [];
+  const cleanVastTagUrl = Array.from(
+    new Set(
+      rawVastCandidates
+        .map((u) => {
+          const t = typeof u === 'string' ? u.trim() : '';
+          if (!t) return '';
+          return t.startsWith('//') ? `https:${t}` : t;
+        })
+        .filter((u) => /^https?:\/\//i.test(u))
+    )
+  )
+    .slice(0, 5)
+    .join('\n');
 
   const cleanVideoAdClickUrl =
     typeof raw.videoAdClickUrl === 'string' && /^https?:\/\//i.test(raw.videoAdClickUrl.trim())
@@ -999,7 +1013,7 @@ export async function clearAllNotificationsFromSupabase(): Promise<boolean> {
       .select('id, heading');
     
     if (error || !data) return false;
-    const deleteIds = data.filter((r) => !r.heading?.startsWith('__')).map((r) => r.id);
+    const deleteIds = data.filter((r) => !isInternalRecord(r.heading)).map((r) => r.id);
     if (deleteIds.length > 0) {
       await supabase
         .from('release_notifications')
@@ -1979,6 +1993,12 @@ export interface RecentInstallEventItem {
   platform: InstallPlatformType;
   installedAt: string;
   sourceTag?: 'pwa' | 'apk' | 'standalone';
+  deviceName?: string;
+  userName?: string;
+  username?: string;
+  email?: string;
+  lastActiveAt?: string;
+  visitCount?: number;
 }
 
 export interface AppInstallAnalyticsSummary {
@@ -2066,6 +2086,33 @@ export async function recordAppInstallEvent(
   source: 'pwa' | 'apk' | 'standalone' = 'pwa'
 ): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  if (isOwnerExcludedFromAnalytics()) return false;
+
+  const deviceInstallId = getOrCreateDeviceInstallId();
+  const platform = detectInstallPlatform();
+  const rawUa = (navigator.userAgent || '').slice(0, 260);
+  const userAgent = `[${source}] ${rawUa}`.slice(0, 280);
+  const installedAt = new Date().toISOString();
+  const deviceName = await detectRealDeviceName();
+  const profileMeta = readActiveLocalUserIdentity();
+
+  const sourceLabel: RealInstallDirEntry['source'] =
+    source === 'apk' ? 'Android APK' : source === 'standalone' ? 'Standalone' : 'Installed PWA';
+
+  // Always update lastActiveAt / visit info in __REAL_INSTALL_DIR__ even if already installed
+  void upsertRealInstallDirEntry({
+    deviceInstallId,
+    deviceName,
+    platform,
+    source: sourceLabel,
+    userName: profileMeta.name,
+    username: profileMeta.username,
+    email: profileMeta.email,
+    installedAt,
+    lastActiveAt: installedAt,
+    visitCount: 1,
+    bumpVisit: true,
+  });
 
   try {
     const cloudSynced = localStorage.getItem(INSTALL_CLOUD_SYNCED_KEY) === '1';
@@ -2077,12 +2124,6 @@ export async function recordAppInstallEvent(
     // ignore localStorage restrictions
   }
 
-  const deviceInstallId = getOrCreateDeviceInstallId();
-  const platform = detectInstallPlatform();
-  const rawUa = (navigator.userAgent || '').slice(0, 260);
-  const userAgent = `[${source}] ${rawUa}`.slice(0, 280);
-  const installedAt = new Date().toISOString();
-
   const record: AppInstallEventRecord = {
     device_install_id: deviceInstallId,
     platform,
@@ -2090,8 +2131,6 @@ export async function recordAppInstallEvent(
     installed_at: installedAt,
   };
 
-  // Always cache locally, but NEVER mark INSTALL_EVENT_RECORDED_KEY / INSTALL_CLOUD_SYNCED_KEY
-  // until Supabase confirms the upsert succeeded!
   saveLocalInstallEvent(record);
 
   try {
@@ -2113,7 +2152,6 @@ export async function recordAppInstallEvent(
     }
     return false;
   } catch {
-    // Offline fallback saved in localStorage; next launch will retry cloud upsert automatically
     return false;
   }
 }
@@ -2166,11 +2204,37 @@ export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSum
     cloudError = err?.message || 'Unable to connect to Supabase app_install_events';
   }
 
+  const [excludedDevices, installDirMap] = await Promise.all([
+    fetchOwnerExcludedDeviceIds(),
+    fetchRealInstallDirMap(),
+  ]);
+  const ownerSelfDeviceId = isOwnerExcludedFromAnalytics() ? getOrCreateDeviceInstallId() : '';
+  const isDeviceExcluded = (id: string) =>
+    !id || excludedDevices.has(id) || (ownerSelfDeviceId !== '' && id === ownerSelfDeviceId);
+
   const localRows = loadLocalInstallEvents();
   const mergedMap = new Map<string, AppInstallEventRecord>();
   for (const r of [...rows, ...localRows]) {
-    if (r?.device_install_id && !mergedMap.has(r.device_install_id)) {
+    if (r?.device_install_id && !isDeviceExcluded(r.device_install_id) && !mergedMap.has(r.device_install_id)) {
       mergedMap.set(r.device_install_id, r);
+    }
+  }
+  // Merge devices captured solely inside zero-SQL __REAL_INSTALL_DIR__
+  for (const [devId, entry] of Object.entries(installDirMap)) {
+    if (!devId || isDeviceExcluded(devId)) continue;
+    if (entry.email && isOwnerAdminEmail(entry.email)) continue;
+    if (!mergedMap.has(devId)) {
+      mergedMap.set(devId, {
+        device_install_id: devId,
+        platform: entry.platform || 'Desktop',
+        user_agent:
+          entry.source === 'Android APK'
+            ? '[apk]'
+            : entry.source === 'Standalone'
+            ? '[standalone]'
+            : '[pwa]',
+        installed_at: entry.installedAt || entry.lastActiveAt || new Date().toISOString(),
+      });
     }
   }
   const allEvents = Array.from(mergedMap.values()).sort(
@@ -2253,15 +2317,22 @@ export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSum
     });
   }
 
-  const recentInstalls: RecentInstallEventItem[] = allEvents.slice(0, 30).map((evt) => {
+  const recentInstalls: RecentInstallEventItem[] = allEvents.slice(0, 60).map((evt) => {
     const rawId = String(evt.device_install_id || '');
     const cleanedHash = rawId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'UNKNOWN';
+    const dir = installDirMap[rawId];
     return {
       deviceInstallId: rawId,
       shortHash: cleanedHash,
-      platform: evt.platform || 'Desktop',
-      installedAt: evt.installed_at,
+      platform: dir?.platform || evt.platform || 'Desktop',
+      installedAt: dir?.installedAt || evt.installed_at,
       sourceTag: parseSourceTagFromUserAgent(evt.user_agent),
+      deviceName: dir?.deviceName || `${evt.platform || 'Device'}`,
+      userName: dir?.userName || undefined,
+      username: dir?.username || undefined,
+      email: dir?.email || undefined,
+      lastActiveAt: dir?.lastActiveAt || evt.installed_at,
+      visitCount: dir?.visitCount || 1,
     };
   });
 
@@ -2269,13 +2340,13 @@ export async function fetchAppInstallAnalytics(): Promise<AppInstallAnalyticsSum
     todayCount,
     weekCount,
     monthCount,
-    allTimeCount: source === 'supabase' ? Math.max(allEvents.length, exactTotalCount) : allEvents.length,
+    allTimeCount: allEvents.length,
     platformSplit,
     dailySeries,
     weeklySeries,
     monthlySeries,
     recentInstalls,
-    source,
+    source: Object.keys(installDirMap).length > 0 ? 'supabase' : source,
     cloudError,
   };
 }
@@ -2288,8 +2359,16 @@ export type UserInAppActivityType =
   | 'app_open'
   | 'sign_in'
   | 'watch_start'
+  | 'download_click'
+  | 'search'
+  | 'comment_post'
   | 'watchlist_add'
-  | 'search';
+  | 'game_play'
+  | 'violation_devtools'
+  | 'violation_capture'
+  | 'violation_device_limit'
+  | 'violation_spam'
+  | 'violation_admin_probe';
 
 export interface AppUserDirectoryRow {
   id?: string;
@@ -2314,6 +2393,10 @@ export interface UserActivityLogRow {
   user_id: string;
   device_install_id: string;
   activity_type: UserInAppActivityType;
+  severity?: 'info' | 'low' | 'medium' | 'high';
+  device_name?: string;
+  user_name?: string;
+  email?: string;
   title: string;
   episode_label: string;
   details: string;
@@ -2436,6 +2519,10 @@ export async function syncAppUserProfileToSupabase(
 export interface LogUserActivityPayload {
   userId?: string;
   activityType: UserInAppActivityType;
+  severity?: 'info' | 'low' | 'medium' | 'high';
+  deviceName?: string;
+  userName?: string;
+  email?: string;
   title?: string;
   episodeLabel?: string;
   details?: string;
@@ -2445,25 +2532,47 @@ export async function logUserInAppActivity(
   payload: LogUserActivityPayload
 ): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  if (isOwnerExcludedFromAnalytics()) return false;
   const deviceInstallId = getOrCreateDeviceInstallId();
-  const resolvedUserId = (payload.userId || deviceInstallId).trim().slice(0, 120);
+  const ident = readActiveLocalUserIdentity();
+  const resolvedEmail = (payload.email || ident.email || '').trim().toLowerCase().slice(0, 140);
+  if (resolvedEmail && isOwnerAdminEmail(resolvedEmail)) return false;
+
+  const deviceName = (payload.deviceName || (await detectRealDeviceName())).slice(0, 120);
+  const userName = (payload.userName || ident.name || ident.username || 'Guest Viewer').trim().slice(0, 120);
+  const resolvedUserId = (payload.userId || ident.userId || deviceInstallId).trim().slice(0, 120);
+  const severity: 'info' | 'low' | 'medium' | 'high' =
+    payload.severity || (payload.activityType.startsWith('violation_') ? 'medium' : 'info');
+
   const entry: UserActivityLogRow = {
     user_id: resolvedUserId,
     device_install_id: deviceInstallId,
     activity_type: payload.activityType,
+    severity,
+    device_name: deviceName,
+    user_name: userName,
+    email: resolvedEmail,
     title: (payload.title || '').trim().slice(0, 160),
     episode_label: (payload.episodeLabel || '').trim().slice(0, 80),
-    details: (payload.details || '').trim().slice(0, 260),
+    details: (payload.details || '').trim().slice(0, 320),
     created_at: new Date().toISOString(),
   };
 
   saveLocalActivityLogCache(entry);
 
+  // Zero-SQL persistent activity stream per device inside release_notifications
+  void appendUserActivityStreamEntry(deviceInstallId, entry);
+
+  // If this is a policy/security violation, also push to global violation alerts log
+  if (payload.activityType.startsWith('violation_')) {
+    void appendGlobalViolationAlert(entry);
+  }
+
   try {
     const { error } = await supabase.from('user_activity_logs').insert(entry);
     return !error;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -3238,3 +3347,829 @@ export async function resetDeviceQuotaByDeviceId(deviceId: string): Promise<bool
     return false;
   }
 }
+
+// ============================================================================
+// SECTION: INTERNAL RECORD FILTER + STRICT OWNER EXCLUSION + REAL ANALYTICS,
+// DEVICE INSTALL DIRECTORY, ACTIVITY STREAM, VIOLATIONS & USER SUSPENSION
+// Zero-SQL persistence stored cleanly inside `release_notifications`
+// ============================================================================
+
+export const OWNER_DEVICE_EXCLUDE_KEY = 'asiaflix_owner_device_exclude_v1';
+export const ADMIN_REAL_MODE_KEY = 'asiaflix_admin_real_mode_v1';
+
+const INTERNAL_OWNER_EXCLUDED_HEADING = '__OWNER_EXCLUDED_DEVICES__';
+const INTERNAL_REAL_METRICS_GLOBAL_HEADING = '__REAL_METRICS_GLOBAL__';
+const INTERNAL_REAL_ITEM_STAT_PREFIX = '__REAL_ITEM_STAT__:';
+const INTERNAL_REAL_INSTALL_DIR_HEADING = '__REAL_INSTALL_DIR__';
+const INTERNAL_USER_ACTIVITY_PREFIX = '__USER_ACTIVITY_STREAM__:';
+const INTERNAL_VIOLATION_ALERTS_HEADING = '__VIOLATION_ALERTS_LOG__';
+const INTERNAL_SUSPENDED_USERS_HEADING = '__SUSPENDED_USERS_LIST__';
+
+const INTERNAL_RECORD_TOKENS = [
+  '__CATALOG_SYNC__',
+  '__ANALYTICS_EVENT__',
+  '__USER_WATCHLIST__',
+  '__USER_ACCOUNT__',
+  '__ADMIN_NOTICE__',
+  '__SYSTEM_SHEET_SNAPSHOT',
+  INTERNAL_OWNER_EXCLUDED_HEADING,
+  INTERNAL_REAL_METRICS_GLOBAL_HEADING,
+  INTERNAL_REAL_ITEM_STAT_PREFIX,
+  INTERNAL_REAL_INSTALL_DIR_HEADING,
+  INTERNAL_USER_ACTIVITY_PREFIX,
+  INTERNAL_VIOLATION_ALERTS_HEADING,
+  INTERNAL_SUSPENDED_USERS_HEADING,
+];
+
+export function isInternalRecord(heading?: string | null): boolean {
+  if (!heading) return true;
+  const h = String(heading).trim();
+  if (h.startsWith('__')) return true;
+  return INTERNAL_RECORD_TOKENS.some((token) => h.includes(token));
+}
+
+function readActiveLocalUserIdentity(): {
+  userId?: string;
+  email?: string;
+  name?: string;
+  username?: string;
+} {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem('asiaflix_vip_profile');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    return {
+      userId: typeof parsed.id === 'string' ? parsed.id : typeof parsed.email === 'string' ? parsed.email.toLowerCase() : undefined,
+      email: typeof parsed.email === 'string' ? parsed.email.trim().toLowerCase() : undefined,
+      name: typeof parsed.name === 'string' ? parsed.name.trim() : undefined,
+      username: typeof parsed.username === 'string' ? parsed.username.trim().replace(/^@+/, '') : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function isAdminRealModeEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(ADMIN_REAL_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setAdminRealModeEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(ADMIN_REAL_MODE_KEY, enabled ? '1' : '0');
+    window.dispatchEvent(new CustomEvent('asiaflix-admin-real-mode-changed', { detail: { enabled } }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isOwnerExcludedFromAnalytics(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (localStorage.getItem(OWNER_DEVICE_EXCLUDE_KEY) === '1') return true;
+    const rawAdmin = localStorage.getItem('asiaflix_admin_persist_v1');
+    if (rawAdmin) {
+      const parsed = JSON.parse(rawAdmin);
+      if (parsed && (!parsed.expiresAt || Number(parsed.expiresAt) > Date.now())) {
+        if (parsed.unlocked === true || parsed.isAdmin === true || parsed.role === 'owner' || parsed.role === 'co_admin') {
+          return true;
+        }
+      }
+    }
+    const ident = readActiveLocalUserIdentity();
+    if (ident.email && isOwnerAdminEmail(ident.email)) return true;
+  } catch {
+    // ignore parse errors
+  }
+  return false;
+}
+
+async function readInternalJsonRow<T>(heading: string): Promise<{ rowId: string | null; value: T | null }> {
+  try {
+    const { data, error } = await supabase
+      .from('release_notifications')
+      .select('id, message')
+      .eq('heading', heading)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (error || !Array.isArray(data) || data.length === 0) {
+      return { rowId: null, value: null };
+    }
+    const row = data[0];
+    let value: T | null = null;
+    if (row.message) {
+      try {
+        value = JSON.parse(row.message) as T;
+      } catch {
+        value = null;
+      }
+    }
+    return { rowId: String(row.id), value };
+  } catch {
+    return { rowId: null, value: null };
+  }
+}
+
+async function writeInternalJsonRow<T>(heading: string, value: T, existingRowId?: string | null): Promise<boolean> {
+  const payload = JSON.stringify(value);
+  try {
+    if (existingRowId) {
+      const { error } = await supabase
+        .from('release_notifications')
+        .update({ message: payload, is_published: false })
+        .eq('id', existingRowId);
+      if (!error) return true;
+    }
+    const { rowId } = await readInternalJsonRow<T>(heading);
+    if (rowId) {
+      const { error } = await supabase
+        .from('release_notifications')
+        .update({ message: payload, is_published: false })
+        .eq('id', rowId);
+      return !error;
+    }
+    const { error } = await supabase.from('release_notifications').insert({
+      heading,
+      message: payload,
+      is_published: false,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchOwnerExcludedDeviceIds(): Promise<Set<string>> {
+  const { value } = await readInternalJsonRow<{ deviceIds?: string[] }>(INTERNAL_OWNER_EXCLUDED_HEADING);
+  const set = new Set<string>();
+  if (Array.isArray(value?.deviceIds)) {
+    value.deviceIds.forEach((id) => {
+      if (typeof id === 'string' && id.trim()) set.add(id.trim());
+    });
+  }
+  return set;
+}
+
+export async function excludeDeviceIdFromAnalytics(deviceInstallId: string): Promise<boolean> {
+  const cleanId = (deviceInstallId || '').trim();
+  if (!cleanId) return false;
+  try {
+    const { rowId, value } = await readInternalJsonRow<{ deviceIds?: string[]; updatedAt?: string }>(
+      INTERNAL_OWNER_EXCLUDED_HEADING
+    );
+    const next = new Set<string>(Array.isArray(value?.deviceIds) ? value.deviceIds : []);
+    next.add(cleanId);
+    const ok = await writeInternalJsonRow(
+      INTERNAL_OWNER_EXCLUDED_HEADING,
+      { deviceIds: Array.from(next).slice(-500), updatedAt: new Date().toISOString() },
+      rowId
+    );
+    try {
+      await supabase.from('app_install_events').delete().eq('device_install_id', cleanId);
+    } catch {
+      // ignore if table absent
+    }
+    // Also clean from __REAL_INSTALL_DIR__
+    const dirRow = await readInternalJsonRow<Record<string, RealInstallDirEntry>>(INTERNAL_REAL_INSTALL_DIR_HEADING);
+    if (dirRow.value && dirRow.value[cleanId]) {
+      const nextMap = { ...dirRow.value };
+      delete nextMap[cleanId];
+      await writeInternalJsonRow(INTERNAL_REAL_INSTALL_DIR_HEADING, nextMap, dirRow.rowId);
+    }
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function markCurrentDeviceAsOwnerExcluded(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(OWNER_DEVICE_EXCLUDE_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+  const deviceInstallId = getOrCreateDeviceInstallId();
+  await excludeDeviceIdFromAnalytics(deviceInstallId);
+}
+
+let cachedDeviceModelName = '';
+export async function detectRealDeviceName(): Promise<string> {
+  if (cachedDeviceModelName) return cachedDeviceModelName;
+  if (typeof navigator === 'undefined') return 'Unknown Device';
+  const nav = navigator as Navigator & {
+    userAgentData?: {
+      getHighEntropyValues?: (hints: string[]) => Promise<{
+        model?: string;
+        platform?: string;
+        platformVersion?: string;
+      }>;
+    };
+  };
+  try {
+    if (nav.userAgentData?.getHighEntropyValues) {
+      const hv = await nav.userAgentData.getHighEntropyValues(['model', 'platform', 'platformVersion']);
+      const model = (hv?.model || '').trim();
+      const plat = (hv?.platform || '').trim();
+      if (model) {
+        cachedDeviceModelName = plat ? `${model} (${plat})` : model;
+        return cachedDeviceModelName;
+      }
+    }
+  } catch {
+    // fall through to UA parser
+  }
+  const ua = navigator.userAgent || '';
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as { standalone?: boolean }).standalone === true;
+  if (/android/i.test(ua)) {
+    const m = ua.match(/Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build\/|\))/i);
+    const model = m?.[1]?.trim();
+    if (model && model.toLowerCase() !== 'k') {
+      cachedDeviceModelName = `${model} · Android`;
+      return cachedDeviceModelName;
+    }
+    cachedDeviceModelName = isStandalone ? 'Android APK / PWA' : 'Android Phone';
+    return cachedDeviceModelName;
+  }
+  if (/iphone/i.test(ua)) {
+    cachedDeviceModelName = isStandalone ? 'iPhone · Safari PWA' : 'iPhone · Safari';
+    return cachedDeviceModelName;
+  }
+  if (/ipad/i.test(ua)) {
+    cachedDeviceModelName = 'iPad · Safari';
+    return cachedDeviceModelName;
+  }
+  if (/windows/i.test(ua)) {
+    const browser = /edg/i.test(ua) ? 'Edge' : /chrome/i.test(ua) ? 'Chrome' : /firefox/i.test(ua) ? 'Firefox' : 'Browser';
+    cachedDeviceModelName = `Windows PC · ${browser}`;
+    return cachedDeviceModelName;
+  }
+  if (/macintosh|mac os x/i.test(ua)) {
+    const browser = /chrome/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : 'Browser';
+    cachedDeviceModelName = `Mac · ${browser}`;
+    return cachedDeviceModelName;
+  }
+  cachedDeviceModelName = isStandalone ? 'Installed App' : 'Web Device';
+  return cachedDeviceModelName;
+}
+
+export interface RealInstallDirEntry {
+  deviceInstallId: string;
+  deviceName: string;
+  platform: InstallPlatformType;
+  source: 'Android APK' | 'Installed PWA' | 'Standalone';
+  userName?: string;
+  username?: string;
+  email?: string;
+  installedAt: string;
+  lastActiveAt: string;
+  visitCount: number;
+}
+
+async function fetchRealInstallDirMap(): Promise<Record<string, RealInstallDirEntry>> {
+  const { value } = await readInternalJsonRow<Record<string, RealInstallDirEntry>>(INTERNAL_REAL_INSTALL_DIR_HEADING);
+  return value && typeof value === 'object' ? value : {};
+}
+
+async function upsertRealInstallDirEntry(
+  incoming: Partial<RealInstallDirEntry> & { deviceInstallId: string; bumpVisit?: boolean }
+): Promise<boolean> {
+  if (!incoming.deviceInstallId || isOwnerExcludedFromAnalytics()) return false;
+  if (incoming.email && isOwnerAdminEmail(incoming.email)) return false;
+  try {
+    const { rowId, value } = await readInternalJsonRow<Record<string, RealInstallDirEntry>>(
+      INTERNAL_REAL_INSTALL_DIR_HEADING
+    );
+    const map: Record<string, RealInstallDirEntry> = value && typeof value === 'object' ? { ...value } : {};
+    const prev = map[incoming.deviceInstallId];
+    const nowIso = new Date().toISOString();
+    map[incoming.deviceInstallId] = {
+      deviceInstallId: incoming.deviceInstallId,
+      deviceName: incoming.deviceName || prev?.deviceName || detectInstallPlatform(),
+      platform: incoming.platform || prev?.platform || detectInstallPlatform(),
+      source: incoming.source || prev?.source || 'Installed PWA',
+      userName: incoming.userName || prev?.userName || '',
+      username: incoming.username || prev?.username || '',
+      email: incoming.email || prev?.email || '',
+      installedAt: prev?.installedAt || incoming.installedAt || nowIso,
+      lastActiveAt: nowIso,
+      visitCount: (prev?.visitCount || 0) + (incoming.bumpVisit ? 1 : prev ? 0 : 1),
+    };
+    return await writeInternalJsonRow(INTERNAL_REAL_INSTALL_DIR_HEADING, map, rowId);
+  } catch {
+    return false;
+  }
+}
+
+export async function syncInstalledDeviceUserIdentity(profile: {
+  name?: string;
+  username?: string;
+  email?: string;
+}): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (isOwnerExcludedFromAnalytics()) return false;
+  const cleanEmail = (profile.email || '').trim().toLowerCase();
+  if (cleanEmail && isOwnerAdminEmail(cleanEmail)) return false;
+  const deviceInstallId = getOrCreateDeviceInstallId();
+  const deviceName = await detectRealDeviceName();
+  const isNative = Boolean((window as unknown as { AsiaFlixNative?: unknown }).AsiaFlixNative);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as { standalone?: boolean }).standalone === true;
+  return upsertRealInstallDirEntry({
+    deviceInstallId,
+    deviceName,
+    platform: detectInstallPlatform(),
+    source: isNative ? 'Android APK' : isStandalone ? 'Standalone' : 'Installed PWA',
+    userName: (profile.name || '').trim(),
+    username: (profile.username || '').trim().replace(/^@+/, ''),
+    email: cleanEmail,
+  });
+}
+
+export interface RealGlobalMetrics {
+  totalVisits: number;
+  todayDateKey: string;
+  todayVisits: number;
+  uniqueVisitorDeviceIds: string[];
+  totalEpisodeViews: number;
+  totalLikes: number;
+  totalDownloads: number;
+  updatedAt: string;
+}
+
+export interface RealItemStat {
+  itemId: string;
+  title: string;
+  views: number;
+  likes: number;
+  downloads: number;
+  shares: number;
+  comments: number;
+  updatedAt: string;
+}
+
+export async function recordRealAppVisit(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (isOwnerExcludedFromAnalytics()) return;
+  try {
+    if (sessionStorage.getItem('asiaflix_real_visit_recorded_v1') === '1') return;
+    sessionStorage.setItem('asiaflix_real_visit_recorded_v1', '1');
+  } catch {
+    // proceed
+  }
+  const deviceInstallId = getOrCreateDeviceInstallId();
+  const todayKey = getTodayIstDateKey();
+  try {
+    const { rowId, value } = await readInternalJsonRow<RealGlobalMetrics>(INTERNAL_REAL_METRICS_GLOBAL_HEADING);
+    const prev: RealGlobalMetrics = value || {
+      totalVisits: 0,
+      todayDateKey: todayKey,
+      todayVisits: 0,
+      uniqueVisitorDeviceIds: [],
+      totalEpisodeViews: 0,
+      totalLikes: 0,
+      totalDownloads: 0,
+      updatedAt: new Date().toISOString(),
+    };
+    const uniqueSet = new Set(Array.isArray(prev.uniqueVisitorDeviceIds) ? prev.uniqueVisitorDeviceIds : []);
+    uniqueSet.add(deviceInstallId);
+    const next: RealGlobalMetrics = {
+      ...prev,
+      totalVisits: (prev.totalVisits || 0) + 1,
+      todayDateKey: todayKey,
+      todayVisits: prev.todayDateKey === todayKey ? (prev.todayVisits || 0) + 1 : 1,
+      uniqueVisitorDeviceIds: Array.from(uniqueSet).slice(-2000),
+      updatedAt: new Date().toISOString(),
+    };
+    await writeInternalJsonRow(INTERNAL_REAL_METRICS_GLOBAL_HEADING, next, rowId);
+  } catch {
+    // non-fatal
+  }
+  const deviceName = await detectRealDeviceName();
+  const ident = readActiveLocalUserIdentity();
+  const isNative = Boolean((window as unknown as { AsiaFlixNative?: unknown }).AsiaFlixNative);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as { standalone?: boolean }).standalone === true;
+  if (isNative || isStandalone) {
+    void upsertRealInstallDirEntry({
+      deviceInstallId,
+      deviceName,
+      platform: detectInstallPlatform(),
+      source: isNative ? 'Android APK' : 'Standalone',
+      userName: ident.name,
+      username: ident.username,
+      email: ident.email,
+      bumpVisit: true,
+    });
+  }
+}
+
+export async function recordRealItemEvent(
+  itemId: string,
+  title: string,
+  eventType: 'view' | 'like' | 'unlike' | 'download' | 'share' | 'comment'
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (isOwnerExcludedFromAnalytics()) return;
+  const cleanId = (itemId || '').trim().slice(0, 120);
+  if (!cleanId) return;
+
+  if (eventType === 'view') {
+    const viewKey = `afp_real_view_${cleanId}`;
+    try {
+      if (sessionStorage.getItem(viewKey) === '1') return;
+      sessionStorage.setItem(viewKey, '1');
+    } catch {
+      // continue
+    }
+  }
+
+  const heading = `${INTERNAL_REAL_ITEM_STAT_PREFIX}${cleanId}`;
+  try {
+    const { rowId, value } = await readInternalJsonRow<RealItemStat>(heading);
+    const prev: RealItemStat = value || {
+      itemId: cleanId,
+      title: (title || cleanId).slice(0, 140),
+      views: 0,
+      likes: 0,
+      downloads: 0,
+      shares: 0,
+      comments: 0,
+      updatedAt: new Date().toISOString(),
+    };
+    const next: RealItemStat = {
+      ...prev,
+      title: (title || prev.title || cleanId).slice(0, 140),
+      views: prev.views + (eventType === 'view' ? 1 : 0),
+      likes: Math.max(0, prev.likes + (eventType === 'like' ? 1 : eventType === 'unlike' ? -1 : 0)),
+      downloads: prev.downloads + (eventType === 'download' ? 1 : 0),
+      shares: prev.shares + (eventType === 'share' ? 1 : 0),
+      comments: prev.comments + (eventType === 'comment' ? 1 : 0),
+      updatedAt: new Date().toISOString(),
+    };
+    await writeInternalJsonRow(heading, next, rowId);
+
+    if (eventType === 'view' || eventType === 'like' || eventType === 'unlike' || eventType === 'download') {
+      const gRow = await readInternalJsonRow<RealGlobalMetrics>(INTERNAL_REAL_METRICS_GLOBAL_HEADING);
+      const todayKey = getTodayIstDateKey();
+      const gPrev: RealGlobalMetrics = gRow.value || {
+        totalVisits: 0,
+        todayDateKey: todayKey,
+        todayVisits: 0,
+        uniqueVisitorDeviceIds: [],
+        totalEpisodeViews: 0,
+        totalLikes: 0,
+        totalDownloads: 0,
+        updatedAt: new Date().toISOString(),
+      };
+      const gNext: RealGlobalMetrics = {
+        ...gPrev,
+        totalEpisodeViews: gPrev.totalEpisodeViews + (eventType === 'view' ? 1 : 0),
+        totalLikes: Math.max(0, gPrev.totalLikes + (eventType === 'like' ? 1 : eventType === 'unlike' ? -1 : 0)),
+        totalDownloads: gPrev.totalDownloads + (eventType === 'download' ? 1 : 0),
+        updatedAt: new Date().toISOString(),
+      };
+      await writeInternalJsonRow(INTERNAL_REAL_METRICS_GLOBAL_HEADING, gNext, gRow.rowId);
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function fetchRealItemStats(itemId: string): Promise<RealItemStat | null> {
+  const cleanId = (itemId || '').trim();
+  if (!cleanId) return null;
+  const { value } = await readInternalJsonRow<RealItemStat>(`${INTERNAL_REAL_ITEM_STAT_PREFIX}${cleanId}`);
+  return value || null;
+}
+
+export interface RealAnalyticsDashboardSummary {
+  global: RealGlobalMetrics;
+  topItems: RealItemStat[];
+}
+
+export async function fetchAllRealAnalyticsSummary(): Promise<RealAnalyticsDashboardSummary> {
+  const todayKey = getTodayIstDateKey();
+  const emptyGlobal: RealGlobalMetrics = {
+    totalVisits: 0,
+    todayDateKey: todayKey,
+    todayVisits: 0,
+    uniqueVisitorDeviceIds: [],
+    totalEpisodeViews: 0,
+    totalLikes: 0,
+    totalDownloads: 0,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    const [gRes, itemsRes] = await Promise.all([
+      readInternalJsonRow<RealGlobalMetrics>(INTERNAL_REAL_METRICS_GLOBAL_HEADING),
+      supabase
+        .from('release_notifications')
+        .select('heading, message')
+        .like('heading', `${INTERNAL_REAL_ITEM_STAT_PREFIX}%`)
+        .limit(200),
+    ]);
+    const global = gRes.value || emptyGlobal;
+    const topItems: RealItemStat[] = [];
+    if (!itemsRes.error && Array.isArray(itemsRes.data)) {
+      for (const r of itemsRes.data) {
+        if (!r.message) continue;
+        try {
+          const parsed = JSON.parse(r.message) as RealItemStat;
+          if (parsed && parsed.itemId) topItems.push(parsed);
+        } catch {
+          // skip corrupt row
+        }
+      }
+    }
+    topItems.sort((a, b) => b.views + b.downloads * 2 + b.likes - (a.views + a.downloads * 2 + a.likes));
+    return { global, topItems: topItems.slice(0, 30) };
+  } catch {
+    return { global: emptyGlobal, topItems: [] };
+  }
+}
+
+async function appendUserActivityStreamEntry(deviceInstallId: string, entry: UserActivityLogRow): Promise<void> {
+  const cleanId = (deviceInstallId || '').trim();
+  if (!cleanId) return;
+  const heading = `${INTERNAL_USER_ACTIVITY_PREFIX}${cleanId}`;
+  try {
+    const { rowId, value } = await readInternalJsonRow<UserActivityLogRow[]>(heading);
+    const list = Array.isArray(value) ? value : [];
+    const next = [entry, ...list].slice(0, 120);
+    await writeInternalJsonRow(heading, next, rowId);
+  } catch {
+    // non-fatal
+  }
+}
+
+async function appendGlobalViolationAlert(entry: UserActivityLogRow): Promise<void> {
+  try {
+    const { rowId, value } = await readInternalJsonRow<UserActivityLogRow[]>(INTERNAL_VIOLATION_ALERTS_HEADING);
+    const list = Array.isArray(value) ? value : [];
+    const next = [entry, ...list].slice(0, 300);
+    await writeInternalJsonRow(INTERNAL_VIOLATION_ALERTS_HEADING, next, rowId);
+  } catch {
+    // non-fatal
+  }
+}
+
+const violationCooldownMap = new Map<string, number>();
+
+export async function logPolicyViolationEvent(params: {
+  violationType:
+    | 'violation_devtools'
+    | 'violation_capture'
+    | 'violation_device_limit'
+    | 'violation_spam'
+    | 'violation_admin_probe';
+  severity?: 'low' | 'medium' | 'high';
+  title: string;
+  details: string;
+  userId?: string;
+  email?: string;
+  userName?: string;
+}): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (isOwnerExcludedFromAnalytics()) return false;
+  const now = Date.now();
+  const prev = violationCooldownMap.get(params.violationType) || 0;
+  if (now - prev < 15_000) return false;
+  violationCooldownMap.set(params.violationType, now);
+  return logUserInAppActivity({
+    userId: params.userId,
+    activityType: params.violationType,
+    severity: params.severity || 'high',
+    title: params.title,
+    details: params.details,
+    email: params.email,
+    userName: params.userName,
+  });
+}
+
+export async function fetchCompleteUserActivityReport(
+  userId: string,
+  deviceInstallId?: string
+): Promise<{ logs: UserActivityLogRow[]; source: 'supabase' | 'local' }> {
+  const cleanDevId = (deviceInstallId || '').trim();
+  const [tableRes, streamRes] = await Promise.all([
+    fetchUserActivityHistoryFromSupabase(userId, cleanDevId),
+    cleanDevId
+      ? readInternalJsonRow<UserActivityLogRow[]>(`${INTERNAL_USER_ACTIVITY_PREFIX}${cleanDevId}`)
+      : Promise.resolve({ rowId: null, value: [] as UserActivityLogRow[] }),
+  ]);
+  const map = new Map<string, UserActivityLogRow>();
+  for (const row of [...(streamRes.value || []), ...(tableRes.logs || [])]) {
+    if (!row) continue;
+    const key = row.id || `${row.created_at}|${row.activity_type}|${row.title}|${row.details}`;
+    if (!map.has(key)) map.set(key, row);
+  }
+  const merged = Array.from(map.values())
+    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+    .slice(0, 250);
+  return {
+    logs: merged,
+    source: streamRes.value || tableRes.source === 'supabase' ? 'supabase' : 'local',
+  };
+}
+
+export async function fetchAllPolicyViolationsReport(): Promise<UserActivityLogRow[]> {
+  const [excludedDevices, logRes] = await Promise.all([
+    fetchOwnerExcludedDeviceIds(),
+    readInternalJsonRow<UserActivityLogRow[]>(INTERNAL_VIOLATION_ALERTS_HEADING),
+  ]);
+  const list = Array.isArray(logRes.value) ? logRes.value : [];
+  return list.filter((row) => {
+    if (!row) return false;
+    if (row.device_install_id && excludedDevices.has(row.device_install_id)) return false;
+    if (row.email && isOwnerAdminEmail(row.email)) return false;
+    return true;
+  });
+}
+
+export interface SuspendedUserEntry {
+  deviceInstallId?: string;
+  email?: string;
+  reason?: string;
+  suspendedAt: string;
+}
+
+async function fetchSuspendedUsersList(): Promise<{ rowId: string | null; list: SuspendedUserEntry[] }> {
+  const { rowId, value } = await readInternalJsonRow<SuspendedUserEntry[]>(INTERNAL_SUSPENDED_USERS_HEADING);
+  return { rowId, list: Array.isArray(value) ? value : [] };
+}
+
+export async function setUserSuspensionStatus(
+  deviceInstallId: string | undefined,
+  email: string | undefined,
+  suspended: boolean,
+  reason = 'Account suspended by AsiaFlix Prime Admin.'
+): Promise<boolean> {
+  const cleanDev = (deviceInstallId || '').trim();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanDev && !cleanEmail) return false;
+  if (cleanEmail && isOwnerAdminEmail(cleanEmail)) return false;
+  const { rowId, list } = await fetchSuspendedUsersList();
+  const filtered = list.filter((entry) => {
+    if (cleanDev && entry.deviceInstallId === cleanDev) return false;
+    if (cleanEmail && entry.email && entry.email.toLowerCase() === cleanEmail) return false;
+    return true;
+  });
+  const next = suspended
+    ? [{ deviceInstallId: cleanDev || undefined, email: cleanEmail || undefined, reason, suspendedAt: new Date().toISOString() }, ...filtered]
+    : filtered;
+  return writeInternalJsonRow(INTERNAL_SUSPENDED_USERS_HEADING, next.slice(0, 500), rowId);
+}
+
+export async function checkIfCurrentDeviceOrUserSuspended(email?: string): Promise<{
+  suspended: boolean;
+  reason?: string;
+}> {
+  if (typeof window === 'undefined') return { suspended: false };
+  if (isOwnerExcludedFromAnalytics()) return { suspended: false };
+  const cleanEmail = (email || readActiveLocalUserIdentity().email || '').trim().toLowerCase();
+  if (cleanEmail && isOwnerAdminEmail(cleanEmail)) return { suspended: false };
+  const devId = getOrCreateDeviceInstallId();
+  const { list } = await fetchSuspendedUsersList();
+  const match = list.find(
+    (entry) =>
+      (devId && entry.deviceInstallId === devId) ||
+      (cleanEmail && entry.email && entry.email.toLowerCase() === cleanEmail)
+  );
+  if (match) {
+    return {
+      suspended: true,
+      reason: match.reason || 'Your account or device has been suspended by AsiaFlix Prime Admin.',
+    };
+  }
+  return { suspended: false };
+}
+
+export interface InstalledUserActivitySummary {
+  userId: string;
+  deviceInstallId: string;
+  name: string;
+  username: string;
+  email: string;
+  deviceName: string;
+  platform: InstallPlatformType;
+  source: string;
+  installedAt: string;
+  lastActiveAt: string;
+  visitCount: number;
+  totalWatchMinutes: number;
+  totalDownloads: number;
+  violationCount: number;
+  highSeverityCount: number;
+  riskStatus: 'clean' | 'warning' | 'flagged';
+  isSuspended: boolean;
+}
+
+export async function fetchInstalledUsersWithActivitySummary(): Promise<InstalledUserActivitySummary[]> {
+  const [excluded, dirMap, usersRes, violations, suspendedRes] = await Promise.all([
+    fetchOwnerExcludedDeviceIds(),
+    fetchRealInstallDirMap(),
+    fetchAllAppUsersFromSupabase(),
+    fetchAllPolicyViolationsReport(),
+    fetchSuspendedUsersList(),
+  ]);
+
+  const ownerSelfDev = isOwnerExcludedFromAnalytics() ? getOrCreateDeviceInstallId() : '';
+  const suspendedSet = new Set<string>();
+  const suspendedEmails = new Set<string>();
+  suspendedRes.list.forEach((s) => {
+    if (s.deviceInstallId) suspendedSet.add(s.deviceInstallId);
+    if (s.email) suspendedEmails.add(s.email.toLowerCase());
+  });
+
+  const violationByKey = new Map<string, { total: number; high: number }>();
+  for (const v of violations) {
+    const keys = [v.device_install_id, v.email?.toLowerCase(), v.user_id].filter(Boolean) as string[];
+    for (const k of keys) {
+      const cur = violationByKey.get(k) || { total: 0, high: 0 };
+      cur.total += 1;
+      if (v.severity === 'high') cur.high += 1;
+      violationByKey.set(k, cur);
+    }
+  }
+
+  const byDevice = new Map<string, InstalledUserActivitySummary>();
+
+  for (const u of usersRes.users) {
+    const devId = (u.device_install_id || u.user_id || '').trim();
+    const em = (u.email || '').trim().toLowerCase();
+    if (!devId || excluded.has(devId) || (ownerSelfDev && devId === ownerSelfDev)) continue;
+    if (em && isOwnerAdminEmail(em)) continue;
+    const dir = dirMap[devId];
+    const vStat = violationByKey.get(devId) || (em ? violationByKey.get(em) : undefined) || { total: 0, high: 0 };
+    const riskStatus: InstalledUserActivitySummary['riskStatus'] =
+      vStat.high > 0 || vStat.total >= 3 ? 'flagged' : vStat.total > 0 ? 'warning' : 'clean';
+    byDevice.set(devId, {
+      userId: u.user_id || devId,
+      deviceInstallId: devId,
+      name: u.name || dir?.userName || 'Guest Viewer',
+      username: u.username || dir?.username || '',
+      email: em || dir?.email || '',
+      deviceName: dir?.deviceName || u.platform || 'Unknown Device',
+      platform: dir?.platform || u.platform || 'Desktop',
+      source: dir?.source || (u.is_installed ? 'Installed App' : 'Web Browser'),
+      installedAt: dir?.installedAt || u.created_at || u.last_active_at,
+      lastActiveAt:
+        new Date(dir?.lastActiveAt || 0).getTime() > new Date(u.last_active_at || 0).getTime()
+          ? dir?.lastActiveAt || u.last_active_at
+          : u.last_active_at,
+      visitCount: dir?.visitCount || 1,
+      totalWatchMinutes: u.total_watch_minutes || 0,
+      totalDownloads: 0,
+      violationCount: vStat.total,
+      highSeverityCount: vStat.high,
+      riskStatus,
+      isSuspended: suspendedSet.has(devId) || (em !== '' && suspendedEmails.has(em)),
+    });
+  }
+
+  for (const [devId, dir] of Object.entries(dirMap)) {
+    if (!devId || excluded.has(devId) || (ownerSelfDev && devId === ownerSelfDev)) continue;
+    const em = (dir.email || '').trim().toLowerCase();
+    if (em && isOwnerAdminEmail(em)) continue;
+    if (byDevice.has(devId)) continue;
+    const vStat = violationByKey.get(devId) || (em ? violationByKey.get(em) : undefined) || { total: 0, high: 0 };
+    const riskStatus: InstalledUserActivitySummary['riskStatus'] =
+      vStat.high > 0 || vStat.total >= 3 ? 'flagged' : vStat.total > 0 ? 'warning' : 'clean';
+    byDevice.set(devId, {
+      userId: em || devId,
+      deviceInstallId: devId,
+      name: dir.userName || 'Installed Viewer',
+      username: dir.username || '',
+      email: em,
+      deviceName: dir.deviceName || dir.platform || 'Unknown Device',
+      platform: dir.platform || 'Desktop',
+      source: dir.source || 'Installed PWA',
+      installedAt: dir.installedAt || dir.lastActiveAt,
+      lastActiveAt: dir.lastActiveAt,
+      visitCount: dir.visitCount || 1,
+      totalWatchMinutes: 0,
+      totalDownloads: 0,
+      violationCount: vStat.total,
+      highSeverityCount: vStat.high,
+      riskStatus,
+      isSuspended: suspendedSet.has(devId) || (em !== '' && suspendedEmails.has(em)),
+    });
+  }
+
+  return Array.from(byDevice.values()).sort(
+    (a, b) => new Date(b.lastActiveAt || 0).getTime() - new Date(a.lastActiveAt || 0).getTime()
+  );
+}
+

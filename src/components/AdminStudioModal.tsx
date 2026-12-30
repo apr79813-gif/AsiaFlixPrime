@@ -97,6 +97,13 @@ import {
   fetchAllPolicyViolationsReport,
   setUserSuspensionStatus,
   logPolicyViolationEvent,
+  TelegramGateConfig,
+  TelegramVerifiedMember,
+  DEFAULT_TELEGRAM_GATE_CONFIG,
+  fetchTelegramGateConfig,
+  saveTelegramGateConfig,
+  fetchTelegramVerifiedMembers,
+  updateTelegramVerifiedMember,
 } from '../services/supabaseService';
 import { OWNER_ADMIN_EMAIL } from '../lib/supabase';
 import {
@@ -490,13 +497,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     'all' | 'violations' | 'watched' | 'downloads' | 'searches' | 'comments' | 'opens'
   >('all');
   const [adminRealModeOn, setAdminRealModeOn] = useState<boolean>(() => isAdminRealModeEnabled());
-  const [usersSubTab, setUsersSubTab] = useState<'directory' | 'violations'>('directory');
+  const [usersSubTab, setUsersSubTab] = useState<'directory' | 'violations' | 'tg_gate'>('directory');
   const [usersFilterChip, setUsersFilterChip] = useState<'all' | 'installed' | 'today' | 'flagged' | 'blocked'>('all');
   const [violationTypeFilter, setViolationTypeFilter] = useState<string>('all');
   const [realAnalyticsSummary, setRealAnalyticsSummary] = useState<RealAnalyticsDashboardSummary | null>(null);
   const [installedSummaryList, setInstalledSummaryList] = useState<InstalledUserActivitySummary[]>([]);
   const [violationsFeed, setViolationsFeed] = useState<UserActivityLogRow[]>([]);
   const [installSearchQuery, setInstallSearchQuery] = useState<string>('');
+  const [tgGateConfig, setTgGateConfig] = useState<TelegramGateConfig>({ ...DEFAULT_TELEGRAM_GATE_CONFIG });
+  const [tgVerifiedMembers, setTgVerifiedMembers] = useState<TelegramVerifiedMember[]>([]);
+  const [tgGateLoading, setTgGateLoading] = useState<boolean>(false);
+  const [tgGateSaving, setTgGateSaving] = useState<boolean>(false);
+  const [tgGateSearch, setTgGateSearch] = useState<string>('');
+  const [tgRecheckingId, setTgRecheckingId] = useState<string | null>(null);
+  const [tgGateFeedback, setTgGateFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Owner-only Co-Admin Team Manager state
   const [coAdminsList, setCoAdminsList] = useState<CoAdminAccount[]>(() => getLocalCoAdmins());
@@ -678,9 +692,24 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     return () => window.removeEventListener('asiaflix-admin-real-mode-changed', syncMode);
   }, []);
 
+  const refreshTelegramGateData = async () => {
+    setTgGateLoading(true);
+    try {
+      const [cfg, members] = await Promise.all([
+        fetchTelegramGateConfig(),
+        fetchTelegramVerifiedMembers(),
+      ]);
+      setTgGateConfig(cfg);
+      setTgVerifiedMembers(members);
+    } finally {
+      setTgGateLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (isOpen && activeTab === 'users') {
       void refreshAppUsersDirectory();
+      void refreshTelegramGateData();
     }
   }, [isOpen, activeTab]);
   const [isPostingVega, setIsPostingVega] = useState(false);
@@ -4587,6 +4616,20 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     >
                       🚨 Security &amp; Policy Violations ({violationsFeed.length})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUsersSubTab('tg_gate');
+                        void refreshTelegramGateData();
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer border transition-all ${
+                        usersSubTab === 'tg_gate'
+                          ? 'bg-sky-600 text-white border-sky-300/60'
+                          : 'bg-white/[0.06] text-zinc-300 border-white/12 hover:bg-white/[0.1]'
+                      }`}
+                    >
+                      ✈️ Telegram Gate ({tgVerifiedMembers.length})
+                    </button>
                   </div>
 
                   {appUsersError && (
@@ -4595,7 +4638,248 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     </div>
                   )}
 
-                  {usersSubTab === 'violations' ? (
+                  {usersSubTab === 'tg_gate' ? (
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-white/[0.05] max-md:bg-[#111422] border border-sky-500/30 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-black text-white">✈️ Telegram Subscriber Gate Control</h4>
+                            <p className="text-[11px] text-zinc-400">
+                              Verify channel subscribers in private DM only via @{tgGateConfig.botUsername || 'asiaflix_request_bot'} (1 Telegram = 1 device).
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTgGateConfig((prev) => ({ ...prev, enabled: !prev.enabled }))
+                            }
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-black border cursor-pointer transition-all ${
+                              tgGateConfig.enabled
+                                ? 'bg-emerald-600 text-white border-emerald-300/60'
+                                : 'bg-zinc-800 text-zinc-300 border-white/15'
+                            }`}
+                          >
+                            {tgGateConfig.enabled ? 'Gate Enabled' : 'Gate Disabled'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <label className="space-y-1">
+                            <span className="text-[10.5px] font-bold text-zinc-300">Channel ID or @handle</span>
+                            <input
+                              type="text"
+                              value={tgGateConfig.channelId}
+                              onChange={(e) => setTgGateConfig((prev) => ({ ...prev, channelId: e.target.value }))}
+                              placeholder="@asiaflixprimeofficial"
+                              className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-[10.5px] font-bold text-zinc-300">Channel Invite Link</span>
+                            <input
+                              type="url"
+                              value={tgGateConfig.channelInviteUrl}
+                              onChange={(e) => setTgGateConfig((prev) => ({ ...prev, channelInviteUrl: e.target.value }))}
+                              placeholder="https://t.me/asiaflixprimeofficial"
+                              className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-[10.5px] font-bold text-zinc-300">Verification Bot Username</span>
+                            <input
+                              type="text"
+                              value={tgGateConfig.botUsername}
+                              onChange={(e) =>
+                                setTgGateConfig((prev) => ({ ...prev, botUsername: e.target.value.replace(/^@+/, '') }))
+                              }
+                              placeholder="asiaflix_request_bot"
+                              className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {tgGateFeedback ? (
+                            <span
+                              className={`text-xs font-bold ${
+                                tgGateFeedback.ok ? 'text-emerald-300' : 'text-rose-300'
+                              }`}
+                            >
+                              {tgGateFeedback.msg}
+                            </span>
+                          ) : (
+                            <span className="text-[10.5px] text-zinc-500">
+                              Owner and Co-Admin accounts automatically bypass this gate.
+                            </span>
+                          )}
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void refreshTelegramGateData()}
+                              disabled={tgGateLoading}
+                              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-zinc-200 cursor-pointer disabled:opacity-50"
+                            >
+                              {tgGateLoading ? 'Loading...' : 'Refresh'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={tgGateSaving}
+                              onClick={async () => {
+                                setTgGateSaving(true);
+                                setTgGateFeedback(null);
+                                try {
+                                  const ok = await saveTelegramGateConfig(tgGateConfig);
+                                  setTgGateFeedback(
+                                    ok
+                                      ? { ok: true, msg: 'Telegram gate settings saved live.' }
+                                      : { ok: false, msg: 'Could not save settings. Please retry.' }
+                                  );
+                                } finally {
+                                  setTgGateSaving(false);
+                                }
+                              }}
+                              className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-black text-white cursor-pointer disabled:opacity-50"
+                            >
+                              {tgGateSaving ? 'Saving...' : 'Save Settings'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-white/[0.05] max-md:bg-[#111422] border border-white/10 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="text-sm font-black text-white">
+                            Verified Telegram Members ({tgVerifiedMembers.length})
+                          </h4>
+                          <input
+                            type="text"
+                            value={tgGateSearch}
+                            onChange={(e) => setTgGateSearch(e.target.value)}
+                            placeholder="Search name, @username, TG ID, device..."
+                            className="w-full sm:w-64 px-3 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                          />
+                        </div>
+
+                        {(() => {
+                          const q = tgGateSearch.trim().toLowerCase();
+                          const list = tgVerifiedMembers.filter((m) => {
+                            if (!q) return true;
+                            return (
+                              (m.telegramName || '').toLowerCase().includes(q) ||
+                              (m.telegramUsername || '').toLowerCase().includes(q) ||
+                              (m.telegramUserId || '').toLowerCase().includes(q) ||
+                              (m.deviceInstallId || '').toLowerCase().includes(q) ||
+                              (m.email || '').toLowerCase().includes(q)
+                            );
+                          });
+                          if (list.length === 0) {
+                            return (
+                              <p className="text-xs text-zinc-400 py-8 text-center">
+                                {tgGateLoading ? 'Loading verified members...' : 'No verified Telegram members found.'}
+                              </p>
+                            );
+                          }
+                          return (
+                            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                              {list.map((m) => {
+                                const isActive =
+                                  !m.revoked &&
+                                  (m.status === 'member' || m.status === 'administrator' || m.status === 'creator');
+                                return (
+                                  <div
+                                    key={m.telegramUserId}
+                                    className="p-3 rounded-xl bg-black/50 border border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                                  >
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-black text-white">
+                                          {m.telegramName || 'Telegram User'}
+                                        </span>
+                                        {m.telegramUsername && (
+                                          <span className="text-sky-300 font-semibold">@{m.telegramUsername}</span>
+                                        )}
+                                        <span
+                                          className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                                            m.revoked || m.status === 'revoked'
+                                              ? 'bg-rose-600 text-white'
+                                              : isActive
+                                                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                                                : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                          }`}
+                                        >
+                                          {m.revoked || m.status === 'revoked' ? 'Revoked' : m.status}
+                                        </span>
+                                      </div>
+                                      <p className="text-[10.5px] text-zinc-400 truncate">
+                                        TG ID: {m.telegramUserId} · Device: {m.deviceInstallId || 'Unbound'}
+                                        {m.lastCheckedAt ? ` · Checked ${new Date(m.lastCheckedAt).toLocaleString()}` : ''}
+                                      </p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={tgRecheckingId === m.telegramUserId}
+                                        onClick={async () => {
+                                          setTgRecheckingId(m.telegramUserId);
+                                          try {
+                                            await fetch('/api/telegram/verify-member', {
+                                              method: 'POST',
+                                              headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify({
+                                                action: 'recheck',
+                                                telegramUserId: m.telegramUserId,
+                                                forceFresh: true,
+                                              }),
+                                            });
+                                            await refreshTelegramGateData();
+                                          } finally {
+                                            setTgRecheckingId(null);
+                                          }
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[10px] font-bold text-sky-100 cursor-pointer disabled:opacity-50"
+                                      >
+                                        {tgRecheckingId === m.telegramUserId ? 'Checking...' : 'Live Recheck'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          const ok = await updateTelegramVerifiedMember(m.telegramUserId, {
+                                            revoked: !m.revoked,
+                                          });
+                                          if (ok) await refreshTelegramGateData();
+                                        }}
+                                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer border ${
+                                          m.revoked
+                                            ? 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/40 text-emerald-100'
+                                            : 'bg-rose-600/25 hover:bg-rose-600/45 border-rose-400/40 text-rose-100'
+                                        }`}
+                                      >
+                                        {m.revoked ? 'Restore' : 'Revoke / Lock'}
+                                      </button>
+                                      {m.deviceInstallId && (
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            const ok = await updateTelegramVerifiedMember(m.telegramUserId, {
+                                              unbindDevice: true,
+                                            });
+                                            if (ok) await refreshTelegramGateData();
+                                          }}
+                                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer"
+                                        >
+                                          Unbind Device
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  ) : usersSubTab === 'violations' ? (
                     <div className="p-4 rounded-2xl bg-white/[0.05] max-md:bg-[#111422] border border-rose-500/30 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm font-black text-white">🚨 Security &amp; Policy Violations Feed</h4>
@@ -4607,6 +4891,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             { id: 'violation_spam', label: 'Spam' },
                             { id: 'violation_device_limit', label: 'Device Limit' },
                             { id: 'violation_admin_probe', label: 'Admin Probe' },
+                            { id: 'violation_virtual_env', label: 'VM / Emulator' },
+                            { id: 'violation_tg_spoof', label: 'TG Spoof' },
                           ].map((f) => (
                             <button
                               key={f.id}

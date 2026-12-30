@@ -1034,3 +1034,132 @@ export function useAppLockState(): {
     },
   };
 }
+
+export interface VirtualEnvDetectionResult {
+  isVirtual: boolean;
+  confidence: 'none' | 'low' | 'high';
+  reasons: string[];
+  renderer: string;
+  vendor: string;
+}
+
+const VM_MARKER_PATTERNS: Array<{ re: RegExp; label: string }> = [
+  { re: /swiftshader/i, label: 'swiftshader' },
+  { re: /llvmpipe/i, label: 'llvmpipe' },
+  { re: /softpipe/i, label: 'softpipe' },
+  { re: /vmware/i, label: 'vmware' },
+  { re: /svga3d/i, label: 'svga3d' },
+  { re: /virtualbox|\bvbox\b/i, label: 'virtualbox' },
+  { re: /parallels/i, label: 'parallels' },
+  { re: /\bqemu\b/i, label: 'qemu' },
+  { re: /\bbochs\b/i, label: 'bochs' },
+  { re: /\bgoldfish\b/i, label: 'goldfish' },
+  { re: /\branchu\b/i, label: 'ranchu' },
+  { re: /bluestacks/i, label: 'bluestacks' },
+  { re: /ldplayer/i, label: 'ldplayer' },
+  { re: /\bnox\b|noxplayer/i, label: 'nox' },
+  { re: /\bmemu\b/i, label: 'memu' },
+  { re: /genymotion/i, label: 'genymotion' },
+  { re: /hyper-v/i, label: 'hyper-v' },
+  { re: /microsoft basic render/i, label: 'microsoft basic render' },
+  { re: /headlesschrome/i, label: 'headlesschrome' },
+  { re: /sdk_gphone/i, label: 'sdk_gphone' },
+  { re: /\bvmos\b/i, label: 'vmos' },
+];
+
+export function detectVirtualEnvironment(): VirtualEnvDetectionResult {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return { isVirtual: false, confidence: 'none', reasons: [], renderer: '', vendor: '' };
+  }
+
+  const reasons: string[] = [];
+  let renderer = '';
+  let vendor = '';
+
+  const win = window as unknown as {
+    __ASIAFLIX_VIRTUAL_ENV__?: boolean;
+    AsiaFlixNative?: { isVirtualEnvironment?: () => boolean };
+  };
+
+  if (win.__ASIAFLIX_VIRTUAL_ENV__ === true) {
+    reasons.push('native_virtual_env_flag');
+  }
+  try {
+    if (typeof win.AsiaFlixNative?.isVirtualEnvironment === 'function' && win.AsiaFlixNative.isVirtualEnvironment()) {
+      reasons.push('android_native_vm_bridge');
+    }
+  } catch {
+    // ignore bridge errors
+  }
+
+  if ((navigator as { webdriver?: boolean }).webdriver === true) {
+    reasons.push('navigator_webdriver');
+  }
+
+  const ua = (navigator.userAgent || '').trim();
+  const uaData = (navigator as Navigator & { userAgentData?: { platform?: string; architecture?: string; brands?: Array<{ brand?: string }> } }).userAgentData;
+  const brandStr = Array.isArray(uaData?.brands) ? uaData.brands.map((b) => b?.brand || '').join(' ') : '';
+  const combinedUa = `${ua} ${brandStr}`.trim();
+
+  for (const m of VM_MARKER_PATTERNS) {
+    if (m.re.test(combinedUa)) {
+      reasons.push(`ua:${m.label}`);
+    }
+  }
+
+  // Android x86_64 mismatch check
+  const isAndroidUa = /android/i.test(ua);
+  const arch = `${uaData?.architecture || ''} ${navigator.platform || ''}`.toLowerCase();
+  if (isAndroidUa && /(x86_64|x86|i686|win32)/i.test(arch) && !/chromebook|cros/i.test(ua)) {
+    reasons.push('android_x86_mismatch');
+  }
+
+  // Temporary WebGL context probe — released immediately
+  let canvas: HTMLCanvasElement | null = null;
+  let gl: WebGLRenderingContext | null = null;
+  try {
+    canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    gl = (canvas.getContext('webgl', { failIfMajorPerformanceCaveat: false }) ||
+      canvas.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+    if (gl) {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        vendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '').trim();
+        renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '').trim();
+      } else {
+        vendor = String(gl.getParameter(gl.VENDOR) || '').trim();
+        renderer = String(gl.getParameter(gl.RENDERER) || '').trim();
+      }
+      const gpuText = `${vendor} ${renderer}`;
+      for (const m of VM_MARKER_PATTERNS) {
+        if (m.re.test(gpuText)) {
+          reasons.push(`gpu:${m.label}`);
+        }
+      }
+    }
+  } catch {
+    // ignore WebGL unavailability
+  } finally {
+    try {
+      const loseExt = gl?.getExtension('WEBGL_lose_context');
+      loseExt?.loseContext();
+    } catch {
+      // ignore
+    }
+    canvas = null;
+    gl = null;
+  }
+
+  const uniqueReasons = Array.from(new Set(reasons));
+  const isVirtual = uniqueReasons.length > 0;
+  return {
+    isVirtual,
+    confidence: isVirtual ? 'high' : 'none',
+    reasons: uniqueReasons,
+    renderer,
+    vendor,
+  };
+}
+

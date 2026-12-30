@@ -52,6 +52,7 @@ const LazyUserProfileModal = React.lazy(() => import('./components/UserProfileMo
 const LazyAsiaFlixMusicModal = React.lazy(() => import('./components/AsiaFlixMusicModal').then((m) => ({ default: m.AsiaFlixMusicModal })));
 const LazyAsiaFlixAiChatModal = React.lazy(() => import('./components/AsiaFlixAiChatModal').then((m) => ({ default: m.AsiaFlixAiChatModal })));
 import { AppRequiredGate } from './components/AppRequiredGate';
+import { TelegramChannelGateModal } from './components/TelegramChannelGateModal';
 import { APP_LANGUAGES, useAppTranslation } from './services/i18nEngine';
 import { isUnder18User } from './services/ageRatingHelper';
 import {
@@ -167,6 +168,7 @@ import {
   syncInstalledDeviceUserIdentity,
   checkIfCurrentDeviceOrUserSuspended,
   logPolicyViolationEvent,
+  getOrCreateDeviceInstallId,
 } from './services/supabaseService';
 import {
   supabase,
@@ -195,6 +197,14 @@ const ADMIN_PERSIST_STORAGE_KEY = 'asiaflix_admin_persist_v1';
 const ADMIN_SESSION_IDB_NAME = 'asiaflix_admin_session_idb_v1';
 const ADMIN_SESSION_IDB_STORE = 'sessions';
 const ADMIN_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+
+const sanitizeStreamOrVaultUrl = (rawUrl: unknown): string => {
+  if (typeof rawUrl === 'string') {
+    const trimmed = rawUrl.trim();
+    if (/^afp_vault:\/\/[A-Za-z0-9._-]+$/i.test(trimmed)) return trimmed;
+  }
+  return sanitizeHttpUrl(rawUrl);
+};
 
 interface PersistedAdminSessionRecord {
   authenticated: boolean;
@@ -2877,6 +2887,87 @@ function AppContent() {
   });
   const [isAdminModeSwitcherOpen, setIsAdminModeSwitcherOpen] = useState<boolean>(false);
   const effectiveAdminUi = isAdminAuthenticated && adminViewMode === 'admin';
+
+  // --- TELEGRAM CHANNEL SUBSCRIBER GATE (OWNER/CO-ADMIN AUTOMATICALLY BYPASSED) ---
+  const [tgGateOpen, setTgGateOpen] = useState<boolean>(false);
+  const [tgGateStatus, setTgGateStatus] = useState<string>('idle');
+  const [tgBotUsername, setTgBotUsername] = useState<string>('asiaflix_request_bot');
+  const [tgInviteUrl, setTgInviteUrl] = useState<string>('https://t.me/asiaflixprimeofficial');
+  const tgRecheckInFlightRef = useRef<boolean>(false);
+
+  const runTelegramGateRecheck = useCallback(async () => {
+    if (isAdminAuthenticated || effectiveAdminUi || adminRole === 'owner' || adminRole === 'co_admin') {
+      setTgGateOpen(false);
+      return;
+    }
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/install')) {
+      return;
+    }
+    if (tgRecheckInFlightRef.current) return;
+    tgRecheckInFlightRef.current = true;
+    try {
+      const deviceInstallId = getOrCreateDeviceInstallId();
+      const email = supabaseUser?.email || '';
+      const resp = await fetch('/api/telegram/verify-member', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          action: 'recheck',
+          deviceInstallId,
+          email,
+        }),
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json().catch(() => null)) as {
+        enabled?: boolean;
+        verified?: boolean;
+        status?: string;
+        botUsername?: string;
+        channelInviteUrl?: string;
+      } | null;
+      if (!data) return;
+      if (data.botUsername) setTgBotUsername(data.botUsername);
+      if (data.channelInviteUrl) setTgInviteUrl(data.channelInviteUrl);
+      if (data.enabled && !data.verified) {
+        try {
+          document.querySelectorAll('video, audio').forEach((el) => {
+            try {
+              (el as HTMLMediaElement).pause();
+            } catch {}
+          });
+        } catch {}
+        setTgGateStatus(data.status || 'unverified');
+        setTgGateOpen(true);
+      } else {
+        setTgGateOpen(false);
+        setTgGateStatus('verified');
+      }
+    } catch {
+      // Transient network errors should not falsely lock out viewers
+    } finally {
+      tgRecheckInFlightRef.current = false;
+    }
+  }, [adminRole, effectiveAdminUi, isAdminAuthenticated, supabaseUser?.email]);
+
+  useEffect(() => {
+    if (isAdminAuthenticated || effectiveAdminUi) {
+      setTgGateOpen(false);
+      return;
+    }
+    void runTelegramGateRecheck();
+    const intervalId = window.setInterval(() => {
+      void runTelegramGateRecheck();
+    }, 5 * 60 * 1000);
+    const onRecheckRequest = () => {
+      void runTelegramGateRecheck();
+    };
+    window.addEventListener('asiaflix-tg-recheck-request', onRecheckRequest);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('asiaflix-tg-recheck-request', onRecheckRequest);
+    };
+  }, [effectiveAdminUi, isAdminAuthenticated, runTelegramGateRecheck]);
 
   // --- SMART COOLDOWN CLICK-AD & GLOBAL POPUNDER ENGINE ---
   const rotatingDirectAdUrls = useMemo(() => {
@@ -5577,7 +5668,7 @@ function AppContent() {
             while ((m = regex.exec(rem)) !== null) {
               const sNum = m[1] ? Math.max(1, parseInt(m[1], 10)) : rowSeasonNumber;
               const epNum = parseInt(m[2], 10);
-              const safeUrl = sanitizeHttpUrl(m[3]);
+              const safeUrl = sanitizeStreamOrVaultUrl(m[3]);
               if (!Number.isNaN(epNum) && safeUrl) {
                 const k = `${sNum}:${epNum}`;
                 if (!target.has(k)) target.set(k, { seasonNumber: sNum, epNum, url: safeUrl });
@@ -5588,44 +5679,44 @@ function AppContent() {
 
           // 1. Fan Dubbed numbered markers (ALWAYS fanMap)
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*dub(?:bed)?|fan\s*file\s*next|file\s*next\s*fan|fn\s*fan|fan\s*fn|fan\s*f|fan\s*tera\s*box|tera\s*box\s*fan|tb\s*fan|fan\s*tb|fan\s*t|fan\s*pixel\s*drain|pixel\s*drain\s*fan|fan\s*px|fan\s*pd|fan)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:fd|fan\s*dub(?:bed)?|fan\s*file\s*next|file\s*next\s*fan|fn\s*fan|fan\s*fn|fan\s*f|fan\s*tera\s*box|tera\s*box\s*fan|tb\s*fan|fan\s*tb|fan\s*t|fan\s*pixel\s*drain|pixel\s*drain\s*fan|fan\s*px|fan\s*pd|fan)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi,
             fanMap
           );
           // 2. Original / Eng Sub numbered markers (ALWAYS origMap)
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:od|os|orig(?:inal)?\s*(?:px|pd|pixel\s*drain|tb|terabox|fn|filenext)?|eng(?:lish)?\s*sub)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:od|os|orig(?:inal)?\s*(?:px|pd|pixel\s*drain|tb|terabox|fn|filenext)?|eng(?:lish)?\s*sub)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi,
             origMap
           );
           // 3. Explicit Hindi Dubbed numbered markers (ALWAYS hindiMap)
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:hd|hindi\s*(?:px|pd|pixel\s*drain|tb|terabox|fn|filenext)?)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:hd|hindi\s*(?:px|pd|pixel\s*drain|tb|terabox|fn|filenext)?)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi,
             hindiMap
           );
           // 4. Neutral numbered markers -> route based on defaultRowTrack
           collect(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:px|pd|pixel\s*drain|tb|t|terabox|tera\s*box|fn|f|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(?:px|pd|pixel\s*drain|tb|t|terabox|tera\s*box|fn|f|filenext|file\s*next|ep|episode)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi,
             neutralTargetMap
           );
 
           // 5. Unnumbered movie-level markers: FD=, OD=, HD=, and neutral host prefixes
-          const movieFanMatch = rem.match(/\b(?:fd|fan\s*dub(?:bed)?|fan)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const movieFanMatch = rem.match(/\b(?:fd|fan\s*dub(?:bed)?|fan)\b\s*[:=\-|]\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
           if (movieFanMatch) {
-            movieFanUrl = sanitizeHttpUrl(movieFanMatch[1]) || undefined;
+            movieFanUrl = sanitizeStreamOrVaultUrl(movieFanMatch[1]) || undefined;
             rem = rem.replace(movieFanMatch[0], ' ');
           }
-          const movieOrigMatch = rem.match(/\b(?:od|os|orig(?:inal)?)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const movieOrigMatch = rem.match(/\b(?:od|os|orig(?:inal)?)\b\s*[:=\-|]\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
           if (movieOrigMatch) {
-            movieOrigUrl = sanitizeHttpUrl(movieOrigMatch[1]) || undefined;
+            movieOrigUrl = sanitizeStreamOrVaultUrl(movieOrigMatch[1]) || undefined;
             rem = rem.replace(movieOrigMatch[0], ' ');
           }
-          const movieHindiExplicit = rem.match(/\bhd\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const movieHindiExplicit = rem.match(/\bhd\b\s*[:=\-|]\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
           if (movieHindiExplicit) {
-            movieUrl = sanitizeHttpUrl(movieHindiExplicit[1]) || undefined;
+            movieUrl = sanitizeStreamOrVaultUrl(movieHindiExplicit[1]) || undefined;
             rem = rem.replace(movieHindiExplicit[0], ' ');
           }
-          const movieNeutralMatch = rem.match(/\b(?:px|pd|pixel\s*drain|tb|t|terabox|fn|f|filenext)\b\s*[:=\-|]\s*(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const movieNeutralMatch = rem.match(/\b(?:px|pd|pixel\s*drain|tb|t|terabox|fn|f|filenext)\b\s*[:=\-|]\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
           if (movieNeutralMatch) {
-            const safeNeutral = sanitizeHttpUrl(movieNeutralMatch[1]) || undefined;
+            const safeNeutral = sanitizeStreamOrVaultUrl(movieNeutralMatch[1]) || undefined;
             if (safeNeutral) {
               if (defaultRowTrack === 'fan' && !movieFanUrl) movieFanUrl = safeNeutral;
               else if (defaultRowTrack === 'orig' && !movieOrigUrl) movieOrigUrl = safeNeutral;
@@ -5635,12 +5726,12 @@ function AppContent() {
           }
 
           // 6. Bare URL fallback for single-movie rows -> route based on defaultRowTrack
-          const bareMatch = rem.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const bareMatch = rem.match(/((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
           const isKnownFnHost = (u: string) => /(?:filenext\.(?:in|com|net)|openfile\.one)/i.test(u);
           const isKnownTbHost = (u: string) => /(?:terabox|1024tera|1024terabox|terasharelink|nephobox|mirrobox|momerybox|tibibox|freeterabox)/i.test(u);
           const isKnownPxHost = (u: string) => /pixeldrain\.(?:com|net|dev|eu\.cc)/i.test(u);
           if (bareMatch) {
-            const safeBare = sanitizeHttpUrl(bareMatch[1]) || undefined;
+            const safeBare = sanitizeStreamOrVaultUrl(bareMatch[1]) || undefined;
             if (
               safeBare &&
               (opts.isTeraBoxColumn ||
@@ -5759,13 +5850,13 @@ function AppContent() {
         const parsedCompleteZipDownloads: DownloadQualityLinks = {};
         if (rawDownloadCell) {
           const numberedDlRegex =
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di|d)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di|d)\s*[-_#]?\s*(\d+)\s*[:=\-|]?\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
           let dm: RegExpExecArray | null;
           while ((dm = numberedDlRegex.exec(rawDownloadCell)) !== null) {
             const sNum = dm[1] ? Math.max(1, parseInt(dm[1], 10)) : rowSeasonNumber;
             const prefix = dm[2].toLowerCase();
             const epNum = parseInt(dm[3], 10);
-            const safeDlUrl = sanitizeHttpUrl(dm[4]);
+            const safeDlUrl = sanitizeStreamOrVaultUrl(dm[4]);
             if (!Number.isNaN(epNum) && safeDlUrl) {
               const k = `${sNum}:${epNum}`;
               const entry = downloadByEpKey.get(k) || { seasonNumber: sNum, epNum, links: {} };
@@ -5777,16 +5868,16 @@ function AppContent() {
           }
 
           let strippedDl = rawDownloadCell.replace(
-            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di|d)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            /(?:\b(?:season|s)\s*0?(\d{1,2})\s*[-_:.\s]*)?\b(dy|dp|di|d)\s*[-_#]?\s*\d+\s*[:=\-|]?\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi,
             ' '
           );
 
           const unnumberedDlRegex =
-            /\b(dy|dp|di|d)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+            /\b(dy|dp|di|d)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/gi;
           let udm: RegExpExecArray | null;
           while ((udm = unnumberedDlRegex.exec(strippedDl)) !== null) {
             const prefix = udm[1].toLowerCase();
-            const safeDlUrl = sanitizeHttpUrl(udm[2]);
+            const safeDlUrl = sanitizeStreamOrVaultUrl(udm[2]);
             if (safeDlUrl) {
               if (prefix === 'dy' && !parsedCompleteZipDownloads.q480) parsedCompleteZipDownloads.q480 = safeDlUrl;
               else if (prefix === 'dp' && !parsedCompleteZipDownloads.q720) parsedCompleteZipDownloads.q720 = safeDlUrl;
@@ -5795,12 +5886,12 @@ function AppContent() {
           }
 
           strippedDl = strippedDl.replace(
-            /\b(dy|dp|di|d)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*https?:\/\/[^\s,\n|"'<>]+/gi,
+            /\b(dy|dp|di|d)\b(?![-_#]?\s*\d)\s*[:=\-|]?\s*(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/gi,
             ' '
           );
-          const rawFallbackDlMatch = strippedDl.match(/(https?:\/\/[^\s,\n|"'<>]+)/i);
+          const rawFallbackDlMatch = strippedDl.match(/((?:https?|afp_vault):\/\/[^\s,\n|"'<>]+)/i);
           if (rawFallbackDlMatch) {
-            const safeRawDl = sanitizeHttpUrl(rawFallbackDlMatch[1]);
+            const safeRawDl = sanitizeStreamOrVaultUrl(rawFallbackDlMatch[1]);
             if (safeRawDl && !parsedCompleteZipDownloads.q1080) {
               parsedCompleteZipDownloads.q1080 = safeRawDl;
             }
@@ -6860,12 +6951,12 @@ function AppContent() {
               // Keep stripping telegram*, customAudioLink, fanDubCustomAudioLink, subtitleTracks, scheduleInfo, clips, notice, heroBanner.
               const safeEpisodes: EpisodeItem[] = (d.episodes || [])
                 .map((ep) => {
-                  const streamLink = sanitizeHttpUrl(ep.streamLink) || '';
-                  const engSubStreamLink = sanitizeHttpUrl(ep.engSubStreamLink) || '';
-                  const hindiFanDubStreamLink = sanitizeHttpUrl(ep.hindiFanDubStreamLink) || '';
-                  const q1080 = sanitizeHttpUrl(ep.downloadLinks?.q1080) || sanitizeHttpUrl(ep.pixelDrainUrl) || '';
-                  const teraBoxUrl = sanitizeHttpUrl(ep.teraBoxUrl) || '';
-                  const fileNextUrl = sanitizeHttpUrl(ep.fileNextUrl) || '';
+                  const streamLink = sanitizeStreamOrVaultUrl(ep.streamLink) || '';
+                  const engSubStreamLink = sanitizeStreamOrVaultUrl(ep.engSubStreamLink) || '';
+                  const hindiFanDubStreamLink = sanitizeStreamOrVaultUrl(ep.hindiFanDubStreamLink) || '';
+                  const q1080 = sanitizeStreamOrVaultUrl(ep.downloadLinks?.q1080) || sanitizeStreamOrVaultUrl(ep.pixelDrainUrl) || '';
+                  const teraBoxUrl = sanitizeStreamOrVaultUrl(ep.teraBoxUrl) || '';
+                  const fileNextUrl = sanitizeStreamOrVaultUrl(ep.fileNextUrl) || '';
                   if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080 && !teraBoxUrl && !fileNextUrl) {
                     return null;
                   }
@@ -6897,15 +6988,15 @@ function AppContent() {
                 })
                 .filter((ep): ep is EpisodeItem => ep !== null);
 
-              const safeMovieStreamLink = sanitizeHttpUrl(d.movieStreamLink) || '';
-              const safeMovieEngSubStreamLink = sanitizeHttpUrl(d.movieEngSubStreamLink) || '';
+              const safeMovieStreamLink = sanitizeStreamOrVaultUrl(d.movieStreamLink) || '';
+              const safeMovieEngSubStreamLink = sanitizeStreamOrVaultUrl(d.movieEngSubStreamLink) || '';
               const safeMovieQ1080 =
-                sanitizeHttpUrl(d.movieDownloadLinks?.q1080) ||
-                sanitizeHttpUrl(d.moviePixelDrainUrl) ||
-                sanitizeHttpUrl(d.completeZipDownloads?.q1080) ||
+                sanitizeStreamOrVaultUrl(d.movieDownloadLinks?.q1080) ||
+                sanitizeStreamOrVaultUrl(d.moviePixelDrainUrl) ||
+                sanitizeStreamOrVaultUrl(d.completeZipDownloads?.q1080) ||
                 '';
-              const safeMovieTeraBoxUrl = sanitizeHttpUrl(d.movieTeraBoxUrl) || '';
-              const safeMovieFileNextUrl = sanitizeHttpUrl(d.movieFileNextUrl) || '';
+              const safeMovieTeraBoxUrl = sanitizeStreamOrVaultUrl(d.movieTeraBoxUrl) || '';
+              const safeMovieFileNextUrl = sanitizeStreamOrVaultUrl(d.movieFileNextUrl) || '';
 
               const audioSet = new Set<AudioType>();
               for (const ep of safeEpisodes) {
@@ -6981,8 +7072,8 @@ function AppContent() {
                   const title = String(r.Title || r.title || '').trim();
                   if (!title) continue;
                   const rawDl = String(r.Download || r.download || r.d1 || '').trim();
-                  const dlMatch = rawDl.match(/https?:\/\/[^\s,\n|"'<>]+/i);
-                  const safeQ1080 = dlMatch ? sanitizeHttpUrl(dlMatch[0]) : '';
+                  const dlMatch = rawDl.match(/(?:https?|afp_vault):\/\/[^\s,\n|"'<>]+/i);
+                  const safeQ1080 = dlMatch ? sanitizeStreamOrVaultUrl(dlMatch[0]) : '';
                   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'coadmin';
                   jsonDramas.push(
                     sanitizeCoAdminDrama({
@@ -7084,12 +7175,12 @@ function AppContent() {
                 }
                 const existingAudioSet = new Set<AudioType>(existing.availableAudios || []);
                 for (const coEp of coItem.episodes) {
-                  const streamLink = sanitizeHttpUrl(coEp.streamLink) || '';
-                  const engSubStreamLink = sanitizeHttpUrl(coEp.engSubStreamLink) || '';
-                  const hindiFanDubStreamLink = sanitizeHttpUrl(coEp.hindiFanDubStreamLink) || '';
-                  const q1080 = sanitizeHttpUrl(coEp.downloadLinks?.q1080) || '';
-                  const teraBoxUrl = sanitizeHttpUrl(coEp.teraBoxUrl) || '';
-                  const fileNextUrl = sanitizeHttpUrl(coEp.fileNextUrl) || '';
+                  const streamLink = sanitizeStreamOrVaultUrl(coEp.streamLink) || '';
+                  const engSubStreamLink = sanitizeStreamOrVaultUrl(coEp.engSubStreamLink) || '';
+                  const hindiFanDubStreamLink = sanitizeStreamOrVaultUrl(coEp.hindiFanDubStreamLink) || '';
+                  const q1080 = sanitizeStreamOrVaultUrl(coEp.downloadLinks?.q1080) || '';
+                  const teraBoxUrl = sanitizeStreamOrVaultUrl(coEp.teraBoxUrl) || '';
+                  const fileNextUrl = sanitizeStreamOrVaultUrl(coEp.fileNextUrl) || '';
                   if (!streamLink && !engSubStreamLink && !hindiFanDubStreamLink && !q1080 && !teraBoxUrl && !fileNextUrl) continue;
                   const matchEp = existing.episodes.find(
                     (e) =>
@@ -8224,6 +8315,20 @@ function AppContent() {
             </p>
           </div>
         </div>
+      )}
+      {tgGateOpen && !isAdminAuthenticated && !effectiveAdminUi && (
+        <TelegramChannelGateModal
+          isOpen={tgGateOpen}
+          deviceInstallId={getOrCreateDeviceInstallId()}
+          email={supabaseUser?.email || ''}
+          botUsername={tgBotUsername}
+          channelInviteUrl={tgInviteUrl}
+          initialStatus={tgGateStatus}
+          onVerified={() => {
+            setTgGateOpen(false);
+            setTgGateStatus('verified');
+          }}
+        />
       )}
       {/* Global 0ms GPU Alpha-Key SVG Filter for Black-Background Logos */}
       <svg width="0" height="0" className="absolute pointer-events-none opacity-0" aria-hidden="true">

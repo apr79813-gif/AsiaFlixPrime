@@ -2368,7 +2368,9 @@ export type UserInAppActivityType =
   | 'violation_capture'
   | 'violation_device_limit'
   | 'violation_spam'
-  | 'violation_admin_probe';
+  | 'violation_admin_probe'
+  | 'violation_virtual_env'
+  | 'violation_tg_spoof';
 
 export interface AppUserDirectoryRow {
   id?: string;
@@ -3379,6 +3381,10 @@ const INTERNAL_RECORD_TOKENS = [
   INTERNAL_USER_ACTIVITY_PREFIX,
   INTERNAL_VIOLATION_ALERTS_HEADING,
   INTERNAL_SUSPENDED_USERS_HEADING,
+  '__DL_GATE_NONCES__',
+  '__TG_GATE_CONFIG__',
+  '__TG_VERIFY_SESSIONS__',
+  '__TG_VERIFIED_MEMBERS__',
 ];
 
 export function isInternalRecord(heading?: string | null): boolean {
@@ -3933,7 +3939,9 @@ export async function logPolicyViolationEvent(params: {
     | 'violation_capture'
     | 'violation_device_limit'
     | 'violation_spam'
-    | 'violation_admin_probe';
+    | 'violation_admin_probe'
+    | 'violation_virtual_env'
+    | 'violation_tg_spoof';
   severity?: 'low' | 'medium' | 'high';
   title: string;
   details: string;
@@ -4172,4 +4180,105 @@ export async function fetchInstalledUsersWithActivitySummary(): Promise<Installe
     (a, b) => new Date(b.lastActiveAt || 0).getTime() - new Date(a.lastActiveAt || 0).getTime()
   );
 }
+
+// =====================================================================
+// TELEGRAM CHANNEL SUBSCRIBER GATE CONFIG & VERIFIED MEMBERS DIRECTORY
+// =====================================================================
+export const INTERNAL_TG_GATE_CONFIG_HEADING = '__TG_GATE_CONFIG__';
+export const INTERNAL_TG_VERIFIED_MEMBERS_HEADING = '__TG_VERIFIED_MEMBERS__';
+
+export interface TelegramGateConfig {
+  enabled: boolean;
+  channelId: string;
+  channelInviteUrl: string;
+  botUsername: string;
+  maxDevicesPerTelegramId: number;
+  updatedAt?: string;
+}
+
+export interface TelegramVerifiedMember {
+  telegramUserId: string;
+  telegramUsername?: string;
+  telegramName?: string;
+  deviceInstallId: string;
+  email?: string;
+  status: 'member' | 'administrator' | 'creator' | 'left' | 'kicked' | 'revoked';
+  revoked?: boolean;
+  verifiedAt: number;
+  lastCheckedAt: number;
+}
+
+export const DEFAULT_TELEGRAM_GATE_CONFIG: TelegramGateConfig = {
+  enabled: false,
+  channelId: '@asiaflixprimeofficial',
+  channelInviteUrl: 'https://t.me/asiaflixprimeofficial',
+  botUsername: 'asiaflix_request_bot',
+  maxDevicesPerTelegramId: 1,
+};
+
+export async function fetchTelegramGateConfig(): Promise<TelegramGateConfig> {
+  const { value } = await readInternalJsonRow<Partial<TelegramGateConfig>>(INTERNAL_TG_GATE_CONFIG_HEADING);
+  if (!value || typeof value !== 'object') return { ...DEFAULT_TELEGRAM_GATE_CONFIG };
+  return {
+    enabled: Boolean(value.enabled),
+    channelId: String(value.channelId || DEFAULT_TELEGRAM_GATE_CONFIG.channelId).trim(),
+    channelInviteUrl: String(value.channelInviteUrl || DEFAULT_TELEGRAM_GATE_CONFIG.channelInviteUrl).trim(),
+    botUsername:
+      String(value.botUsername || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername)
+        .replace(/^@+/, '')
+        .trim() || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername,
+    maxDevicesPerTelegramId: 1,
+    updatedAt: value.updatedAt,
+  };
+}
+
+export async function saveTelegramGateConfig(cfg: Partial<TelegramGateConfig>): Promise<boolean> {
+  const { rowId } = await readInternalJsonRow<Partial<TelegramGateConfig>>(INTERNAL_TG_GATE_CONFIG_HEADING);
+  const next: TelegramGateConfig = {
+    enabled: Boolean(cfg.enabled),
+    channelId: String(cfg.channelId || DEFAULT_TELEGRAM_GATE_CONFIG.channelId).trim(),
+    channelInviteUrl: String(cfg.channelInviteUrl || DEFAULT_TELEGRAM_GATE_CONFIG.channelInviteUrl).trim(),
+    botUsername:
+      String(cfg.botUsername || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername)
+        .replace(/^@+/, '')
+        .trim() || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername,
+    maxDevicesPerTelegramId: 1,
+    updatedAt: new Date().toISOString(),
+  };
+  return await writeInternalJsonRow(INTERNAL_TG_GATE_CONFIG_HEADING, next, rowId);
+}
+
+export async function fetchTelegramVerifiedMembers(): Promise<TelegramVerifiedMember[]> {
+  const { value } = await readInternalJsonRow<Record<string, TelegramVerifiedMember>>(INTERNAL_TG_VERIFIED_MEMBERS_HEADING);
+  if (!value || typeof value !== 'object') return [];
+  return Object.values(value)
+    .filter((m): m is TelegramVerifiedMember => Boolean(m && typeof m.telegramUserId === 'string'))
+    .sort((a, b) => (b.verifiedAt || 0) - (a.verifiedAt || 0));
+}
+
+export async function updateTelegramVerifiedMember(
+  telegramUserId: string,
+  patch: { revoked?: boolean; unbindDevice?: boolean; status?: TelegramVerifiedMember['status'] }
+): Promise<boolean> {
+  const cleanId = String(telegramUserId || '').trim();
+  if (!cleanId) return false;
+  const { rowId, value } = await readInternalJsonRow<Record<string, TelegramVerifiedMember>>(
+    INTERNAL_TG_VERIFIED_MEMBERS_HEADING
+  );
+  const map: Record<string, TelegramVerifiedMember> = value && typeof value === 'object' ? { ...value } : {};
+  const existing = map[cleanId];
+  if (!existing) return false;
+  const next: TelegramVerifiedMember = {
+    ...existing,
+    ...(typeof patch.revoked === 'boolean'
+      ? { revoked: patch.revoked, status: patch.revoked ? 'revoked' : existing.status === 'revoked' ? 'member' : existing.status }
+      : {}),
+    ...(patch.status ? { status: patch.status } : {}),
+    ...(patch.unbindDevice ? { deviceInstallId: '' } : {}),
+    lastCheckedAt: Date.now(),
+  };
+  map[cleanId] = next;
+  return await writeInternalJsonRow(INTERNAL_TG_VERIFIED_MEMBERS_HEADING, map, rowId);
+}
+
 

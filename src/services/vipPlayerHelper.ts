@@ -854,7 +854,18 @@ export async function resolveOkRuOrVkNativeStream(
   const reqPromise = (async (): Promise<ExtractedNativeStreamResult> => {
     const attemptExtract = async (): Promise<ExtractedNativeStreamResult> => {
       try {
-        const resp = await fetch(`/api/okru-stream?url=${encodeURIComponent(key)}`);
+        let deviceHeader: Record<string, string> = {};
+        try {
+          const did =
+            localStorage.getItem('asiaflix_device_install_id_v1') ||
+            localStorage.getItem('afp_device_install_id') ||
+            '';
+          if (did) deviceHeader = { 'X-AFP-Device-Id': did };
+        } catch {}
+        const resp = await fetch(`/api/okru-stream?url=${encodeURIComponent(key)}`, {
+          credentials: 'same-origin',
+          headers: deviceHeader,
+        });
         const data = (await resp.json()) as ExtractedNativeStreamResult;
         if (data && data.ok) {
           return data;
@@ -1355,10 +1366,14 @@ export async function resolveTelegramVaultStream(rawUrl: string): Promise<string
   return null;
 }
 
+export function isVaultSealedUrl(rawUrl?: string): boolean {
+  return Boolean(rawUrl && rawUrl.trim().startsWith('afp_vault://'));
+}
+
 export function isDeadExternalAudioUrl(rawUrl?: string): boolean {
   if (!rawUrl) return true;
   const trimmed = rawUrl.trim();
-  if (trimmed.startsWith('/api/okru-proxy')) return false;
+  if (trimmed.startsWith('/api/okru-proxy') || trimmed.startsWith('afp_vault://')) return false;
   return !/^https?:\/\//i.test(trimmed);
 }
 
@@ -1366,6 +1381,9 @@ export function buildProxiedMediaUrl(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';
   if (trimmed.startsWith('/api/okru-proxy')) return trimmed;
+  if (trimmed.startsWith('afp_vault://')) {
+    return `/api/okru-proxy?vault=${encodeURIComponent(trimmed)}`;
+  }
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
@@ -1413,7 +1431,11 @@ export function getCachedExternalAudioResolution(
   const trimmed = (rawAudioUrl || '').trim();
   if (!trimmed) return null;
 
-  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed)) {
+  if (trimmed.startsWith('afp_vault://')) {
+    return { src: `/api/okru-proxy?vault=${encodeURIComponent(trimmed)}`, isHls: false };
+  }
+
+  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url|vault|st)=/i.test(trimmed)) {
     return { src: trimmed, isHls: false };
   }
 
@@ -1578,8 +1600,20 @@ export function resolveUniversalVideoSource(rawUrl: string, mirrorIndex = 0): Un
     };
   }
 
+  // Sealed afp_vault:// references -> unwrap strictly server-side via /api/okru-stream
+  if (trimmed.startsWith('afp_vault://')) {
+    return {
+      type: 'video',
+      src: '',
+      mirrors: [],
+      isDirectVideo: true,
+      isExternalEmbed: false,
+      asyncProvider: { provider: 'okru', id: trimmed, rawUrl: trimmed },
+    };
+  }
+
   // Already-proxied /api/okru-proxy streams -> native HTML5 <video> immediately
-  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url)=/i.test(trimmed)) {
+  if (trimmed.startsWith('/api/okru-proxy') || /\/api\/okru-proxy\?(?:.*&)?(?:vcode|tg_file_id|url|vault|st)=/i.test(trimmed)) {
     return { type: 'video', src: trimmed, mirrors: [], isDirectVideo: true, isExternalEmbed: false };
   }
 
@@ -2452,14 +2486,15 @@ export function parseSheetAudioCell(rawAudioCell: string): {
   const normalizeAudioTarget = (u: string): string => {
     const trimmed = u.trim().replace(/[,;]+$/, '');
     if (!trimmed) return '';
+    if (trimmed.startsWith('afp_vault://')) return trimmed;
     if (isExtractorAudioUrl(trimmed)) return trimmed;
     return normalizeUniversalAssetUrl(trimmed);
   };
 
-  const hdPattern = /\b(?:hd|hindi\s*(?:ep(?:isode)?)?|hin(?:\s*ep(?:isode)?)?|h|d)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-  const adPattern = /\b(?:ad|asiaflix\s*dub(?:bed)?(?:\s*ep(?:isode)?)?)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-  const fdPattern = /\b(?:hfd|hindi\s*fan(?:\s*dub(?:bed)?)?(?:\s*ep(?:isode)?)?|fd|ed|fan\s*(?:dub(?:bed)?)?(?:\s*ep(?:isode)?)?|f)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
-  const osPattern = /\b(?:os|od|orig(?:inal)?(?:\s*ep(?:isode)?)?|o)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*(https?:\/\/[^\s,\n|"'<>]+)/gi;
+  const hdPattern = /\b(?:hd|hindi\s*(?:ep(?:isode)?)?|hin(?:\s*ep(?:isode)?)?|h|d)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*((?:https?:\/\/|afp_vault:\/\/)[^\s,\n|"'<>]+)/gi;
+  const adPattern = /\b(?:ad|asiaflix\s*dub(?:bed)?(?:\s*ep(?:isode)?)?)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*((?:https?:\/\/|afp_vault:\/\/)[^\s,\n|"'<>]+)/gi;
+  const fdPattern = /\b(?:hfd|hindi\s*fan(?:\s*dub(?:bed)?)?(?:\s*ep(?:isode)?)?|fd|ed|fan\s*(?:dub(?:bed)?)?(?:\s*ep(?:isode)?)?|f)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*((?:https?:\/\/|afp_vault:\/\/)[^\s,\n|"'<>]+)/gi;
+  const osPattern = /\b(?:os|od|orig(?:inal)?(?:\s*ep(?:isode)?)?|o)\s*[-_#]?\s*(\d+)\s*[:=\-|]*\s*((?:https?:\/\/|afp_vault:\/\/)[^\s,\n|"'<>]+)/gi;
 
   let am: RegExpExecArray | null;
   while ((am = hdPattern.exec(cellWithoutSubtitles)) !== null) {

@@ -124,6 +124,7 @@ import {
   paintDelogoOverlay,
   useAppInstallEnabled,
   useDrmCaptureShield,
+  detectVirtualEnvironment,
 } from '../services/videoEditsService';
 import { AdultsOnlyBadge } from './AdultsOnlyBadge';
 import { canStartAudioContext, markAudioGestureUnlocked } from '../services/audioGestureGate';
@@ -2931,7 +2932,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [embedFrameZoom, setEmbedFrameZoom] = useState<100 | 108 | 116>(100);
   const [isDevToolsShieldOpen, setIsDevToolsShieldOpen] = useState<boolean>(false);
   const [isScreenCaptureBlurred, setIsScreenCaptureBlurred] = useState<boolean>(false);
+  const [isVirtualEnvBlocked, setIsVirtualEnvBlocked] = useState<boolean>(false);
+  const [isExtensionShieldActive, setIsExtensionShieldActive] = useState<boolean>(false);
+  const [offlineAntiCamPaused, setOfflineAntiCamPaused] = useState<boolean>(false);
+  const [dlGateLoadingHost, setDlGateLoadingHost] = useState<'filenext' | 'terabox' | null>(null);
+  const [dlGateError, setDlGateError] = useState<string>('');
   const [watermarkPosIdx, setWatermarkPosIdx] = useState<number>(0);
+  const activeRotatedTokenRef = useRef<string>('');
+  const fanDubBlobUrlRef = useRef<string | null>(null);
+  const offlineAntiCamTimerRef = useRef<number | null>(null);
+  const virtualEnvLoggedRef = useRef<boolean>(false);
+  const extShieldLoggedRef = useRef<boolean>(false);
   const lastPlaybackTimeRef = useRef<number>(0);
   const stallRetryTimerRef = useRef<number | null>(null);
   const stallRetryCountRef = useRef<number>(0);
@@ -4626,6 +4637,80 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     };
   }, [effectiveCaptureBypass]);
 
+  // Non-Owner Virtual Environment / Emulator Shield + Downloader Extension DOM Detection
+  useEffect(() => {
+    if (!isStreamUnlocked || effectiveCaptureBypass) {
+      setIsVirtualEnvBlocked(false);
+      setIsExtensionShieldActive(false);
+      return;
+    }
+
+    const vmCheck = detectVirtualEnvironment();
+    if (vmCheck.isVirtual && vmCheck.confidence === 'high') {
+      setIsVirtualEnvBlocked(true);
+      try {
+        if (videoRef.current) {
+          videoRef.current.muted = true;
+          videoRef.current.pause();
+        }
+        if (audioRef.current) {
+          audioRef.current.muted = true;
+          audioRef.current.pause();
+        }
+      } catch {}
+      if (!virtualEnvLoggedRef.current) {
+        virtualEnvLoggedRef.current = true;
+        void logPolicyViolationEvent({
+          violationType: 'violation_virtual_env',
+          severity: 'high',
+          title: `Virtual Environment Blocked: ${drama?.title || 'Player'}`,
+          details: `Markers: ${vmCheck.reasons.slice(0, 6).join(', ')}${vmCheck.renderer ? ` | GPU: ${vmCheck.renderer.slice(0, 80)}` : ''}`,
+        });
+      }
+      return;
+    }
+
+    const extSelectors =
+      '#idm-video-panel,.idm-panel,[data-idm],[data-cococut],.cococut-btn,[id*="fetchv" i],[class*="fetchv" i],[id*="vdh-" i],[data-vdh],[id*="downloadhelper" i]';
+    const scanExtensions = () => {
+      try {
+        const hit = document.querySelector(extSelectors);
+        if (hit) {
+          setIsExtensionShieldActive(true);
+          if (videoRef.current && !videoRef.current.paused) {
+            videoRef.current.muted = true;
+            videoRef.current.pause();
+          }
+          if (audioRef.current && !audioRef.current.paused) {
+            audioRef.current.muted = true;
+            audioRef.current.pause();
+          }
+          if (!extShieldLoggedRef.current) {
+            extShieldLoggedRef.current = true;
+            void logPolicyViolationEvent({
+              violationType: 'violation_capture',
+              severity: 'high',
+              title: `Downloader Extension Detected: ${drama?.title || 'Player'}`,
+              details: `Matched DOM element <${hit.tagName.toLowerCase()}> id="${hit.id || ''}" class="${String(hit.className || '').slice(0, 60)}"`,
+            });
+          }
+        }
+      } catch {}
+    };
+    scanExtensions();
+    const extTimer = window.setInterval(scanExtensions, 4000);
+    return () => window.clearInterval(extTimer);
+  }, [isStreamUnlocked, effectiveCaptureBypass, drama?.title]);
+
+  // Pre-unlock Telegram channel recheck hook whenever a stream is unlocked by a non-owner
+  useEffect(() => {
+    if (!isStreamUnlocked || effectiveCaptureBypass) return;
+    try {
+      window.dispatchEvent(new CustomEvent('asiaflix-tg-recheck-request'));
+    } catch {}
+  }, [isStreamUnlocked, effectiveCaptureBypass]);
+
+
   // Screen off/on & network resume recovery + 9s "Loading 1%" stall auto-retry watchdog
   useEffect(() => {
     const recoverPlayback = () => {
@@ -5393,6 +5478,94 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return baseSrc;
   }, [baseVideoSrcWithoutTrack, proxyAudioTrackParam, trackCustomAudio, forceBuiltinAudio, activeAudio]);
 
+  // Silent 40s rolling stream lease heartbeat (runs ONLY while actively playing online streams)
+  useEffect(() => {
+    const isOfflinePlayback = Boolean(
+      offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey
+    );
+    if (!isStreamUnlocked || !isVideoPlaying || isOfflinePlayback) return;
+
+    const getDeviceId = () => {
+      try {
+        return (
+          localStorage.getItem('asiaflix_device_install_id_v1') ||
+          localStorage.getItem('afp_device_install_id') ||
+          ''
+        );
+      } catch {
+        return '';
+      }
+    };
+
+    const runHeartbeat = () => {
+      try {
+        const curSrc = effectiveVideoSrc || '';
+        const tokenFromSrc = curSrc.includes('/api/okru-proxy')
+          ? new URL(curSrc, window.location.origin).searchParams.get('st') || ''
+          : '';
+        const activeToken = activeRotatedTokenRef.current || tokenFromSrc;
+        const qs = new URLSearchParams({ action: 'refresh' });
+        if (activeToken) qs.set('st', activeToken);
+        const did = getDeviceId();
+        fetch(`/api/okru-stream?${qs.toString()}`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: did ? { 'X-AFP-Device-Id': did } : undefined,
+        })
+          .then(async (r) => {
+            if (!r.ok) return;
+            const d = (await r.json().catch(() => null)) as { token?: string } | null;
+            if (d?.token) {
+              activeRotatedTokenRef.current = d.token;
+            }
+          })
+          .catch(() => {});
+      } catch {}
+    };
+
+    const hbTimer = window.setInterval(runHeartbeat, 40_000);
+    return () => {
+      window.clearInterval(hbTimer);
+    };
+  }, [isStreamUnlocked, isVideoPlaying, effectiveVideoSrc, offlinePlayableUrls, activeOfflineKey]);
+
+  // Offline Downloaded Video Anti-Cam Periodic Random Pause (7–12 min of active playback for non-owner)
+  useEffect(() => {
+    const isOfflinePlayback = Boolean(
+      offlinePlayableUrls && activeOfflineKey && offlinePlayableUrls.key === activeOfflineKey
+    );
+    if (!isOfflinePlayback || effectiveCaptureBypass || !isVideoPlaying || offlineAntiCamPaused) {
+      if (offlineAntiCamTimerRef.current !== null) {
+        window.clearTimeout(offlineAntiCamTimerRef.current);
+        offlineAntiCamTimerRef.current = null;
+      }
+      return;
+    }
+
+    const delayMs = 420_000 + Math.floor(Math.random() * 300_000); // 7 to 12 minutes
+    offlineAntiCamTimerRef.current = window.setTimeout(() => {
+      offlineAntiCamTimerRef.current = null;
+      try {
+        if (videoRef.current) {
+          videoRef.current.muted = true;
+          videoRef.current.pause();
+        }
+        if (audioRef.current) {
+          audioRef.current.muted = true;
+          audioRef.current.pause();
+        }
+      } catch {}
+      setOfflineAntiCamPaused(true);
+    }, delayMs);
+
+    return () => {
+      if (offlineAntiCamTimerRef.current !== null) {
+        window.clearTimeout(offlineAntiCamTimerRef.current);
+        offlineAntiCamTimerRef.current = null;
+      }
+    };
+  }, [offlinePlayableUrls, activeOfflineKey, effectiveCaptureBypass, isVideoPlaying, offlineAntiCamPaused]);
+
   const isHlsVideoSrc = useMemo(() => {
     if (!effectiveVideoSrc || effectiveVideoSrc.startsWith('blob:')) return false;
     if (/\.m3u8(\?|$)/i.test(effectiveVideoSrc)) return true;
@@ -5428,17 +5601,75 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
 
     if (!isExtractorAudioUrl(trackCustomAudio)) {
-      const normalized = normalizeUniversalAssetUrl(trackCustomAudio);
-      const isHls = /\.m3u8(\?|$)/i.test(normalized);
+      const normalized = trackCustomAudio.startsWith('afp_vault://')
+        ? trackCustomAudio
+        : normalizeUniversalAssetUrl(trackCustomAudio);
+      const isHls = !normalized.startsWith('afp_vault://') && /\.m3u8(\?|$)/i.test(normalized);
+      const isVaultRef = normalized.startsWith('afp_vault://');
       const shouldSignFanDubProxy =
-        isFanDubActiveTrack &&
-        /^https?:\/\//i.test(normalized) &&
-        !normalized.includes('/api/okru-proxy') &&
-        /(?:^|\.|\/)(ok\.ru|okcdn\.ru|mycdn\.me|vk\.com|vkvideo\.ru|vkuser\.net|vkuservideo\.net|archive\.org|catbox\.moe|huggingface\.co|hf\.co|raw\.githubusercontent\.com|github\.com|drive\.google\.com|googleusercontent\.com|telesco\.pe|t\.me|telegram\.org)/i.test(
-          normalized
-        );
+        isVaultRef ||
+        (isFanDubActiveTrack &&
+          /^https?:\/\//i.test(normalized) &&
+          !normalized.includes('/api/okru-proxy') &&
+          /(?:^|\.|\/)(ok\.ru|okcdn\.ru|mycdn\.me|vk\.com|vkvideo\.ru|vkuser\.net|vkuservideo\.net|archive\.org|catbox\.moe|huggingface\.co|hf\.co|raw\.githubusercontent\.com|github\.com|drive\.google\.com|googleusercontent\.com|telesco\.pe|t\.me|telegram\.org)/i.test(
+            normalized
+          ));
+
+      const loadFanDubAsMemoryBlob = async (proxyUrl: string): Promise<string | null> => {
+        if (!isFanDubActiveTrack || isHls || !proxyUrl.includes('/api/okru-proxy')) return null;
+        try {
+          const did =
+            localStorage.getItem('asiaflix_device_install_id_v1') ||
+            localStorage.getItem('afp_device_install_id') ||
+            '';
+          const resp = await fetch(proxyUrl, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: {
+              'X-AFP-Stream': '1',
+              ...(did ? { 'X-AFP-Device-Id': did } : {}),
+            },
+          });
+          if (!resp.ok) return null;
+          const blob = await resp.blob();
+          if (!blob || blob.size < 100) return null;
+          if (fanDubBlobUrlRef.current) {
+            try {
+              URL.revokeObjectURL(fanDubBlobUrlRef.current);
+            } catch {}
+          }
+          const blobUrl = URL.createObjectURL(blob);
+          fanDubBlobUrlRef.current = blobUrl;
+          return blobUrl;
+        } catch {
+          return null;
+        }
+      };
 
       if (!shouldSignFanDubProxy) {
+        if (isFanDubActiveTrack && !isHls && normalized.includes('/api/okru-proxy')) {
+          let cancelledBlob = false;
+          setResolvedExternalAudioSrc({ rawKey: trackCustomAudio, src: '', isHls, resolving: true });
+          void loadFanDubAsMemoryBlob(normalized).then((blobUrl) => {
+            if (cancelledBlob) {
+              if (blobUrl) {
+                try {
+                  URL.revokeObjectURL(blobUrl);
+                } catch {}
+              }
+              return;
+            }
+            setResolvedExternalAudioSrc({
+              rawKey: trackCustomAudio,
+              src: blobUrl || '',
+              isHls,
+              resolving: false,
+            });
+          });
+          return () => {
+            cancelledBlob = true;
+          };
+        }
         setResolvedExternalAudioSrc({
           rawKey: trackCustomAudio,
           src: normalized,
@@ -5450,12 +5681,47 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
       let cancelledDirect = false;
       setResolvedExternalAudioSrc({ rawKey: trackCustomAudio, src: '', isHls, resolving: true });
-      fetch(`/api/okru-stream?sign=1&url=${encodeURIComponent(normalized)}`, { cache: 'no-store' })
+      const did = (() => {
+        try {
+          return (
+            localStorage.getItem('asiaflix_device_install_id_v1') ||
+            localStorage.getItem('afp_device_install_id') ||
+            ''
+          );
+        } catch {
+          return '';
+        }
+      })();
+      fetch(`/api/okru-stream?sign=1&url=${encodeURIComponent(normalized)}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: did ? { 'X-AFP-Device-Id': did } : undefined,
+      })
         .then(async (r) => {
           if (!r.ok) throw new Error('sign_failed');
           const data = (await r.json()) as { ok?: boolean; proxiedUrl?: string };
           if (cancelledDirect) return;
           if (data?.ok && data.proxiedUrl) {
+            if (isFanDubActiveTrack && !isHls) {
+              const blobUrl = await loadFanDubAsMemoryBlob(data.proxiedUrl);
+              if (cancelledDirect) {
+                if (blobUrl) {
+                  try {
+                    URL.revokeObjectURL(blobUrl);
+                  } catch {}
+                }
+                return;
+              }
+              if (blobUrl) {
+                setResolvedExternalAudioSrc({
+                  rawKey: trackCustomAudio,
+                  src: blobUrl,
+                  isHls: false,
+                  resolving: false,
+                });
+                return;
+              }
+            }
             setResolvedExternalAudioSrc({
               rawKey: trackCustomAudio,
               src: data.proxiedUrl,
@@ -5470,7 +5736,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           if (!cancelledDirect) {
             setResolvedExternalAudioSrc({
               rawKey: trackCustomAudio,
-              src: normalized,
+              src: isVaultRef ? '' : normalized,
               isHls,
               resolving: false,
             });
@@ -6165,6 +6431,26 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         fragLoadingTimeOut: 15000,
         fragLoadingMaxRetry: 8,
         fragLoadingRetryDelay: 600,
+        xhrSetup: (xhr, reqUrlStr) => {
+          try {
+            if (reqUrlStr.includes('/api/okru-proxy')) {
+              xhr.withCredentials = true;
+              xhr.setRequestHeader('X-AFP-Stream', '1');
+              const did =
+                localStorage.getItem('asiaflix_device_install_id_v1') ||
+                localStorage.getItem('afp_device_install_id') ||
+                '';
+              if (did) xhr.setRequestHeader('X-AFP-Device-Id', did);
+              if (activeRotatedTokenRef.current && reqUrlStr.includes('st=')) {
+                const u = new URL(reqUrlStr, window.location.origin);
+                if (u.pathname === '/api/okru-proxy' && u.pathname.endsWith('.m3u8')) {
+                  u.searchParams.set('st', activeRotatedTokenRef.current);
+                  xhr.open('GET', u.pathname + u.search, true);
+                }
+              }
+            }
+          } catch {}
+        },
       });
       hlsInstanceRef.current = hls;
       hls.loadSource(effectiveVideoSrc);
@@ -11357,16 +11643,50 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Desktop PrintScreen Blur Shield & DevTools Detector Overlay */}
-              {(isScreenCaptureBlurred || isDevToolsShieldOpen) && !effectiveCaptureBypass && (
-                <div className="absolute inset-0 z-[45] bg-black/95 backdrop-blur-2xl flex flex-col items-center justify-center p-6 text-center gap-2">
+              {/* Desktop PrintScreen Blur Shield, DevTools, VM/Emulator & Extension Protection Overlay */}
+              {(isScreenCaptureBlurred || isDevToolsShieldOpen || isVirtualEnvBlocked || isExtensionShieldActive) && !effectiveCaptureBypass && (
+                <div className={`absolute inset-0 z-[45] ${isVirtualEnvBlocked ? 'bg-black' : 'bg-black/95 backdrop-blur-2xl'} flex flex-col items-center justify-center p-6 text-center gap-2`}>
                   <ShieldCheck className="w-8 h-8 text-rose-500" />
                   <p className="text-sm font-black text-white">Protected Stream</p>
                   <p className="text-xs text-zinc-400 max-w-xs">
-                    {isDevToolsShieldOpen
-                      ? 'Close Developer Tools to resume protected playback.'
-                      : 'Screen capture protection active.'}
+                    {isVirtualEnvBlocked
+                      ? 'Playback is disabled in virtualized or emulated environments.'
+                      : isExtensionShieldActive
+                        ? 'Disable browser download extensions to continue watching.'
+                        : isDevToolsShieldOpen
+                          ? 'Close Developer Tools to resume protected playback.'
+                          : 'Screen capture protection active.'}
                   </p>
+                </div>
+              )}
+
+              {/* Offline Anti-Cam Periodic Resume Overlay */}
+              {offlineAntiCamPaused && !effectiveCaptureBypass && (
+                <div className="absolute inset-0 z-[46] bg-black/95 flex flex-col items-center justify-center p-6 text-center gap-3">
+                  <ShieldCheck className="w-8 h-8 text-amber-400" />
+                  <p className="text-sm font-black text-white">Playback Paused</p>
+                  <p className="text-xs text-zinc-400 max-w-xs">
+                    Tap Continue Watching to resume your offline playback.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOfflineAntiCamPaused(false);
+                      try {
+                        if (videoRef.current) {
+                          videoRef.current.muted = isAudioMuted;
+                          videoRef.current.play().catch(() => {});
+                        }
+                        if (audioRef.current && isExternalAudioActive) {
+                          audioRef.current.muted = isAudioMuted;
+                          syncAudioToVideo(true, true);
+                        }
+                      } catch {}
+                    }}
+                    className="mt-1 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white font-black text-xs cursor-pointer"
+                  >
+                    Continue Watching
+                  </button>
                 </div>
               )}
 
@@ -12011,6 +12331,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               }}
               onLoadedData={(e) => {
                 enforceHindiEmbeddedAudioLock(e.currentTarget);
+                if (fanDubBlobUrlRef.current && e.currentTarget.src === fanDubBlobUrlRef.current) {
+                  const toRevoke = fanDubBlobUrlRef.current;
+                  fanDubBlobUrlRef.current = null;
+                  window.setTimeout(() => {
+                    try {
+                      URL.revokeObjectURL(toRevoke);
+                    } catch {}
+                  }, 120);
+                }
               }}
               onCanPlay={(e) => {
                 const aud = e.currentTarget;
@@ -16652,7 +16981,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
                       const isIos = /iPad|iPhone|iPod/i.test(ua);
                       const isAndroid = /Android/i.test(ua);
+                      const platform: 'android' | 'ios' | 'desktop' = isAndroid ? 'android' : isIos ? 'ios' : 'desktop';
+                      const hostKey: 'terabox' | 'filenext' = isTeraBoxTarget ? 'terabox' : 'filenext';
                       const hostName = isTeraBoxTarget ? 'TeraBox' : 'FileNext';
+                      const androidPkg = isTeraBoxTarget ? 'com.dubox.drive' : 'in.filenext.app';
                       const storeUrl = isTeraBoxTarget
                         ? isIos
                           ? sanitizeHttpUrl(adConfig?.teraBoxIosStoreUrl) || 'https://apps.apple.com/app/terabox-cloud-storage-space/id1509453185'
@@ -16662,26 +16994,106 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         : isAndroid
                         ? sanitizeHttpUrl(adConfig?.fileNextStoreUrl) || 'https://play.google.com/store/apps/details?id=in.filenext.app'
                         : sanitizeHttpUrl(adConfig?.fileNextMacStoreUrl) || 'https://apps.apple.com/us/app/filenext-cloud-drive-player/id6819375603?mt=12';
-                      const openInExternalApp = () => {
-                        const nativeBridge = (window as unknown as { AsiaFlixNative?: { openExternalApp?: (u: string) => void } }).AsiaFlixNative;
-                        if (nativeBridge && typeof nativeBridge.openExternalApp === 'function') {
-                          nativeBridge.openExternalApp(verifyFlowState.targetUrl);
-                          return;
-                        }
+
+                      const openViaSingleUseGate = async () => {
+                        setDlGateLoadingHost(hostKey);
+                        setDlGateError('');
                         try {
-                          window.open(verifyFlowState.targetUrl, '_blank', 'noopener,noreferrer');
-                        } catch {}
+                          const did = (() => {
+                            try {
+                              return (
+                                localStorage.getItem('asiaflix_device_install_id_v1') ||
+                                localStorage.getItem('afp_device_install_id') ||
+                                ''
+                              );
+                            } catch {
+                              return '';
+                            }
+                          })();
+                          const resp = await fetch('/api/dl-gate', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              vaultUrl: verifyFlowState.targetUrl,
+                              host: hostKey,
+                              platform,
+                              deviceInstallId: did,
+                              storeUrl,
+                            }),
+                          });
+                          const data = (await resp.json().catch(() => ({}))) as {
+                            ok?: boolean;
+                            gateUrl?: string;
+                            storeUrl?: string;
+                            error?: string;
+                          };
+                          if (!resp.ok || !data.ok || !data.gateUrl) {
+                            setDlGateError(data.error || 'Could not prepare protected transfer link.');
+                            return;
+                          }
+                          const absGateUrl = data.gateUrl.startsWith('http')
+                            ? data.gateUrl
+                            : `${window.location.origin}${data.gateUrl}`;
+                          const fallbackStore = data.storeUrl || storeUrl;
+                          const nativeBridge = (
+                            window as unknown as {
+                              AsiaFlixNative?: {
+                                openExternalApp?: (u: string) => void;
+                                openPackageOrStore?: (pkg: string, store: string) => void;
+                              };
+                            }
+                          ).AsiaFlixNative;
+
+                          if (isAndroid) {
+                            if (nativeBridge && typeof nativeBridge.openExternalApp === 'function') {
+                              nativeBridge.openExternalApp(absGateUrl);
+                            } else if (nativeBridge && typeof nativeBridge.openPackageOrStore === 'function') {
+                              nativeBridge.openPackageOrStore(androidPkg, fallbackStore);
+                            } else {
+                              window.location.href = absGateUrl;
+                            }
+                            return;
+                          }
+
+                          if (isIos) {
+                            const startTs = Date.now();
+                            const fallbackTimer = window.setTimeout(() => {
+                              if (document.visibilityState === 'visible' && Date.now() - startTs < 3500) {
+                                try {
+                                  window.location.href = fallbackStore;
+                                } catch {}
+                              }
+                            }, 2000);
+                            const onVis = () => {
+                              if (document.visibilityState !== 'visible') {
+                                window.clearTimeout(fallbackTimer);
+                                document.removeEventListener('visibilitychange', onVis);
+                              }
+                            };
+                            document.addEventListener('visibilitychange', onVis);
+                            window.location.href = absGateUrl;
+                            return;
+                          }
+
+                          window.open(absGateUrl, '_blank', 'noopener,noreferrer');
+                        } catch {
+                          setDlGateError('Network issue preparing transfer link. Please try again.');
+                        } finally {
+                          setDlGateLoadingHost(null);
+                        }
                       };
+
                       // STRICT APP-ONLY GATEWAY: NEVER display raw URL text or Copy Link button for TeraBox/FileNext
                       return (
                         <div className="space-y-2.5">
                           <button
                             type="button"
+                            disabled={dlGateLoadingHost === hostKey}
                             onClick={(e) => {
                               e.stopPropagation();
-                              openInExternalApp();
+                              void openViaSingleUseGate();
                             }}
-                            className={`w-full py-3.5 px-5 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition-all hover:brightness-110 ${
+                            className={`w-full py-3.5 px-5 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition-all hover:brightness-110 disabled:opacity-60 ${
                               isTeraBoxTarget
                                 ? 'bg-gradient-to-r from-[#0284c7] via-[#0ea5e9] to-[#2563eb] border border-sky-300/45 text-white shadow-[0_6px_18px_rgba(14,165,233,0.35)]'
                                 : 'bg-gradient-to-r from-[#18181f] via-[#261710] to-[#ea580c] border border-orange-400/50 text-white shadow-[0_6px_18px_rgba(249,115,22,0.35)]'
@@ -16692,14 +17104,31 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             ) : (
                               <FileNextLogo className="w-5 h-5 shrink-0" />
                             )}
-                            <span>Open in {hostName} App</span>
+                            <span>
+                              {dlGateLoadingHost === hostKey ? `Opening ${hostName}…` : `Open in ${hostName} App`}
+                            </span>
                           </button>
+
+                          {dlGateError && (
+                            <p className="text-[11px] font-semibold text-rose-300">{dlGateError}</p>
+                          )}
 
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              const nativeBridge = (window as unknown as { AsiaFlixNative?: { openExternalApp?: (u: string) => void } }).AsiaFlixNative;
+                              const nativeBridge = (
+                                window as unknown as {
+                                  AsiaFlixNative?: {
+                                    openExternalApp?: (u: string) => void;
+                                    openPackageOrStore?: (pkg: string, store: string) => void;
+                                  };
+                                }
+                              ).AsiaFlixNative;
+                              if (isAndroid && nativeBridge && typeof nativeBridge.openPackageOrStore === 'function') {
+                                nativeBridge.openPackageOrStore(androidPkg, storeUrl);
+                                return;
+                              }
                               if (nativeBridge && typeof nativeBridge.openExternalApp === 'function') {
                                 nativeBridge.openExternalApp(storeUrl);
                                 return;
@@ -16715,7 +17144,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                           </button>
 
                           <p className="text-[11px] text-zinc-400 leading-relaxed pt-1">
-                            App-only protected transfer — opens directly inside the official {hostName} app.
+                            App-only protected transfer — opens directly inside the official {hostName} app via single-use expiring gateway.
                           </p>
                         </div>
                       );

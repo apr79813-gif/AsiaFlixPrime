@@ -36,6 +36,19 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function getVaultTag(urlStr: string): 'ok' | 'tb' | 'fn' | 'pd' | 'st' {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    if (/(?:^|\.)(?:ok\.ru|odnoklassniki\.ru|okcdn\.ru)$/i.test(host)) return 'ok';
+    if (/(?:terabox|1024tera|terasharelink|4funbox|mirrobox|momerybox|nephobox|tibibox)/i.test(host)) return 'tb';
+    if (/(?:filenext|openfile\.one)/i.test(host)) return 'fn';
+    if (/pixeldrain/i.test(host)) return 'pd';
+    return 'st';
+  } catch {
+    return 'st';
+  }
+}
+
 async function sealVaultUrl(rawUrl: string, secret: string): Promise<string> {
   const clean = (rawUrl || '').trim();
   if (!clean || clean.startsWith('afp_vault://')) return clean;
@@ -57,7 +70,8 @@ async function sealVaultUrl(rawUrl: string, secret: string): Promise<string> {
   );
   const sigBuf = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(encPayload));
   const sig = bytesToBase64Url(new Uint8Array(sigBuf));
-  return `afp_vault://${encPayload}.${sig}`;
+  const tag = getVaultTag(clean);
+  return `afp_vault://${tag}.${encPayload}.${sig}`;
 }
 
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|svg|ico|bmp)(?:[?#]|$)/i;
@@ -72,10 +86,15 @@ function shouldSealUrl(urlStr: string, columnHeaderHint: string): boolean {
     return false;
   }
   if (urlStr.startsWith('afp_vault://') || urlStr.includes('/api/')) return false;
-  if (/t\.me\/(?:asiaflixprime|addlist|boost|\+)/i.test(urlStr)) return false;
+  if (/(?:^|\/\/|\.)t\.me\//i.test(urlStr)) return false;
+  if (/(?:hdplay4u\.net|voe\.sx|voe\.to|streamwish|vidhide|streamtape|dood|filemoon|mixdrop|youtube\.com|youtu\.be)/i.test(urlStr)) {
+    return false;
+  }
   try {
     const parsed = new URL(urlStr);
     const host = parsed.hostname.toLowerCase();
+    if (/(?:^|\.)(?:hdplay4u\.net|voe\.sx|voe\.to|youtube\.com|youtu\.be)$/i.test(host)) return false;
+    if (/(?:streamwish|vidhide|streamtape|dood|filemoon|mixdrop)/i.test(host)) return false;
     if (IMAGE_EXT_RE.test(parsed.pathname)) return false;
     if (IMAGE_HOST_RE.test(host) && !/drive\.google\.com/i.test(host)) {
       if (!/storage\/v1\/object\/public\/media-posters/i.test(parsed.pathname) && !/\.(mp3|m4a|mp4|m3u8)/i.test(parsed.pathname)) {

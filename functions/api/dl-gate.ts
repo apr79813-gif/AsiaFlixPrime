@@ -106,11 +106,12 @@ async function signPayload(obj: Record<string, unknown>, secret: string): Promis
 }
 
 async function verifyPayload(token: string, secret: string): Promise<Record<string, unknown> | null> {
-  if (!token || token.length > 4096) return null;
-  const dotIdx = token.indexOf('.');
-  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) return null;
-  const encPayload = token.slice(0, dotIdx);
-  const providedSig = token.slice(dotIdx + 1);
+  const cleanToken = (token || '').replace(/^(?:ok|tb|fn|pd|st)\./, '');
+  if (!cleanToken || cleanToken.length > 4096) return null;
+  const dotIdx = cleanToken.indexOf('.');
+  if (dotIdx <= 0 || dotIdx !== cleanToken.lastIndexOf('.')) return null;
+  const encPayload = cleanToken.slice(0, dotIdx);
+  const providedSig = cleanToken.slice(dotIdx + 1);
   try {
     const enc = new TextEncoder();
     const hmacKey = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);

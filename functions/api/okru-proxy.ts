@@ -293,7 +293,8 @@ async function verifySignedPayload(token: string, secret: string): Promise<Recor
 async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<string | null> {
   const trimmed = (raw || '').trim();
   if (!trimmed.startsWith('afp_vault://')) return trimmed;
-  const payload = await verifySignedPayload(trimmed.slice('afp_vault://'.length), secret);
+  const rawToken = trimmed.slice('afp_vault://'.length).replace(/^(?:ok|tb|fn|pd|st)\./, '');
+  const payload = await verifySignedPayload(rawToken, secret);
   if (!payload || typeof payload.u !== 'string' || !/^https?:\/\//i.test(payload.u)) return null;
   return payload.u.trim();
 }

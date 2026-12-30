@@ -51,6 +51,11 @@ const ALLOWED_SIGN_HOST_SUFFIXES = [
   'telegram.org',
   'cdn-telegram.org',
   'telegram-cdn.org',
+  'dropbox.com',
+  'dropboxusercontent.com',
+  'r2.dev',
+  'r2.cloudflarestorage.com',
+  'supabase.co',
 ];
 
 function isAllowedSignHost(hostname: string): boolean {
@@ -290,7 +295,7 @@ async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<stri
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
   if (!trimmed.startsWith('afp_vault://')) return trimmed;
-  const token = trimmed.slice('afp_vault://'.length);
+  const token = trimmed.slice('afp_vault://'.length).replace(/^(?:ok|tb|fn|pd|st)\./, '');
   const payload = await verifySignedPayload(token, secret);
   if (!payload || typeof payload.u !== 'string' || !/^https?:\/\//i.test(payload.u)) {
     return null;
@@ -1170,6 +1175,42 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     const vkMatch = rawUrl.match(/(?:vk\.com|vkvideo\.ru)\/video(-?\d+)_(\d+)/i);
     if (vkMatch) {
       return await extractVkVideo(vkMatch[1], vkMatch[2], secret, corsHeaders, binding);
+    }
+
+    // Fallback for unwrapped non-OK/VK protected streams (Archive.org, Dropbox, R2, Supabase Storage, GDrive, direct media)
+    if (rawUrlParam.startsWith('afp_vault://')) {
+      try {
+        const parsedFallback = new URL(rawUrl);
+        const hostAllowed =
+          isAllowedSignHost(parsedFallback.hostname) ||
+          /\.(?:mp4|m4v|m3u8|webm|mov|mp3|m4a|aac|wav|ogg|opus|flac)(?:[?#]|$)/i.test(parsedFallback.pathname);
+        if ((parsedFallback.protocol === 'https:' || parsedFallback.protocol === 'http:') && hostAllowed) {
+          const h = parsedFallback.hostname.toLowerCase();
+          if (
+            h === 'localhost' ||
+            h.endsWith('.local') ||
+            h.endsWith('.internal') ||
+            /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h) ||
+            h === '::1'
+          ) {
+            return jsonResponse({ ok: false, error: 'Forbidden media host' }, 403, corsHeaders);
+          }
+          const proxiedUrl = await buildProxyUrl(parsedFallback.toString(), '', '', secret, binding);
+          return jsonResponse(
+            {
+              ok: true,
+              proxiedUrl,
+              bestUrl: proxiedUrl,
+              qualities: [{ label: 'HD', proxiedUrl }],
+              ttlMs: STREAM_TOKEN_TTL_MS,
+            },
+            200,
+            corsWithCookie
+          );
+        }
+      } catch {
+        // Fall through to 400
+      }
     }
 
     return jsonResponse({ ok: false, error: 'Unsupported stream source' }, 400, corsHeaders);

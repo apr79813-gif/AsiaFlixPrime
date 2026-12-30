@@ -46,7 +46,7 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<string | null> {
   const trimmed = (raw || '').trim();
   if (!trimmed.startsWith('afp_vault://')) return trimmed;
-  const token = trimmed.slice('afp_vault://'.length);
+  const token = trimmed.slice('afp_vault://'.length).replace(/^(?:ok|tb|fn|pd|st)\./, '');
   const dotIdx = token.indexOf('.');
   if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) return null;
   const encPayload = token.slice(0, dotIdx);

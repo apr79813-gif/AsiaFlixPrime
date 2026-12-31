@@ -11,215 +11,11 @@ interface PagesContext {
   env?: CatalogEnv;
 }
 
-const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
 const DEFAULT_SHEET_ID = '1uz-4QI_K5VGhWeqgx32jZnZffaB0oTGCpbS9hmxEN8U';
 const DEFAULT_SHEET_GID = '0';
 
 const SCRAPER_UA_RE =
   /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack)\b/i;
-
-function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
-  const configured = (envSecret || '').trim();
-  if (configured) return configured;
-  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1';
-  if (!isLocal) {
-    console.warn('[AsiaFlix Security] STREAM_SIGNING_SECRET is missing in production environment.');
-  }
-  return DEV_LOCAL_SIGNING_SECRET;
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function getVaultTag(urlStr: string): 'ok' | 'tb' | 'fn' | 'pd' | 'st' {
-  try {
-    const host = new URL(urlStr).hostname.toLowerCase();
-    if (/(?:^|\.)(?:ok\.ru|odnoklassniki\.ru|okcdn\.ru)$/i.test(host)) return 'ok';
-    if (/(?:terabox|1024tera|terasharelink|4funbox|mirrobox|momerybox|nephobox|tibibox)/i.test(host)) return 'tb';
-    if (/(?:filenext|openfile\.one)/i.test(host)) return 'fn';
-    if (/pixeldrain/i.test(host)) return 'pd';
-    return 'st';
-  } catch {
-    return 'st';
-  }
-}
-
-async function sealVaultUrl(rawUrl: string, secret: string): Promise<string> {
-  const clean = (rawUrl || '').trim();
-  if (!clean || clean.startsWith('afp_vault://')) return clean;
-  if (!/^https?:\/\//i.test(clean)) return clean;
-  const enc = new TextEncoder();
-  const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(secret)));
-  const rawPayload = enc.encode(JSON.stringify({ u: clean, v: 1 }));
-  const xored = new Uint8Array(rawPayload.length);
-  for (let i = 0; i < rawPayload.length; i++) {
-    xored[i] = rawPayload[i] ^ keyBytes[i % keyBytes.length];
-  }
-  const encPayload = bytesToBase64Url(xored);
-  const hmacKey = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const sigBuf = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(encPayload));
-  const sig = bytesToBase64Url(new Uint8Array(sigBuf));
-  const tag = getVaultTag(clean);
-  return `afp_vault://${tag}.${encPayload}.${sig}`;
-}
-
-const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|svg|ico|bmp)(?:[?#]|$)/i;
-const IMAGE_HOST_RE = /(?:^|\.)(?:ibb\.co|imgur\.com|postimg\.cc|unsplash\.com|tmdb\.org|wikimedia\.org|wsrv\.nl|supabase\.co|googleusercontent\.com|gstatic\.com)$/i;
-const PROTECTED_URL_RE = /https?:\/\/[^\s"'<>|;,)\]]+/gi;
-const PROTECTED_TARGET_RE =
-  /(?:ok\.ru|odnoklassniki\.ru|okcdn\.ru|mycdn\.me|vk\.com|vkvideo\.ru|vkuser\.net|userapi\.com|filenext\.|terabox\.|1024terabox\.|teraboxapp\.|4funbox\.|mirrobox\.|nephobox\.|pixeldrain\.|voe\.|hdplay4u\.|playdrive\.|dood\.|streamtape\.|mixdrop\.|filemoon\.|streamwish\.|huggingface\.co|hf\.co|catbox\.moe|archive\.org|drive\.google\.com|raw\.githubusercontent\.com|t\.me\/|telesco\.pe|\.(?:mp4|m4v|m3u8|mkv|webm|mov|mp3|m4a|aac|wav|ogg|opus|flac)(?:[?#]|$))/i;
-
-function shouldSealUrl(urlStr: string, columnHeaderHint: string): boolean {
-  const hint = columnHeaderHint.toLowerCase();
-  if (/(poster|banner|backdrop|thumb|thumbnail|logo|avatar|icon|image|img|cover|apk|subtitle|srt|vtt|trailer)/.test(hint)) {
-    return false;
-  }
-  if (urlStr.startsWith('afp_vault://') || urlStr.includes('/api/')) return false;
-  if (/(?:^|\/\/|\.)t\.me\//i.test(urlStr)) return false;
-  if (/(?:hdplay4u\.net|voe\.sx|voe\.to|streamwish|vidhide|streamtape|dood|filemoon|mixdrop|youtube\.com|youtu\.be)/i.test(urlStr)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(urlStr);
-    const host = parsed.hostname.toLowerCase();
-    if (/(?:^|\.)(?:hdplay4u\.net|voe\.sx|voe\.to|youtube\.com|youtu\.be)$/i.test(host)) return false;
-    if (/(?:streamwish|vidhide|streamtape|dood|filemoon|mixdrop)/i.test(host)) return false;
-    if (IMAGE_EXT_RE.test(parsed.pathname)) return false;
-    if (IMAGE_HOST_RE.test(host) && !/drive\.google\.com/i.test(host)) {
-      if (!/storage\/v1\/object\/public\/media-posters/i.test(parsed.pathname) && !/\.(mp3|m4a|mp4|m3u8)/i.test(parsed.pathname)) {
-        return false;
-      }
-      if (/media-posters/i.test(parsed.pathname)) return false;
-    }
-    if (/(stream|video|episode|ep\b|hd|fd|ad|audio|dub|download|terabox|filenext|pixeldrain|mirror|embed|server|link|source)/.test(hint)) {
-      return PROTECTED_TARGET_RE.test(urlStr) || !IMAGE_EXT_RE.test(parsed.pathname);
-    }
-    return PROTECTED_TARGET_RE.test(urlStr);
-  } catch {
-    return false;
-  }
-}
-
-function parseCsvRows(csv: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-  for (let i = 0; i < csv.length; i++) {
-    const ch = csv[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (csv[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(field);
-      field = '';
-    } else if (ch === '\r') {
-      if (csv[i + 1] === '\n') i++;
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = '';
-    } else if (ch === '\n') {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = '';
-    } else {
-      field += ch;
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows;
-}
-
-function serializeCsvCell(val: string): string {
-  if (/[",\r\n]/.test(val)) {
-    return `"${val.replace(/"/g, '""')}"`;
-  }
-  return val;
-}
-
-async function sealUrlsInText(text: string, headerHint: string, secret: string, cache: Map<string, string>): Promise<string> {
-  if (!text || !text.includes('http')) return text;
-  const matches = text.match(PROTECTED_URL_RE);
-  if (!matches || matches.length === 0) return text;
-  let result = text;
-  const unique = Array.from(new Set(matches));
-  for (const rawMatch of unique) {
-    const cleanUrl = rawMatch.replace(/[,;]+$/, '');
-    if (!shouldSealUrl(cleanUrl, headerHint)) continue;
-    let sealed = cache.get(cleanUrl);
-    if (!sealed) {
-      sealed = await sealVaultUrl(cleanUrl, secret);
-      cache.set(cleanUrl, sealed);
-    }
-    result = result.split(cleanUrl).join(sealed);
-  }
-  return result;
-}
-
-async function sealCsvCatalog(csv: string, secret: string): Promise<string> {
-  const rows = parseCsvRows(csv);
-  if (rows.length < 2) return csv;
-  const headers = rows[0];
-  const cache = new Map<string, string>();
-  const outRows: string[] = [headers.map(serializeCsvCell).join(',')];
-  for (let r = 1; r < rows.length; r++) {
-    const cols = rows[r];
-    const nextCols: string[] = new Array(cols.length);
-    for (let c = 0; c < cols.length; c++) {
-      nextCols[c] = await sealUrlsInText(cols[c] || '', headers[c] || '', secret, cache);
-    }
-    outRows.push(nextCols.map(serializeCsvCell).join(','));
-  }
-  return outRows.join('\n');
-}
-
-async function sealJsonValue(value: unknown, keyHint: string, secret: string, cache: Map<string, string>): Promise<unknown> {
-  if (typeof value === 'string') {
-    return await sealUrlsInText(value, keyHint, secret, cache);
-  }
-  if (Array.isArray(value)) {
-    const out: unknown[] = [];
-    for (const item of value) {
-      out.push(await sealJsonValue(item, keyHint, secret, cache));
-    }
-    return out;
-  }
-  if (value && typeof value === 'object') {
-    const rec = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rec)) {
-      out[k] = await sealJsonValue(v, k, secret, cache);
-    }
-    return out;
-  }
-  return value;
-}
 
 function getAllowedHosts(request: Request, reqUrl: URL): Set<string> {
   const hosts = new Set<string>([reqUrl.host.toLowerCase()]);
@@ -405,8 +201,6 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     });
   }
 
-  const secret = resolveSigningSecret(context.env?.STREAM_SIGNING_SECRET, reqUrl.hostname.toLowerCase());
-
   // Safe Co-Admin Sheet Sync — strictly limited to server-env ASIAFLIX_COADMIN_SHEET_URLS (zero client ?url= SSRF)
   const slot = (reqUrl.searchParams.get('slot') || '').trim().toLowerCase();
   if (slot === 'coadmin') {
@@ -421,7 +215,6 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     const requestedIdx = /^\d+$/.test(requestedIdxRaw) ? parseInt(requestedIdxRaw, 10) : -1;
     const targets = requestedIdx >= 0 && requestedIdx < entries.length ? [entries[requestedIdx]] : entries;
 
-    const jsonCache = new Map<string, string>();
     const results: Array<{ slot: number; kind: 'csv' | 'json'; data: string | unknown }> = [];
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
@@ -429,7 +222,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       if (target.kind === 'sheet') {
         const csv = await fetchGoogleSheetCsv(target.sheetId, target.gid);
         if (csv) {
-          results.push({ slot: slotIndex, kind: 'csv', data: await sealCsvCatalog(csv, secret) });
+          results.push({ slot: slotIndex, kind: 'csv', data: csv });
         }
       } else {
         const controller = new AbortController();
@@ -455,7 +248,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
               results.push({
                 slot: slotIndex,
                 kind: 'json',
-                data: await sealJsonValue(parsedJson, '', secret, jsonCache),
+                data: parsedJson,
               });
               continue;
             } catch {
@@ -466,7 +259,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
             results.push({
               slot: slotIndex,
               kind: 'csv',
-              data: await sealCsvCatalog(trimmed.replace(/^\uFEFF/, ''), secret),
+              data: trimmed.replace(/^\uFEFF/, ''),
             });
           }
         } catch {
@@ -495,8 +288,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const cleaned = await fetchGoogleSheetCsv(sheetId, gid);
 
   if (cleaned) {
-    const sealedCsv = await sealCsvCatalog(cleaned, secret);
-    return new Response(sealedCsv, {
+    return new Response(cleaned, {
       status: 200,
       headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
         'Content-Type': 'text/csv; charset=utf-8',

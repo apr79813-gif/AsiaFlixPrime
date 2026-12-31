@@ -15,7 +15,7 @@ interface ProxyEnv {
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
 const STREAM_TOKEN_TTL_MS = 60 * 1000;
-const MAX_RANGE_CHUNK_BYTES = 4 * 1024 * 1024;
+const MAX_RANGE_CHUNK_BYTES = 12 * 1024 * 1024;
 const VIDEO_AUDIO_BYPASS_RE = /\.(mp4|m4v|m3u8|m3u|ts|m4s|mpd|webm|mkv|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
 const AUDIO_EXT_RE = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
 const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa|sub|txt)(?:$|[?#&])/i;
@@ -210,10 +210,10 @@ function readCallerDeviceId(request: Request, reqUrl: URL): string {
   ).slice(0, 128);
 }
 
-async function computeBindingHash(request: Request, deviceId: string): Promise<string> {
+async function computeBindingHash(request: Request): Promise<string> {
   const ipPrefix = extractIpPrefix(request);
   const ua = (request.headers.get('user-agent') || '').trim().slice(0, 200);
-  const material = `${ipPrefix}|${ua}|${deviceId || ''}`;
+  const material = `${ipPrefix}|${ua}`;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material)));
   return Array.from(digest.slice(0, 8))
     .map((b) => b.toString(16).padStart(2, '0'))
@@ -300,7 +300,7 @@ async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<stri
 }
 
 async function signStreamToken(
-  payload: { u: string; ck?: string; r?: string; exp?: number; bnd?: string; hd?: boolean },
+  payload: { u: string; ck?: string; r?: string; exp?: number; bnd?: string },
   secret: string
 ): Promise<string> {
   return signRawPayload(
@@ -310,7 +310,6 @@ async function signStreamToken(
       r: payload.r || '',
       exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
       ...(payload.bnd ? { bnd: payload.bnd } : {}),
-      ...(payload.hd ? { hd: 1 } : {}),
     },
     secret
   );
@@ -319,7 +318,7 @@ async function signStreamToken(
 async function verifyStreamToken(
   token: string,
   secret: string
-): Promise<{ u: string; ck: string; r: string; exp: number; bnd: string; hd: boolean } | null> {
+): Promise<{ u: string; ck: string; r: string; exp: number; bnd: string; expired: boolean } | null> {
   const parsed = await verifySignedPayload(token, secret);
   if (!parsed) return null;
   const u = typeof parsed.u === 'string' ? parsed.u.trim() : '';
@@ -327,9 +326,8 @@ async function verifyStreamToken(
   const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
   const exp = typeof parsed.exp === 'number' ? parsed.exp : 0;
   const bnd = typeof parsed.bnd === 'string' ? parsed.bnd.trim() : '';
-  const hd = parsed.hd === 1 || parsed.hd === true;
-  if (!u || !Number.isFinite(exp) || Date.now() > exp) return null;
-  return { u, ck, r, exp, bnd, hd };
+  if (!u || !Number.isFinite(exp)) return null;
+  return { u, ck, r, exp, bnd, expired: Date.now() > exp };
 }
 
 interface PagesContext {
@@ -431,15 +429,25 @@ const ALLOWED_HOST_SUFFIXES = [
   'telegram-cdn.org',
 ];
 
-function isAllowedMediaHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
+function isPublicNonPrivateHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return false;
   if (
     h === 'localhost' ||
     h.endsWith('.local') ||
     h.endsWith('.internal') ||
     /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h) ||
-    h === '::1'
+    h === '::1' ||
+    h === '::'
   ) {
+    return false;
+  }
+  return true;
+}
+
+function isAllowedMediaHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (!isPublicNonPrivateHost(h)) {
     return false;
   }
   return ALLOWED_HOST_SUFFIXES.some((suffix) => h === suffix || h.endsWith(`.${suffix}`));
@@ -466,13 +474,12 @@ async function rewriteHlsPlaylist(
   ckToken: string,
   ref: string,
   secret: string,
-  bnd = '',
-  hd = false
+  bnd = ''
 ): Promise<string> {
   const wrapUrl = async (target: string): Promise<string> => {
     const resolved = new URL(target, baseUrl).toString();
     const token = await signStreamToken(
-      { u: resolved, ck: ckToken || '', r: ref || '', exp: Date.now() + STREAM_TOKEN_TTL_MS, bnd: bnd || undefined, hd },
+      { u: resolved, ck: ckToken || '', r: ref || '', exp: Date.now() + STREAM_TOKEN_TTL_MS, bnd: bnd || undefined },
       secret
     );
     return `/api/okru-proxy?st=${encodeURIComponent(token)}`;
@@ -1729,36 +1736,36 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     const cookieLeaseRaw = readCookie(context.request, 'afp_play_lease');
     const leasePayload = cookieLeaseRaw ? await verifySignedPayload(cookieLeaseRaw, secret) : null;
     const leaseValid = Boolean(leasePayload && typeof leasePayload.exp === 'number' && Date.now() <= leasePayload.exp);
-    const callerDid = readCallerDeviceId(context.request, reqUrl) || (leaseValid && typeof leasePayload?.d === 'string' ? leasePayload.d : '');
-    const callerBnd = await computeBindingHash(context.request, callerDid);
-    const callerBndNoDid = await computeBindingHash(context.request, '');
+    const callerBnd = await computeBindingHash(context.request);
 
     let rawTarget = '';
     let ckToken = '';
     let explicitRefParam = '';
     let tokenBnd = '';
-    let tokenHd = false;
+    let isSignedToken = false;
 
     if (signedToken) {
       const verified = await verifyStreamToken(signedToken, secret);
       if (!verified) {
-        return new Response('Stream token expired or invalid', {
+        return new Response('Stream token invalid', {
           status: 410,
           headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
         });
       }
-      if (verified.bnd) {
-        const matchWithDid = verified.bnd === callerBnd;
-        const matchWithoutDid = !verified.hd && verified.bnd === callerBndNoDid;
-        if (!matchWithDid && !matchWithoutDid) {
-          return new Response('Stream session mismatch', {
-            status: 403,
-            headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
-          });
-        }
-        tokenBnd = verified.bnd;
-        tokenHd = verified.hd;
+      if (verified.bnd && verified.bnd !== callerBnd) {
+        return new Response('Stream session mismatch', {
+          status: 403,
+          headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+        });
       }
+      if (verified.expired && !leaseValid) {
+        return new Response('Stream link expired', {
+          status: 410,
+          headers: { ...corsBase, 'Cache-Control': 'private, no-store, max-age=0' },
+        });
+      }
+      isSignedToken = true;
+      tokenBnd = verified.bnd;
       rawTarget = verified.u;
       ckToken = verified.ck;
       explicitRefParam = verified.r;
@@ -1787,7 +1794,6 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         ckToken = (reqUrl.searchParams.get('ck') || '').trim();
         explicitRefParam = (reqUrl.searchParams.get('ref') || '').trim();
         tokenBnd = callerBnd;
-        tokenHd = Boolean(callerDid);
       } else {
         // Unsigned legacy ?url= bypass rejected for media streams; allow only allowlisted .vtt/.srt subtitles
         const isAllowedSubtitle = Boolean(vaultOrLegacy) && /\.(vtt|srt)(?:$|[?#&])/i.test(vaultOrLegacy);
@@ -1808,7 +1814,10 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     }
 
     const parsedTarget = new URL(rawTarget);
-    if ((parsedTarget.protocol !== 'https:' && parsedTarget.protocol !== 'http:') || !isAllowedMediaHost(parsedTarget.hostname)) {
+    const hostAllowed = isSignedToken
+      ? isPublicNonPrivateHost(parsedTarget.hostname)
+      : isAllowedMediaHost(parsedTarget.hostname);
+    if ((parsedTarget.protocol !== 'https:' && parsedTarget.protocol !== 'http:') || !hostAllowed) {
       return new Response('Forbidden media host', { status: 403, headers: corsBase });
     }
 
@@ -1866,8 +1875,12 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     const rangeHeader = context.request.headers.get('Range');
     const isLikelyPlaylistPathPre = parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
     if (rangeHeader && !isLikelyPlaylistPathPre) {
-      const clamped = clampRangeHeader(rangeHeader);
-      if (clamped) headers.Range = clamped;
+      if (isAudioTarget) {
+        headers.Range = rangeHeader;
+      } else {
+        const clamped = clampRangeHeader(rangeHeader);
+        if (clamped) headers.Range = clamped;
+      }
     }
 
     const isLikelyPlaylistPath = parsedTarget.pathname.toLowerCase().endsWith('.m3u8');
@@ -1956,7 +1969,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
     if (isHlsPlaylist && context.request.method !== 'HEAD') {
       const text = await upstream.text();
-      const rewritten = await rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef, secret, tokenBnd, tokenHd);
+      const rewritten = await rewriteHlsPlaylist(text, parsedTarget, ckToken, resolvedRef, secret, tokenBnd);
       respHeaders.set('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
       respHeaders.set('Cache-Control', 'private, no-store, max-age=0');
       respHeaders.set('Content-Disposition', 'inline');

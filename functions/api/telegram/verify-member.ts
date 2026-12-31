@@ -49,6 +49,7 @@ interface TgVerifiedMember {
   revoked?: boolean;
   verifiedAt: number;
   lastCheckedAt: number;
+  switchTimestamps?: number[];
 }
 
 const DEFAULT_SUPABASE_URL = 'https://wzkipjjgbszldkvwkydv.supabase.co';

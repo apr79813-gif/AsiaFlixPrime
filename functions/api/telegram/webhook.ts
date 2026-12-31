@@ -650,7 +650,14 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         return Response.json({ ok: true, revoked: true }, { status: 200 });
       }
 
-      // Enforce maxDevicesPerTelegramId = 1
+      const prevSwitches = Array.isArray(existingMember?.switchTimestamps)
+        ? existingMember.switchTimestamps.filter(
+            (ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && now - ts < 24 * 3600 * 1000
+          )
+        : [];
+      let didTransferDevice = false;
+
+      // Enforce maxDevicesPerTelegramId = 1, with automatic self-service transfer up to 2 times per 24h
       if (
         existingMember &&
         typeof existingMember.deviceInstallId === 'string' &&
@@ -658,29 +665,33 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         deviceInstallId &&
         existingMember.deviceInstallId !== deviceInstallId
       ) {
-        session.status = 'device_locked';
-        session.telegramUserId = fromId;
-        session.telegramUsername = username.replace(/^@/, '');
-        session.telegramName = fromName;
-        session.updatedAt = now;
-        sessions[code] = session;
-        await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
-        await logTgSpoofViolation(
-          context.env,
-          `Telegram Device Limit Reached: ${fromName}`,
-          `Telegram ID ${fromId} attempted verification on second device ${deviceInstallId} (bound to ${existingMember.deviceInstallId}).`,
-          deviceInstallId,
-          fromId,
-          fromName
-        );
-        if (tokens.length > 0) {
-          await sendTelegramText(
-            tokens,
+        if (prevSwitches.length >= 2) {
+          session.status = 'device_locked';
+          session.telegramUserId = fromId;
+          session.telegramUsername = username.replace(/^@/, '');
+          session.telegramName = fromName;
+          session.updatedAt = now;
+          sessions[code] = session;
+          await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
+          await logTgSpoofViolation(
+            context.env,
+            `Telegram Device Limit Reached: ${fromName}`,
+            `Telegram ID ${fromId} attempted verification on second device ${deviceInstallId} (bound to ${existingMember.deviceInstallId}; ${prevSwitches.length} transfers used in last 24h).`,
+            deviceInstallId,
             fromId,
-            `⚠️ <b>Device Limit Reached</b>\n\nThis Telegram account is already linked to another device. Ask the admin to unbind your previous device if you switched phones.`
+            fromName
           );
+          if (tokens.length > 0) {
+            await sendTelegramText(
+              tokens,
+              fromId,
+              `⚠️ <b>Device Limit Reached</b>\n\nThis Telegram account reached the maximum of 2 device switches in 24 hours. Please try again later or ask the admin to unbind your previous device.`
+            );
+          }
+          return Response.json({ ok: true, deviceLocked: true }, { status: 200 });
         }
-        return Response.json({ ok: true, deviceLocked: true }, { status: 200 });
+        prevSwitches.push(now);
+        didTransferDevice = true;
       }
 
       members[fromId] = {
@@ -693,6 +704,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         revoked: false,
         verifiedAt: typeof existingMember?.verifiedAt === 'number' ? existingMember.verifiedAt : now,
         lastCheckedAt: now,
+        switchTimestamps: prevSwitches,
       };
       await writeSupabaseInternalJson(context.env, TG_VERIFIED_MEMBERS_HEADING, memRowId, members);
 
@@ -705,13 +717,12 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
 
       if (tokens.length > 0) {
-        await sendTelegramText(
-          tokens,
-          fromId,
-          `✅ <b>Membership Verified!</b>\n\n👤 <b>Account:</b> ${escapeHtml(fromName)} ${username ? `(${escapeHtml(username)})` : ''}\n📱 <b>Device Linked:</b> Active (1/1)\n\nReturn to AsiaFlix Prime — your access unlocks automatically within 3 seconds.`
-        );
+        const dmText = didTransferDevice
+          ? `✅ <b>Membership Verified!</b>\n\nYour previous browser session has been logged out and this device is now active (1/1).`
+          : `✅ <b>Membership Verified!</b>\n\n👤 <b>Account:</b> ${escapeHtml(fromName)} ${username ? `(${escapeHtml(username)})` : ''}\n📱 <b>Device Linked:</b> Active (1/1)\n\nReturn to AsiaFlix Prime — your access unlocks automatically within 3 seconds.`;
+        await sendTelegramText(tokens, fromId, dmText);
       }
-      return Response.json({ ok: true, verified: true }, { status: 200 });
+      return Response.json({ ok: true, verified: true, transferred: didTransferDevice }, { status: 200 });
     }
 
     if (/^\/status(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(msgText) && fromId) {

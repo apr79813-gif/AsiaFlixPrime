@@ -9,7 +9,7 @@ interface PagesContext {
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
 const STREAM_TOKEN_TTL_MS = 60 * 1000;
-const PLAY_LEASE_TTL_SEC = 75;
+const PLAY_LEASE_TTL_SEC = 90;
 
 function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
   const configured = (envSecret || '').trim();
@@ -23,53 +23,20 @@ function resolveSigningSecret(envSecret: string | undefined, hostname: string): 
 const SCRAPER_UA_RE =
   /\b(idm|internet download manager|1dm|adm|yt-dlp|youtube-dl|ffmpeg|curl|wget|aria2|python|scrapy|postman|insomnia|axel|fdm|jdownloader|httrack|shortcuts|backgroundshortcutrunner|apple-shortcuts|scriptable)\b/i;
 
-const ALLOWED_SIGN_HOST_SUFFIXES = [
-  'ok.ru',
-  'okcdn.ru',
-  'mycdn.me',
-  'mail.ru',
-  'vk.com',
-  'vkvideo.ru',
-  'vkuser.net',
-  'vkuservideo.net',
-  'vk-cdn.net',
-  'userapi.com',
-  'vk.me',
-  'archive.org',
-  'catbox.moe',
-  'huggingface.co',
-  'hf.co',
-  'cdn-lfs.huggingface.co',
-  'cdn-lfs-us-1.huggingface.co',
-  'raw.githubusercontent.com',
-  'github.com',
-  'objects.githubusercontent.com',
-  'drive.google.com',
-  'googleusercontent.com',
-  'telesco.pe',
-  't.me',
-  'telegram.org',
-  'cdn-telegram.org',
-  'telegram-cdn.org',
-  'dropbox.com',
-  'dropboxusercontent.com',
-  'r2.dev',
-  'r2.cloudflarestorage.com',
-  'supabase.co',
-];
-
 function isAllowedSignHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return false;
   if (
     h === 'localhost' ||
     h.endsWith('.local') ||
     h.endsWith('.internal') ||
     /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(h) ||
-    h === '::1'
+    h === '::1' ||
+    h === '::'
   ) {
     return false;
   }
-  return ALLOWED_SIGN_HOST_SUFFIXES.some((suffix) => h === suffix || h.endsWith(`.${suffix}`));
+  return true;
 }
 
 function getAllowedHosts(request: Request, reqUrl: URL): Set<string> {
@@ -219,19 +186,10 @@ function readCookie(request: Request, name: string): string {
   return '';
 }
 
-function readCallerDeviceId(request: Request, reqUrl: URL): string {
-  return (
-    (request.headers.get('x-afp-device-id') || '').trim() ||
-    (reqUrl.searchParams.get('did') || '').trim() ||
-    (reqUrl.searchParams.get('deviceId') || '').trim() ||
-    ''
-  ).slice(0, 128);
-}
-
-async function computeBindingHash(request: Request, deviceId: string): Promise<string> {
+async function computeBindingHash(request: Request): Promise<string> {
   const ipPrefix = extractIpPrefix(request);
   const ua = (request.headers.get('user-agent') || '').trim().slice(0, 200);
-  const material = `${ipPrefix}|${ua}|${deviceId || ''}`;
+  const material = `${ipPrefix}|${ua}`;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material)));
   return Array.from(digest.slice(0, 8))
     .map((b) => b.toString(16).padStart(2, '0'))
@@ -304,7 +262,7 @@ async function unwrapVaultUrlIfSealed(raw: string, secret: string): Promise<stri
 }
 
 async function signStreamToken(
-  payload: { u: string; ck?: string; r?: string; exp?: number; bnd?: string; hd?: boolean },
+  payload: { u: string; ck?: string; r?: string; exp?: number; bnd?: string },
   secret: string
 ): Promise<string> {
   return signRawPayload(
@@ -314,23 +272,19 @@ async function signStreamToken(
       r: payload.r || '',
       exp: payload.exp || Date.now() + STREAM_TOKEN_TTL_MS,
       ...(payload.bnd ? { bnd: payload.bnd } : {}),
-      ...(payload.hd ? { hd: 1 } : {}),
     },
     secret
   );
 }
 
 async function buildPlayLeaseSetCookie(
-  request: Request,
   reqUrl: URL,
   bnd: string,
-  deviceId: string,
   secret: string
 ): Promise<string> {
   const leaseToken = await signRawPayload(
     {
       bnd,
-      d: deviceId || '',
       exp: Date.now() + PLAY_LEASE_TTL_SEC * 1000,
     },
     secret
@@ -408,7 +362,6 @@ function mapOkQuality(name: string): { quality: string; label: string; height: n
 
 interface StreamBindingContext {
   bnd: string;
-  hasDid: boolean;
   setCookie: string;
 }
 
@@ -426,7 +379,6 @@ async function buildProxyUrl(
       r: referer || '',
       exp: Date.now() + STREAM_TOKEN_TTL_MS,
       bnd: binding?.bnd,
-      hd: binding?.hasDid,
     },
     secret
   );
@@ -1066,10 +1018,9 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     return jsonResponse({ ok: false, error: blockedReason }, 403, corsHeaders);
   }
   const secret = resolveSigningSecret(context.env?.STREAM_SIGNING_SECRET, reqUrl.hostname.toLowerCase());
-  const deviceId = readCallerDeviceId(context.request, reqUrl);
-  const bnd = await computeBindingHash(context.request, deviceId);
-  const leaseCookie = await buildPlayLeaseSetCookie(context.request, reqUrl, bnd, deviceId, secret);
-  const binding: StreamBindingContext = { bnd, hasDid: Boolean(deviceId), setCookie: leaseCookie };
+  const bnd = await computeBindingHash(context.request);
+  const leaseCookie = await buildPlayLeaseSetCookie(reqUrl, bnd, secret);
+  const binding: StreamBindingContext = { bnd, setCookie: leaseCookie };
   const corsWithCookie: Record<string, string> = { ...corsHeaders, 'Set-Cookie': leaseCookie };
 
   try {
@@ -1080,18 +1031,13 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       if (existingToken) {
         const verified = await verifySignedPayload(existingToken, secret);
         if (verified && typeof verified.u === 'string' && verified.u.startsWith('http')) {
-          // Verify caller binding (accept active lease cookie deviceId too)
-          const cookieVal = readCookie(context.request, 'afp_play_lease');
-          const lease = cookieVal ? await verifySignedPayload(cookieVal, secret) : null;
-          const effDid = deviceId || (typeof lease?.d === 'string' ? lease.d : '');
-          const effBnd = await computeBindingHash(context.request, effDid);
-          if (!verified.bnd || verified.bnd === effBnd || verified.bnd === bnd) {
+          if (!verified.bnd || verified.bnd === bnd) {
             refreshedUrl = await buildProxyUrl(
               verified.u,
               typeof verified.ck === 'string' ? verified.ck : '',
               typeof verified.r === 'string' ? verified.r : '',
               secret,
-              { bnd: effBnd, hasDid: Boolean(effDid), setCookie: leaseCookie }
+              binding
             );
           }
         }

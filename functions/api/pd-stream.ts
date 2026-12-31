@@ -135,44 +135,10 @@ function buildSameOriginCorsHeaders(request: Request, reqUrl: URL, extra?: Recor
   return headers;
 }
 
-function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
-  const secDest = (request.headers.get('sec-fetch-dest') || '').toLowerCase();
-  const secMode = (request.headers.get('sec-fetch-mode') || '').toLowerCase();
-  if (secDest === 'document' || secMode === 'navigate') {
-    return 'Direct navigation blocked';
-  }
+function checkAntiTheftRequest(request: Request, _reqUrl: URL): string | null {
   const ua = (request.headers.get('user-agent') || '').trim();
   if (!ua || SCRAPER_UA_RE.test(ua)) {
     return 'Client blocked';
-  }
-  const allowedHosts = getAllowedHosts(request, reqUrl);
-  const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase();
-  let hasSameOriginProof = secFetchSite === 'same-origin';
-
-  const origin = (request.headers.get('origin') || '').trim();
-  if (origin && origin !== 'null') {
-    try {
-      if (!isSameOriginHost(new URL(origin).host, allowedHosts)) {
-        return 'Cross-origin request blocked';
-      }
-      hasSameOriginProof = true;
-    } catch {
-      return 'Invalid origin';
-    }
-  }
-  const referer = (request.headers.get('referer') || '').trim();
-  if (referer) {
-    try {
-      if (!isSameOriginHost(new URL(referer).host, allowedHosts)) {
-        return 'External referer blocked';
-      }
-      hasSameOriginProof = true;
-    } catch {
-      return 'Invalid referer';
-    }
-  }
-  if (!hasSameOriginProof) {
-    return 'Same-origin verification required';
   }
   return null;
 }
@@ -329,8 +295,9 @@ export async function onRequestGet(context: { request: Request; env?: PdEnv }): 
     });
   }
   const rawTarget = unwrapped;
-  // Direct public ?dl=1 attachment downloads are permanently disabled on the proxy endpoint
-  const forceDownload = false;
+  const forceDownload =
+    reqUrl.searchParams.get('mode') === 'download' ||
+    reqUrl.searchParams.get('dl') === '1';
 
   if (!rawTarget || rawTarget.length > 3000) {
     return new Response(JSON.stringify({ ok: false, error: 'Missing or invalid url parameter' }), {
@@ -441,7 +408,7 @@ export async function onRequestGet(context: { request: Request; env?: PdEnv }): 
           const outHeaders: Record<string, string> = {
             'Content-Type': upstream.headers.get('content-type') || 'video/mp4',
             'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
-            'Content-Disposition': 'inline',
+            'Content-Disposition': forceDownload ? 'attachment' : 'inline',
             'Cache-Control': 'private, no-store, max-age=0',
             'X-Content-Type-Options': 'nosniff',
             ...corsHeaders,

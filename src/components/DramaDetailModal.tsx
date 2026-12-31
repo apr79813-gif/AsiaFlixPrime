@@ -2210,6 +2210,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState<boolean>(false);
   const hasPlaybackStartedRef = useRef<boolean>(false);
   const bufferingPausedRef = useRef<boolean>(false);
+  const bufferingPausedStartedAtRef = useRef<number>(0);
   const isMidStreamBufferingRef = useRef<boolean>(false);
   const lastVideoTimeRef = useRef<{ time: number; ts: number }>({ time: 0, ts: 0 });
   const midBufferTimerRef = useRef<number | null>(null);
@@ -4050,6 +4051,37 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         return;
       }
 
+      if (bufferingPausedRef.current && vid.readyState >= 2) {
+        const waitedForAudioMs = bufferingPausedStartedAtRef.current
+          ? Date.now() - bufferingPausedStartedAtRef.current
+          : 0;
+        const aud = audioRef.current;
+        if (
+          !isExternalAudioActive ||
+          !aud ||
+          aud.readyState >= 2 ||
+          waitedForAudioMs > 4000
+        ) {
+          bufferingPausedRef.current = false;
+          bufferingPausedStartedAtRef.current = 0;
+          isMidStreamBufferingRef.current = false;
+          if (midBufferTimerRef.current !== null) {
+            window.clearTimeout(midBufferTimerRef.current);
+            midBufferTimerRef.current = null;
+          }
+          clearMidStreamStallRecoveryTimer();
+          setLoadPercent(100);
+          setIsMidStreamBuffering(false);
+          setIsVideoLoading(false);
+          setIsVideoFrameReady(true);
+          if (!userPausedRef.current) {
+            vid.play().catch(() => {});
+            syncAudioToVideo(true, false);
+          }
+          return;
+        }
+      }
+
       if (
         vid.readyState >= 3 &&
         vid.paused &&
@@ -4106,7 +4138,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       const now = Date.now();
       if (vid.paused) {
         lastVideoTimeRef.current = { time: vid.currentTime, ts: now };
-        if (aud && !aud.paused) aud.pause();
+        if (!bufferingPausedRef.current && aud && !aud.paused) aud.pause();
         return;
       }
       if (vid.readyState < 2 || vid.seeking) {
@@ -5222,7 +5254,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (!qualities || qualities.length === 0) return hlsUrl || '';
     const sortedDesc = [...qualities].sort((a, b) => (b.height || 0) - (a.height || 0));
     if (qualityId.startsWith('Auto')) {
-      if (hlsUrl) return hlsUrl;
       const conn =
         typeof navigator !== 'undefined'
           ? (navigator as unknown as { connection?: { saveData?: boolean } }).connection
@@ -5235,6 +5266,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             sortedDesc.find((q) => q.quality === 'sd' || (q.height >= 420 && q.height <= 540))?.proxiedUrl ||
             sortedDesc.find((q) => q.height > 0 && q.height <= 480)?.proxiedUrl ||
             sortedDesc[sortedDesc.length - 1]?.proxiedUrl ||
+            hlsUrl ||
             ''
           );
         }
@@ -5243,12 +5275,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           sortedDesc.find((q) => q.height > 0 && q.height <= 720)?.proxiedUrl ||
           sortedDesc[Math.min(1, sortedDesc.length - 1)]?.proxiedUrl ||
           sortedDesc[0]?.proxiedUrl ||
+          hlsUrl ||
           ''
         );
       }
       return (
         sortedDesc.find((q) => q.height >= 1080)?.proxiedUrl ||
         sortedDesc[0]?.proxiedUrl ||
+        hlsUrl ||
         ''
       );
     }
@@ -5610,13 +5644,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const isHlsVideoSrc = useMemo(() => {
     if (!effectiveVideoSrc || effectiveVideoSrc.startsWith('blob:')) return false;
     if (/\.m3u8(\?|$)/i.test(effectiveVideoSrc)) return true;
+    if (/[?&]fmt=hls(?:&|$)/i.test(effectiveVideoSrc)) return true;
+    if (asyncResolvedStream.hlsUrl && effectiveVideoSrc === asyncResolvedStream.hlsUrl) return true;
     if (/[?&]url=[^&]*\.m3u8/i.test(effectiveVideoSrc)) return true;
     try {
       return decodeURIComponent(effectiveVideoSrc).toLowerCase().includes('.m3u8');
     } catch {
       return false;
     }
-  }, [effectiveVideoSrc]);
+  }, [effectiveVideoSrc, asyncResolvedStream.hlsUrl]);
 
   // Resolve external audio tracks (OK.ru, VK, Archive.org item/embed, or direct MP3/M4A/MP4 media URLs)
   useEffect(() => {
@@ -10695,14 +10731,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 onLoadedData={(e) => {
                   const vid = e.currentTarget;
                   enforceExternalAudioRouting(vid);
-                  if (vid.readyState >= 2) {
-                    clearMidBufferTimer();
-                    setLoadPercent(100);
-                    setIsVideoLoading(false);
-                    isMidStreamBufferingRef.current = false;
-                    setIsMidStreamBuffering(false);
-                    setIsVideoFrameReady(true);
-                  }
+                  clearMidBufferTimer();
+                  setLoadPercent(100);
+                  setIsVideoLoading(false);
+                  isMidStreamBufferingRef.current = false;
+                  setIsMidStreamBuffering(false);
+                  setIsVideoFrameReady(true);
                 }}
                 onError={(e) => {
                   const mediaErrorCode = e.currentTarget?.error?.code;
@@ -10806,6 +10840,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     if (!vid.paused) vid.pause();
                   } else if (vid.paused && (!hasPlaybackStartedRef.current || bufferingPausedRef.current)) {
                     bufferingPausedRef.current = false;
+                    bufferingPausedStartedAtRef.current = 0;
                     vid.play().catch(() => {
                       vid.muted = true;
                       vid.play().catch(() => {});
@@ -10828,6 +10863,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                   setIsXrayDismissed(false);
                   bufferingPausedRef.current = false;
+                  bufferingPausedStartedAtRef.current = 0;
                   lastPlaybackTickMsRef.current = Date.now();
                   bumpPlayerControlsActivity();
                   enforceExternalAudioRouting(vid);
@@ -10854,6 +10890,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   setIsXrayDismissed(false);
                   hasPlaybackStartedRef.current = true;
                   bufferingPausedRef.current = false;
+                  bufferingPausedStartedAtRef.current = 0;
                   cushionPausedRef.current = false;
                   cushionStartedAtRef.current = 0;
                   isMidStreamBufferingRef.current = false;
@@ -10897,7 +10934,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   }
                   lastPlaybackTickMsRef.current = null;
                   voiceEngineRef.current?.onPausedOrEnded();
-                  if (audioRef.current && !audioRef.current.paused) {
+                  if (!bufferingPausedRef.current && audioRef.current && !audioRef.current.paused) {
                     audioRef.current.pause();
                   }
                   flushCloudResumeEntry(videoRef.current, true);
@@ -12323,10 +12360,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 if (!aud.paused) aud.pause();
                 return;
               }
-              if (bufferingPausedRef.current && aud.readyState >= 3 && vid && !vid.ended) {
+              if (bufferingPausedRef.current && aud.readyState >= 2 && vid && !vid.ended) {
                 bufferingPausedRef.current = false;
+                bufferingPausedStartedAtRef.current = 0;
                 isMidStreamBufferingRef.current = false;
                 setIsMidStreamBuffering(false);
+                setIsVideoLoading(false);
                 vid.play().catch(() => {});
                 syncAudioToVideo(true, false);
                 return;
@@ -12350,10 +12389,12 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 audioStallTimerRef.current = null;
               }
               const vid = videoRef.current;
-              if (bufferingPausedRef.current && aud.readyState >= 3 && vid && !vid.ended && !isCinematicIntroPlayingRef.current) {
+              if (bufferingPausedRef.current && aud.readyState >= 2 && vid && !vid.ended && !isCinematicIntroPlayingRef.current) {
                 bufferingPausedRef.current = false;
+                bufferingPausedStartedAtRef.current = 0;
                 isMidStreamBufferingRef.current = false;
                 setIsMidStreamBuffering(false);
+                setIsVideoLoading(false);
                 vid.play().catch(() => {});
                 syncAudioToVideo(true, false);
               }
@@ -12364,9 +12405,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               if (
                 vid &&
                 !vid.paused &&
+                !vid.seeking &&
                 isExternalAudioActive &&
                 !isCinematicIntroPlayingRef.current &&
-                (!aud || aud.readyState < 2)
+                aud &&
+                aud.readyState < 2
               ) {
                 if (audioStallTimerRef.current) window.clearTimeout(audioStallTimerRef.current);
                 audioStallTimerRef.current = window.setTimeout(() => {
@@ -12376,11 +12419,14 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   if (
                     vNow &&
                     !vNow.paused &&
+                    !vNow.seeking &&
                     isExternalAudioActive &&
                     !isCinematicIntroPlayingRef.current &&
-                    (!aNow || aNow.readyState < 2)
+                    aNow &&
+                    aNow.readyState < 2
                   ) {
                     bufferingPausedRef.current = true;
+                    bufferingPausedStartedAtRef.current = Date.now();
                     isMidStreamBufferingRef.current = true;
                     setIsMidStreamBuffering(true);
                     vNow.pause();
@@ -12498,7 +12544,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                   onCanPlay={handleExtCanPlay}
                   onCanPlayThrough={handleExtCanPlayThrough}
                   onWaiting={handleExtWaiting}
-                  onStalled={handleExtWaiting}
                   onPlaying={handleExtPlaying}
                   onPause={handleExtPause}
                   onError={handleExtError}
@@ -12523,7 +12568,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 onCanPlay={handleExtCanPlay}
                 onCanPlayThrough={handleExtCanPlayThrough}
                 onWaiting={handleExtWaiting}
-                onStalled={handleExtWaiting}
                 onPlaying={handleExtPlaying}
                 onPause={handleExtPause}
                 onError={handleExtError}

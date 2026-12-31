@@ -372,17 +372,18 @@ function collectTelegramFileTokens(env?: ProxyEnv): string[] {
 }
 
 function inferTelegramMediaContentType(filePath: string, headerCt: string): string {
-  const lower = filePath.toLowerCase();
+  const lower = filePath.split(/[?#]/)[0].toLowerCase();
   if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
   if (lower.endsWith('.webm')) return 'video/webm';
   if (lower.endsWith('.mkv')) return 'video/x-matroska';
   if (lower.endsWith('.mov')) return 'video/quicktime';
   if (lower.endsWith('.mp3')) return 'audio/mpeg';
-  if (lower.endsWith('.m4a') || lower.endsWith('.aac')) return 'audio/mp4';
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
+  if (lower.endsWith('.aac')) return 'audio/aac';
   if (lower.endsWith('.wav')) return 'audio/wav';
   if (lower.endsWith('.ogg') || lower.endsWith('.oga') || lower.endsWith('.opus')) return 'audio/ogg';
   if (lower.endsWith('.flac')) return 'audio/flac';
-  if (headerCt && headerCt !== 'application/octet-stream') return headerCt;
+  if (headerCt && headerCt !== 'application/octet-stream' && headerCt !== 'binary/octet-stream') return headerCt;
   return 'application/octet-stream';
 }
 
@@ -1898,15 +1899,16 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       const fetchMethod = context.request.method === 'HEAD' ? 'HEAD' : 'GET';
       const followRedirectsWithRange = async (startUrl: string): Promise<Response> => {
         let currentUrl = startUrl;
+        let currentHost = parsedTarget.hostname.toLowerCase();
+        const hopHeaders: Record<string, string> = { ...headers };
         const visited = new Set<string>();
         const maxHops = 6;
         for (let hop = 0; hop <= maxHops; hop += 1) {
           if (visited.has(currentUrl)) break;
           visited.add(currentUrl);
-          const hopHeaders: Record<string, string> = { ...headers };
           const fetchInit: RequestInit & { cf?: { cacheTtl: number; cacheEverything: boolean } } = {
             method: fetchMethod,
-            headers: hopHeaders,
+            headers: { ...hopHeaders },
             redirect: 'manual',
             signal: upstreamController.signal,
           };
@@ -1934,6 +1936,18 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
             !isPublicNonPrivateHost(nextParsed.hostname)
           ) {
             return new Response('Forbidden redirect target', { status: 403, headers: corsBase });
+          }
+          const nextHost = nextParsed.hostname.toLowerCase();
+          if (nextHost !== currentHost) {
+            delete hopHeaders.Cookie;
+            delete hopHeaders.cookie;
+            delete hopHeaders.Referer;
+            delete hopHeaders.referer;
+            if (rangeHeader && !isLikelyPlaylistPathPre) {
+              hopHeaders.Range = isAudioTarget ? rangeHeader : (clampRangeHeader(rangeHeader) || rangeHeader);
+            }
+            hopHeaders.Accept = '*/*';
+            currentHost = nextHost;
           }
           currentUrl = nextParsed.toString();
         }
@@ -1979,13 +1993,19 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     }
 
     let ct = rawCt;
-    if (rawCtLower.startsWith('application/octet-stream') || rawCtLower.startsWith('binary/octet-stream')) {
+    if (
+      !ct ||
+      rawCtLower.startsWith('application/octet-stream') ||
+      rawCtLower.startsWith('binary/octet-stream')
+    ) {
       const disp = upstream.headers.get('content-disposition') || '';
       const fnMatch = disp.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
-      const hintPath = fnMatch?.[1] || parsedTarget.pathname;
-      const inferred = inferTelegramMediaContentType(hintPath, rawCt);
-      if (inferred !== 'application/octet-stream') {
-        ct = inferred;
+      const fromDisp = fnMatch?.[1] ? inferTelegramMediaContentType(fnMatch[1], rawCt) : 'application/octet-stream';
+      const fromPath = inferTelegramMediaContentType(parsedTarget.pathname, rawCt);
+      if (fromDisp !== 'application/octet-stream') {
+        ct = fromDisp;
+      } else if (fromPath !== 'application/octet-stream') {
+        ct = fromPath;
       }
     }
 
@@ -2021,9 +2041,12 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     const contentLength = upstream.headers.get('content-length');
     if (contentLength) respHeaders.set('Content-Length', contentLength);
 
+    const isAudioResponse = isAudioTarget || ct.toLowerCase().startsWith('audio/');
     const outBody =
       context.request.method === 'HEAD'
         ? null
+        : isAudioResponse
+        ? upstream.body
         : wrapMp4AudioTrackStream(
             upstream.body,
             rangeHeader,

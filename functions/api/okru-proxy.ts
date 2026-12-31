@@ -14,7 +14,7 @@ interface ProxyEnv {
 }
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
-const STREAM_TOKEN_TTL_MS = 60 * 1000;
+const STREAM_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_RANGE_CHUNK_BYTES = 12 * 1024 * 1024;
 const VIDEO_AUDIO_BYPASS_RE = /\.(mp4|m4v|m3u8|m3u|ts|m4s|mpd|webm|mkv|mov|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
 const AUDIO_EXT_RE = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)(?:$|[?#&])|\/audio\//i;
@@ -407,6 +407,8 @@ const ALLOWED_HOST_SUFFIXES = [
   'hf.co',
   'cdn-lfs.huggingface.co',
   'cdn-lfs-us-1.huggingface.co',
+  'cdn-lfs-eu-1.huggingface.co',
+  'xethub.hf.co',
   'raw.githubusercontent.com',
   'github.com',
   'objects.githubusercontent.com',
@@ -1893,16 +1895,51 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     const upstreamTimer = setTimeout(() => upstreamController.abort(), 15000);
     let upstream: Response;
     try {
-      const fetchInit: RequestInit & { cf?: { cacheTtl: number; cacheEverything: boolean } } = {
-        method: context.request.method === 'HEAD' ? 'HEAD' : 'GET',
-        headers,
-        redirect: 'follow',
-        signal: upstreamController.signal,
+      const fetchMethod = context.request.method === 'HEAD' ? 'HEAD' : 'GET';
+      const followRedirectsWithRange = async (startUrl: string): Promise<Response> => {
+        let currentUrl = startUrl;
+        const visited = new Set<string>();
+        const maxHops = 6;
+        for (let hop = 0; hop <= maxHops; hop += 1) {
+          if (visited.has(currentUrl)) break;
+          visited.add(currentUrl);
+          const hopHeaders: Record<string, string> = { ...headers };
+          const fetchInit: RequestInit & { cf?: { cacheTtl: number; cacheEverything: boolean } } = {
+            method: fetchMethod,
+            headers: hopHeaders,
+            redirect: 'manual',
+            signal: upstreamController.signal,
+          };
+          if (isCacheableHlsChunk && hop === 0) {
+            fetchInit.cf = { cacheTtl: 3600, cacheEverything: true };
+          }
+          const resp = await fetch(currentUrl, fetchInit);
+          const isRedirect =
+            resp.status === 301 ||
+            resp.status === 302 ||
+            resp.status === 303 ||
+            resp.status === 307 ||
+            resp.status === 308;
+          if (!isRedirect) return resp;
+          const location = resp.headers.get('location');
+          if (!location) return resp;
+          let nextParsed: URL;
+          try {
+            nextParsed = new URL(location, currentUrl);
+          } catch {
+            return resp;
+          }
+          if (
+            (nextParsed.protocol !== 'https:' && nextParsed.protocol !== 'http:') ||
+            !isPublicNonPrivateHost(nextParsed.hostname)
+          ) {
+            return new Response('Forbidden redirect target', { status: 403, headers: corsBase });
+          }
+          currentUrl = nextParsed.toString();
+        }
+        return new Response('Too many redirects', { status: 502, headers: corsBase });
       };
-      if (isCacheableHlsChunk) {
-        fetchInit.cf = { cacheTtl: 3600, cacheEverything: true };
-      }
-      upstream = await fetch(parsedTarget.toString(), fetchInit);
+      upstream = await followRedirectsWithRange(parsedTarget.toString());
     } finally {
       clearTimeout(upstreamTimer);
     }

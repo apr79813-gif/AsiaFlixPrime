@@ -15,8 +15,8 @@ interface PagesContext {
 }
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
-const STREAM_TOKEN_TTL_MS = 60 * 1000;
-const PLAY_LEASE_TTL_SEC = 90;
+const STREAM_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const PLAY_LEASE_TTL_SEC = 12 * 60 * 60;
 
 function resolveSigningSecret(envSecret: string | undefined, hostname: string): string {
   const configured = (envSecret || '').trim();

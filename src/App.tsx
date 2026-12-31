@@ -1098,16 +1098,11 @@ function AppContent() {
     const cutoffMs = nowMs - 24 * 60 * 60 * 1000;
     const readSet = new Set(readNotifIdsRef.current);
 
-    const isAutoJunkNotif = (n: ReleaseNotification) => {
-      const combined = `${n.title || ''} ${n.message || ''}`;
-      return /ep\s*\d+\s*added|coming\s+soon!|hinglish\s+fan\s+dubbed.*now\s+streaming/i.test(combined);
-    };
-
-    // Immediately record all older (>24h) or auto-junk notification IDs so they never pop up as alerts
+    // Immediately record all older (>24h) notification IDs so they never pop up as alerts
     let staleAdded = false;
     candidateNotifs.forEach((n) => {
       const isStale = Boolean(n?.createdAtMs && n.createdAtMs < cutoffMs);
-      if (n?.id && (isStale || isAutoJunkNotif(n)) && !deviceAlertedIdsRef.current.has(n.id)) {
+      if (n?.id && isStale && !deviceAlertedIdsRef.current.has(n.id)) {
         deviceAlertedIdsRef.current.add(n.id);
         staleAdded = true;
       }
@@ -1132,7 +1127,6 @@ function AppContent() {
         if (!n || !n.id) return false;
         if (n.isRead || readSet.has(n.id)) return false;
         if (deviceAlertedIdsRef.current.has(n.id)) return false;
-        if (isAutoJunkNotif(n)) return false;
         if (!n.createdAtMs || nowMs - n.createdAtMs > 24 * 3600 * 1000) return false;
         return true;
       })
@@ -1141,7 +1135,7 @@ function AppContent() {
         if (pDiff !== 0) return pDiff;
         return (b.createdAtMs || 0) - (a.createdAtMs || 0);
       })
-      .slice(0, 1);
+      .slice(0, 3);
 
     if (unalerted.length === 0) return;
 
@@ -1691,7 +1685,9 @@ function AppContent() {
       return LATEST_APP_VERSION;
     }
   });
+  const ASIAFLIX_OTA_CONFIRMED_KEY = 'asiaflix_ota_user_confirmed_v1';
   const [hasSwWaitingUpdate, setHasSwWaitingUpdate] = useState<boolean>(false);
+  const [pendingUpdateAck, setPendingUpdateAck] = useState<boolean>(false);
   const [isAppUpdateModalOpen, setIsAppUpdateModalOpen] = useState<boolean>(false);
   const [isAppUpdating, setIsAppUpdating] = useState<boolean>(false);
   const [appUpdateProgress, setAppUpdateProgress] = useState<number>(0);
@@ -1704,7 +1700,7 @@ function AppContent() {
         (seenBuildHash && liveBuildHash !== seenBuildHash) ||
         (liveAppVersion && installedAppVersion && liveAppVersion !== installedAppVersion))
   );
-  const hasAppUpdate = hasSwWaitingUpdate || hasVersionUpdate;
+  const hasAppUpdate = hasSwWaitingUpdate || hasVersionUpdate || pendingUpdateAck;
   const autoPromptedHashRef = useRef<string>('');
 
   useEffect(() => {
@@ -1731,13 +1727,26 @@ function AppContent() {
       try {
         const storedHash = localStorage.getItem(APP_BUILD_HASH_STORAGE_KEY);
         const storedVersion = localStorage.getItem(APP_VERSION_STORAGE_KEY);
+        let confirmedHash = '';
+        try {
+          confirmedHash = sessionStorage.getItem(ASIAFLIX_OTA_CONFIRMED_KEY) || '';
+        } catch {
+          confirmedHash = '';
+        }
+        const isUserConfirmedReload = Boolean(CURRENT_BUILD_HASH && confirmedHash === CURRENT_BUILD_HASH);
 
-        // Post-update confirmation: new deploy bundle just loaded replacing an older stored hash
-        if (storedHash && CURRENT_BUILD_HASH && storedHash !== CURRENT_BUILD_HASH) {
+        // Post-update confirmation: ONLY after the user explicitly tapped "UPDATE NOW" and reloaded
+        if (isUserConfirmedReload) {
+          try {
+            sessionStorage.removeItem(ASIAFLIX_OTA_CONFIRMED_KEY);
+          } catch {
+            // ignore sessionStorage restrictions
+          }
           localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, CURRENT_BUILD_HASH);
           localStorage.setItem(APP_VERSION_STORAGE_KEY, LATEST_APP_VERSION);
           setSeenBuildHash(CURRENT_BUILD_HASH);
           setInstalledAppVersion(LATEST_APP_VERSION);
+          setPendingUpdateAck(false);
           const msg = `✨ App Updated Successfully! Now running ${LATEST_APP_VERSION}`;
           setAppUpdatedToast(msg);
           const updatedNotif: ReleaseNotification = {
@@ -1758,6 +1767,11 @@ function AppContent() {
           window.setTimeout(() => {
             setAppUpdatedToast((cur) => (cur === msg ? null : cur));
           }, 7000);
+        } else if (storedHash && CURRENT_BUILD_HASH && storedHash !== CURRENT_BUILD_HASH) {
+          // New deploy opened without user clicking "UPDATE NOW" yet: keep old hash and open Update Modal
+          setSeenBuildHash(storedHash);
+          if (storedVersion) setInstalledAppVersion(storedVersion);
+          setPendingUpdateAck(true);
         } else if (!storedHash || !storedVersion) {
           // Initialize baseline ONLY on first run
           const initHash = CURRENT_BUILD_HASH || computeClientBundleHash() || meta.buildHash;
@@ -1806,11 +1820,15 @@ function AppContent() {
   // Push waiting update to Bell drawer + native notification and auto-open Update Available popup modal
   useEffect(() => {
     const isLiveWaiting =
+      pendingUpdateAck ||
       Boolean(liveBuildHash && CURRENT_BUILD_HASH && liveBuildHash !== CURRENT_BUILD_HASH) ||
       hasSwWaitingUpdate;
     if (!isLiveWaiting && !hasAppUpdate) return;
 
-    const updateKey = liveBuildHash || liveAppVersion || 'sw';
+    const updateKey =
+      pendingUpdateAck && CURRENT_BUILD_HASH
+        ? CURRENT_BUILD_HASH
+        : liveBuildHash || liveAppVersion || 'sw';
     const availNotif: ReleaseNotification = {
       id: `app-update-avail-${updateKey}`,
       title: `🚀 Update Available: ${liveAppVersion || LATEST_APP_VERSION}`,
@@ -1861,7 +1879,7 @@ function AppContent() {
       setIsAppUpdateModalOpen(true);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [showAppSplash, hasAppUpdate, hasSwWaitingUpdate, liveBuildHash, liveAppVersion]);
+  }, [showAppSplash, hasAppUpdate, pendingUpdateAck, hasSwWaitingUpdate, liveBuildHash, liveAppVersion]);
 
   const handleOpenAppUpdateModal = () => {
     setAppUpdateProgress(0);
@@ -1927,7 +1945,8 @@ function AppContent() {
 
       try {
         localStorage.setItem(APP_VERSION_STORAGE_KEY, targetVersion);
-        localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, latestMeta.buildHash);
+        localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, latestMeta.buildHash || CURRENT_BUILD_HASH);
+        sessionStorage.setItem(ASIAFLIX_OTA_CONFIRMED_KEY, latestMeta.buildHash || CURRENT_BUILD_HASH);
       } catch {
         // ignore storage errors
       }
@@ -1948,7 +1967,8 @@ function AppContent() {
 
       window.clearInterval(tickTimer);
       setInstalledAppVersion(targetVersion);
-      setSeenBuildHash(latestMeta.buildHash);
+      setSeenBuildHash(latestMeta.buildHash || CURRENT_BUILD_HASH);
+      setPendingUpdateAck(false);
       setHasSwWaitingUpdate(false);
       setAppUpdateProgress(100);
       setAppUpdateStepText(`Updated to ${targetVersion}. Restarting AsiaFlix Prime...`);
@@ -1957,15 +1977,18 @@ function AppContent() {
       window.setTimeout(triggerCleanCacheBustReload, 650);
     } catch {
       const targetVersion = liveAppVersion || LATEST_APP_VERSION;
+      const confirmedTargetHash = liveBuildHash || CURRENT_BUILD_HASH;
       try {
         localStorage.setItem(APP_VERSION_STORAGE_KEY, targetVersion);
-        if (liveBuildHash) localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, liveBuildHash);
+        if (confirmedTargetHash) localStorage.setItem(APP_BUILD_HASH_STORAGE_KEY, confirmedTargetHash);
+        if (confirmedTargetHash) sessionStorage.setItem(ASIAFLIX_OTA_CONFIRMED_KEY, confirmedTargetHash);
       } catch {
         // ignore storage errors
       }
       window.clearInterval(tickTimer);
       setInstalledAppVersion(targetVersion);
-      if (liveBuildHash) setSeenBuildHash(liveBuildHash);
+      if (confirmedTargetHash) setSeenBuildHash(confirmedTargetHash);
+      setPendingUpdateAck(false);
       setHasSwWaitingUpdate(false);
       setAppUpdateProgress(100);
       setAppUpdateStepText(`Updated to ${targetVersion}. Restarting AsiaFlix Prime...`);
@@ -7460,9 +7483,74 @@ function AppContent() {
           // Always save sheet snapshot silently to Supabase (auto-sheet notification blasts disabled)
           await saveSheetSnapshotToSupabase(currentSnapshot);
 
-          // Update local Google Sheet episode snapshot silently (no automatic "Ep X Added" / "Fan Dubbed Added" alerts)
+          // Smart Google Sheet diff notifications for new series/movies, episodes & audio tracks
           const currLocalEpSnap: Record<string, string> = {};
           const nowMs = Date.now();
+          const keepReleaseCutoffMs = nowMs - 14 * 24 * 3600 * 1000;
+
+          let prevLocalSnap: Record<string, string> | null = null;
+          try {
+            const rawPrevSnap = localStorage.getItem('asiaflix_sheet_ep_snapshot_v2');
+            if (rawPrevSnap) {
+              const parsedPrev = JSON.parse(rawPrevSnap);
+              if (parsedPrev && typeof parsedPrev === 'object' && Object.keys(parsedPrev).length > 0) {
+                prevLocalSnap = parsedPrev;
+              }
+            }
+          } catch {
+            prevLocalSnap = null;
+          }
+
+          let storedSheetReleaseNotifs: ReleaseNotification[] = [];
+          try {
+            const rawRelNotifs = localStorage.getItem('asiaflix_sheet_release_notifs_v1');
+            if (rawRelNotifs) {
+              const parsedRel = JSON.parse(rawRelNotifs);
+              if (Array.isArray(parsedRel)) {
+                storedSheetReleaseNotifs = parsedRel.filter(
+                  (n: ReleaseNotification) => n && n.id && (!n.createdAtMs || n.createdAtMs >= keepReleaseCutoffMs)
+                );
+              }
+            }
+          } catch {
+            storedSheetReleaseNotifs = [];
+          }
+
+          const parseLocalSnapEntry = (raw?: string) => {
+            if (!raw) return { t1: 0, t2: 0, t3: 0 };
+            const m1 = raw.match(/t1:(\d+)/);
+            const m2 = raw.match(/t2:(\d+)/);
+            const m3 = raw.match(/t3:(\d+)/);
+            return {
+              t1: m1 ? parseInt(m1[1], 10) : 0,
+              t2: m2 ? parseInt(m2[1], 10) : 0,
+              t3: m3 ? parseInt(m3[1], 10) : 0,
+            };
+          };
+
+          const hasPlayableLinks = (d: DramaItem) => {
+            const isPlayable = (u?: string) => Boolean(u && /^(?:https?|afp_vault):\/\//i.test(u.trim()));
+            if (
+              isPlayable(d.movieStreamLink) ||
+              isPlayable(d.movieEngSubStreamLink) ||
+              isPlayable(d.movieFanDubStreamLink) ||
+              isPlayable(d.telegramHindi) ||
+              isPlayable(d.telegramFanDub) ||
+              isPlayable(d.telegramOrig) ||
+              isPlayable(d.telegramUrl)
+            ) {
+              return true;
+            }
+            return (d.episodes || []).some(
+              (ep) =>
+                isPlayable(ep.streamLink) ||
+                isPlayable(ep.engSubStreamLink) ||
+                isPlayable(ep.hindiFanDubStreamLink) ||
+                isPlayable(ep.hindiCustomAudioLink) ||
+                isPlayable(ep.fanDubCustomAudioLink) ||
+                isPlayable(ep.origCustomAudioLink)
+            );
+          };
 
           let announcedFanDubSet = new Set<string>();
           try {
@@ -7477,21 +7565,105 @@ function AppContent() {
             announcedFanDubSet = new Set<string>();
           }
 
+          const newDiffNotifs: ReleaseNotification[] = [];
+          const existingRelIds = new Set(storedSheetReleaseNotifs.map((n) => n.id));
+          const nowLabel = formatPermanentTimestamp(new Date(nowMs));
+
           uniqueParsed.forEach((d) => {
             const { t1Ep, t2Ep, t3Ep } = getTrackEpisodeCounts(d);
             currLocalEpSnap[d.id] = `t1:${t1Ep}|t2:${t2Ep}|t3:${t3Ep}`;
             if (t2Ep > 0) announcedFanDubSet.add(`${d.id}:t2:${t2Ep}`);
+
+            if (!prevLocalSnap) return; // Brand-new install: save baseline silently
+
+            if (!(d.id in prevLocalSnap)) {
+              const newId = `sheet-new-drama-${d.id}`;
+              if (hasPlayableLinks(d) && !existingRelIds.has(newId)) {
+                newDiffNotifs.push({
+                  id: newId,
+                  type: 'new_drama',
+                  dramaId: d.id,
+                  posterUrl: d.poster,
+                  title: `🎬 New Added: ${d.title}`,
+                  message: `${d.isMovie ? 'Full Movie' : 'Episodes'} now streaming on AsiaFlix Prime!`,
+                  timestamp: nowLabel,
+                  createdAtMs: nowMs,
+                  isRead: false,
+                });
+              }
+              return;
+            }
+
+            const prevCounts = parseLocalSnapEntry(prevLocalSnap[d.id]);
+            if (t1Ep > prevCounts.t1) {
+              const id1 = `sheet-ep-${d.id}-t1-${t1Ep}`;
+              if (!existingRelIds.has(id1)) {
+                newDiffNotifs.push({
+                  id: id1,
+                  type: 'new_episode',
+                  audioType: 'Hindi Dubbed',
+                  dramaId: d.id,
+                  posterUrl: d.poster,
+                  title: `🔥 ${d.title} — Ep ${t1Ep} Added`,
+                  message: `Hindi Dubbed Episode ${t1Ep} is now streaming in HD!`,
+                  timestamp: nowLabel,
+                  createdAtMs: nowMs,
+                  isRead: false,
+                });
+              }
+            }
+            if (t2Ep > prevCounts.t2) {
+              const id2 = `sheet-ep-${d.id}-t2-${t2Ep}`;
+              if (!existingRelIds.has(id2)) {
+                newDiffNotifs.push({
+                  id: id2,
+                  type: 'new_episode',
+                  audioType: 'Hindi Fan Dubbed',
+                  dramaId: d.id,
+                  posterUrl: d.poster,
+                  title: `🎙️ ${d.title} — Ep ${t2Ep} Fan Dubbed`,
+                  message: `Hindi Fan Dubbed Episode ${t2Ep} is now live!`,
+                  timestamp: nowLabel,
+                  createdAtMs: nowMs,
+                  isRead: false,
+                });
+              }
+            }
+            if (t3Ep > prevCounts.t3) {
+              const id3 = `sheet-ep-${d.id}-t3-${t3Ep}`;
+              if (!existingRelIds.has(id3)) {
+                newDiffNotifs.push({
+                  id: id3,
+                  type: 'new_episode',
+                  audioType: 'Original / Eng Sub',
+                  dramaId: d.id,
+                  posterUrl: d.poster,
+                  title: `✨ ${d.title} — Ep ${t3Ep} Added`,
+                  message: `Original / Eng Sub Episode ${t3Ep} is now streaming!`,
+                  timestamp: nowLabel,
+                  createdAtMs: nowMs,
+                  isRead: false,
+                });
+              }
+            }
           });
+
+          // Cap auto-generated diff alerts to max 5 per sync cycle
+          const cappedNewDiffNotifs = newDiffNotifs.slice(0, 5);
+          const sheetReleaseNotifs = [...cappedNewDiffNotifs, ...storedSheetReleaseNotifs]
+            .filter((n) => !n.createdAtMs || n.createdAtMs >= keepReleaseCutoffMs)
+            .slice(0, 30);
 
           try {
             localStorage.setItem('asiaflix_sheet_ep_snapshot_v2', JSON.stringify(currLocalEpSnap));
+            localStorage.setItem('asiaflix_sheet_release_notifs_v1', JSON.stringify(sheetReleaseNotifs));
             localStorage.setItem(
               'asiaflix_announced_fandub_keys_v1',
               JSON.stringify(Array.from(announcedFanDubSet).slice(-500))
             );
           } catch {}
 
-          // Refresh notifications from Supabase (manual Admin Studio broadcasts / releases + active Issue/Fix entries only)
+          // Refresh notifications from Supabase (manual Admin Studio broadcasts / releases + active Issue/Fix entries)
           const cloudNotifs = await fetchNotificationsFromSupabase();
 
           // Load permanent timestamps store for Column T (Issue) & Column U (Issue Fixed)
@@ -7629,8 +7801,8 @@ function AppContent() {
             }
           }
 
-          // Deduplicate combined notifications (deterministic sheet alerts + Supabase rows) while keeping read state
-          const combinedRaw = [...sheetIssueNotifs, ...(cloudNotifs || [])];
+          // Deduplicate combined notifications (sheet release diffs + sheet issue/fix alerts + Supabase rows) while keeping read state
+          const combinedRaw = [...sheetReleaseNotifs, ...sheetIssueNotifs, ...(cloudNotifs || [])];
           const dedupedMap = new Map<string, ReleaseNotification>();
           const seenTitleMsg = new Set<string>();
 
@@ -7656,9 +7828,15 @@ function AppContent() {
 
           if (mergedAllNotifs.length > 0) {
             const notifSig = mergedAllNotifs.map((n) => `${n.id}:${n.isRead}`).join('|');
-            if (notifSig !== lastNotifsSignatureRef.current) {
+            if (notifSig !== lastNotifsSignatureRef.current || cappedNewDiffNotifs.length > 0) {
               lastNotifsSignatureRef.current = notifSig;
-              setNotifications(mergedAllNotifs);
+              setNotifications((prev) => {
+                const otaNotifs = prev.filter((n) => n.id.startsWith('app-update'));
+                if (otaNotifs.length === 0) return mergedAllNotifs;
+                const mergedIds = new Set(mergedAllNotifs.map((n) => n.id));
+                const keepOta = otaNotifs.filter((n) => !mergedIds.has(n.id));
+                return keepOta.length > 0 ? [...keepOta, ...mergedAllNotifs] : mergedAllNotifs;
+              });
               safeStorageSet('asiaflix_notifications', JSON.stringify(mergedAllNotifs));
               enqueueDeviceAlerts(mergedAllNotifs);
             }
@@ -7822,6 +8000,7 @@ function AppContent() {
   const handleClearAllNotifications = async () => {
     setNotifications([]);
     safeStorageRemove('asiaflix_notifications');
+    safeStorageRemove('asiaflix_sheet_release_notifs_v1');
     try {
       await clearAllNotificationsFromSupabase();
     } catch (e) {
@@ -7831,6 +8010,18 @@ function AppContent() {
 
   const handleDeleteNotification = async (notifId: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== notifId));
+    try {
+      const rawRel = localStorage.getItem('asiaflix_sheet_release_notifs_v1');
+      if (rawRel) {
+        const parsedRel = JSON.parse(rawRel);
+        if (Array.isArray(parsedRel)) {
+          localStorage.setItem(
+            'asiaflix_sheet_release_notifs_v1',
+            JSON.stringify(parsedRel.filter((n: ReleaseNotification) => n?.id !== notifId))
+          );
+        }
+      }
+    } catch {}
     try {
       await deleteNotificationFromSupabase(notifId);
     } catch (e) {

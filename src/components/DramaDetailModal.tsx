@@ -1233,11 +1233,11 @@ function openMobileSafeAdUrl(url?: string | null): boolean {
     const nativeBridge = (window as unknown as {
       AsiaFlixNative?: { openExternalBrowser?: (u: string) => void; openExternalApp?: (u: string) => void };
     }).AsiaFlixNative;
-    if (nativeBridge?.openExternalBrowser) {
+    if (typeof nativeBridge?.openExternalBrowser === 'function') {
       nativeBridge.openExternalBrowser(safe);
       return true;
     }
-    if (nativeBridge?.openExternalApp) {
+    if (typeof nativeBridge?.openExternalApp === 'function') {
       nativeBridge.openExternalApp(safe);
       return true;
     }
@@ -5621,16 +5621,15 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         : normalizeUniversalAssetUrl(trackCustomAudio);
       const isHls = !normalized.startsWith('afp_vault://') && /\.m3u8(\?|$)/i.test(normalized);
       const isVaultRef = normalized.startsWith('afp_vault://');
-      const shouldSignFanDubProxy =
+      const shouldSignExternalAudioProxy =
         isVaultRef ||
-        (isFanDubActiveTrack &&
-          /^https?:\/\//i.test(normalized) &&
+        (/^https?:\/\//i.test(normalized) &&
           !normalized.includes('/api/okru-proxy') &&
-          /(?:^|\.|\/)(ok\.ru|okcdn\.ru|mycdn\.me|vk\.com|vkvideo\.ru|vkuser\.net|vkuservideo\.net|archive\.org|catbox\.moe|huggingface\.co|hf\.co|raw\.githubusercontent\.com|github\.com|drive\.google\.com|googleusercontent\.com|telesco\.pe|t\.me|telegram\.org)/i.test(
+          /(?:^|\.|\/)(ok\.ru|okcdn\.ru|mycdn\.me|vk\.com|vkvideo\.ru|vkuser\.net|vkuservideo\.net|archive\.org|catbox\.moe|huggingface\.co|hf\.co|raw\.githubusercontent\.com|github\.com|drive\.google\.com|googleusercontent\.com|telesco\.pe|t\.me|telegram\.org)|\.(mp3|m4a|aac|ogg|oga|opus|wav|mp4)(?:$|[?#&])/i.test(
             normalized
           ));
 
-      if (!shouldSignFanDubProxy) {
+      if (!shouldSignExternalAudioProxy) {
         setResolvedExternalAudioSrc({
           rawKey: trackCustomAudio,
           src: normalized,
@@ -5711,7 +5710,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [trackCustomAudio, forceBuiltinAudio, isFanDubActiveTrack, activeVaultKeyForEffect, matchedCachedVideoUrl, matchedCachedAudioUrl]);
+  }, [trackCustomAudio, forceBuiltinAudio, activeVaultKeyForEffect, matchedCachedVideoUrl, matchedCachedAudioUrl]);
 
   // Attach HLS.js onto hidden <audio> element whenever an OK.ru/VK external audio track returns an HLS stream
   useEffect(() => {
@@ -12400,49 +12399,75 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 const stage = audioRetryStageRef.current;
                 const rawTrackUrl = trackCustomAudio || activeExternalAudioUrl;
                 const hfFallback = buildRawAudioFallbackUrl(rawTrackUrl);
+                const cleanDirectTarget = /^https?:\/\//i.test(rawTrackUrl)
+                  ? normalizeUniversalAssetUrl(rawTrackUrl)
+                  : '';
 
-                // Stage 0 -> 1: Try Hugging Face ?download=true raw redirect if /resolve/ stripped failed
-                if (stage === 0 && hfFallback && hfFallback !== activeExternalAudioUrl) {
+                const fallbackToBuiltinAudio = () => {
+                  audioRetryStageRef.current = 3;
+                  setIsExternalAudioConfirmedPlaying(false);
+                  setForceBuiltinAudio(true);
+                  const vid = videoRef.current;
+                  if (vid) {
+                    vid.muted = isAudioMuted;
+                    if (!isSubtitleAudioOn) {
+                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                    }
+                    if (vid.paused && isStreamUnlocked) {
+                      vid.play().catch(() => {});
+                    }
+                  }
+                };
+
+                // Stage 0 -> 1: Request a fresh signed /api/okru-stream?sign=1&url=... using HuggingFace ?download=true fallback
+                if (stage === 0 && (hfFallback || cleanDirectTarget)) {
                   audioRetryStageRef.current = 1;
-                  setResolvedExternalAudioSrc((prev) => ({
-                    ...prev,
-                    src: hfFallback,
-                    isHls: false,
-                  }));
+                  const signCandidate = hfFallback || cleanDirectTarget;
+                  const authHeaders = buildStreamAuthHeaders();
+                  void fetch(`/api/okru-stream?sign=1&url=${encodeURIComponent(signCandidate)}`, {
+                    cache: 'no-store',
+                    credentials: 'same-origin',
+                    headers: Object.keys(authHeaders).length ? authHeaders : undefined,
+                  })
+                    .then(async (r) => {
+                      if (!r.ok) throw new Error('resign_failed');
+                      const data = (await r.json()) as { ok?: boolean; proxiedUrl?: string };
+                      if (!data?.ok || !data.proxiedUrl) throw new Error('resign_missing');
+                      setResolvedExternalAudioSrc((prev) =>
+                        prev.rawKey === trackCustomAudio
+                          ? { ...prev, src: data.proxiedUrl as string, isHls: false }
+                          : prev
+                      );
+                    })
+                    .catch(() => {
+                      const directNext = hfFallback || cleanDirectTarget;
+                      if (directNext && directNext !== activeExternalAudioUrl) {
+                        audioRetryStageRef.current = 2;
+                        setResolvedExternalAudioSrc((prev) =>
+                          prev.rawKey === trackCustomAudio
+                            ? { ...prev, src: directNext, isHls: false }
+                            : prev
+                        );
+                      } else {
+                        fallbackToBuiltinAudio();
+                      }
+                    });
                   return;
                 }
 
-                // Stage <= 1 -> 2: Try CORS/range streaming proxy (/api/okru-proxy)
-                if (
-                  stage <= 1 &&
-                  activeExternalAudioUrl &&
-                  !activeExternalAudioUrl.includes('/api/okru-proxy') &&
-                  /^https?:\/\//i.test(rawTrackUrl)
-                ) {
+                // Stage 1 -> 2: Try normalized direct URL before giving up (never unsigned /api/okru-proxy?url=)
+                if (stage <= 1 && cleanDirectTarget && cleanDirectTarget !== activeExternalAudioUrl) {
                   audioRetryStageRef.current = 2;
-                  const cleanTarget = normalizeUniversalAssetUrl(rawTrackUrl);
                   setResolvedExternalAudioSrc((prev) => ({
                     ...prev,
-                    src: `/api/okru-proxy?url=${encodeURIComponent(cleanTarget)}`,
+                    src: cleanDirectTarget,
                     isHls: false,
                   }));
                   return;
                 }
 
                 // Stage 3: Final safe fallback to built-in video audio
-                audioRetryStageRef.current = 3;
-                setIsExternalAudioConfirmedPlaying(false);
-                setForceBuiltinAudio(true);
-                const vid = videoRef.current;
-                if (vid) {
-                  vid.muted = isAudioMuted;
-                  if (!isSubtitleAudioOn) {
-                    vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-                  }
-                  if (vid.paused && isStreamUnlocked) {
-                    vid.play().catch(() => {});
-                  }
-                }
+                fallbackToBuiltinAudio();
               }}
               className="hidden"
             />

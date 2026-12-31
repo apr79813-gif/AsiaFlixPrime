@@ -147,6 +147,12 @@ import {
   fetchCoAdminsFromSupabase,
   checkAndRecordDailyDeviceSignup,
 } from '../services/supabaseService';
+import {
+  DemoSessionState,
+  detectClientDeviceType,
+  getPersistentDeviceId,
+  saveDemoSession,
+} from '../utils/deviceIdentity';
 
 export const VIP_PROFILE_STORAGE_KEY = 'asiaflix_vip_profile';
 export const VIP_ACCOUNTS_REGISTRY_KEY = 'asiaflix_vip_accounts_v1';
@@ -598,6 +604,8 @@ interface UserProfileModalProps {
   forceGate?: boolean;
   profile: VipProfile | null;
   onSaveProfile: (profile: VipProfile) => void;
+  onDemoAuthenticated?: (session: DemoSessionState) => void;
+  demoSession?: DemoSessionState | null;
   onSignOut?: () => void;
   dramas: DramaItem[];
   watchlistCount: number;
@@ -634,6 +642,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   forceGate = false,
   profile,
   onSaveProfile,
+  onDemoAuthenticated,
   onSignOut,
   dramas,
   watchlistCount,
@@ -1557,6 +1566,82 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           });
           if (forceGate) onClose();
           return;
+        }
+      }
+
+      // 3. Demo Account Fallback via /api/demo-auth (12h temporary viewer accounts with strict 1 Phone + 1 Desktop slot limit)
+      if (identLower.includes('@') && pinInput) {
+        try {
+          const demoResp = await fetch('/api/demo-auth', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'login',
+              email: identLower,
+              password: pinInput,
+              deviceId: getPersistentDeviceId(),
+              deviceType: detectClientDeviceType(),
+            }),
+          });
+          const demoData = (await demoResp.json().catch(() => null)) as {
+            ok?: boolean;
+            code?: string;
+            error?: string;
+            token?: string;
+            email?: string;
+            note?: string;
+            expiresAt?: number;
+            deviceId?: string;
+            deviceType?: 'mobile' | 'desktop';
+          } | null;
+
+          if (demoResp.ok && demoData?.ok && demoData.token && demoData.expiresAt) {
+            const session: DemoSessionState = {
+              email: demoData.email || identLower,
+              token: demoData.token,
+              expiresAt: demoData.expiresAt,
+              note: demoData.note || '',
+              deviceId: demoData.deviceId || getPersistentDeviceId(),
+              deviceType: demoData.deviceType || detectClientDeviceType(),
+            };
+            saveDemoSession(session);
+            onDemoAuthenticated?.(session);
+            const demoProfile: VipProfile = {
+              id: `demo_${session.email}`,
+              name: session.note?.trim() || 'Demo Viewer',
+              username: session.email.split('@')[0] || 'demo',
+              contact: session.email,
+              pinOrPassword: '',
+              avatar: '',
+              coverBannerUrl: '',
+              defaultAudio: audioInput,
+              preferredSubLang: subLangInput,
+              autoPlayNext: autoPlayNextInput,
+              autoSkipIntro: autoSkipIntroInput,
+              dataSaverDefault: dataSaverInput,
+              isDemo: true,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            };
+            saveVipProfile(demoProfile);
+            onSaveProfile(demoProfile);
+            onClose();
+            return;
+          }
+
+          if (
+            demoResp.status === 403 ||
+            demoData?.code === 'DEMO_EXPIRED' ||
+            demoData?.code === 'DEVICE_LIMIT_MOBILE' ||
+            demoData?.code === 'DEVICE_LIMIT_DESKTOP' ||
+            demoData?.code === 'DEVICE_TYPE_SPOOFED'
+          ) {
+            setAuthError(demoData?.error || 'Demo account access denied.');
+            return;
+          }
+        } catch {
+          // Network or local dev without CF functions; fall through to standard error message
         }
       }
 

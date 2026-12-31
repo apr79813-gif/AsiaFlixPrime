@@ -696,7 +696,13 @@ if (typeof window !== 'undefined' && isInstallRouteActive()) {
 
 const checkIsInstallRoute = (): boolean => {
   if (typeof window === 'undefined') return false;
-  return isInstallRouteActive() || safeSessionGet(INSTALL_INTENT_SESSION_KEY) === '1';
+  if (isInstallRouteActive()) return true;
+  const p = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  if (p === '/') {
+    safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
+    return false;
+  }
+  return safeSessionGet(INSTALL_INTENT_SESSION_KEY) === '1';
 };
 
 const buildAndroidInstalledAppIntentUrl = (
@@ -1478,6 +1484,7 @@ function AppContent() {
   } | null>(null);
   const installFinishTimerRef = useRef<number | null>(null);
   const [vipProfile, setVipProfile] = useState<VipProfile | null>(() => loadVipProfile());
+  const [demoSession, setDemoSession] = useState<DemoSessionState | null>(() => loadDemoSession());
   const [suspendedNotice, setSuspendedNotice] = useState<{ suspended: boolean; reason?: string } | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isFirstTimeProfileGateOpen, setIsFirstTimeProfileGateOpen] = useState<boolean>(false);
@@ -2030,17 +2037,18 @@ function AppContent() {
       checkIsInstallRoute() ||
       showAppSplash ||
       vipProfile ||
+      demoSession ||
       appLockState.isLocked
     ) {
       return;
     }
     const gateTimer = window.setTimeout(() => {
-      if (!loadVipProfile()) {
+      if (!loadVipProfile() && !loadDemoSession()) {
         setIsFirstTimeProfileGateOpen(true);
       }
     }, 450);
     return () => window.clearTimeout(gateTimer);
-  }, [isAuthSessionHydrated, isInstalledApp, showAppSplash, vipProfile, appLockState.isLocked]);
+  }, [isAuthSessionHydrated, isInstalledApp, showAppSplash, vipProfile, demoSession, appLockState.isLocked]);
 
   useEffect(() => {
     // Preload & pre-key Official Channel Logo so first-click 8s Cinema Intro & Watermark render at 0ms
@@ -2861,7 +2869,7 @@ function AppContent() {
   const effectiveAdminUi = isAdminAuthenticated && adminViewMode === 'admin';
 
   // --- DEMO ACCOUNT SESSION & STRICT SCREEN-PROTECTION BRIDGE ---
-  const [demoSession, setDemoSession] = useState<DemoSessionState | null>(() => loadDemoSession());
+  // (demoSession state hoisted beside vipProfile so initial gate effect can read it)
 
   // Owner Admin Screen-Recording Auto-Unlock Bridge:
   // ONLY verified Owner Admin inside native APK/Desktop gets screen recording unlocked;
@@ -2872,9 +2880,11 @@ function AppContent() {
       setNativeScreenProtection(!isVerifiedOwner);
     };
     applyProtection();
+    const delayedTimer = window.setTimeout(applyProtection, 1000);
     document.addEventListener('visibilitychange', applyProtection);
     window.addEventListener('focus', applyProtection);
     return () => {
+      window.clearTimeout(delayedTimer);
       document.removeEventListener('visibilitychange', applyProtection);
       window.removeEventListener('focus', applyProtection);
     };
@@ -2896,13 +2906,21 @@ function AppContent() {
         } catch {}
       });
     } catch {}
+    const expiringEmail = (demoSession?.email || '').trim().toLowerCase();
     clearDemoSession();
     setDemoSession(null);
+    setVipProfile((prev) => {
+      if (prev && (prev.isDemo || (expiringEmail && (prev.contact || '').trim().toLowerCase() === expiringEmail))) {
+        clearVipProfile();
+        return null;
+      }
+      return prev;
+    });
     setNativeScreenProtection(true);
     setTgGateStatus('demo_expired');
     setTgGateError(message || 'This Demo Account has expired.');
     setTgGateOpen(true);
-  }, []);
+  }, [demoSession?.email]);
 
   // Revalidate active Demo Account every 30s and on visibility restore (plus immediate event from stream API)
   useEffect(() => {
@@ -8357,7 +8375,7 @@ function AppContent() {
     isInstalledApp &&
       !isInstallRoute &&
       !appLockState.isLocked &&
-      Boolean(vipProfile) &&
+      Boolean(vipProfile || demoSession) &&
       !isFirstTimeProfileGateOpen &&
       !isAdminOpen &&
       !isNativeFullscreen
@@ -8370,7 +8388,7 @@ function AppContent() {
 
   return (
     <div
-      className={`min-h-screen bg-transparent text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full ${
+      className={`min-h-screen bg-black text-white flex flex-col relative selection:bg-[#e50914] selection:text-white w-full ${
         appLockState.isLocked && !isAdminOpen ? 'overflow-hidden max-h-screen' : ''
       }`}
     >
@@ -8395,7 +8413,7 @@ function AppContent() {
           </div>
         </div>
       )}
-      {tgGateOpen && !isAdminAuthenticated && !effectiveAdminUi && (
+      {isInstalledApp && tgGateOpen && !isAdminAuthenticated && !effectiveAdminUi && (
         <TelegramChannelGateModal
           isOpen={tgGateOpen}
           deviceInstallId={getOrCreateDeviceInstallId()}
@@ -8415,6 +8433,8 @@ function AppContent() {
             setTgGateOpen(false);
             setTgGateError('');
             setTgGateStatus('verified');
+            setIsFirstTimeProfileGateOpen(false);
+            setIsProfileModalOpen(false);
           }}
         />
       )}
@@ -8512,8 +8532,11 @@ function AppContent() {
         />
       )}
 
-      {!isInstalledApp && !isAdminAuthenticated && !effectiveAdminUi && (
-        <div className="fixed inset-0 z-[9990] overflow-y-auto bg-[#07070c]">
+      {!isInstalledApp &&
+        !isAdminAuthenticated &&
+        !effectiveAdminUi &&
+        (isInstallRoute || Boolean(webGateSelection) || Boolean(urlDeepLink?.slug)) && (
+        <div className="fixed inset-0 z-[9990] overflow-y-auto bg-black">
           <AppRequiredGate
             logoUrl={transparentAppLogo}
             clickedDrama={
@@ -8531,6 +8554,15 @@ function AppContent() {
             )}
             isInstallPage={isInstallRoute}
             allowIosSafariFallback={adConfig.allowIosSafariFallback !== false}
+            onBackToPortal={() => {
+              setWebGateSelection(null);
+              clearPendingDeepLinkFromStorage();
+              safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
+              setIsInstallPage(false);
+              if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+                safeHistoryPushState({}, '', '/');
+              }
+            }}
             onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
             installHintToast={installGuideToast}
             installSocialProofBadge={adConfig.installSocialProofBadge}
@@ -8610,7 +8642,13 @@ function AppContent() {
         </Suspense>
       )}
 
-      {(isInstalledApp || isAdminAuthenticated || effectiveAdminUi) && (!isInstalledApp || !selectedDrama || isMiniPlayer) && (
+      {!(
+        !isInstalledApp &&
+        !isAdminAuthenticated &&
+        !effectiveAdminUi &&
+        (isInstallRoute || Boolean(webGateSelection) || Boolean(urlDeepLink?.slug))
+      ) &&
+        (!isInstalledApp || !selectedDrama || isMiniPlayer) && (
         <>
           {/* Header / Navbar (Website Mode Only — fixed top-0 with blurred dark glass & quick category strip) */}
           {!isInstalledApp && (
@@ -8771,7 +8809,7 @@ function AppContent() {
           {isInstalledApp ? (
             <>
               {activeAppTab === 'stream' ? (
-                <div className="min-h-screen w-full pb-28 bg-[#050509]">
+                <div className="min-h-screen w-full pb-28 bg-black">
                   <Navbar
                     unreadNotifsCount={unreadCount}
                     watchlistCount={watchlist.length}
@@ -8853,7 +8891,7 @@ function AppContent() {
                         e.preventDefault();
                         setStreamSearchQuery(streamSearchInput);
                       }}
-                      className="sticky top-[58px] z-30 py-2 bg-[#050509]/90 backdrop-blur-xl flex items-center gap-2"
+                      className="sticky top-[58px] z-30 py-2 bg-black/95 border-b border-white/10 flex items-center gap-2"
                     >
                       <div className="relative flex-1">
                         <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -9312,6 +9350,14 @@ function AppContent() {
                 isNewYear2027Active={isNewYear2027Live && !(selectedDrama && !isMiniPlayer)}
                 topBannerSlot={
                   <>
+                    <div className="w-full overflow-x-hidden">
+                      <MarqueeNotice noticeText={marqueeText} isLiveSynced={true} />
+                      <AudienceNotificationBanner
+                        botUsername={telegramBotSettings.botUsername}
+                        onOpenNotificationsDrawer={() => setIsNotificationsOpen(true)}
+                        isWebPortal={false}
+                      />
+                    </div>
                     {!isNewYear2027Live && ny2027CountdownVisible && !selectedDrama && (
                       <NewYear2027CountdownPill
                         countdownText={formatCountdownHms(ny2027CountdownMs)}
@@ -9459,7 +9505,7 @@ function AppContent() {
           ) : (
             <div className="asiaflix-web-portal w-full overflow-x-hidden pb-24 md:pb-8">
       {/* VIP Perks Bar - Horizontal Strip Below Navbar & Above Hero Banner */}
-      <section className="bg-gradient-to-r from-[#0d0d14] via-[#14121c] to-[#0d0d14] border-b border-white/[0.06] py-2.5 md:py-3 px-3 sm:px-6 lg:px-8 relative z-30">
+      <section className="bg-black border-b border-white/[0.08] py-2.5 md:py-3 px-3 sm:px-6 lg:px-8 relative z-30">
         <div className="max-w-[1600px] mx-auto">
           <div className="grid grid-cols-2 md:flex md:items-center md:justify-center gap-2 md:gap-3.5">
             {/* Perk 1: 100% Free Access */}
@@ -10711,15 +10757,25 @@ function AppContent() {
           <LazyUserProfileModal
             isOpen={isInstalledApp && (isProfileModalOpen || isFirstTimeProfileGateOpen)}
         onClose={() => {
-          if (isInstalledApp && !vipProfile) return;
+          if (isInstalledApp && !vipProfile && !demoSession) return;
           setIsProfileModalOpen(false);
           setIsFirstTimeProfileGateOpen(false);
           setProfileInitialSubView('main');
           if (activeAppTab === 'profile') setActiveAppTab('home');
         }}
-        forceGate={isInstalledApp && !vipProfile}
+        forceGate={isInstalledApp && !vipProfile && !demoSession}
         initialSubView={profileInitialSubView}
         profile={vipProfile}
+        demoSession={demoSession}
+        onDemoAuthenticated={(session) => {
+          setDemoSession(session);
+          setNativeScreenProtection(true);
+          setTgGateOpen(false);
+          setTgGateError('');
+          setTgGateStatus('verified');
+          setIsFirstTimeProfileGateOpen(false);
+          setIsProfileModalOpen(false);
+        }}
         onSaveProfile={(next) => {
           setVipProfile(next);
           setIsFirstTimeProfileGateOpen(false);
@@ -10730,6 +10786,8 @@ function AppContent() {
             void releaseUserDeviceSlot(emailToRelease);
           }
           void signOutFromSupabase();
+          clearDemoSession();
+          setDemoSession(null);
           clearVipProfile();
           setVipProfile(null);
           setDeviceLockConflict(null);

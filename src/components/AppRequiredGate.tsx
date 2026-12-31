@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { DramaItem } from '../types/drama';
 import {
   Apple,
+  ArrowLeft,
   Download,
   Film,
   Info,
@@ -68,7 +69,9 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   deepLinkSlug,
   deepLinkEp,
   isFullMovie = false,
+  isInstallPage = false,
   apkDownloadUrl,
+  onBackToPortal,
   onOpenAsiaFlixUse,
   installHintToast,
   installSocialProofBadge,
@@ -146,15 +149,21 @@ export const AppRequiredGate: React.FC<AppRequiredGateProps> = ({
   return (
     <div
       data-testid="app-required-gate"
-      className="min-h-screen w-full bg-[#07070c] text-white relative overflow-x-hidden flex flex-col items-center justify-center px-4 py-10 sm:py-14"
+      className="min-h-screen w-full bg-black text-white relative overflow-x-hidden flex flex-col items-center justify-center px-4 py-10 sm:py-14"
     >
-      {/* Subtle Ambient Backdrop */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top,rgba(229,9,20,0.18),transparent_48%),radial-gradient(circle_at_bottom_right,rgba(255,122,0,0.12),transparent_42%)]"
-      />
+      {onBackToPortal && (hasSpecificDrama || !isInstallPage) && (
+        <button
+          type="button"
+          onClick={onBackToPortal}
+          data-testid="gate-back-to-website"
+          className="fixed top-4 left-4 z-30 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#121216] hover:bg-[#1e1e24] border border-white/15 text-xs sm:text-sm font-bold text-white shadow-lg transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to Website</span>
+        </button>
+      )}
 
-      <main className="relative z-10 w-full max-w-2xl rounded-3xl bg-[#0e1018]/95 border border-white/12 shadow-[0_30px_90px_rgba(0,0,0,0.85)] overflow-hidden">
+      <main className="relative z-10 w-full max-w-2xl rounded-3xl bg-[#0b0b0f] border border-white/12 shadow-[0_30px_90px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* Top Crimson Accent Line */}
         <div className="h-1 w-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00]" />
 

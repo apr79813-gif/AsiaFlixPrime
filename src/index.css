@@ -3,11 +3,8 @@
 
 @layer base {
   :root {
-    --bg-main: #05060a;
-    --bg-gradient: radial-gradient(circle at 12% 6%, rgba(229, 9, 20, 0.13), transparent 46%),
-      radial-gradient(circle at 88% 10%, rgba(255, 30, 86, 0.08), transparent 42%),
-      radial-gradient(circle at 50% 100%, rgba(16, 18, 30, 0.9), transparent 55%),
-      #05060a;
+    --bg-main: #000000;
+    --bg-gradient: #000000;
     --glass-surface: rgba(11, 13, 22, 0.72);
     --glass-surface-strong: rgba(10, 12, 20, 0.88);
     --glass-border: rgba(255, 255, 255, 0.11);
@@ -111,7 +108,7 @@
 
   body {
     background: var(--bg-gradient);
-    background-color: #05060a;
+    background-color: #000000;
     background-attachment: scroll;
     color: #ffffff;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;

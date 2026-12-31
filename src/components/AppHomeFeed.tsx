@@ -295,7 +295,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             onAllFailed={() => setPosterExhausted(true)}
             renderFallback={() => (
-              <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#13070e] to-[#2b1a06] flex flex-col items-center justify-center p-3 text-center">
+              <div className="w-full h-full bg-[#0a0a0c] flex flex-col items-center justify-center p-3 text-center">
                 <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300/90 mb-1.5">
                   {displayYear || '2026'}
                 </span>
@@ -306,7 +306,7 @@ const AppPosterCard: React.FC<AppPosterCardProps> = React.memo(({
             )}
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#2a0814] via-[#13070e] to-[#2b1a06] flex flex-col items-center justify-center p-3 text-center">
+          <div className="w-full h-full bg-[#0a0a0c] flex flex-col items-center justify-center p-3 text-center">
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300/90 mb-1.5">
               {displayYear || '2026'}
             </span>
@@ -1025,9 +1025,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
   return (
-    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-transparent">
+    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-black">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
-      <div className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all">
+      <div className="fixed top-0 left-0 right-0 z-50 bg-black/95 border-b border-white/12 shadow-[0_10px_30px_rgba(0,0,0,0.6)] transition-all">
         {isNewYear2027Active && <NewYear2027FairyGarland />}
         <header className="max-w-[1440px] mx-auto w-full px-2.5 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3 overflow-hidden">
           <button
@@ -1348,7 +1348,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
               if (displayedFiltered.length === 0) {
                 return (
-                  <div className="py-16 px-4 text-center rounded-2xl bg-white/[0.05] max-md:bg-[#0c0e18] backdrop-blur-xl border border-white/15 space-y-3">
+                  <div className="py-16 px-4 text-center rounded-2xl bg-[#0e1017] border border-white/15 space-y-3">
                     <p className="text-sm font-bold text-zinc-200">No titles match this filter.</p>
                     <div className="flex items-center justify-center gap-2">
                       <button
@@ -1429,7 +1429,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       }
                     }
                   }}
-                  className="afp-hero-stage w-full aspect-video md:aspect-auto md:h-[68vh] lg:h-[72vh] max-h-[620px] relative rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 overflow-hidden shadow-2xl bg-[#07070c] backdrop-blur-xl select-none"
+                  className="afp-hero-stage w-full aspect-video md:aspect-auto md:h-[68vh] lg:h-[72vh] max-h-[620px] relative rounded-none border-0 sm:rounded-2xl sm:border sm:border-white/15 overflow-hidden shadow-2xl bg-black select-none"
                 >
                   {/* Strict Phone (16:9 Hero Banner 2 / Home Banner 2) vs Laptop/Desktop (21:9 Hero Banner) */}
                   <SmartImage
@@ -1467,7 +1467,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                     wsrvSuffix="&w=1400&output=webp&n=-1"
                     className="absolute inset-0 w-full h-full object-cover object-center transition-all duration-700"
                     renderFallback={() => (
-                      <div className="absolute inset-0 bg-gradient-to-br from-[#2a0814] via-[#130a18] to-[#07070c]" />
+                      <div className="absolute inset-0 bg-black" />
                     )}
                   />
 
@@ -1578,7 +1578,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                       key={`app-followed-drop-${d.id}`}
                       type="button"
                       onClick={() => onSelectDrama(d)}
-                      className="w-[132px] sm:w-[152px] shrink-0 text-left rounded-2xl bg-white/[0.05] border border-white/15 hover:border-[#ff1e56]/60 overflow-hidden shadow-lg cursor-pointer group flex flex-col"
+                      className="w-[132px] sm:w-[152px] shrink-0 text-left rounded-2xl bg-[#0e1017] border border-white/15 hover:border-[#ff1e56]/60 overflow-hidden shadow-lg cursor-pointer group flex flex-col"
                     >
                       <div className="relative w-full aspect-[2/3] bg-zinc-900 overflow-hidden">
                         <SmartImage
@@ -1629,7 +1629,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 onClick={() =>
                   onSelectDrama(primaryContinueDrama, primaryContinueTs?.ep || 1)
                 }
-                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl bg-white/[0.05] max-md:bg-[#0c0e18] backdrop-blur-xl border border-white/15 hover:border-[#ff1e56]/50 shadow-xl cursor-pointer group transition-all"
+                className="flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl bg-[#0e1017] border border-white/15 hover:border-[#ff1e56]/50 shadow-xl cursor-pointer group transition-all"
               >
                 <div className="relative w-32 sm:w-44 aspect-video rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
                   <SmartImage
@@ -1681,7 +1681,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                         e.stopPropagation();
                         onSelectDrama(primaryContinueDrama, primaryContinueTs?.ep || 1);
                       }}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.45)] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#e50914] hover:bg-[#ff1e56] text-white text-[11px] font-black shadow-[0_0_16px_rgba(229,9,20,0.55)] cursor-pointer transition-colors"
                     >
                       <Play className="w-3 h-3 fill-white" />
                       <span>{t('resume')}</span>

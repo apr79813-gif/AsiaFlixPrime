@@ -124,6 +124,7 @@ export interface VipProfile {
   autoPlayNext?: boolean;
   autoSkipIntro?: boolean;
   dataSaverDefault?: boolean;
+  isDemo?: boolean;
   createdAt: number;
   updatedAt: number;
 }

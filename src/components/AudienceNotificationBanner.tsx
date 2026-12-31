@@ -32,6 +32,10 @@ export const AudienceNotificationBanner: React.FC<AudienceNotificationBannerProp
   }, []);
 
   const handleEnablePush = async () => {
+    if (permission === 'unsupported') {
+      onOpenNotificationsDrawer();
+      return;
+    }
     const granted = await requestWebPushPermission();
     if (granted) {
       setPermission('granted');
@@ -40,7 +44,11 @@ export const AudienceNotificationBanner: React.FC<AudienceNotificationBannerProp
         setIsDismissed(true);
       }, 3000);
     } else {
-      setPermission(getWebPushPermission());
+      const nextPerm = getWebPushPermission();
+      setPermission(nextPerm);
+      if (nextPerm === 'unsupported' || nextPerm === 'denied') {
+        onOpenNotificationsDrawer();
+      }
     }
   };
 
@@ -54,12 +62,12 @@ export const AudienceNotificationBanner: React.FC<AudienceNotificationBannerProp
   };
 
   // If already granted and not just clicked, or dismissed, hide banner
-  if (isDismissed || permission === 'granted' && !justEnabled || permission === 'unsupported') {
+  if (isDismissed || (permission === 'granted' && !justEnabled)) {
     return null;
   }
 
   return (
-    <div className="bg-gradient-to-r from-[#170e12]/95 via-[#1c0e14]/95 to-[#101320]/95 border-b border-[#e50914]/25 px-3 sm:px-4 py-2.5 relative z-30 shadow-md w-full overflow-hidden">
+    <div className="bg-[#09090d] border-b border-[#e50914]/30 px-3 sm:px-4 py-2.5 relative z-30 shadow-md w-full overflow-hidden">
       <div
         className={`max-w-[1600px] mx-auto w-full ${
           isWebPortal
@@ -104,13 +112,14 @@ export const AudienceNotificationBanner: React.FC<AudienceNotificationBannerProp
             }`}
           >
             <div className="flex items-center gap-2 flex-wrap">
-              {/* Native Web Push Button */}
+              {/* Notifications / Native Web Push Button */}
               <button
+                type="button"
                 onClick={handleEnablePush}
-                className="px-3 py-1.5 sm:px-3.5 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff2b54] hover:from-red-600 hover:to-pink-600 text-white text-xs sm:text-[13px] font-black shadow-sm transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3 py-1.5 sm:px-3.5 rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white text-xs sm:text-[13px] font-black shadow-sm transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5" />
-                <span>Allow Phone Alerts</span>
+                <span>{permission === 'unsupported' ? 'Notifications' : 'Allow Phone Alerts'}</span>
               </button>
 
               {/* Telegram Bot Link */}

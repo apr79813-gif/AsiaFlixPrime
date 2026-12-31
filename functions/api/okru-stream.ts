@@ -1,10 +1,17 @@
 // Cloudflare Pages Function: Extract direct native MP4 & HLS (.m3u8) streams from OK.ru / VK URLs
 
+import {
+  AuthEnv,
+  readSupabaseInternalJson,
+  resolveAuthSigningSecret,
+  resolveVerifiedDeviceType,
+  evaluateDeviceSlotBinding,
+  verifyHmacToken,
+} from './_deviceAuth';
+
 interface PagesContext {
   request: Request;
-  env?: {
-    STREAM_SIGNING_SECRET?: string;
-  };
+  env?: AuthEnv;
 }
 
 const DEV_LOCAL_SIGNING_SECRET = 'afp-local-dev-only-key';
@@ -1005,9 +1012,91 @@ export async function onRequestOptions(context: PagesContext): Promise<Response>
     status: 204,
     headers: buildSameOriginCorsHeaders(context.request, reqUrl, {
       'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-AFP-Stream, X-AFP-Device-Id',
+      'Access-Control-Allow-Headers': 'Content-Type, X-AFP-Stream, X-AFP-Device-Id, X-AFP-Device-Type, X-AFP-Demo-Token, X-AFP-Verify-Token',
     }),
   });
+}
+
+async function checkOptionalSessionSlotGuard(
+  request: Request,
+  env: AuthEnv | undefined,
+  reqUrl: URL
+): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
+  const demoToken = (
+    request.headers.get('x-afp-demo-token') ||
+    reqUrl.searchParams.get('demoToken') ||
+    ''
+  ).trim();
+  const verifyToken = (request.headers.get('x-afp-verify-token') || '').trim();
+  if (!demoToken && !verifyToken) return { ok: true };
+
+  const deviceId = (
+    request.headers.get('x-afp-device-id') ||
+    reqUrl.searchParams.get('deviceId') ||
+    ''
+  ).trim();
+  const claimedDeviceType = request.headers.get('x-afp-device-type') || reqUrl.searchParams.get('deviceType') || '';
+  const dtCheck = resolveVerifiedDeviceType(claimedDeviceType, request.headers.get('user-agent') || '');
+  if (!dtCheck.ok) {
+    return { ok: false, code: dtCheck.code, error: dtCheck.message };
+  }
+  const secret = resolveAuthSigningSecret(env, reqUrl.hostname.toLowerCase());
+
+  if (demoToken) {
+    const payload = await verifyHmacToken(demoToken, secret);
+    if (!payload || payload.kind !== 'demo') {
+      return { ok: false, code: 'DEMO_EXPIRED', error: 'This Demo Account has expired.' };
+    }
+    const now = Date.now();
+    const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+    if (!exp || now >= exp) {
+      return { ok: false, code: 'DEMO_EXPIRED', error: 'This Demo Account has expired.' };
+    }
+    const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+    const { value: accounts } = await readSupabaseInternalJson<
+      Record<string, { revoked?: boolean; expiresAt?: number; boundMobileDeviceId?: string | null; boundDesktopDeviceId?: string | null }>
+    >(env, '__DEMO_ACCOUNTS__');
+    const acc = email && accounts ? accounts[email] : undefined;
+    if (!acc || acc.revoked || typeof acc.expiresAt !== 'number' || now >= acc.expiresAt) {
+      return { ok: false, code: 'DEMO_EXPIRED', error: 'This Demo Account has expired.' };
+    }
+    if (deviceId) {
+      const slotEval = evaluateDeviceSlotBinding(acc, deviceId, dtCheck.deviceType);
+      if (!slotEval.ok) {
+        return { ok: false, code: slotEval.code, error: slotEval.message };
+      }
+    }
+    return { ok: true };
+  }
+
+  if (verifyToken) {
+    const payload = await verifyHmacToken(verifyToken, secret);
+    if (!payload || payload.kind !== 'tg_verify') {
+      return { ok: false, code: 'INVALID_VERIFY_TOKEN', error: 'Verification session expired. Please verify again.' };
+    }
+    const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+    if (!exp || Date.now() >= exp) {
+      return { ok: false, code: 'INVALID_VERIFY_TOKEN', error: 'Verification session expired. Please verify again.' };
+    }
+    const tgId = typeof payload.tg === 'string' ? payload.tg.trim() : '';
+    if (tgId && deviceId) {
+      const { value: members } = await readSupabaseInternalJson<
+        Record<string, { revoked?: boolean; status?: string; boundMobileDeviceId?: string | null; boundDesktopDeviceId?: string | null; deviceInstallId?: string }>
+      >(env, '__TG_VERIFIED_MEMBERS__');
+      const m = members?.[tgId];
+      if (m) {
+        if (m.revoked || m.status === 'revoked') {
+          return { ok: false, code: 'REVOKED', error: 'Access for this Telegram account has been revoked.' };
+        }
+        const slotEval = evaluateDeviceSlotBinding(m, deviceId, dtCheck.deviceType);
+        if (!slotEval.ok) {
+          return { ok: false, code: slotEval.code, error: slotEval.message };
+        }
+      }
+    }
+  }
+
+  return { ok: true };
 }
 
 export async function onRequestGet(context: PagesContext): Promise<Response> {
@@ -1016,6 +1105,10 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const blockedReason = checkAntiTheftRequest(context.request, reqUrl);
   if (blockedReason) {
     return jsonResponse({ ok: false, error: blockedReason }, 403, corsHeaders);
+  }
+  const slotGuard = await checkOptionalSessionSlotGuard(context.request, context.env, reqUrl);
+  if (!slotGuard.ok) {
+    return jsonResponse({ ok: false, code: slotGuard.code, error: slotGuard.error }, 403, corsHeaders);
   }
   const secret = resolveSigningSecret(context.env?.STREAM_SIGNING_SECRET, reqUrl.hostname.toLowerCase());
   const bnd = await computeBindingHash(context.request);

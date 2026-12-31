@@ -1,3 +1,9 @@
+import {
+  ServerDeviceType,
+  evaluateDeviceSlotBinding,
+  normalizeSlotState,
+} from '../_deviceAuth';
+
 interface Env {
   TELEGRAM_ASSISTANT_BOT_TOKEN?: string;
   TELEGRAM_STREAM_BOT_TOKEN?: string;
@@ -167,25 +173,51 @@ async function verifyTelegramMembership(
   tokens: string[],
   channelId: string,
   telegramUserId: string
-): Promise<{ checked: boolean; isMember: boolean; status: string }> {
-  if (!tokens.length || !channelId || !/^\d{5,20}$/.test(telegramUserId)) {
-    return { checked: false, isMember: false, status: 'unavailable' };
+): Promise<{ checked: boolean; isMember: boolean; status: string; errorCode?: string }> {
+  const cleanChannel = (channelId || '').trim();
+  const normalizedChannel = /^-?\d+$/.test(cleanChannel)
+    ? cleanChannel
+    : cleanChannel.startsWith('@')
+      ? cleanChannel
+      : `@${cleanChannel.replace(/^@+/, '')}`;
+  const cleanTgId = (telegramUserId || '').trim();
+  if (!tokens.length || !normalizedChannel || !/^\d{5,20}$/.test(cleanTgId)) {
+    return { checked: false, isMember: false, status: 'unavailable', errorCode: 'BOT_CONFIG_ERROR' };
   }
   for (const token of tokens) {
-    try {
-      const resp = await fetch(
-        `https://api.telegram.org/bot${token}/getChatMember?chat_id=${encodeURIComponent(channelId)}&user_id=${encodeURIComponent(telegramUserId)}`
-      );
-      const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; result?: { status?: string } };
-      if (json.ok && json.result && typeof json.result.status === 'string') {
-        const st = json.result.status.toLowerCase();
-        return { checked: true, isMember: VALID_MEMBER_STATUSES.has(st), status: st };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch(
+          `https://api.telegram.org/bot${token}/getChatMember?chat_id=${encodeURIComponent(normalizedChannel)}&user_id=${encodeURIComponent(cleanTgId)}`,
+          { signal: controller.signal }
+        );
+        const json = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error_code?: number;
+          description?: string;
+          result?: { status?: string };
+        };
+        if (json.ok && json.result && typeof json.result.status === 'string') {
+          const st = json.result.status.toLowerCase();
+          return { checked: true, isMember: VALID_MEMBER_STATUSES.has(st), status: st };
+        }
+        const desc = (json.description || '').toLowerCase();
+        if (json.error_code === 400 && desc.includes('user not found')) {
+          return { checked: true, isMember: false, status: 'left' };
+        }
+        if (json.error_code === 401 || json.error_code === 403 || desc.includes('chat not found')) {
+          break;
+        }
+      } catch {
+        if (attempt === 0) continue;
+      } finally {
+        clearTimeout(timer);
       }
-    } catch {
-      // try next token
     }
   }
-  return { checked: false, isMember: false, status: 'check_failed' };
+  return { checked: false, isMember: false, status: 'check_failed', errorCode: 'TELEGRAM_API_UNAVAILABLE' };
 }
 
 interface ExtractedTelegramMedia {
@@ -594,7 +626,8 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         return Response.json({ ok: true, verifyExpired: true }, { status: 200 });
       }
 
-      const deviceInstallId = typeof session.deviceInstallId === 'string' ? session.deviceInstallId : '';
+      const deviceInstallId = typeof session.deviceInstallId === 'string' ? session.deviceInstallId.trim() : '';
+      const deviceType: ServerDeviceType = session.deviceType === 'desktop' ? 'desktop' : 'mobile';
       const memberCheck = await verifyTelegramMembership(tokens, channelId, fromId);
       const now = Date.now();
 
@@ -606,11 +639,13 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
             `⏳ We could not confirm your channel status right now. Please make sure you joined the official channel and try again in a moment.`
           );
         }
-        return Response.json({ ok: true, verifyCheckFailed: true }, { status: 200 });
+        return Response.json({ ok: true, verifyCheckFailed: true, errorCode: memberCheck.errorCode }, { status: 200 });
       }
 
       if (!memberCheck.isMember) {
         session.status = 'not_subscribed';
+        session.errorCode = 'NOT_JOINED_CHANNEL';
+        session.errorMessage = 'You have not joined the official Telegram channel yet. Join first, then tap Verify Again.';
         session.telegramUserId = fromId;
         session.telegramUsername = username.replace(/^@/, '');
         session.telegramName = fromName;
@@ -624,7 +659,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
             `🔒 <b>Channel Membership Required</b>\n\nYou have not joined the official channel yet.\n\n1. Join: ${escapeHtml(inviteUrl)}\n2. Then tap <code>/start verify_${escapeHtml(code)}</code> again to unlock the app.`
           );
         }
-        return Response.json({ ok: true, notSubscribed: true }, { status: 200 });
+        return Response.json({ ok: true, notSubscribed: true, code: 'NOT_JOINED_CHANNEL' }, { status: 200 });
       }
 
       const { rowId: memRowId, value: membersRaw } = await readSupabaseInternalJson<Record<string, Record<string, unknown>>>(
@@ -650,65 +685,58 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         return Response.json({ ok: true, revoked: true }, { status: 200 });
       }
 
-      const prevSwitches = Array.isArray(existingMember?.switchTimestamps)
-        ? existingMember.switchTimestamps.filter(
-            (ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && now - ts < 24 * 3600 * 1000
-          )
-        : [];
-      let didTransferDevice = false;
-
-      // Enforce maxDevicesPerTelegramId = 1, with automatic self-service transfer up to 2 times per 24h
-      if (
-        existingMember &&
-        typeof existingMember.deviceInstallId === 'string' &&
-        existingMember.deviceInstallId &&
-        deviceInstallId &&
-        existingMember.deviceInstallId !== deviceInstallId
-      ) {
-        if (prevSwitches.length >= 2) {
-          session.status = 'device_locked';
-          session.telegramUserId = fromId;
-          session.telegramUsername = username.replace(/^@/, '');
-          session.telegramName = fromName;
-          session.updatedAt = now;
-          sessions[code] = session;
-          await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
-          await logTgSpoofViolation(
-            context.env,
-            `Telegram Device Limit Reached: ${fromName}`,
-            `Telegram ID ${fromId} attempted verification on second device ${deviceInstallId} (bound to ${existingMember.deviceInstallId}; ${prevSwitches.length} transfers used in last 24h).`,
-            deviceInstallId,
+      // Strict 2-device limit: max 1 Mobile Phone + 1 Windows/Mac Desktop (never overwrite the other slot)
+      const slotEval = evaluateDeviceSlotBinding(
+        existingMember as { boundMobileDeviceId?: string | null; boundDesktopDeviceId?: string | null; deviceInstallId?: string } | undefined,
+        deviceInstallId,
+        deviceType
+      );
+      if (!slotEval.ok) {
+        session.status = 'device_locked';
+        session.errorCode = slotEval.code;
+        session.errorMessage = slotEval.message;
+        session.telegramUserId = fromId;
+        session.telegramUsername = username.replace(/^@/, '');
+        session.telegramName = fromName;
+        session.updatedAt = now;
+        sessions[code] = session;
+        await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
+        await logTgSpoofViolation(
+          context.env,
+          `Telegram ${deviceType === 'mobile' ? 'Phone' : 'Desktop'} Limit Reached: ${fromName}`,
+          `Telegram ID ${fromId} attempted verification on second ${deviceType} device ${deviceInstallId} (${slotEval.code}).`,
+          deviceInstallId,
+          fromId,
+          fromName
+        );
+        if (tokens.length > 0) {
+          await sendTelegramText(
+            tokens,
             fromId,
-            fromName
+            `⚠️ <b>Device Limit Reached</b>\n\n${escapeHtml(slotEval.message)}\n\nPlease ask the admin to reset your bound ${deviceType === 'mobile' ? 'Phone' : 'Desktop'} slot if you changed devices.`
           );
-          if (tokens.length > 0) {
-            await sendTelegramText(
-              tokens,
-              fromId,
-              `⚠️ <b>Device Limit Reached</b>\n\nThis Telegram account reached the maximum of 2 device switches in 24 hours. Please try again later or ask the admin to unbind your previous device.`
-            );
-          }
-          return Response.json({ ok: true, deviceLocked: true }, { status: 200 });
         }
-        prevSwitches.push(now);
-        didTransferDevice = true;
+        return Response.json({ ok: true, deviceLocked: true, code: slotEval.code }, { status: 200 });
       }
 
       members[fromId] = {
         telegramUserId: fromId,
         telegramUsername: username.replace(/^@/, '') || undefined,
         telegramName: fromName,
-        deviceInstallId,
-        email: typeof session.email === 'string' ? session.email : undefined,
+        deviceInstallId: slotEval.boundMobileDeviceId || slotEval.boundDesktopDeviceId || deviceInstallId,
+        boundMobileDeviceId: slotEval.boundMobileDeviceId,
+        boundDesktopDeviceId: slotEval.boundDesktopDeviceId,
+        email: typeof session.email === 'string' ? session.email : (typeof existingMember?.email === 'string' ? existingMember.email : undefined),
         status: memberCheck.status,
         revoked: false,
         verifiedAt: typeof existingMember?.verifiedAt === 'number' ? existingMember.verifiedAt : now,
         lastCheckedAt: now,
-        switchTimestamps: prevSwitches,
       };
       await writeSupabaseInternalJson(context.env, TG_VERIFIED_MEMBERS_HEADING, memRowId, members);
 
       session.status = 'verified';
+      session.errorCode = undefined;
+      session.errorMessage = undefined;
       session.telegramUserId = fromId;
       session.telegramUsername = username.replace(/^@/, '') || undefined;
       session.telegramName = fromName;
@@ -717,12 +745,12 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       await writeSupabaseInternalJson(context.env, TG_VERIFY_SESSIONS_HEADING, sessRowId, sessions);
 
       if (tokens.length > 0) {
-        const dmText = didTransferDevice
-          ? `✅ <b>Membership Verified!</b>\n\nYour previous browser session has been logged out and this device is now active (1/1).`
-          : `✅ <b>Membership Verified!</b>\n\n👤 <b>Account:</b> ${escapeHtml(fromName)} ${username ? `(${escapeHtml(username)})` : ''}\n📱 <b>Device Linked:</b> Active (1/1)\n\nReturn to AsiaFlix Prime — your access unlocks automatically within 3 seconds.`;
+        const mobLabel = slotEval.boundMobileDeviceId ? 'Bound (1/1)' : 'Free (0/1)';
+        const deskLabel = slotEval.boundDesktopDeviceId ? 'Bound (1/1)' : 'Free (0/1)';
+        const dmText = `✅ <b>Membership Verified!</b>\n\n👤 <b>Account:</b> ${escapeHtml(fromName)} ${username ? `(${escapeHtml(username)})` : ''}\n📱 <b>Phone Slot:</b> ${mobLabel}\n💻 <b>Desktop Slot:</b> ${deskLabel}\n\nReturn to AsiaFlix Prime — your access unlocks automatically.`;
         await sendTelegramText(tokens, fromId, dmText);
       }
-      return Response.json({ ok: true, verified: true, transferred: didTransferDevice }, { status: 200 });
+      return Response.json({ ok: true, verified: true, deviceType }, { status: 200 });
     }
 
     if (/^\/status(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(msgText) && fromId) {
@@ -742,15 +770,14 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         : memberCheck.isMember
           ? `✅ Active Channel Member (${escapeHtml(memberCheck.status)})`
           : '🔒 Not currently subscribed to the official channel';
-      const boundText =
-        record && typeof record.deviceInstallId === 'string' && record.deviceInstallId
-          ? `Linked (${escapeHtml(record.deviceInstallId.slice(0, 12))}…)`
-          : 'Not linked yet';
+      const slots = normalizeSlotState(
+        record as { boundMobileDeviceId?: string | null; boundDesktopDeviceId?: string | null; deviceInstallId?: string } | undefined
+      );
       if (tokens.length > 0) {
         await sendTelegramText(
           tokens,
           fromId,
-          `📊 <b>Verification Status</b>\n\n🆔 <b>Telegram ID:</b> <code>${escapeHtml(fromId)}</code>\n📡 <b>Channel:</b> ${statusText}\n📱 <b>Device:</b> ${boundText}`
+          `📊 <b>Verification Status</b>\n\n🆔 <b>Telegram ID:</b> <code>${escapeHtml(fromId)}</code>\n📡 <b>Channel:</b> ${statusText}\n📱 <b>Phone:</b> ${slots.boundMobileDeviceId ? 'Bound (1/1)' : 'Free (0/1)'}\n💻 <b>Desktop:</b> ${slots.boundDesktopDeviceId ? 'Bound (1/1)' : 'Free (0/1)'}`
         );
       }
       return Response.json({ ok: true, statusChecked: true }, { status: 200 });

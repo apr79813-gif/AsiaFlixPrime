@@ -5627,61 +5627,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             normalized
           ));
 
-      const loadFanDubAsMemoryBlob = async (proxyUrl: string): Promise<string | null> => {
-        if (!isFanDubActiveTrack || isHls || !proxyUrl.includes('/api/okru-proxy')) return null;
-        try {
-          const did =
-            localStorage.getItem('asiaflix_device_install_id_v1') ||
-            localStorage.getItem('afp_device_install_id') ||
-            '';
-          const resp = await fetch(proxyUrl, {
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: {
-              'X-AFP-Stream': '1',
-              ...(did ? { 'X-AFP-Device-Id': did } : {}),
-            },
-          });
-          if (!resp.ok) return null;
-          const blob = await resp.blob();
-          if (!blob || blob.size < 100) return null;
-          if (fanDubBlobUrlRef.current) {
-            try {
-              URL.revokeObjectURL(fanDubBlobUrlRef.current);
-            } catch {}
-          }
-          const blobUrl = URL.createObjectURL(blob);
-          fanDubBlobUrlRef.current = blobUrl;
-          return blobUrl;
-        } catch {
-          return null;
-        }
-      };
-
       if (!shouldSignFanDubProxy) {
-        if (isFanDubActiveTrack && !isHls && normalized.includes('/api/okru-proxy')) {
-          let cancelledBlob = false;
-          setResolvedExternalAudioSrc({ rawKey: trackCustomAudio, src: '', isHls, resolving: true });
-          void loadFanDubAsMemoryBlob(normalized).then((blobUrl) => {
-            if (cancelledBlob) {
-              if (blobUrl) {
-                try {
-                  URL.revokeObjectURL(blobUrl);
-                } catch {}
-              }
-              return;
-            }
-            setResolvedExternalAudioSrc({
-              rawKey: trackCustomAudio,
-              src: blobUrl || '',
-              isHls,
-              resolving: false,
-            });
-          });
-          return () => {
-            cancelledBlob = true;
-          };
-        }
         setResolvedExternalAudioSrc({
           rawKey: trackCustomAudio,
           src: normalized,
@@ -5714,26 +5660,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           const data = (await r.json()) as { ok?: boolean; proxiedUrl?: string };
           if (cancelledDirect) return;
           if (data?.ok && data.proxiedUrl) {
-            if (isFanDubActiveTrack && !isHls) {
-              const blobUrl = await loadFanDubAsMemoryBlob(data.proxiedUrl);
-              if (cancelledDirect) {
-                if (blobUrl) {
-                  try {
-                    URL.revokeObjectURL(blobUrl);
-                  } catch {}
-                }
-                return;
-              }
-              if (blobUrl) {
-                setResolvedExternalAudioSrc({
-                  rawKey: trackCustomAudio,
-                  src: blobUrl,
-                  isHls: false,
-                  resolving: false,
-                });
-                return;
-              }
-            }
             setResolvedExternalAudioSrc({
               rawKey: trackCustomAudio,
               src: data.proxiedUrl,
@@ -12343,15 +12269,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               }}
               onLoadedData={(e) => {
                 enforceHindiEmbeddedAudioLock(e.currentTarget);
-                if (fanDubBlobUrlRef.current && e.currentTarget.src === fanDubBlobUrlRef.current) {
-                  const toRevoke = fanDubBlobUrlRef.current;
-                  fanDubBlobUrlRef.current = null;
-                  window.setTimeout(() => {
-                    try {
-                      URL.revokeObjectURL(toRevoke);
-                    } catch {}
-                  }, 120);
-                }
               }}
               onCanPlay={(e) => {
                 const aud = e.currentTarget;
@@ -17011,92 +16928,63 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         ? sanitizeHttpUrl(adConfig?.fileNextStoreUrl) || 'https://play.google.com/store/apps/details?id=in.filenext.app'
                         : sanitizeHttpUrl(adConfig?.fileNextMacStoreUrl) || 'https://apps.apple.com/us/app/filenext-cloud-drive-player/id6819375603?mt=12';
 
-                      const openViaSingleUseGate = async () => {
-                        setDlGateLoadingHost(hostKey);
+                      const openDirectlyInHostApp = () => {
                         setDlGateError('');
-                        try {
-                          const did = (() => {
-                            try {
-                              return (
-                                localStorage.getItem('asiaflix_device_install_id_v1') ||
-                                localStorage.getItem('afp_device_install_id') ||
-                                ''
-                              );
-                            } catch {
-                              return '';
-                            }
-                          })();
-                          const resp = await fetch('/api/dl-gate', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              vaultUrl: verifyFlowState.targetUrl,
-                              host: hostKey,
-                              platform,
-                              deviceInstallId: did,
-                              storeUrl,
-                            }),
-                          });
-                          const data = (await resp.json().catch(() => ({}))) as {
-                            ok?: boolean;
-                            gateUrl?: string;
-                            storeUrl?: string;
-                            error?: string;
-                          };
-                          if (!resp.ok || !data.ok || !data.gateUrl) {
-                            setDlGateError(data.error || 'Could not prepare protected transfer link.');
-                            return;
-                          }
-                          const absGateUrl = data.gateUrl.startsWith('http')
-                            ? data.gateUrl
-                            : `${window.location.origin}${data.gateUrl}`;
-                          const fallbackStore = data.storeUrl || storeUrl;
-                          const nativeBridge = (
-                            window as unknown as {
-                              AsiaFlixNative?: {
-                                openExternalApp?: (u: string) => void;
-                                openPackageOrStore?: (pkg: string, store: string) => void;
-                              };
-                            }
-                          ).AsiaFlixNative;
-
-                          if (isAndroid) {
-                            if (nativeBridge && typeof nativeBridge.openExternalApp === 'function') {
-                              nativeBridge.openExternalApp(absGateUrl);
-                            } else if (nativeBridge && typeof nativeBridge.openPackageOrStore === 'function') {
-                              nativeBridge.openPackageOrStore(androidPkg, fallbackStore);
-                            } else {
-                              window.location.href = absGateUrl;
-                            }
-                            return;
-                          }
-
-                          if (isIos) {
-                            const startTs = Date.now();
-                            const fallbackTimer = window.setTimeout(() => {
-                              if (document.visibilityState === 'visible' && Date.now() - startTs < 3500) {
-                                try {
-                                  window.location.href = fallbackStore;
-                                } catch {}
-                              }
-                            }, 2000);
-                            const onVis = () => {
-                              if (document.visibilityState !== 'visible') {
-                                window.clearTimeout(fallbackTimer);
-                                document.removeEventListener('visibilitychange', onVis);
-                              }
-                            };
-                            document.addEventListener('visibilitychange', onVis);
-                            window.location.href = absGateUrl;
-                            return;
-                          }
-
-                          window.open(absGateUrl, '_blank', 'noopener,noreferrer');
-                        } catch {
-                          setDlGateError('Network issue preparing transfer link. Please try again.');
-                        } finally {
-                          setDlGateLoadingHost(null);
+                        const directTargetUrl = sanitizeHttpUrl(verifyFlowState.targetUrl);
+                        if (!directTargetUrl) {
+                          setDlGateError(`Could not open ${hostName} link. Please try again.`);
+                          return;
                         }
+                        const nativeBridge = (
+                          window as unknown as {
+                            AsiaFlixNative?: {
+                              openExternalApp?: (u: string) => void;
+                              openPackageOrStore?: (pkg: string, store: string) => void;
+                            };
+                          }
+                        ).AsiaFlixNative;
+
+                        if (isAndroid) {
+                          let launchUrl = directTargetUrl;
+                          try {
+                            const parsedTarget = new URL(directTargetUrl);
+                            const scheme = parsedTarget.protocol.replace(':', '') || 'https';
+                            const pathAndQuery = `${parsedTarget.host}${parsedTarget.pathname}${parsedTarget.search}${parsedTarget.hash}`;
+                            launchUrl = `intent://${pathAndQuery}#Intent;scheme=${scheme};package=${androidPkg};S.browser_fallback_url=${encodeURIComponent(storeUrl)};end`;
+                          } catch {
+                            launchUrl = directTargetUrl;
+                          }
+                          if (nativeBridge && typeof nativeBridge.openExternalApp === 'function') {
+                            nativeBridge.openExternalApp(directTargetUrl);
+                          } else if (nativeBridge && typeof nativeBridge.openPackageOrStore === 'function') {
+                            nativeBridge.openPackageOrStore(androidPkg, storeUrl);
+                          } else {
+                            window.location.href = launchUrl;
+                          }
+                          return;
+                        }
+
+                        if (isIos) {
+                          const startTs = Date.now();
+                          const fallbackTimer = window.setTimeout(() => {
+                            if (document.visibilityState === 'visible' && Date.now() - startTs < 3500) {
+                              try {
+                                window.location.href = storeUrl;
+                              } catch {}
+                            }
+                          }, 2000);
+                          const onVis = () => {
+                            if (document.visibilityState !== 'visible') {
+                              window.clearTimeout(fallbackTimer);
+                              document.removeEventListener('visibilitychange', onVis);
+                            }
+                          };
+                          document.addEventListener('visibilitychange', onVis);
+                          window.location.href = directTargetUrl;
+                          return;
+                        }
+
+                        window.open(directTargetUrl, '_blank', 'noopener,noreferrer');
                       };
 
                       // STRICT APP-ONLY GATEWAY: NEVER display raw URL text or Copy Link button for TeraBox/FileNext
@@ -17104,10 +16992,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                         <div className="space-y-2.5">
                           <button
                             type="button"
-                            disabled={dlGateLoadingHost === hostKey}
                             onClick={(e) => {
                               e.stopPropagation();
-                              void openViaSingleUseGate();
+                              openDirectlyInHostApp();
                             }}
                             className={`w-full py-3.5 px-5 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition-all hover:brightness-110 disabled:opacity-60 ${
                               isTeraBoxTarget
@@ -17120,9 +17007,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                             ) : (
                               <FileNextLogo className="w-5 h-5 shrink-0" />
                             )}
-                            <span>
-                              {dlGateLoadingHost === hostKey ? `Opening ${hostName}…` : `Open in ${hostName} App`}
-                            </span>
+                            <span>{`Open in ${hostName} App`}</span>
                           </button>
 
                           {dlGateError && (

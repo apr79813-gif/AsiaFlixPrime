@@ -96,6 +96,7 @@ import {
   fetchCompleteUserActivityReport,
   fetchAllPolicyViolationsReport,
   setUserSuspensionStatus,
+  clearUserViolationsAndQuota,
   logPolicyViolationEvent,
   TelegramGateConfig,
   TelegramVerifiedMember,
@@ -5033,6 +5034,28 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                               >
                                 {selectedMeta?.isSuspended ? '✅ Unblock User' : '🚫 Block User'}
                               </button>
+                              {(selectedMeta?.isSuspended ||
+                                selectedMeta?.riskStatus === 'flagged' ||
+                                (selectedMeta?.violationCount || 0) > 0) && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const ok = await clearUserViolationsAndQuota(
+                                      selectedDirectoryUser.device_install_id,
+                                      selectedDirectoryUser.email
+                                    );
+                                    if (ok) {
+                                      setSuccessMessage('🧹 Flag cleared, suspension lifted & quota reset.');
+                                      window.setTimeout(() => setSuccessMessage(null), 2600);
+                                      void refreshAppUsersDirectory();
+                                      void handleInspectDirectoryUser(selectedDirectoryUser);
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-100 text-xs font-black cursor-pointer"
+                                >
+                                  🧹 Clear Flag &amp; Reset
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={async () => {

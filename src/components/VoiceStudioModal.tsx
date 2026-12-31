@@ -217,6 +217,8 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
   const [isPlaying, setIsPlaying] = useState(false);
   const [playheadSec, setPlayheadSec] = useState(0);
   const [timelineZoom, setTimelineZoom] = useState(1);
+  const [cutInSec, setCutInSec] = useState<number | null>(null);
+  const [cutOutSec, setCutOutSec] = useState<number | null>(null);
 
   // Busy / Progress / Messages
   const [isBusy, setIsBusy] = useState(false);
@@ -263,6 +265,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
   const dubPreviewVideoRef = useRef<HTMLVideoElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const timelineCanvasRef = useRef<HTMLCanvasElement>(null);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const playStartWallRef = useRef(0);
@@ -1086,6 +1089,26 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
     }
   };
 
+  // Helper to jump playhead and scroll zoomed timeline smoothly into view
+  const focusTimelineAt = (targetSec: number, zoomLevel?: number) => {
+    const safeSec = Math.max(0, Math.min(totalDur || 0, targetSec));
+    const nextZoom = zoomLevel !== undefined ? Math.max(1, Math.min(20, zoomLevel)) : timelineZoom;
+    setPlayheadSec(safeSec);
+    if (zoomLevel !== undefined && zoomLevel !== timelineZoom) {
+      setTimelineZoom(nextZoom);
+    }
+    window.requestAnimationFrame(() => {
+      const scroller = timelineScrollRef.current;
+      if (!scroller || totalDur <= 0) return;
+      const widthPx = Math.max(820, Math.round(980 * nextZoom));
+      const x = (safeSec / totalDur) * widthPx;
+      scroller.scrollTo({
+        left: Math.max(0, x - scroller.clientWidth * 0.35),
+        behavior: 'smooth',
+      });
+    });
+  };
+
   // Dual-Waveform Timeline drawing with Missing Voice (Red/Amber), Pitch (Purple) & Watermark (Cyan) markers
   useEffect(() => {
     const canvas = timelineCanvasRef.current;
@@ -1890,6 +1913,18 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
         <div className="flex items-center gap-2 shrink-0">
           {studioMode === 'editor' && (
             <>
+              <button
+                type="button"
+                onClick={() => setInspectorTab((cur) => (cur === 'crop' ? 'media' : 'crop'))}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  inspectorTab === 'crop' || inspectorTab === 'filters' || inspectorTab === 'text'
+                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                    : 'bg-zinc-900 hover:bg-zinc-800 border-white/15 text-zinc-200'
+                }`}
+              >
+                <Crop className="w-3.5 h-3.5" />
+                <span>🎬 Video Tools (Crop / Blur / Text)</span>
+              </button>
               <button
                 type="button"
                 disabled={isBusy || !originalTrack || dubClips.length === 0}
@@ -2942,6 +2977,62 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                 >
                   + Mark Custom Cut Here
                 </button>
+                <button
+                  type="button"
+                  disabled={!originalTrack}
+                  onClick={() => {
+                    const s = Number(playheadSec.toFixed(2));
+                    setCutInSec(s);
+                    showToast(`In point set at ${formatTimestamp(s, true)}`);
+                  }}
+                  className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 font-bold text-[10px] cursor-pointer disabled:opacity-40"
+                >
+                  [ Set In{cutInSec !== null ? ` (${formatTimestamp(cutInSec, true)})` : ''}
+                </button>
+                <button
+                  type="button"
+                  disabled={!originalTrack}
+                  onClick={() => {
+                    const e = Number(playheadSec.toFixed(2));
+                    setCutOutSec(e);
+                    showToast(`Out point set at ${formatTimestamp(e, true)}`);
+                  }}
+                  className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 font-bold text-[10px] cursor-pointer disabled:opacity-40"
+                >
+                  Set Out ]{cutOutSec !== null ? ` (${formatTimestamp(cutOutSec, true)})` : ''}
+                </button>
+                <button
+                  type="button"
+                  disabled={!originalTrack || cutInSec === null || cutOutSec === null || cutOutSec <= cutInSec}
+                  onClick={() => {
+                    if (cutInSec === null || cutOutSec === null || cutOutSec <= cutInSec) return;
+                    const s = Number(Math.max(0, cutInSec).toFixed(2));
+                    const e = Number(Math.min(totalDur, cutOutSec).toFixed(2));
+                    if (e <= s + 0.05) return;
+                    setMissingGaps((prev) => [
+                      ...prev,
+                      {
+                        id: `inout-${Date.now()}`,
+                        startSec: s,
+                        endSec: e,
+                        durationSec: Number((e - s).toFixed(2)),
+                        reason: 'bgm_only',
+                        origVocalDb: -20,
+                        dubVocalDb: -34,
+                        vocalDropDb: 14,
+                        enabled: true,
+                        padMs: 80,
+                      },
+                    ]);
+                    setBottomTab('missing_voice');
+                    setCutInSec(null);
+                    setCutOutSec(null);
+                    showToast(`✂️ Cut & filled ${formatTimestamp(s, true)} → ${formatTimestamp(e, true)} from Original (80ms crossfade)`);
+                  }}
+                  className="px-2 py-0.5 rounded bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 text-emerald-200 font-bold text-[10px] cursor-pointer disabled:opacity-40"
+                >
+                  ✂️ Cut &amp; Fill from Original
+                </button>
               </div>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => setOrigMuted((m) => !m)} className="inline-flex items-center gap-1 text-sky-300 cursor-pointer">
@@ -2953,7 +3044,25 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                 </button>
                 <input type="range" min={0} max={1.5} step={0.05} value={dubVol} onChange={(e) => setDubVol(Number(e.target.value))} className="w-14 accent-rose-400" />
                 <span className="text-zinc-400 ml-2">Zoom {timelineZoom.toFixed(1)}x</span>
-                <input type="range" min={1} max={8} step={0.5} value={timelineZoom} onChange={(e) => setTimelineZoom(Number(e.target.value))} className="w-20 accent-amber-400" />
+                <input
+                  type="range"
+                  min={1}
+                  max={20}
+                  step={0.5}
+                  value={timelineZoom}
+                  onChange={(e) => {
+                    const nextZ = Number(e.target.value);
+                    setTimelineZoom(nextZ);
+                    window.requestAnimationFrame(() => {
+                      const scroller = timelineScrollRef.current;
+                      if (!scroller || totalDur <= 0) return;
+                      const widthPx = Math.max(820, Math.round(980 * nextZ));
+                      const x = (playheadSec / totalDur) * widthPx;
+                      scroller.scrollLeft = Math.max(0, x - scroller.clientWidth * 0.5);
+                    });
+                  }}
+                  className="w-24 accent-amber-400"
+                />
               </div>
             </div>
             <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -2964,7 +3073,7 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                 <div className="h-[42px] px-2 flex items-center text-amber-300 border-b border-white/5">Applied Cuts</div>
                 <div className="h-[40px] px-2 flex items-center text-purple-300">Pitch / Text</div>
               </div>
-              <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
+              <div ref={timelineScrollRef} className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
                 <canvas
                   ref={timelineCanvasRef}
                   onPointerDown={handleTimelinePointerDown}
@@ -3084,6 +3193,13 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                               className="w-14 px-1 py-0.5 rounded bg-black/50 border border-white/15 tabular-nums text-[10px]"
                               title="End seconds"
                             />
+                            <button
+                              type="button"
+                              onClick={() => focusTimelineAt(Math.max(0, g.startSec - 1), 8)}
+                              className="px-1.5 py-0.5 rounded bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 cursor-pointer font-semibold"
+                            >
+                              🔍 Focus
+                            </button>
                             <button type="button" onClick={() => startPlaybackFrom(Math.max(0, g.startSec - 0.3), g.durationSec + 1.2, 'original')} className="px-1.5 py-0.5 rounded bg-sky-600/40 text-sky-100 cursor-pointer font-semibold">Orig</button>
                             <button type="button" onClick={() => startPlaybackFrom(Math.max(0, g.startSec - 0.3), g.durationSec + 1.2, 'raw_dub')} className="px-1.5 py-0.5 rounded bg-rose-600/40 text-rose-100 cursor-pointer font-semibold">Dub</button>
                             <button type="button" onClick={() => startPlaybackFrom(Math.max(0, g.startSec - 0.3), g.durationSec + 1.2, 'master')} className="px-1.5 py-0.5 rounded bg-amber-500/45 text-amber-100 cursor-pointer font-semibold">Fixed</button>
@@ -3175,6 +3291,13 @@ export const VoiceStudioModal: React.FC<VoiceStudioModalProps> = ({ isOpen = tru
                               />
                               <span className="w-8 tabular-nums">{z.pitchSemitones >= 0 ? `+${z.pitchSemitones}` : z.pitchSemitones}</span>
                             </label>
+                            <button
+                              type="button"
+                              onClick={() => focusTimelineAt(Math.max(0, z.startSec - 1), 8)}
+                              className="px-1.5 py-0.5 rounded bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 cursor-pointer font-semibold"
+                            >
+                              🔍 Focus
+                            </button>
                             <button type="button" onClick={() => startPlaybackFrom(Math.max(0, z.startSec - 0.4), Math.max(2.0, z.durationSec + 1.2), 'master', true)} className="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200 cursor-pointer">Before</button>
                             <button type="button" onClick={() => startPlaybackFrom(Math.max(0, z.startSec - 0.4), Math.max(2.0, z.durationSec + 1.2), 'master', false)} className="px-1.5 py-0.5 rounded bg-purple-600/50 text-purple-100 cursor-pointer">After</button>
                             <button

@@ -4040,6 +4040,72 @@ export async function setUserSuspensionStatus(
   return writeInternalJsonRow(INTERNAL_SUSPENDED_USERS_HEADING, next.slice(0, 500), rowId);
 }
 
+export async function clearUserViolationsAndQuota(
+  deviceInstallId?: string,
+  email?: string
+): Promise<boolean> {
+  const cleanDev = (deviceInstallId || '').trim();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanDev && !cleanEmail) return false;
+
+  const isTargetMatch = (recDev?: string, recEmail?: string): boolean => {
+    if (cleanDev && recDev && recDev.trim() === cleanDev) return true;
+    if (cleanEmail && recEmail && recEmail.trim().toLowerCase() === cleanEmail) return true;
+    return false;
+  };
+
+  try {
+    // 1. Clear matching entries from __VIOLATION_ALERTS_LOG__
+    const vioRes = await readInternalJsonRow<UserActivityLogRow[]>(INTERNAL_VIOLATION_ALERTS_HEADING);
+    if (Array.isArray(vioRes.value)) {
+      const nextVio = vioRes.value.filter(
+        (row) => row && !isTargetMatch(row.device_install_id, row.email)
+      );
+      await writeInternalJsonRow(INTERNAL_VIOLATION_ALERTS_HEADING, nextVio, vioRes.rowId);
+    }
+
+    // 2. Clear violation entries from __USER_ACTIVITY_STREAM__:<deviceInstallId>
+    if (cleanDev) {
+      const streamHeading = `${INTERNAL_USER_ACTIVITY_PREFIX}${cleanDev}`;
+      const streamRes = await readInternalJsonRow<UserActivityLogRow[]>(streamHeading);
+      if (Array.isArray(streamRes.value)) {
+        const nextStream = streamRes.value.filter(
+          (row) => row && !String(row.activity_type || '').startsWith('violation_')
+        );
+        await writeInternalJsonRow(streamHeading, nextStream, streamRes.rowId);
+      }
+
+      // 3. Reset device capture quota row
+      const { rowId: quotaRowId, cloudRec } = await fetchDeviceQuotaRow(cleanDev);
+      if (quotaRowId || cloudRec) {
+        const resetQuota: DeviceQuotaRecord = {
+          deviceId: cleanDev,
+          screenshotsUsed: 0,
+          recordingSecondsUsed: 0,
+          signupDateIst: getTodayIstDateKey(),
+          signupEmailsToday: [],
+          updatedAt: Date.now(),
+        };
+        await upsertDeviceQuotaRow(quotaRowId, resetQuota);
+      }
+      try {
+        if (typeof window !== 'undefined' && getOrCreateDeviceUid() === cleanDev) {
+          localStorage.removeItem(DEVICE_QUOTA_CACHE_KEY);
+        }
+      } catch {
+        // ignore localStorage error
+      }
+    }
+
+    // 4. Remove from __SUSPENDED_USERS_LIST__
+    await setUserSuspensionStatus(cleanDev || undefined, cleanEmail || undefined, false, '');
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function checkIfCurrentDeviceOrUserSuspended(email?: string): Promise<{
   suspended: boolean;
   reason?: string;

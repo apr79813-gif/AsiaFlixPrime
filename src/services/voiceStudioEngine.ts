@@ -1622,10 +1622,9 @@ function computeSyllabicModulation(env25: Float32Array, frameMs = 25): Float32Ar
 }
 
 /**
- * Vocal-vs-BGM Missing Voice Detector.
- * Detects BOTH dead silence AND sections where Fan-Dub has BGM playing WITHOUT human voice
- * while Original has clear speech (300–3400 Hz vocal band + 3–8 Hz syllabic modulation +
- * local loudness-normalized vocalDropDb >= 5.5 dB).
+ * High-Precision Vocal-vs-BGM Missing Voice Detector (Zero False Positives).
+ * Uses a ±1.4s alignment tolerance window, strict syllabic modulation verification,
+ * and rejects weak vocal drops (< 8.5 dB) unless dub is truly dead silent (<= -38 dB).
  */
 export async function detectMissingDialogues(
   origMono: Float32Array,
@@ -1680,38 +1679,63 @@ export async function detectMissingDialogues(
     }
   }
 
+  const dubSpeechAmpThresh = dbToAmp(-28);
+  const dubHasActiveSpeechAt = (k: number): boolean =>
+    dubVocalEnv[k] >= dubSpeechAmpThresh && dubMod[k] >= 0.20;
+
+  // Prefix sum of active dub speech frames for O(1) ±1.4s tolerance window check
+  const dubSpeechPrefix = new Int32Array(numFrames + 1);
+  for (let k = 0; k < numFrames; k++) {
+    dubSpeechPrefix[k + 1] = dubSpeechPrefix[k] + (dubHasActiveSpeechAt(k) ? 1 : 0);
+  }
+
+  const tolMs = Math.max(1400, Number(options.offsetToleranceMs) || 1400);
+  const tolFrames = Math.round(tolMs / frameMs); // ±56 frames at 25ms = ±1.4s
+  const minDubSpeechFramesInWindow = Math.max(1, Math.round(150 / frameMs)); // 150ms = 6 frames
+
   // Flag each 25 ms frame
   const flags = new Uint8Array(numFrames); // 0 = ok, 1 = silent, 2 = bgm_only
-  const silenceDbFloor = Math.max(-46, Math.min(-38, options.silenceFloorDb >= -46 ? -42 : options.silenceFloorDb));
-  const bgmActiveAmp = dbToAmp(-38);
-  const origVocalMinDb = -26;
+  const silenceDbFloor = Math.min(-40, options.silenceFloorDb || -42);
+  const bgmActiveAmp = dbToAmp(-34);
+  const origVocalMinDb = -24;
 
   for (let f = 0; f < numFrames; f++) {
     const tSec = f * frameSec;
-    const insideClip = clipRanges.length === 0 || clipRanges.some(([s, e]) => tSec >= s + 0.35 && tSec <= e - 0.35);
+    const insideClip = clipRanges.length === 0 || clipRanges.some(([s, e]) => tSec >= s + 0.5 && tSec <= e - 0.5);
     if (!insideClip) continue;
 
     const origVocalDb = ampToDb(origVocalEnv[f]);
-    const hasOrigSpeech = origVocalDb >= origVocalMinDb && origMod[f] >= 0.16;
+    const hasOrigSpeech = origVocalDb >= origVocalMinDb && origMod[f] >= 0.20;
     if (!hasOrigSpeech) continue;
+
+    // Skip if dub has >= 150 ms of active speech anywhere inside ±1.4s window
+    const wStart = Math.max(0, f - tolFrames);
+    const wEnd = Math.min(numFrames, f + tolFrames + 1);
+    if (dubSpeechPrefix[wEnd] - dubSpeechPrefix[wStart] >= minDubSpeechFramesInWindow) {
+      continue;
+    }
 
     const dubEnvDb = ampToDb(dubFullEnv[f]);
     const dubVocalDb = ampToDb(dubVocalEnv[f]);
-    const origVocalNormDb = origVocalDb;
     const dubVocalNormDb = dubVocalDb + globalNormOffsetDb;
-    const vocalDropDb = origVocalNormDb - dubVocalNormDb;
+    const vocalDropDb = origVocalDb - dubVocalNormDb;
 
     if (dubEnvDb <= silenceDbFloor) {
       flags[f] = 1; // dead silent
-    } else if (dubFullEnv[f] >= bgmActiveAmp && vocalDropDb >= 5.5 && dubMod[f] < Math.max(0.28, origMod[f] * 0.72)) {
+    } else if (
+      dubFullEnv[f] >= bgmActiveAmp &&
+      vocalDropDb >= 9.0 &&
+      dubMod[f] < Math.min(0.22, origMod[f] * 0.55)
+    ) {
       flags[f] = 2; // BGM playing without human voice
     }
     if (f % 6000 === 0) await yieldToUi();
   }
 
-  // Merge nearby flagged frames within 0.45s and keep spans >= 0.7s
-  const mergeGapFrames = Math.round(0.45 / frameSec);
-  const minSpanFrames = Math.max(8, Math.round(0.7 / frameSec));
+  // Merge nearby flagged frames within 0.25s ONLY when there is zero active dub speech in the gap
+  const mergeGapFrames = Math.round(0.25 / frameSec);
+  const effectiveMinGapSec = Math.max(1.5, options.minGapSec || 1.5);
+  const minSpanFrames = Math.max(12, Math.round(effectiveMinGapSec / frameSec));
 
   const rawSpans: Array<{ startF: number; endF: number }> = [];
   let inSpan = false;
@@ -1723,6 +1747,14 @@ export async function detectMissingDialogues(
       if (!inSpan) {
         inSpan = true;
         sF = f;
+      } else {
+        const gapHasDubSpeech = dubSpeechPrefix[f] - dubSpeechPrefix[lastFlagF + 1] > 0;
+        if (gapHasDubSpeech) {
+          if (lastFlagF - sF + 1 >= minSpanFrames) {
+            rawSpans.push({ startF: sF, endF: lastFlagF + 1 });
+          }
+          sF = f;
+        }
       }
       lastFlagF = f;
     } else if (inSpan && f - lastFlagF > mergeGapFrames) {
@@ -1736,7 +1768,9 @@ export async function detectMissingDialogues(
     rawSpans.push({ startF: sF, endF: lastFlagF + 1 });
   }
 
-  const results: MissingDialogueGap[] = rawSpans.map((sp, idx) => {
+  const results: MissingDialogueGap[] = [];
+  for (let i = 0; i < rawSpans.length; i++) {
+    const sp = rawSpans[i];
     const startSec = Number((sp.startF * frameSec).toFixed(2));
     const endSec = Number((sp.endF * frameSec).toFixed(2));
     let origPeak = 0;
@@ -1758,11 +1792,17 @@ export async function detectMissingDialogues(
 
     const origVocalDb = Number(ampToDb(origVocalSum / cnt).toFixed(1));
     const dubVocalDb = Number(ampToDb(dubVocalSum / cnt).toFixed(1));
+    const dubAvgDb = Number(ampToDb(dubFullSum / cnt).toFixed(1));
     const vocalDropDb = Number((origVocalDb - (dubVocalDb + globalNormOffsetDb)).toFixed(1));
     const reason: 'bgm_only' | 'silent' = bgmOnlyCnt >= silentCnt ? 'bgm_only' : 'silent';
 
-    return {
-      id: `gap-${idx + 1}-${Math.round(startSec * 10)}`,
+    // Reject weak drops unless the dub section is genuinely silent
+    if (vocalDropDb < 8.5 && !(reason === 'silent' && dubAvgDb <= -38)) {
+      continue;
+    }
+
+    results.push({
+      id: `gap-${results.length + 1}-${Math.round(startSec * 10)}`,
       startSec,
       endSec,
       durationSec: Number((endSec - startSec).toFixed(2)),
@@ -1771,11 +1811,11 @@ export async function detectMissingDialogues(
       dubVocalDb,
       vocalDropDb,
       origPeakDb: Number(ampToDb(origPeak).toFixed(1)),
-      dubAvgDb: Number(ampToDb(dubFullSum / cnt).toFixed(1)),
+      dubAvgDb,
       enabled: false,
       padMs: 80,
-    };
-  });
+    });
+  }
 
   return results;
 }

@@ -1740,6 +1740,21 @@ function AppContent() {
           setInstalledAppVersion(LATEST_APP_VERSION);
           const msg = `✨ App Updated Successfully! Now running ${LATEST_APP_VERSION}`;
           setAppUpdatedToast(msg);
+          const updatedNotif: ReleaseNotification = {
+            id: `app-updated-${CURRENT_BUILD_HASH}`,
+            title: `🚀 App Updated to ${LATEST_APP_VERSION}`,
+            message: `AsiaFlix Prime has been updated to ${LATEST_APP_VERSION} with the latest fixes and improvements.`,
+            type: 'announcement',
+            timestamp: 'Just now',
+            createdAtMs: Date.now(),
+            isRead: false,
+          };
+          setNotifications((prev) =>
+            prev.some((n) => n.id === updatedNotif.id) ? prev : [updatedNotif, ...prev]
+          );
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            sendNativeBrowserNotification(updatedNotif.title, updatedNotif.message, undefined, updatedNotif.id);
+          }
           window.setTimeout(() => {
             setAppUpdatedToast((cur) => (cur === msg ? null : cur));
           }, 7000);
@@ -1788,10 +1803,42 @@ function AppContent() {
     };
   }, []);
 
-  // Auto "New Update Available!" popup once per new buildHash session (both Installed App & Browser, never on /install)
+  // Push waiting update to Bell drawer + native notification and auto-open Update Available popup modal
   useEffect(() => {
-    if (checkIsInstallRoute() || showAppSplash || !hasAppUpdate) return;
-    const promptKey = `asiaflix_ota_prompt_shown_${liveBuildHash || liveAppVersion || 'sw'}`;
+    const isLiveWaiting =
+      Boolean(liveBuildHash && CURRENT_BUILD_HASH && liveBuildHash !== CURRENT_BUILD_HASH) ||
+      hasSwWaitingUpdate;
+    if (!isLiveWaiting && !hasAppUpdate) return;
+
+    const updateKey = liveBuildHash || liveAppVersion || 'sw';
+    const availNotif: ReleaseNotification = {
+      id: `app-update-avail-${updateKey}`,
+      title: `🚀 Update Available: ${liveAppVersion || LATEST_APP_VERSION}`,
+      message: `A new AsiaFlix Prime update (${liveAppVersion || LATEST_APP_VERSION}) is ready. Tap to update now for the latest improvements.`,
+      type: 'announcement',
+      timestamp: 'Just now',
+      createdAtMs: Date.now(),
+      isRead: false,
+    };
+    setNotifications((prev) =>
+      prev.some((n) => n.id === availNotif.id) ? prev : [availNotif, ...prev]
+    );
+    const nativeSentKey = `asiaflix_ota_native_notified_${updateKey}`;
+    try {
+      if (
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted' &&
+        sessionStorage.getItem(nativeSentKey) !== '1'
+      ) {
+        sessionStorage.setItem(nativeSentKey, '1');
+        sendNativeBrowserNotification(availNotif.title, availNotif.message, undefined, availNotif.id);
+      }
+    } catch {
+      // ignore sessionStorage restrictions
+    }
+
+    if (checkIsInstallRoute() || showAppSplash) return;
+    const promptKey = `asiaflix_ota_prompt_shown_${updateKey}`;
     if (autoPromptedHashRef.current === promptKey) return;
     try {
       if (sessionStorage.getItem(promptKey) === '1') {
@@ -1814,7 +1861,7 @@ function AppContent() {
       setIsAppUpdateModalOpen(true);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [showAppSplash, hasAppUpdate, liveBuildHash, liveAppVersion]);
+  }, [showAppSplash, hasAppUpdate, hasSwWaitingUpdate, liveBuildHash, liveAppVersion]);
 
   const handleOpenAppUpdateModal = () => {
     setAppUpdateProgress(0);

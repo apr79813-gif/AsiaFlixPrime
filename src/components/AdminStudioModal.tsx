@@ -1095,6 +1095,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [quickEpCustomAudioUrl, setQuickEpCustomAudioUrl] = useState('');
   const [quickEpTelegramUrl, setQuickEpTelegramUrl] = useState('');
   const [quickEpAutoPostTelegram, setQuickEpAutoPostTelegram] = useState(true);
+  const [quickEpSendInAppNotif, setQuickEpSendInAppNotif] = useState(true);
   const [isPushingQuickEp, setIsPushingQuickEp] = useState(false);
 
   // Bot Forwarded Videos (Code-Word Vault) State
@@ -3264,6 +3265,45 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
       else if (quickEpAudio === 'Hindi Fan Dubbed' || quickEpAudio === 'Fan Dubbed') epPatch.hindiFanDubStreamLink = cleanStream;
       else epPatch.engSubStreamLink = cleanStream;
       epPatch.addedAt = Date.now();
+    } else if (cleanAudio) {
+      const isRealVideoUrl = (u?: string) =>
+        Boolean(
+          u &&
+            /^(?:https?|afp_vault):\/\//i.test(u.trim()) &&
+            !/\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)(\?|#|$)/i.test(u.trim())
+        );
+      let borrowedVideoUrl = '';
+      for (const ep of targetDrama.episodes || []) {
+        const n =
+          typeof ep.episodeNumber === 'number'
+            ? ep.episodeNumber
+            : parseInt(String(ep.episodeNumber).match(/(\d+)/)?.[1] || '0', 10);
+        if (n !== epNum) continue;
+        const candidates = [ep.streamLink, ep.engSubStreamLink, ep.hindiFanDubStreamLink];
+        const found = candidates.find((u) => isRealVideoUrl(u));
+        if (found) {
+          borrowedVideoUrl = found.trim();
+          break;
+        }
+      }
+      if (!borrowedVideoUrl && (targetDrama.isMovie || targetDrama.category === 'Asian Movies' || epNum === 1)) {
+        const movieCandidates = [
+          targetDrama.movieStreamLink,
+          targetDrama.movieEngSubStreamLink,
+          targetDrama.movieFanDubStreamLink,
+        ];
+        const foundMovie = movieCandidates.find((u) => isRealVideoUrl(u));
+        if (foundMovie) borrowedVideoUrl = foundMovie.trim();
+      }
+      if (borrowedVideoUrl) {
+        if (quickEpAudio === 'Hindi Dubbed') epPatch.streamLink = borrowedVideoUrl;
+        else if (quickEpAudio === 'Hindi Fan Dubbed' || quickEpAudio === 'Fan Dubbed') {
+          epPatch.hindiFanDubStreamLink = borrowedVideoUrl;
+        } else {
+          epPatch.engSubStreamLink = borrowedVideoUrl;
+        }
+        epPatch.addedAt = Date.now();
+      }
     }
     if (cleanPx) {
       epPatch.pixelDrainUrl = cleanPx;
@@ -3330,6 +3370,26 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
         watchUrl,
       });
       tgFeedback = tgRes.success ? ` + Branded 16:9 Telegram Post Sent (${quickTgChat})! 📣` : ` (Telegram: ${tgRes.error})`;
+    }
+
+    if (quickEpSendInAppNotif) {
+      const bellTitle = `🔥 New Episode ${epNum} Added — ${updatedDrama.title} (${quickEpAudio})`;
+      const bellMessage = `Episode ${epNum} (${quickEpAudio}) is now streaming in HD on AsiaFlix Prime. Tap to watch now!`;
+      const bellNotif: ReleaseNotification = {
+        id: `quick-ep-${updatedDrama.id}-${epNum}-${Date.now()}`,
+        title: bellTitle,
+        message: bellMessage,
+        dramaId: updatedDrama.id,
+        audioType: quickEpAudio,
+        type: 'new_episode',
+        timestamp: 'Just now',
+        createdAtMs: Date.now(),
+        isRead: false,
+        posterUrl: updatedDrama.poster,
+      };
+      void insertNotificationIntoSupabase(bellTitle, bellMessage);
+      onAddNotification(bellNotif);
+      tgFeedback += ' + Bell Alert 🔔';
     }
 
     setIsPushingQuickEp(false);
@@ -6921,15 +6981,26 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-sky-300">
-                    <input
-                      type="checkbox"
-                      checked={quickEpAutoPostTelegram}
-                      onChange={(e) => setQuickEpAutoPostTelegram(e.target.checked)}
-                      className="w-5 h-5 rounded accent-sky-500 cursor-pointer shrink-0"
-                    />
-                    <span>Send 16:9 Branded Photo + Inline "✨ WATCH NOW ✔️" to Telegram</span>
-                  </label>
+                  <div className="flex flex-col gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-sky-300">
+                      <input
+                        type="checkbox"
+                        checked={quickEpAutoPostTelegram}
+                        onChange={(e) => setQuickEpAutoPostTelegram(e.target.checked)}
+                        className="w-5 h-5 rounded accent-sky-500 cursor-pointer shrink-0"
+                      />
+                      <span>Send 16:9 Branded Photo + Inline "✨ WATCH NOW ✔️" to Telegram</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-emerald-300">
+                      <input
+                        type="checkbox"
+                        checked={quickEpSendInAppNotif}
+                        onChange={(e) => setQuickEpSendInAppNotif(e.target.checked)}
+                        className="w-5 h-5 rounded accent-emerald-500 cursor-pointer shrink-0"
+                      />
+                      <span>Also send In-App Notification Bell Alert</span>
+                    </label>
+                  </div>
                   <button
                     type="submit"
                     disabled={isPushingQuickEp}

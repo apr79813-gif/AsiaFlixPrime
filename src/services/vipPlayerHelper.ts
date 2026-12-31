@@ -1038,7 +1038,7 @@ export async function preResolveStreamUrl(rawUrl?: string): Promise<void> {
 export function isExternalAudioFileUrl(rawUrl?: string): boolean {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return false;
-  return /\.(mp3|m4a|wav|ogg|aac)(\?.*|#.*|$)/i.test(trimmed);
+  return /\.(mp3|m4a|wav|ogg|oga|opus|flac|aac)(\?.*|#.*|$)/i.test(trimmed);
 }
 
 export function buildRawAudioFallbackUrl(rawUrl?: string): string {
@@ -1059,12 +1059,16 @@ export function normalizeUniversalAssetUrl(rawUrl: string): string {
   if (!trimmed) return '';
   if (trimmed.startsWith('afp_vault://')) return trimmed;
 
-  // 1. Hugging Face /blob/ -> /resolve/ and strip ?download=true for direct HTTP 206 streaming
+  // 1. Hugging Face /blob/ -> /resolve/; keep ?download=true intact on /buckets/ URLs for reliable streaming
   if (/(?:huggingface\.co|hf\.co)/i.test(trimmed)) {
     if (/\/blob\//i.test(trimmed)) {
       trimmed = trimmed.replace(/\/blob\//i, '/resolve/');
     }
-    if (isExternalAudioFileUrl(trimmed) || /\.(mp4|m4v|webm|mkv|mov|m3u8)(\?.*|#.*|$)/i.test(trimmed)) {
+    const isHfBucketUrl = /\/buckets\//i.test(trimmed);
+    if (
+      !isHfBucketUrl &&
+      (isExternalAudioFileUrl(trimmed) || /\.(mp4|m4v|webm|mkv|mov|m3u8)(\?.*|#.*|$)/i.test(trimmed))
+    ) {
       trimmed = trimmed
         .replace(/\?download=true$/i, '')
         .replace(/([?&])download=true(&)/gi, '$1')
@@ -6920,7 +6924,7 @@ export async function probeLocalMediaFileAudioTracks(file: File): Promise<Detect
 
 export function mergeDetectedAudioTracks(
   probedTracks: DetectedAudioTrackInfo[],
-  mediaEl: HTMLVideoElement | null,
+  mediaEl: HTMLMediaElement | null,
   hlsTracks?: Array<{ lang?: string; name?: string }>,
   activeTrackIdx: number | null = null
 ): DetectedAudioTrackInfo[] {
@@ -7028,7 +7032,7 @@ export function mergeDetectedAudioTracks(
 }
 
 export function lockHindiAudioTrackOnly(
-  mediaEl: HTMLVideoElement | null,
+  mediaEl: HTMLMediaElement | null,
   preferredTrackIdx: number | null = null,
   preferHindi = true
 ): DetectedAudioTrackInfo[] {

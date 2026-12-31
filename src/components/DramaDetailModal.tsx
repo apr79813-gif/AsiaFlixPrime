@@ -1209,6 +1209,12 @@ function isAudioOnlyFileUrl(url?: string): boolean {
   return Boolean(url && /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)(\?|#|$)/i.test(url.trim()));
 }
 
+function isRealVideoStreamUrl(url?: string): boolean {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return false;
+  return /^(?:https?|afp_vault):\/\//i.test(trimmed) && !isAudioOnlyFileUrl(trimmed);
+}
+
 function isHostPlayDriveOrEmbedOnly(url?: string): boolean {
   if (!url || !url.trim()) return false;
   const trimmed = url.trim();
@@ -1342,6 +1348,12 @@ function canShowOfflineSaveButton(url?: string, _isFanDub = false): boolean {
   return true;
 }
 
+function getEpisodeSeasonNum(ep: EpisodeItem): number {
+  if (typeof ep.seasonNumber === 'number' && ep.seasonNumber > 0) return ep.seasonNumber;
+  const m = String(ep.title || '').match(/\bS(?:eason)?\s*0?(\d+)\b/i);
+  return m ? Number(m[1]) : 1;
+}
+
 function getStreamLinkForTrack(ep: EpisodeItem, track: AudioType, dramaObj?: DramaItem): string | undefined {
   const direct =
     track === 'Hindi Dubbed'
@@ -1351,36 +1363,55 @@ function getStreamLinkForTrack(ep: EpisodeItem, track: AudioType, dramaObj?: Dra
       : track === 'Original / Eng Sub'
       ? ep.engSubStreamLink
       : undefined;
-  if (direct && /^https?:\/\//i.test(direct)) return direct;
+  if (direct && isRealVideoStreamUrl(direct)) return direct;
 
-  if (!dramaObj) return direct;
+  if (!dramaObj) return direct && !isAudioOnlyFileUrl(direct) ? direct : undefined;
 
   const epNum = extractNumericEp(ep.episodeNumber);
+  const epSeason = getEpisodeSeasonNum(ep);
+  const dramaHasMultiSeasons =
+    (dramaObj.seasons?.length || 0) > 1 ||
+    new Set((dramaObj.episodes || []).map((candidate) => getEpisodeSeasonNum(candidate))).size > 1;
+
+  // 1. Always look for the ONE real shared video URL across all track rows for this episode/season
+  const matchingEpisodes = (dramaObj.episodes || []).filter(
+    (candidate) =>
+      extractNumericEp(candidate.episodeNumber) === epNum &&
+      (!dramaHasMultiSeasons || getEpisodeSeasonNum(candidate) === epSeason)
+  );
+  for (const candidate of matchingEpisodes) {
+    const candidates = [candidate.streamLink, candidate.engSubStreamLink, candidate.hindiFanDubStreamLink];
+    const validVideo = candidates.find((url) => isRealVideoStreamUrl(url));
+    if (validVideo) return validVideo;
+  }
+
+  // 2. For movies (or Ep 1 movie fallback), check movie-level shared video URLs
+  if (isMovieContent(dramaObj) || epNum === 1) {
+    const movieCandidates = [
+      dramaObj.movieStreamLink,
+      dramaObj.movieEngSubStreamLink,
+      dramaObj.movieFanDubStreamLink,
+    ];
+    const validMovieVideo = movieCandidates.find((url) => isRealVideoStreamUrl(url));
+    if (validMovieVideo) return validMovieVideo;
+  }
+
+  // 3. Only if NO real video stream exists anywhere, check custom audio fallback only for non-audio-file links
   const customField =
     track === 'Hindi Dubbed'
       ? 'hindiCustomAudioLink'
       : track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed'
       ? 'fanDubCustomAudioLink'
       : 'origCustomAudioLink';
-
   const customAudio =
     ep[customField] ||
-    dramaObj.episodes.find(
-      (candidate) => extractNumericEp(candidate.episodeNumber) === epNum && Boolean(candidate[customField])
-    )?.[customField];
+    matchingEpisodes.find((candidate) => Boolean(candidate[customField]))?.[customField];
 
-  if (customAudio && /^https?:\/\//i.test(customAudio)) {
-    if (track === 'Hindi Dubbed' && !isAudioOnlyFileUrl(customAudio)) {
-      return customAudio;
-    }
-    const sharedVideo = dramaObj.episodes
-      .filter((candidate) => extractNumericEp(candidate.episodeNumber) === epNum)
-      .map((candidate) => candidate.engSubStreamLink || candidate.streamLink || candidate.hindiFanDubStreamLink)
-      .find((url) => Boolean(url && /^https?:\/\//i.test(url)));
-    return sharedVideo || customAudio;
+  if (customAudio && isRealVideoStreamUrl(customAudio)) {
+    return customAudio;
   }
 
-  return direct;
+  return undefined;
 }
 
 function extractNumericEp(episodeNumber: number | string): number {
@@ -1813,7 +1844,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   const delogoCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const downloadAbortMapRef = useRef<Record<string, AbortController>>({});
   const videoRef = useRef<HTMLVideoElement>(null);
-  const audioRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLMediaElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hudTimerRef = useRef<number | null>(null);
   const pendingRestoreTimeRef = useRef<{ time: number; shouldPlay: boolean } | null>(
@@ -1881,12 +1912,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     }
   }, [isUnder18]);
   const [selectedSeason, setSelectedSeason] = useState<number>(() => drama?.seasonNumber || 1);
-
-  const getEpisodeSeasonNum = (ep: EpisodeItem): number => {
-    if (typeof ep.seasonNumber === 'number' && ep.seasonNumber > 0) return ep.seasonNumber;
-    const m = String(ep.title || '').match(/\bS(?:eason)?\s*0?(\d+)\b/i);
-    return m ? Number(m[1]) : 1;
-  };
 
   const availableSeasonsList = useMemo(() => {
     if (!drama) return [1];
@@ -2039,7 +2064,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
     matched.forEach((ep) => {
       const sUrl = getStreamLinkForTrack(ep, track, drama);
-      if (sUrl && /^https?:\/\//i.test(sUrl)) {
+      if (sUrl && /^(?:https?|afp_vault):\/\//i.test(sUrl)) {
         const epNum = extractNumericEp(ep.episodeNumber);
         if (!seenEpNums.has(epNum)) {
           seenEpNums.add(epNum);
@@ -2057,7 +2082,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     });
 
-    // Ensure episodes whose custom audio lives on another track row also become streamable on this track
+    // Ensure episodes whose custom audio lives on another track row also become streamable on this track (using shared real video)
     const customField =
       track === 'Hindi Dubbed'
         ? 'hindiCustomAudioLink'
@@ -2066,11 +2091,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         : 'origCustomAudioLink';
     workingPool.forEach((ep) => {
       const customAudio = ep[customField];
-      if (!customAudio || !/^https?:\/\//i.test(customAudio)) return;
+      if (!customAudio || !/^(?:https?|afp_vault):\/\//i.test(customAudio)) return;
       const epNum = extractNumericEp(ep.episodeNumber);
       if (seenEpNums.has(epNum)) return;
-      const resolvedUrl = getStreamLinkForTrack(ep, track, drama) || customAudio;
-      if (resolvedUrl && /^https?:\/\//i.test(resolvedUrl)) {
+      const resolvedUrl = getStreamLinkForTrack(ep, track, drama);
+      if (resolvedUrl && /^(?:https?|afp_vault):\/\//i.test(resolvedUrl)) {
         seenEpNums.add(epNum);
         list.push({
           epNum,
@@ -2085,14 +2110,18 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     });
 
-    const movieFallbackStream =
+    const movieFallbackStream = [
       track === 'Hindi Dubbed'
         ? drama.movieStreamLink
         : track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed'
         ? drama.movieFanDubStreamLink
-        : drama.movieEngSubStreamLink;
+        : drama.movieEngSubStreamLink,
+      drama.movieStreamLink,
+      drama.movieEngSubStreamLink,
+      drama.movieFanDubStreamLink,
+    ].find((url) => isRealVideoStreamUrl(url));
 
-    if (list.length === 0 && movieFallbackStream && /^https?:\/\//i.test(movieFallbackStream)) {
+    if (list.length === 0 && movieFallbackStream && /^(?:https?|afp_vault):\/\//i.test(movieFallbackStream)) {
       list.push({
         epNum: 1,
         label: 'Full Movie',
@@ -5163,9 +5192,6 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       )?.[lookupField];
     const sanitized = raw ? sanitizeExternalAudioUrl(raw) : undefined;
     if (!sanitized) return undefined;
-    if (activeAudio === 'Hindi Dubbed' && !isAudioOnlyFileUrl(sanitized)) {
-      return undefined;
-    }
     const primarySanitized = currentPlayingStream?.streamUrl
       ? sanitizeExternalAudioUrl(currentPlayingStream.streamUrl)
       : undefined;
@@ -5885,7 +5911,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   };
 
   const enforceHindiEmbeddedAudioLock = (
-    vid: HTMLVideoElement | null,
+    vid: HTMLMediaElement | null,
     explicitTrackIdx: number | null = selectedEmbeddedTrackIdx
   ) => {
     const wantsHindi =
@@ -7563,6 +7589,11 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     const nextIdentity = nextResolved?.asyncProvider?.rawUrl || nextResolved?.src || '';
     const isDifferentVideoSrc = Boolean(nextIdentity) && prevIdentity !== nextIdentity;
 
+    // Always reset external audio fallback state when switching tracks on a shared single-video stream
+    setForceBuiltinAudio(false);
+    setIsExternalAudioConfirmedPlaying(false);
+    audioRetryStageRef.current = 0;
+
     if (currentTime > 0.5 && isDifferentVideoSrc) {
       pendingRestoreTimeRef.current = { time: currentTime, shouldPlay: wasPlaying };
     } else {
@@ -7572,6 +7603,29 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     if (isDifferentVideoSrc) {
       setIsVideoFrameReady(false);
       setIsVideoLoading(true);
+    } else if (vid && activeEpNumForLookup !== null) {
+      // Shared video stays loaded and playing smoothly while the new track's external audio syncs in
+      const nextLookupField =
+        nextTrack === 'Hindi Dubbed'
+          ? 'hindiCustomAudioLink'
+          : nextTrack === 'Hindi Fan Dubbed' || nextTrack === 'Fan Dubbed'
+          ? 'fanDubCustomAudioLink'
+          : 'origCustomAudioLink';
+      const nextHasExternalAudio = Boolean(
+        currentEpObj?.[nextLookupField] ||
+          drama.episodes.find(
+            (ep) =>
+              extractNumericEp(ep.episodeNumber) === activeEpNumForLookup &&
+              (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason) &&
+              Boolean(ep[nextLookupField])
+          )?.[nextLookupField]
+      );
+      if (nextHasExternalAudio) {
+        vid.muted = true;
+      }
+      if (wasPlaying && vid.paused) {
+        vid.play().catch(() => {});
+      }
     }
     setActiveAudio(nextTrack);
     showHudFeedback(`🎧 Audio: ${nextTrack}`);
@@ -12227,251 +12281,256 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             <div className="w-full h-full bg-black" />
           )}
 
-          {/* Track-Specific Synced External Dubbed Media Element (hidden <video> exposes multi-audio tracks on .mp4/.mkv files) */}
-          {isExternalAudioActive && activeExternalAudioUrl && (
-            <video
-              ref={audioRef}
-              key={`${activeAudio}-${activeStreamEp}-${activeExternalAudioUrl}`}
-              src={
-                activeExternalAudioUrl.startsWith('blob:')
-                  ? activeExternalAudioUrl
-                  : resolvedExternalAudioSrc.isHls
-                  ? undefined
-                  : activeExternalAudioUrl
+          {/* Track-Specific Synced External Dubbed Media Element (<audio> for pure audio files like HF .mp3; sr-only avoids WebView/Electron throttling) */}
+          {isExternalAudioActive && activeExternalAudioUrl && (() => {
+            const isPureAudioExternalTrack =
+              !resolvedExternalAudioSrc.isHls &&
+              (isExternalAudioFileUrl(trackCustomAudio) || isAudioOnlyFileUrl(activeExternalAudioUrl));
+            const sharedSrc = activeExternalAudioUrl.startsWith('blob:')
+              ? activeExternalAudioUrl
+              : resolvedExternalAudioSrc.isHls
+              ? undefined
+              : activeExternalAudioUrl;
+            const handleExtLoadedMetadata = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+              const aud = e.currentTarget;
+              enforceHindiEmbeddedAudioLock(aud);
+              const vid = videoRef.current;
+              if (
+                isCinematicIntroPlayingRef.current ||
+                !vid ||
+                vid.paused ||
+                vid.seeking ||
+                vid.readyState < 3 ||
+                isMidStreamBufferingRef.current
+              ) {
+                if (!aud.paused) aud.pause();
+                return;
               }
-              crossOrigin={activeExternalAudioUrl.startsWith('blob:') ? undefined : undefined}
-              playsInline
-              preload="auto"
-              controlsList="nodownload noplaybackrate noremoteplayback"
-              disablePictureInPicture
-              disableRemotePlayback
-              onContextMenu={(e) => e.preventDefault()}
-              onDragStart={(e) => e.preventDefault()}
-              style={{ display: 'none' }}
-              onLoadedMetadata={(e) => {
-                const aud = e.currentTarget;
-                enforceHindiEmbeddedAudioLock(aud);
-                const vid = videoRef.current;
-                if (
-                  isCinematicIntroPlayingRef.current ||
-                  !vid ||
-                  vid.paused ||
-                  vid.seeking ||
-                  vid.readyState < 3 ||
-                  isMidStreamBufferingRef.current
-                ) {
-                  if (!aud.paused) aud.pause();
-                  return;
-                }
-                syncAudioToVideo(false, true);
-              }}
-              onLoadedData={(e) => {
-                enforceHindiEmbeddedAudioLock(e.currentTarget);
-              }}
-              onCanPlay={(e) => {
-                const aud = e.currentTarget;
-                enforceHindiEmbeddedAudioLock(aud);
-                if (audioStallTimerRef.current) {
-                  window.clearTimeout(audioStallTimerRef.current);
-                  audioStallTimerRef.current = null;
-                }
-                const vid = videoRef.current;
-                if (isCinematicIntroPlayingRef.current) {
-                  if (!aud.paused) aud.pause();
-                  return;
-                }
-                if (bufferingPausedRef.current && aud.readyState >= 3 && vid && !vid.ended) {
-                  bufferingPausedRef.current = false;
-                  isMidStreamBufferingRef.current = false;
-                  setIsMidStreamBuffering(false);
-                  vid.play().catch(() => {});
-                  syncAudioToVideo(true, false);
-                  return;
-                }
-                if (
-                  !vid ||
-                  vid.paused ||
-                  vid.seeking ||
-                  vid.readyState < 2 ||
-                  isMidStreamBufferingRef.current
-                ) {
-                  if (!aud.paused) aud.pause();
-                  return;
-                }
+              syncAudioToVideo(false, true);
+            };
+            const handleExtLoadedData = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+              enforceHindiEmbeddedAudioLock(e.currentTarget);
+            };
+            const handleExtCanPlay = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+              const aud = e.currentTarget;
+              enforceHindiEmbeddedAudioLock(aud);
+              if (audioStallTimerRef.current) {
+                window.clearTimeout(audioStallTimerRef.current);
+                audioStallTimerRef.current = null;
+              }
+              const vid = videoRef.current;
+              if (isCinematicIntroPlayingRef.current) {
+                if (!aud.paused) aud.pause();
+                return;
+              }
+              if (bufferingPausedRef.current && aud.readyState >= 3 && vid && !vid.ended) {
+                bufferingPausedRef.current = false;
+                isMidStreamBufferingRef.current = false;
+                setIsMidStreamBuffering(false);
+                vid.play().catch(() => {});
                 syncAudioToVideo(true, false);
-              }}
-              onCanPlayThrough={(e) => {
-                const aud = e.currentTarget;
-                if (audioStallTimerRef.current) {
-                  window.clearTimeout(audioStallTimerRef.current);
+                return;
+              }
+              if (
+                !vid ||
+                vid.paused ||
+                vid.seeking ||
+                vid.readyState < 2 ||
+                isMidStreamBufferingRef.current
+              ) {
+                if (!aud.paused) aud.pause();
+                return;
+              }
+              syncAudioToVideo(true, false);
+            };
+            const handleExtCanPlayThrough = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+              const aud = e.currentTarget;
+              if (audioStallTimerRef.current) {
+                window.clearTimeout(audioStallTimerRef.current);
+                audioStallTimerRef.current = null;
+              }
+              const vid = videoRef.current;
+              if (bufferingPausedRef.current && aud.readyState >= 3 && vid && !vid.ended && !isCinematicIntroPlayingRef.current) {
+                bufferingPausedRef.current = false;
+                isMidStreamBufferingRef.current = false;
+                setIsMidStreamBuffering(false);
+                vid.play().catch(() => {});
+                syncAudioToVideo(true, false);
+              }
+            };
+            const handleExtWaiting = () => {
+              const vid = videoRef.current;
+              const aud = audioRef.current;
+              if (
+                vid &&
+                !vid.paused &&
+                isExternalAudioActive &&
+                !isCinematicIntroPlayingRef.current &&
+                (!aud || aud.readyState < 2)
+              ) {
+                if (audioStallTimerRef.current) window.clearTimeout(audioStallTimerRef.current);
+                audioStallTimerRef.current = window.setTimeout(() => {
                   audioStallTimerRef.current = null;
-                }
-                const vid = videoRef.current;
-                if (bufferingPausedRef.current && aud.readyState >= 3 && vid && !vid.ended && !isCinematicIntroPlayingRef.current) {
-                  bufferingPausedRef.current = false;
-                  isMidStreamBufferingRef.current = false;
-                  setIsMidStreamBuffering(false);
-                  vid.play().catch(() => {});
-                  syncAudioToVideo(true, false);
-                }
-              }}
-              onWaiting={() => {
-                const vid = videoRef.current;
-                const aud = audioRef.current;
-                if (
-                  vid &&
-                  !vid.paused &&
-                  isExternalAudioActive &&
-                  !isCinematicIntroPlayingRef.current &&
-                  (!aud || aud.readyState < 2)
-                ) {
-                  if (audioStallTimerRef.current) window.clearTimeout(audioStallTimerRef.current);
-                  audioStallTimerRef.current = window.setTimeout(() => {
-                    audioStallTimerRef.current = null;
-                    const vNow = videoRef.current;
-                    const aNow = audioRef.current;
-                    if (
-                      vNow &&
-                      !vNow.paused &&
-                      isExternalAudioActive &&
-                      !isCinematicIntroPlayingRef.current &&
-                      (!aNow || aNow.readyState < 2)
-                    ) {
-                      bufferingPausedRef.current = true;
-                      isMidStreamBufferingRef.current = true;
-                      setIsMidStreamBuffering(true);
-                      vNow.pause();
-                    }
-                  }, 1800);
-                }
-              }}
-              onStalled={() => {
-                const vid = videoRef.current;
-                const aud = audioRef.current;
-                if (
-                  vid &&
-                  !vid.paused &&
-                  isExternalAudioActive &&
-                  !isCinematicIntroPlayingRef.current &&
-                  (!aud || aud.readyState < 2)
-                ) {
-                  if (audioStallTimerRef.current) window.clearTimeout(audioStallTimerRef.current);
-                  audioStallTimerRef.current = window.setTimeout(() => {
-                    audioStallTimerRef.current = null;
-                    const vNow = videoRef.current;
-                    const aNow = audioRef.current;
-                    if (
-                      vNow &&
-                      !vNow.paused &&
-                      isExternalAudioActive &&
-                      !isCinematicIntroPlayingRef.current &&
-                      (!aNow || aNow.readyState < 2)
-                    ) {
-                      bufferingPausedRef.current = true;
-                      isMidStreamBufferingRef.current = true;
-                      setIsMidStreamBuffering(true);
-                      vNow.pause();
-                    }
-                  }, 1800);
-                }
-              }}
-              onPlaying={(e) => {
-                if (audioStallTimerRef.current) {
-                  window.clearTimeout(audioStallTimerRef.current);
-                  audioStallTimerRef.current = null;
-                }
-                enforceHindiEmbeddedAudioLock(e.currentTarget);
-                setIsExternalAudioConfirmedPlaying(true);
-                enforceExternalAudioRouting(videoRef.current);
-              }}
-              onPause={() => {
-                if (audioStallTimerRef.current) {
-                  window.clearTimeout(audioStallTimerRef.current);
-                  audioStallTimerRef.current = null;
-                }
-                setIsExternalAudioConfirmedPlaying(false);
-              }}
-              onError={() => {
-                if (audioStallTimerRef.current) {
-                  window.clearTimeout(audioStallTimerRef.current);
-                  audioStallTimerRef.current = null;
-                }
-                const stage = audioRetryStageRef.current;
-                const rawTrackUrl = trackCustomAudio || activeExternalAudioUrl;
-                const hfFallback = buildRawAudioFallbackUrl(rawTrackUrl);
-                const cleanDirectTarget = /^https?:\/\//i.test(rawTrackUrl)
-                  ? normalizeUniversalAssetUrl(rawTrackUrl)
-                  : '';
-
-                const fallbackToBuiltinAudio = () => {
-                  audioRetryStageRef.current = 3;
-                  setIsExternalAudioConfirmedPlaying(false);
-                  setForceBuiltinAudio(true);
-                  const vid = videoRef.current;
-                  if (vid) {
-                    vid.muted = isAudioMuted;
-                    if (!isSubtitleAudioOn) {
-                      vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
-                    }
-                    if (vid.paused && isStreamUnlocked) {
-                      vid.play().catch(() => {});
-                    }
+                  const vNow = videoRef.current;
+                  const aNow = audioRef.current;
+                  if (
+                    vNow &&
+                    !vNow.paused &&
+                    isExternalAudioActive &&
+                    !isCinematicIntroPlayingRef.current &&
+                    (!aNow || aNow.readyState < 2)
+                  ) {
+                    bufferingPausedRef.current = true;
+                    isMidStreamBufferingRef.current = true;
+                    setIsMidStreamBuffering(true);
+                    vNow.pause();
                   }
-                };
+                }, 1800);
+              }
+            };
+            const handleExtPlaying = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+              if (audioStallTimerRef.current) {
+                window.clearTimeout(audioStallTimerRef.current);
+                audioStallTimerRef.current = null;
+              }
+              enforceHindiEmbeddedAudioLock(e.currentTarget);
+              setIsExternalAudioConfirmedPlaying(true);
+              enforceExternalAudioRouting(videoRef.current);
+            };
+            const handleExtPause = () => {
+              if (audioStallTimerRef.current) {
+                window.clearTimeout(audioStallTimerRef.current);
+                audioStallTimerRef.current = null;
+              }
+              setIsExternalAudioConfirmedPlaying(false);
+            };
+            const handleExtError = () => {
+              if (audioStallTimerRef.current) {
+                window.clearTimeout(audioStallTimerRef.current);
+                audioStallTimerRef.current = null;
+              }
+              const stage = audioRetryStageRef.current;
+              const rawTrackUrl = trackCustomAudio || activeExternalAudioUrl;
+              const hfFallback = buildRawAudioFallbackUrl(rawTrackUrl);
+              const cleanDirectTarget = /^https?:\/\//i.test(rawTrackUrl)
+                ? normalizeUniversalAssetUrl(rawTrackUrl)
+                : '';
 
-                // Stage 0 -> 1: Request a fresh signed /api/okru-stream?sign=1&url=... using HuggingFace ?download=true fallback
-                if (stage === 0 && (hfFallback || cleanDirectTarget)) {
-                  audioRetryStageRef.current = 1;
-                  const signCandidate = hfFallback || cleanDirectTarget;
-                  const authHeaders = buildStreamAuthHeaders();
-                  void fetch(`/api/okru-stream?sign=1&url=${encodeURIComponent(signCandidate)}`, {
-                    cache: 'no-store',
-                    credentials: 'same-origin',
-                    headers: Object.keys(authHeaders).length ? authHeaders : undefined,
+              const fallbackToBuiltinAudio = () => {
+                audioRetryStageRef.current = 3;
+                setIsExternalAudioConfirmedPlaying(false);
+                setForceBuiltinAudio(true);
+                const vid = videoRef.current;
+                if (vid) {
+                  vid.muted = isAudioMuted;
+                  if (!isSubtitleAudioOn) {
+                    vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, audioVolume));
+                  }
+                  if (vid.paused && isStreamUnlocked) {
+                    vid.play().catch(() => {});
+                  }
+                }
+              };
+
+              // Stage 0 -> 1: Request a fresh signed /api/okru-stream?sign=1&url=... using HuggingFace ?download=true fallback
+              if (stage === 0 && (hfFallback || cleanDirectTarget)) {
+                audioRetryStageRef.current = 1;
+                const signCandidate = hfFallback || cleanDirectTarget;
+                const authHeaders = buildStreamAuthHeaders();
+                void fetch(`/api/okru-stream?sign=1&url=${encodeURIComponent(signCandidate)}`, {
+                  cache: 'no-store',
+                  credentials: 'same-origin',
+                  headers: Object.keys(authHeaders).length ? authHeaders : undefined,
+                })
+                  .then(async (r) => {
+                    if (!r.ok) throw new Error('resign_failed');
+                    const data = (await r.json()) as { ok?: boolean; proxiedUrl?: string };
+                    if (!data?.ok || !data.proxiedUrl) throw new Error('resign_missing');
+                    setResolvedExternalAudioSrc((prev) =>
+                      prev.rawKey === trackCustomAudio
+                        ? { ...prev, src: data.proxiedUrl as string, isHls: false }
+                        : prev
+                    );
                   })
-                    .then(async (r) => {
-                      if (!r.ok) throw new Error('resign_failed');
-                      const data = (await r.json()) as { ok?: boolean; proxiedUrl?: string };
-                      if (!data?.ok || !data.proxiedUrl) throw new Error('resign_missing');
+                  .catch(() => {
+                    const directNext = hfFallback || cleanDirectTarget;
+                    if (directNext && directNext !== activeExternalAudioUrl) {
+                      audioRetryStageRef.current = 2;
                       setResolvedExternalAudioSrc((prev) =>
                         prev.rawKey === trackCustomAudio
-                          ? { ...prev, src: data.proxiedUrl as string, isHls: false }
+                          ? { ...prev, src: directNext, isHls: false }
                           : prev
                       );
-                    })
-                    .catch(() => {
-                      const directNext = hfFallback || cleanDirectTarget;
-                      if (directNext && directNext !== activeExternalAudioUrl) {
-                        audioRetryStageRef.current = 2;
-                        setResolvedExternalAudioSrc((prev) =>
-                          prev.rawKey === trackCustomAudio
-                            ? { ...prev, src: directNext, isHls: false }
-                            : prev
-                        );
-                      } else {
-                        fallbackToBuiltinAudio();
-                      }
-                    });
-                  return;
-                }
+                    } else {
+                      fallbackToBuiltinAudio();
+                    }
+                  });
+                return;
+              }
 
-                // Stage 1 -> 2: Try normalized direct URL before giving up (never unsigned /api/okru-proxy?url=)
-                if (stage <= 1 && cleanDirectTarget && cleanDirectTarget !== activeExternalAudioUrl) {
-                  audioRetryStageRef.current = 2;
-                  setResolvedExternalAudioSrc((prev) => ({
-                    ...prev,
-                    src: cleanDirectTarget,
-                    isHls: false,
-                  }));
-                  return;
-                }
+              // Stage 1 -> 2: Try normalized direct URL before giving up (never unsigned /api/okru-proxy?url=)
+              if (stage <= 1 && cleanDirectTarget && cleanDirectTarget !== activeExternalAudioUrl) {
+                audioRetryStageRef.current = 2;
+                setResolvedExternalAudioSrc((prev) =>
+                  prev.rawKey === trackCustomAudio
+                    ? { ...prev, src: cleanDirectTarget, isHls: false }
+                    : prev
+                );
+                return;
+              }
 
-                // Stage 3: Final safe fallback to built-in video audio
-                fallbackToBuiltinAudio();
-              }}
-              className="hidden"
-            />
-          )}
+              // Stage 3: Final safe fallback to built-in video audio
+              fallbackToBuiltinAudio();
+            };
+
+            const sharedKey = `${activeAudio}-${activeStreamEp}-${activeExternalAudioUrl}`;
+            if (isPureAudioExternalTrack) {
+              return (
+                <audio
+                  ref={audioRef as React.RefObject<HTMLAudioElement>}
+                  key={sharedKey}
+                  src={sharedSrc}
+                  preload="auto"
+                  onContextMenu={(e) => e.preventDefault()}
+                  onDragStart={(e) => e.preventDefault()}
+                  onLoadedMetadata={handleExtLoadedMetadata}
+                  onLoadedData={handleExtLoadedData}
+                  onCanPlay={handleExtCanPlay}
+                  onCanPlayThrough={handleExtCanPlayThrough}
+                  onWaiting={handleExtWaiting}
+                  onStalled={handleExtWaiting}
+                  onPlaying={handleExtPlaying}
+                  onPause={handleExtPause}
+                  onError={handleExtError}
+                  className="sr-only pointer-events-none"
+                />
+              );
+            }
+            return (
+              <video
+                ref={audioRef as React.RefObject<HTMLVideoElement>}
+                key={sharedKey}
+                src={sharedSrc}
+                playsInline
+                preload="auto"
+                controlsList="nodownload noplaybackrate noremoteplayback"
+                disablePictureInPicture
+                disableRemotePlayback
+                onContextMenu={(e) => e.preventDefault()}
+                onDragStart={(e) => e.preventDefault()}
+                onLoadedMetadata={handleExtLoadedMetadata}
+                onLoadedData={handleExtLoadedData}
+                onCanPlay={handleExtCanPlay}
+                onCanPlayThrough={handleExtCanPlayThrough}
+                onWaiting={handleExtWaiting}
+                onStalled={handleExtWaiting}
+                onPlaying={handleExtPlaying}
+                onPause={handleExtPause}
+                onError={handleExtError}
+                className="sr-only pointer-events-none"
+              />
+            );
+          })()}
 
           {/* 3-Second Classic "AsiaFlix Prime" Cinematic Intro Overlay */}
           {isStreamUnlocked && isCinematicIntroPlaying && (

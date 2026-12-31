@@ -2,6 +2,7 @@ import { supabase, ADMIN_EMAIL, ADMIN_EMAILS, isOwnerAdminEmail } from '../lib/s
 import { DramaItem, AudioType, DramaCategory, DramaStatus, ReleaseNotification, EpisodeItem, WatchlistEntry, SubtitleTrackItem, AsiaFlixUseVideoItem } from '../types/drama';
 import { formatPermanentTimestamp } from './scheduleHelper';
 import { parseSheetSubtitleCell, parseSheetAudioCell, normalizeUniversalAssetUrl } from './vipPlayerHelper';
+import { getPersistentDeviceId } from '../utils/deviceIdentity';
 
 export const CATALOG_CACHE_STORAGE_KEY = 'asiaflix_catalog_cache_v2';
 
@@ -602,6 +603,7 @@ export interface AdConfig {
   fileNextMacStoreUrl?: string;
   allowIosWebApp?: boolean;
   allowDesktopApp?: boolean;
+  allowIosSafariFallback?: boolean;
 }
 
 export const AD_CONFIG_KEY = '__AD_CONFIG__';
@@ -651,7 +653,8 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   fileNextStoreUrl: 'https://play.google.com/store/apps/details?id=in.filenext.app',
   fileNextMacStoreUrl: 'https://apps.apple.com/us/app/filenext-cloud-drive-player/id6819375603?mt=12',
   allowIosWebApp: true,
-  allowDesktopApp: true,
+  allowDesktopApp: false,
+  allowIosSafariFallback: true,
 };
 
 export function getMidRollAdBreakThresholds(durationSeconds: number): number[] {
@@ -855,7 +858,13 @@ function normalizeAdConfig(raw: any): AdConfig {
     fileNextMacStoreUrl:
       sanitizeHttpUrl(raw.fileNextMacStoreUrl) || DEFAULT_AD_CONFIG.fileNextMacStoreUrl,
     allowIosWebApp: raw.allowIosWebApp !== undefined ? Boolean(raw.allowIosWebApp) : true,
-    allowDesktopApp: raw.allowDesktopApp !== undefined ? Boolean(raw.allowDesktopApp) : true,
+    allowDesktopApp: raw.allowDesktopApp !== undefined ? Boolean(raw.allowDesktopApp) : false,
+    allowIosSafariFallback:
+      raw.allowIosSafariFallback !== undefined
+        ? Boolean(raw.allowIosSafariFallback)
+        : raw.allowIosWebApp !== undefined
+          ? Boolean(raw.allowIosWebApp)
+          : true,
   };
 }
 
@@ -2034,19 +2043,7 @@ export function detectInstallPlatform(): InstallPlatformType {
 }
 
 export function getOrCreateDeviceInstallId(): string {
-  if (typeof window === 'undefined') return 'device-ssr';
-  try {
-    const existing = localStorage.getItem(DEVICE_INSTALL_ID_KEY);
-    if (existing && existing.trim()) return existing.trim();
-    const generated =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `afp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem(DEVICE_INSTALL_ID_KEY, generated);
-    return generated;
-  } catch {
-    return `afp-${Date.now()}`;
-  }
+  return getPersistentDeviceId();
 }
 
 function loadLocalInstallEvents(): AppInstallEventRecord[] {
@@ -3385,6 +3382,7 @@ const INTERNAL_RECORD_TOKENS = [
   '__TG_GATE_CONFIG__',
   '__TG_VERIFY_SESSIONS__',
   '__TG_VERIFIED_MEMBERS__',
+  '__DEMO_ACCOUNTS__',
 ];
 
 export function isInternalRecord(heading?: string | null): boolean {
@@ -4267,6 +4265,8 @@ export interface TelegramVerifiedMember {
   telegramUsername?: string;
   telegramName?: string;
   deviceInstallId: string;
+  boundMobileDeviceId?: string | null;
+  boundDesktopDeviceId?: string | null;
   email?: string;
   status: 'member' | 'administrator' | 'creator' | 'left' | 'kicked' | 'revoked';
   revoked?: boolean;
@@ -4279,7 +4279,7 @@ export const DEFAULT_TELEGRAM_GATE_CONFIG: TelegramGateConfig = {
   channelId: '@asiaflixprimeofficial',
   channelInviteUrl: 'https://t.me/asiaflixprimeofficial',
   botUsername: 'asiaflix_request_bot',
-  maxDevicesPerTelegramId: 1,
+  maxDevicesPerTelegramId: 2,
 };
 
 export async function fetchTelegramGateConfig(): Promise<TelegramGateConfig> {
@@ -4293,7 +4293,7 @@ export async function fetchTelegramGateConfig(): Promise<TelegramGateConfig> {
       String(value.botUsername || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername)
         .replace(/^@+/, '')
         .trim() || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername,
-    maxDevicesPerTelegramId: 1,
+    maxDevicesPerTelegramId: 2,
     updatedAt: value.updatedAt,
   };
 }
@@ -4308,7 +4308,7 @@ export async function saveTelegramGateConfig(cfg: Partial<TelegramGateConfig>): 
       String(cfg.botUsername || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername)
         .replace(/^@+/, '')
         .trim() || DEFAULT_TELEGRAM_GATE_CONFIG.botUsername,
-    maxDevicesPerTelegramId: 1,
+    maxDevicesPerTelegramId: 2,
     updatedAt: new Date().toISOString(),
   };
   return await writeInternalJsonRow(INTERNAL_TG_GATE_CONFIG_HEADING, next, rowId);
@@ -4319,12 +4319,27 @@ export async function fetchTelegramVerifiedMembers(): Promise<TelegramVerifiedMe
   if (!value || typeof value !== 'object') return [];
   return Object.values(value)
     .filter((m): m is TelegramVerifiedMember => Boolean(m && typeof m.telegramUserId === 'string'))
+    .map((m) => ({
+      ...m,
+      boundMobileDeviceId:
+        m.boundMobileDeviceId !== undefined
+          ? m.boundMobileDeviceId
+          : m.boundDesktopDeviceId === undefined && m.deviceInstallId
+            ? m.deviceInstallId
+            : null,
+      boundDesktopDeviceId: m.boundDesktopDeviceId ?? null,
+    }))
     .sort((a, b) => (b.verifiedAt || 0) - (a.verifiedAt || 0));
 }
 
 export async function updateTelegramVerifiedMember(
   telegramUserId: string,
-  patch: { revoked?: boolean; unbindDevice?: boolean; status?: TelegramVerifiedMember['status'] }
+  patch: {
+    revoked?: boolean;
+    unbindDevice?: boolean;
+    resetDevices?: 'mobile' | 'desktop' | 'both';
+    status?: TelegramVerifiedMember['status'];
+  }
 ): Promise<boolean> {
   const cleanId = String(telegramUserId || '').trim();
   if (!cleanId) return false;
@@ -4334,13 +4349,26 @@ export async function updateTelegramVerifiedMember(
   const map: Record<string, TelegramVerifiedMember> = value && typeof value === 'object' ? { ...value } : {};
   const existing = map[cleanId];
   if (!existing) return false;
+
+  const resetMode = patch.resetDevices || (patch.unbindDevice ? 'both' : undefined);
+  let nextMobile = existing.boundMobileDeviceId !== undefined ? existing.boundMobileDeviceId : existing.deviceInstallId || null;
+  let nextDesktop = existing.boundDesktopDeviceId ?? null;
+  if (resetMode === 'mobile') nextMobile = null;
+  else if (resetMode === 'desktop') nextDesktop = null;
+  else if (resetMode === 'both') {
+    nextMobile = null;
+    nextDesktop = null;
+  }
+
   const next: TelegramVerifiedMember = {
     ...existing,
     ...(typeof patch.revoked === 'boolean'
       ? { revoked: patch.revoked, status: patch.revoked ? 'revoked' : existing.status === 'revoked' ? 'member' : existing.status }
       : {}),
     ...(patch.status ? { status: patch.status } : {}),
-    ...(patch.unbindDevice ? { deviceInstallId: '' } : {}),
+    boundMobileDeviceId: nextMobile,
+    boundDesktopDeviceId: nextDesktop,
+    deviceInstallId: nextMobile || nextDesktop || '',
     lastCheckedAt: Date.now(),
   };
   map[cleanId] = next;

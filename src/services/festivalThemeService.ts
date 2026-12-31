@@ -31,9 +31,14 @@ export interface FestivalThemeConfig {
   ranges: Array<{ start: string; end: string }>;
 }
 
+export const NEW_YEAR_2027_START = Date.parse('2027-01-01T00:00:00+05:30');
+export const NEW_YEAR_2027_END = Date.parse('2027-01-02T00:00:00+05:30');
+
 const STORAGE_AUTO_ENABLED_KEY = 'afp_festival_auto_enabled_v1';
 const STORAGE_ADMIN_OVERRIDE_KEY = 'afp_festival_admin_override_v1';
 const STORAGE_DISMISSED_KEY = 'afp_festival_dismissed_v1';
+const STORAGE_NY2027_OWNER_PREVIEW_KEY = 'afp_ny2027_owner_preview_v1';
+const STORAGE_NY2027_SPLASH_SHOWN_KEY = 'afp_ny2027_splash_shown_v1';
 
 export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
   {
@@ -52,14 +57,14 @@ export const FESTIVAL_THEMES: FestivalThemeConfig[] = [
   {
     id: 'new_year',
     name: 'New Year',
-    greeting: 'Happy New Year! Celebrate with fresh 1080p premieres',
+    greeting: 'Welcome to 2027! Celebrate with fresh 1080p premieres',
     emoji: '🎆',
     particleMode: 'confetti_gold',
-    accentHex: '#f59e0b',
-    pillGradient: 'from-amber-600/80 via-yellow-600/75 to-rose-700/80',
+    accentHex: '#a855f7',
+    pillGradient: 'from-purple-700/85 via-indigo-800/85 to-amber-600/80',
     ranges: [
-      { start: '2026-12-31', end: '2027-01-01' },
-      { start: '2027-12-31', end: '2028-01-01' },
+      { start: '2027-01-01', end: '2027-01-01' },
+      { start: '2028-01-01', end: '2028-01-01' },
     ],
   },
   {
@@ -320,8 +325,104 @@ export function dismissFestivalGreeting(id: FestivalThemeId): void {
   } catch {}
 }
 
-export function detectActiveFestival(now: Date = new Date()): FestivalThemeConfig | null {
+function toTimestampMs(now: Date | number = Date.now()): number {
+  return typeof now === 'number' ? now : now.getTime();
+}
+
+export function isNewYear2027WindowActive(now: Date | number = Date.now()): boolean {
+  const ms = toTimestampMs(now);
+  return ms >= NEW_YEAR_2027_START && ms < NEW_YEAR_2027_END;
+}
+
+export function isNewYear2027CountdownActive(now: Date | number = Date.now()): boolean {
+  const ms = toTimestampMs(now);
+  // Show compact countdown only before Jan 1, 2027 00:00:00 IST (within 48h window)
+  const WINDOW_BEFORE_MS = 48 * 60 * 60 * 1000;
+  return ms >= NEW_YEAR_2027_START - WINDOW_BEFORE_MS && ms < NEW_YEAR_2027_START;
+}
+
+export function getNewYear2027CountdownMs(now: Date | number = Date.now()): number {
+  const ms = toTimestampMs(now);
+  return Math.max(0, NEW_YEAR_2027_START - ms);
+}
+
+export function formatCountdownHms(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(remainingMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return [
+    String(hours).padStart(2, '0'),
+    String(minutes).padStart(2, '0'),
+    String(seconds).padStart(2, '0'),
+  ].join(':');
+}
+
+export function isNewYear2027OwnerPreviewEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
   try {
+    return sessionStorage.getItem(STORAGE_NY2027_OWNER_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setNewYear2027OwnerPreviewEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (enabled) {
+      sessionStorage.setItem(STORAGE_NY2027_OWNER_PREVIEW_KEY, '1');
+      // Reset dismissed state & preview splash flag so owner immediately sees the full experience
+      sessionStorage.removeItem(STORAGE_DISMISSED_KEY);
+      sessionStorage.removeItem(`${STORAGE_NY2027_SPLASH_SHOWN_KEY}_preview`);
+    } else {
+      sessionStorage.removeItem(STORAGE_NY2027_OWNER_PREVIEW_KEY);
+    }
+    window.dispatchEvent(new CustomEvent('asiaflix:festival-changed'));
+  } catch {}
+}
+
+export function isNewYear2027Active(
+  now: Date | number = Date.now(),
+  allowOwnerPreview = true
+): boolean {
+  if (allowOwnerPreview && isNewYear2027OwnerPreviewEnabled()) return true;
+  if (!isAutoFestivalThemeEnabled()) return false;
+  return isNewYear2027WindowActive(now);
+}
+
+export function hasNewYear2027SplashBeenShown(previewMode = false): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const key = previewMode
+      ? `${STORAGE_NY2027_SPLASH_SHOWN_KEY}_preview`
+      : STORAGE_NY2027_SPLASH_SHOWN_KEY;
+    return sessionStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markNewYear2027SplashShown(previewMode = false): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = previewMode
+      ? `${STORAGE_NY2027_SPLASH_SHOWN_KEY}_preview`
+      : STORAGE_NY2027_SPLASH_SHOWN_KEY;
+    sessionStorage.setItem(key, '1');
+  } catch {}
+}
+
+export function detectActiveFestival(
+  now: Date = new Date(),
+  options?: { allowOwnerPreview?: boolean }
+): FestivalThemeConfig | null {
+  try {
+    const allowOwnerPreview = options?.allowOwnerPreview !== false;
+    if (allowOwnerPreview && isNewYear2027OwnerPreviewEnabled()) {
+      return FESTIVAL_THEMES.find((f) => f.id === 'new_year') || null;
+    }
+
     const adminOverride = getAdminFestivalOverride();
     if (adminOverride === 'none') return null;
     if (adminOverride) {
@@ -329,20 +430,30 @@ export function detectActiveFestival(now: Date = new Date()): FestivalThemeConfi
     }
     if (!isAutoFestivalThemeEnabled()) return null;
 
+    // Strict 24-hour IST timestamp window for New Year 2027 (Jan 1 00:00:00 to Jan 2 00:00:00 IST)
+    const ms = now.getTime();
+    if (isNewYear2027WindowActive(ms)) {
+      return FESTIVAL_THEMES.find((f) => f.id === 'new_year') || null;
+    }
+
     const istDate = getTodayIstDateString(now);
     for (const fest of FESTIVAL_THEMES) {
+      if (fest.id === 'new_year') {
+        // Guard strictly: never show New Year prematurely on Dec 31 or after Jan 1
+        if (istDate.startsWith('2026-') || istDate.startsWith('2027-01-01')) continue;
+      }
       for (const r of fest.ranges) {
         if (istDate >= r.start && istDate <= r.end) {
           return fest;
         }
       }
     }
-    // Fallback check for recurring Christmas Dec 24-25 / New Year Dec 31-Jan 1
+    // Fallback check for recurring Christmas Dec 24-25 / New Year Jan 1 ONLY (never Dec 31)
     const md = istDate.slice(5);
     if (md >= '12-24' && md <= '12-25') {
       return FESTIVAL_THEMES.find((f) => f.id === 'christmas') || null;
     }
-    if (md === '12-31' || md === '01-01') {
+    if (md === '01-01' && ms >= NEW_YEAR_2027_END) {
       return FESTIVAL_THEMES.find((f) => f.id === 'new_year') || null;
     }
     return null;

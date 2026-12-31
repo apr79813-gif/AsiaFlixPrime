@@ -27,6 +27,7 @@ import { VipStats, getVipRankMeta } from '../services/vipPlayerHelper';
 import { OFFICIAL_WATERMARK_LOGO_URL, useTransparentLogo } from './AnimatedChannelLogo';
 import { useAppTranslation } from '../services/i18nEngine';
 import { useAppInstallEnabled } from '../services/videoEditsService';
+import { NewYear2027FairyGarland, NewYear2027LogoBadge } from './NewYear2027Celebration';
 
 interface NavbarProps {
   unreadNotifsCount: number;
@@ -70,6 +71,7 @@ interface NavbarProps {
   onOpenLanguage?: () => void;
   activeAppTab?: 'home' | 'stream' | 'clips' | 'search' | 'watchlist' | 'profile';
   onOpenStreamTab?: () => void;
+  isNewYear2027Active?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -114,6 +116,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenLanguage,
   activeAppTab = 'home',
   onOpenStreamTab,
+  isNewYear2027Active = false,
 }) => {
   const { t } = useAppTranslation();
   const appInstallEnabled = useAppInstallEnabled();
@@ -172,6 +175,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
     return (
       <header className="sticky top-0 z-50 w-full bg-[var(--glass-surface-strong)] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_8px_30px_rgba(0,0,0,0.28)]">
+        {isNewYear2027Active && <NewYear2027FairyGarland />}
         {/* Main Native App Top Bar */}
         <div className="max-w-[1440px] mx-auto h-14 px-3 md:px-4 flex items-center justify-between gap-2 w-full">
           {/* Left: Official Brand Emblem + Title */}
@@ -204,6 +208,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="bg-[#e50914] text-white text-[8px] sm:text-[9px] font-black tracking-wider px-1.5 py-0.5 rounded shrink-0">
                 PRIME
               </span>
+              {isNewYear2027Active && <NewYear2027LogoBadge />}
             </div>
           </button>
 
@@ -328,6 +333,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 bg-[var(--glass-surface-strong)] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-[var(--glass-border)] shadow-[0_10px_30px_rgba(0,0,0,0.28)] transition-all max-w-full overflow-x-clip">
+      {isNewYear2027Active && <NewYear2027FairyGarland />}
       <div className="max-w-[1600px] mx-auto px-3 md:px-4 py-2 md:py-2.5 flex items-center justify-between gap-2.5 w-full">
         {/* Brand */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
@@ -357,6 +363,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className="bg-[#e50914] text-white text-[8px] md:text-[10px] font-black tracking-wider px-1.5 py-0.5 rounded shadow-sm shrink-0">
                   PRIME
                 </span>
+                {isNewYear2027Active && <NewYear2027LogoBadge />}
               </div>
               <p className="hidden sm:flex text-[9px] font-bold text-zinc-400 tracking-wider items-center gap-1 mt-0.5 leading-none">
                 PRIVATE VIP NETWORK 🐰

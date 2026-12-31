@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AudioType, DramaItem, MusicVideoItem, VideoStreamProvider } from '../types/drama';
 import { parseVoeEmbedUrl, unwrapGoogleRedirectUrl } from './urlHelper';
+import { buildStreamAuthHeaders } from '../utils/deviceIdentity';
 
 export const VIP_STATS_STORAGE_KEY = 'asiaflix_vip_stats';
 export const WATCH_TIMESTAMPS_STORAGE_KEY = 'asiaflix_watch_timestamps';
@@ -854,19 +855,15 @@ export async function resolveOkRuOrVkNativeStream(
   const reqPromise = (async (): Promise<ExtractedNativeStreamResult> => {
     const attemptExtract = async (): Promise<ExtractedNativeStreamResult> => {
       try {
-        let deviceHeader: Record<string, string> = {};
-        try {
-          const did =
-            localStorage.getItem('asiaflix_device_install_id_v1') ||
-            localStorage.getItem('afp_device_install_id') ||
-            '';
-          if (did) deviceHeader = { 'X-AFP-Device-Id': did };
-        } catch {}
+        const authHeaders = buildStreamAuthHeaders();
         const resp = await fetch(`/api/okru-stream?url=${encodeURIComponent(key)}`, {
           credentials: 'same-origin',
-          headers: deviceHeader,
+          headers: Object.keys(authHeaders).length ? authHeaders : undefined,
         });
-        const data = (await resp.json()) as ExtractedNativeStreamResult;
+        const data = (await resp.json()) as ExtractedNativeStreamResult & { code?: string };
+        if (resp.status === 403 && data?.code === 'DEMO_EXPIRED' && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('asiaflix-demo-expired', { detail: { message: data.error } }));
+        }
         if (data && data.ok) {
           return data;
         }

@@ -36,6 +36,7 @@ import { useAppTranslation } from '../services/i18nEngine';
 import { SmartImage } from './SmartImage';
 import { AdBannerSlot } from './AdBannerSlot';
 import { AdConfig } from '../services/supabaseService';
+import { NewYear2027FairyGarland, NewYear2027LogoBadge } from './NewYear2027Celebration';
 
 export const AsiaFlixAnimeLogo: React.FC<{
   size?: 'sm' | 'md' | 'lg';
@@ -550,6 +551,8 @@ interface AppHomeFeedProps {
   onOpenLanguage?: () => void;
   onOpenStreamTab?: () => void;
   adConfig?: AdConfig;
+  isNewYear2027Active?: boolean;
+  topBannerSlot?: React.ReactNode;
 }
 
 export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
@@ -613,6 +616,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   onOpenLanguage,
   onOpenStreamTab,
   adConfig,
+  isNewYear2027Active = false,
+  topBannerSlot,
 }) => {
   const { t } = useAppTranslation();
   const [heroIdx, setHeroIdx] = useState(0);
@@ -1023,6 +1028,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
     <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-transparent">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
       <div className="fixed top-0 left-0 right-0 z-50 bg-white/[0.05] max-md:bg-[#07080f] backdrop-blur-2xl border-b border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all">
+        {isNewYear2027Active && <NewYear2027FairyGarland />}
         <header className="max-w-[1440px] mx-auto w-full px-2.5 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3 overflow-hidden">
           <button
             type="button"
@@ -1048,6 +1054,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               <span className="text-[8.5px] sm:text-[9px] font-black px-1.5 py-0.5 rounded bg-[#e50914] text-white tracking-wider uppercase shadow-[0_0_10px_rgba(229,9,20,0.5)]">
                 PRIME
               </span>
+              {isNewYear2027Active && <NewYear2027LogoBadge />}
             </div>
           </button>
           {renderHeaderActions()}
@@ -1055,6 +1062,8 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
 
         {renderTopCategoryBar()}
       </div>
+
+      {topBannerSlot}
 
       {/* If Category/Audio/Search Filter Active: Responsive Poster Grid */}
       {isFiltered ? (

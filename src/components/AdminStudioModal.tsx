@@ -106,7 +106,7 @@ import {
   fetchTelegramVerifiedMembers,
   updateTelegramVerifiedMember,
 } from '../services/supabaseService';
-import { OWNER_ADMIN_EMAIL } from '../lib/supabase';
+import { OWNER_ADMIN_EMAIL, supabase } from '../lib/supabase';
 import {
   sendTelegramBroadcast,
   sendBrandedTelegramEpisodePost,
@@ -163,6 +163,10 @@ import {
   mirrorExternalUrlsBatch,
   isPermanentVaultUrl,
 } from '../services/imageVaultService';
+import {
+  isNewYear2027OwnerPreviewEnabled,
+  setNewYear2027OwnerPreviewEnabled,
+} from '../services/festivalThemeService';
 
 // Secure SHA-256 Hashing using Native Web Crypto API
 async function sha256Hex(text: string): Promise<string> {
@@ -498,7 +502,10 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     'all' | 'violations' | 'watched' | 'downloads' | 'searches' | 'comments' | 'opens'
   >('all');
   const [adminRealModeOn, setAdminRealModeOn] = useState<boolean>(() => isAdminRealModeEnabled());
-  const [usersSubTab, setUsersSubTab] = useState<'directory' | 'violations' | 'tg_gate'>('directory');
+  const [ny2027PreviewOn, setNy2027PreviewOn] = useState<boolean>(() =>
+    isNewYear2027OwnerPreviewEnabled()
+  );
+  const [usersSubTab, setUsersSubTab] = useState<'directory' | 'violations' | 'tg_gate' | 'demo_accounts'>('directory');
   const [usersFilterChip, setUsersFilterChip] = useState<'all' | 'installed' | 'today' | 'flagged' | 'blocked'>('all');
   const [violationTypeFilter, setViolationTypeFilter] = useState<string>('all');
   const [realAnalyticsSummary, setRealAnalyticsSummary] = useState<RealAnalyticsDashboardSummary | null>(null);
@@ -512,6 +519,195 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [tgGateSearch, setTgGateSearch] = useState<string>('');
   const [tgRecheckingId, setTgRecheckingId] = useState<string | null>(null);
   const [tgGateFeedback, setTgGateFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  // Owner-only Demo Accounts (Max 12h auto-expire)
+  type AdminDemoAccountItem = {
+    email: string;
+    note?: string;
+    createdAt: number;
+    expiresAt: number;
+    revoked?: boolean;
+    boundMobileDeviceId?: string | null;
+    boundDesktopDeviceId?: string | null;
+  };
+  const [demoAccounts, setDemoAccounts] = useState<AdminDemoAccountItem[]>([]);
+  const [demoLoading, setDemoLoading] = useState<boolean>(false);
+  const [demoError, setDemoError] = useState<string>('');
+  const [demoNotice, setDemoNotice] = useState<string>('');
+  const [demoEmailInput, setDemoEmailInput] = useState<string>('');
+  const [demoPasswordInput, setDemoPasswordInput] = useState<string>('');
+  const [demoDurationHours, setDemoDurationHours] = useState<1 | 3 | 6 | 12>(6);
+  const [demoNoteInput, setDemoNoteInput] = useState<string>('');
+  const [demoCreatedPasswords, setDemoCreatedPasswords] = useState<Record<string, string>>({});
+  const [demoTick, setDemoTick] = useState<number>(() => Date.now());
+
+  const getOwnerBearerToken = async (): Promise<string> => {
+    try {
+      const { data } = await supabase.auth.getSession();
+      return data?.session?.access_token || '';
+    } catch {
+      return '';
+    }
+  };
+
+  const fetchAdminDemoAccounts = async () => {
+    setDemoLoading(true);
+    setDemoError('');
+    try {
+      const token = await getOwnerBearerToken();
+      if (!token) {
+        setDemoError('Please sign in as Owner via Supabase Auth to manage Demo Accounts.');
+        setDemoLoading(false);
+        return;
+      }
+      const resp = await fetch('/api/demo-auth', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action: 'list' }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        accounts?: AdminDemoAccountItem[];
+      };
+      if (!resp.ok || !data.ok) {
+        setDemoError(data.error || 'Could not load demo accounts.');
+        return;
+      }
+      setDemoAccounts(Array.isArray(data.accounts) ? data.accounts : []);
+    } catch {
+      setDemoError('Network error loading demo accounts.');
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
+  const handleCreateDemoAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDemoError('');
+    setDemoNotice('');
+    const cleanEmail = demoEmailInput.trim();
+    if (!cleanEmail || demoPasswordInput.length < 4) {
+      setDemoError('Enter an email/username and a password (at least 4 characters).');
+      return;
+    }
+    setDemoLoading(true);
+    try {
+      const token = await getOwnerBearerToken();
+      if (!token) {
+        setDemoError('Owner Supabase session required.');
+        return;
+      }
+      const resp = await fetch('/api/demo-auth', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: 'create',
+          email: cleanEmail,
+          password: demoPasswordInput,
+          durationHours: demoDurationHours,
+          note: demoNoteInput.trim(),
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        account?: AdminDemoAccountItem;
+      };
+      if (!resp.ok || !data.ok) {
+        setDemoError(data.error || 'Failed to create demo account.');
+        return;
+      }
+      const savedKey = (data.account?.email || cleanEmail).toLowerCase();
+      setDemoCreatedPasswords((prev) => ({ ...prev, [savedKey]: demoPasswordInput }));
+      setDemoEmailInput('');
+      setDemoPasswordInput('');
+      setDemoNoteInput('');
+      setDemoNotice(`Demo account created (${demoDurationHours}h auto-expire).`);
+      await fetchAdminDemoAccounts();
+    } catch {
+      setDemoError('Network error creating demo account.');
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
+  const handleRevokeDemoAccount = async (email: string) => {
+    setDemoError('');
+    setDemoNotice('');
+    try {
+      const token = await getOwnerBearerToken();
+      const resp = await fetch('/api/demo-auth', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action: 'revoke', email }),
+      });
+      if (!resp.ok) {
+        const d = (await resp.json().catch(() => ({}))) as { error?: string };
+        setDemoError(d.error || 'Could not revoke demo account.');
+        return;
+      }
+      setDemoNotice(`Revoked ${email}. Active sessions will terminate immediately.`);
+      await fetchAdminDemoAccounts();
+    } catch {
+      setDemoError('Network error revoking demo account.');
+    }
+  };
+
+  const handleResetDemoDevices = async (email: string, slot: 'mobile' | 'desktop' | 'both') => {
+    setDemoError('');
+    setDemoNotice('');
+    try {
+      const token = await getOwnerBearerToken();
+      const resp = await fetch('/api/demo-auth', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action: 'reset_devices', email, slot }),
+      });
+      if (!resp.ok) {
+        const d = (await resp.json().catch(() => ({}))) as { error?: string };
+        setDemoError(d.error || 'Could not reset bound devices.');
+        return;
+      }
+      setDemoNotice(`Reset ${slot === 'both' ? 'Phone & Desktop' : slot} slot for ${email}.`);
+      await fetchAdminDemoAccounts();
+    } catch {
+      setDemoError('Network error resetting device slot.');
+    }
+  };
+
+  const formatDemoRemaining = (expiresAt: number, revoked?: boolean): string => {
+    if (revoked) return 'Revoked';
+    const ms = expiresAt - demoTick;
+    if (ms <= 0) return 'Expired';
+    const totalSec = Math.floor(ms / 1000);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    return `${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  };
+
+  useEffect(() => {
+    if (usersSubTab !== 'demo_accounts') return;
+    const id = window.setInterval(() => setDemoTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [usersSubTab]);
 
   // Owner-only Co-Admin Team Manager state
   const [coAdminsList, setCoAdminsList] = useState<CoAdminAccount[]>(() => getLocalCoAdmins());
@@ -3484,6 +3680,29 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     {adminRealModeOn ? '🟢 Real Data (Admin Only)' : '👁️ View: Public (Audience)'}
                   </button>
                 )}
+                {isOwnerRole && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !ny2027PreviewOn;
+                      setNy2027PreviewOn(next);
+                      setNewYear2027OwnerPreviewEnabled(next);
+                      setSuccessMessage(
+                        next
+                          ? '🎆 Preview 2027 Celebration Mode ON (Owner session only — regular users see countdown until 12:00 AM IST)'
+                          : '✨ Preview 2027 Celebration Mode OFF (back to live IST schedule)'
+                      );
+                      window.setTimeout(() => setSuccessMessage(null), 3200);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] font-black cursor-pointer whitespace-nowrap transition-all ${
+                      ny2027PreviewOn
+                        ? 'bg-gradient-to-r from-amber-500/30 to-purple-500/35 border-amber-300/70 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.3)]'
+                        : 'bg-purple-500/15 border-purple-400/40 text-purple-200 hover:bg-purple-500/25'
+                    }`}
+                  >
+                    {ny2027PreviewOn ? '🎆 2027 Preview: ON' : '✨ Preview 2027 Celebration Mode'}
+                  </button>
+                )}
                 {onOpenPhonePreview && (
                   <button
                     type="button"
@@ -3872,64 +4091,66 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                       <div>
                         <p className="text-xs font-black text-white">Platform App Access Toggles</p>
                         <p className="text-[11px] text-zinc-400">
-                          Native Android APK is always allowed. Toggle iPhone/iPad Home Screen Web App and Laptop/Desktop PWA access below.
+                          Protected Native Apps (Android .APK, Windows .EXE, macOS .DMG) are always allowed. PWA shortcuts are retired on Android, Windows, and macOS.
                         </p>
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 gap-2.5">
                       <button
                         type="button"
                         disabled={isSavingAds}
                         onClick={async () => {
-                          const nextVal = !(adDraft.allowIosWebApp !== false);
-                          const nextCfg: AdConfig = { ...adDraft, allowIosWebApp: nextVal };
+                          const currentVal =
+                            adDraft.allowIosSafariFallback !== undefined
+                              ? adDraft.allowIosSafariFallback
+                              : adDraft.allowIosWebApp !== false;
+                          const nextVal = !currentVal;
+                          const nextCfg: AdConfig = {
+                            ...adDraft,
+                            allowIosSafariFallback: nextVal,
+                            allowIosWebApp: nextVal,
+                            allowDesktopApp: false,
+                          };
                           setAdDraft(nextCfg);
                           setIsSavingAds(true);
                           await saveAdConfigToSupabase(nextCfg);
                           await onUpdateAdConfig?.(nextCfg);
                           setIsSavingAds(false);
-                          setSuccessMessage(nextVal ? '✅ iOS Web App enabled' : '🔒 iOS Web App disabled');
-                          window.setTimeout(() => setSuccessMessage(null), 2200);
+                          setSuccessMessage(
+                            nextVal
+                              ? '✅ iOS Safari Fallback enabled'
+                              : '🔒 iOS Safari Fallback disabled (showing unsigned .IPA sideload screen)'
+                          );
+                          window.setTimeout(() => setSuccessMessage(null), 2600);
                         }}
                         className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-all ${
-                          adDraft.allowIosWebApp !== false
+                          (adDraft.allowIosSafariFallback !== undefined
+                            ? adDraft.allowIosSafariFallback
+                            : adDraft.allowIosWebApp !== false)
                             ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100'
                             : 'bg-white/[0.04] border-white/12 text-zinc-300'
                         }`}
                       >
-                        <span className="text-xs font-black">Allow iOS Web App</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                          adDraft.allowIosWebApp !== false ? 'bg-emerald-500 text-black' : 'bg-zinc-700 text-zinc-200'
-                        }`}>
-                          {adDraft.allowIosWebApp !== false ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isSavingAds}
-                        onClick={async () => {
-                          const nextVal = !(adDraft.allowDesktopApp !== false);
-                          const nextCfg: AdConfig = { ...adDraft, allowDesktopApp: nextVal };
-                          setAdDraft(nextCfg);
-                          setIsSavingAds(true);
-                          await saveAdConfigToSupabase(nextCfg);
-                          await onUpdateAdConfig?.(nextCfg);
-                          setIsSavingAds(false);
-                          setSuccessMessage(nextVal ? '✅ Desktop App enabled' : '🔒 Desktop App disabled');
-                          window.setTimeout(() => setSuccessMessage(null), 2200);
-                        }}
-                        className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-all ${
-                          adDraft.allowDesktopApp !== false
-                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100'
-                            : 'bg-white/[0.04] border-white/12 text-zinc-300'
-                        }`}
-                      >
-                        <span className="text-xs font-black">Allow Desktop App</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                          adDraft.allowDesktopApp !== false ? 'bg-emerald-500 text-black' : 'bg-zinc-700 text-zinc-200'
-                        }`}>
-                          {adDraft.allowDesktopApp !== false ? 'ON' : 'OFF'}
+                        <div>
+                          <span className="text-xs font-black block">Allow iOS Safari Fallback</span>
+                          <span className="text-[10.5px] text-zinc-400 block">
+                            When ON, iPhone/iPad visitors can watch in Safari. When OFF, they see iOS Coming Soon + unsigned .IPA download.
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                            (adDraft.allowIosSafariFallback !== undefined
+                              ? adDraft.allowIosSafariFallback
+                              : adDraft.allowIosWebApp !== false)
+                              ? 'bg-emerald-500 text-black'
+                              : 'bg-zinc-700 text-zinc-200'
+                          }`}
+                        >
+                          {(adDraft.allowIosSafariFallback !== undefined
+                            ? adDraft.allowIosSafariFallback
+                            : adDraft.allowIosWebApp !== false)
+                            ? 'ON'
+                            : 'OFF'}
                         </span>
                       </button>
                     </div>
@@ -4631,6 +4852,22 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     >
                       ✈️ Telegram Gate ({tgVerifiedMembers.length})
                     </button>
+                    {isOwnerRole && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUsersSubTab('demo_accounts');
+                          void fetchAdminDemoAccounts();
+                        }}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer border transition-all ${
+                          usersSubTab === 'demo_accounts'
+                            ? 'bg-amber-500 text-black border-amber-300/80'
+                            : 'bg-white/[0.06] text-zinc-300 border-white/12 hover:bg-white/[0.1]'
+                        }`}
+                      >
+                        🔑 Demo Accounts (Max 12h) ({demoAccounts.length})
+                      </button>
+                    )}
                   </div>
 
                   {appUsersError && (
@@ -4812,7 +5049,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                         </span>
                                       </div>
                                       <p className="text-[10.5px] text-zinc-400 truncate">
-                                        TG ID: {m.telegramUserId} · Device: {m.deviceInstallId || 'Unbound'}
+                                        TG ID: {m.telegramUserId} · Phone:{' '}
+                                        <span className={m.boundMobileDeviceId ? 'text-emerald-300 font-bold' : 'text-zinc-400'}>
+                                          {m.boundMobileDeviceId ? 'Bound' : 'Free'}
+                                        </span>{' '}
+                                        • Desktop:{' '}
+                                        <span className={m.boundDesktopDeviceId ? 'text-sky-300 font-bold' : 'text-zinc-400'}>
+                                          {m.boundDesktopDeviceId ? 'Bound' : 'Free'}
+                                        </span>
                                         {m.lastCheckedAt ? ` · Checked ${new Date(m.lastCheckedAt).toLocaleString()}` : ''}
                                       </p>
                                     </div>
@@ -4857,19 +5101,49 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                                       >
                                         {m.revoked ? 'Restore' : 'Revoke / Lock'}
                                       </button>
-                                      {m.deviceInstallId && (
-                                        <button
-                                          type="button"
-                                          onClick={async () => {
-                                            const ok = await updateTelegramVerifiedMember(m.telegramUserId, {
-                                              unbindDevice: true,
-                                            });
-                                            if (ok) await refreshTelegramGateData();
-                                          }}
-                                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer"
-                                        >
-                                          Unbind Device
-                                        </button>
+                                      {isOwnerRole && (m.boundMobileDeviceId || m.boundDesktopDeviceId || m.deviceInstallId) && (
+                                        <>
+                                          {m.boundMobileDeviceId && (
+                                            <button
+                                              type="button"
+                                              onClick={async () => {
+                                                const ok = await updateTelegramVerifiedMember(m.telegramUserId, {
+                                                  resetDevices: 'mobile',
+                                                });
+                                                if (ok) await refreshTelegramGateData();
+                                              }}
+                                              className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer"
+                                            >
+                                              Reset Phone
+                                            </button>
+                                          )}
+                                          {m.boundDesktopDeviceId && (
+                                            <button
+                                              type="button"
+                                              onClick={async () => {
+                                                const ok = await updateTelegramVerifiedMember(m.telegramUserId, {
+                                                  resetDevices: 'desktop',
+                                                });
+                                                if (ok) await refreshTelegramGateData();
+                                              }}
+                                              className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer"
+                                            >
+                                              Reset Desktop
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              const ok = await updateTelegramVerifiedMember(m.telegramUserId, {
+                                                resetDevices: 'both',
+                                              });
+                                              if (ok) await refreshTelegramGateData();
+                                            }}
+                                            className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 text-[10px] font-bold text-amber-100 cursor-pointer"
+                                          >
+                                            Reset Both
+                                          </button>
+                                        </>
                                       )}
                                     </div>
                                   </div>
@@ -4878,6 +5152,179 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                             </div>
                           );
                         })()}
+                      </div>
+                    </div>
+                  ) : usersSubTab === 'demo_accounts' && isOwnerRole ? (
+                    <div className="space-y-4">
+                      <form
+                        onSubmit={handleCreateDemoAccount}
+                        className="p-4 rounded-2xl bg-white/[0.05] max-md:bg-[#111422] border border-amber-500/30 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-black text-white">🔑 Demo Accounts (Max 12h Auto-Expire)</h4>
+                            <p className="text-[11px] text-zinc-400">
+                              Owner-only temporary accounts. Bypass Telegram Gate, enforce 1 Phone + 1 PC limit, keep screen protection strictly ON, and auto-expire.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void fetchAdminDemoAccounts()}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-bold text-white cursor-pointer flex items-center gap-1"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${demoLoading ? 'animate-spin' : ''}`} />
+                            Refresh
+                          </button>
+                        </div>
+
+                        {demoError && (
+                          <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/35 text-xs text-rose-200 font-semibold">
+                            {demoError}
+                          </div>
+                        )}
+                        {demoNotice && (
+                          <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200 font-semibold">
+                            {demoNotice}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                          <input
+                            type="text"
+                            required
+                            value={demoEmailInput}
+                            onChange={(e) => setDemoEmailInput(e.target.value)}
+                            placeholder="Email / username (no OTP)"
+                            className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder:text-zinc-500"
+                          />
+                          <input
+                            type="text"
+                            required
+                            value={demoPasswordInput}
+                            onChange={(e) => setDemoPasswordInput(e.target.value)}
+                            placeholder="Password (min 4 chars)"
+                            className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder:text-zinc-500"
+                          />
+                          <select
+                            value={demoDurationHours}
+                            onChange={(e) => setDemoDurationHours(Number(e.target.value) as 1 | 3 | 6 | 12)}
+                            className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                          >
+                            <option value={1}>1 Hour</option>
+                            <option value={3}>3 Hours</option>
+                            <option value={6}>6 Hours</option>
+                            <option value={12}>12 Hours (Max)</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={demoNoteInput}
+                            onChange={(e) => setDemoNoteInput(e.target.value)}
+                            placeholder="Optional note (e.g. Reviewer)"
+                            className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 text-xs text-white placeholder:text-zinc-500"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={demoLoading}
+                          className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs cursor-pointer disabled:opacity-50"
+                        >
+                          {demoLoading ? 'Creating...' : 'Create Temporary Demo Account'}
+                        </button>
+                      </form>
+
+                      <div className="p-4 rounded-2xl bg-white/[0.04] max-md:bg-[#111422] border border-white/10 space-y-2.5">
+                        {demoAccounts.length === 0 ? (
+                          <p className="text-xs text-zinc-400 py-6 text-center">
+                            {demoLoading ? 'Loading demo accounts...' : 'No demo accounts created yet.'}
+                          </p>
+                        ) : (
+                          demoAccounts.map((acc) => {
+                            const isExpired = Boolean(acc.revoked || Date.now() >= acc.expiresAt);
+                            const phoneCount = acc.boundMobileDeviceId ? 1 : 0;
+                            const deskCount = acc.boundDesktopDeviceId ? 1 : 0;
+                            const lastPwd = demoCreatedPasswords[acc.email.toLowerCase()];
+                            return (
+                              <div
+                                key={acc.email}
+                                className="p-3 rounded-xl bg-black/50 border border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-black text-white">{acc.email}</span>
+                                    {acc.note && <span className="text-zinc-400 text-[10.5px]">({acc.note})</span>}
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                                        isExpired
+                                          ? 'bg-rose-600/80 text-white'
+                                          : 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                                      }`}
+                                    >
+                                      {formatDemoRemaining(acc.expiresAt, acc.revoked)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[10.5px] text-zinc-400">
+                                    Phone: {phoneCount}/1 • Desktop: {deskCount}/1
+                                    {` · Expires ${new Date(acc.expiresAt).toLocaleString()}`}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const text = lastPwd
+                                        ? `AsiaFlix Demo Account\nEmail: ${acc.email}\nPassword: ${lastPwd}\nExpires: ${new Date(acc.expiresAt).toLocaleString()}`
+                                        : `AsiaFlix Demo Account\nEmail: ${acc.email}\nExpires: ${new Date(acc.expiresAt).toLocaleString()}`;
+                                      void navigator.clipboard?.writeText(text);
+                                      setDemoNotice(`Copied credentials for ${acc.email}.`);
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white cursor-pointer flex items-center gap-1"
+                                  >
+                                    <Copy className="w-3 h-3" /> Copy
+                                  </button>
+                                  {(phoneCount > 0 || deskCount > 0) && (
+                                    <>
+                                      {phoneCount > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleResetDemoDevices(acc.email, 'mobile')}
+                                          className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer"
+                                        >
+                                          Reset Phone
+                                        </button>
+                                      )}
+                                      {deskCount > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleResetDemoDevices(acc.email, 'desktop')}
+                                          className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer"
+                                        >
+                                          Reset Desktop
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleResetDemoDevices(acc.email, 'both')}
+                                        className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/35 text-[10px] font-bold text-sky-100 cursor-pointer"
+                                      >
+                                        Reset Both
+                                      </button>
+                                    </>
+                                  )}
+                                  {!isExpired && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRevokeDemoAccount(acc.email)}
+                                      className="px-2.5 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600/55 border border-rose-400/40 text-[10px] font-black text-rose-100 cursor-pointer"
+                                    >
+                                      Revoke / Expire Now
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
                     </div>
                   ) : usersSubTab === 'violations' ? (

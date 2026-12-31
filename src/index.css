@@ -744,9 +744,198 @@
   .afp-cinema-halo,
   .afp-cinema-ring-reverse,
   .afp-qr-scan-line,
-  .afp-qr-corner {
+  .afp-qr-corner,
+  .ny27-gold-shimmer,
+  .ny27-border-sweep,
+  .ny27-balloon-rise,
+  .ny27-balloon-sway,
+  .ny27-glitter-fall,
+  .ny27-confetti-fall,
+  .ny27-star-twinkle,
+  .ny27-fairy-gold,
+  .ny27-fairy-purple {
     animation: none !important;
   }
 }
 
+/* =========================================================================
+   WELCOME 2027 CELEBRATION — GPU-ACCELERATED COSMIC GOLD & PURPLE SUITE
+   ========================================================================= */
+.font-ny27-cursive {
+  font-family: 'Great Vibes', 'Playfair Display', cursive;
+}
 
+@keyframes ny27GoldSweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.ny27-gold-shimmer {
+  background-image: linear-gradient(
+    115deg,
+    #b45309 0%,
+    #fde68a 18%,
+    #f59e0b 32%,
+    #fffdf0 50%,
+    #fbbf24 66%,
+    #d97706 82%,
+    #fef3c7 100%
+  );
+  background-size: 240% 240%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ny27GoldSweep 4.2s ease-in-out infinite;
+  filter: drop-shadow(0 0 28px rgba(251, 191, 36, 0.55)) drop-shadow(0 10px 26px rgba(124, 58, 237, 0.45));
+}
+
+@keyframes ny27BorderSweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.ny27-border-sweep {
+  background-image: linear-gradient(
+    120deg,
+    #fbbf24,
+    #a855f7,
+    #fde68a,
+    #6366f1,
+    #f59e0b,
+    #c084fc,
+    #fbbf24
+  );
+  background-size: 200% 100%;
+  animation: ny27BorderSweep 5.5s linear infinite;
+}
+
+@keyframes ny27BalloonRise {
+  0% {
+    transform: translate3d(0, 18vh, 0) rotate(-3deg) scale(0.95);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.96;
+  }
+  50% {
+    transform: translate3d(16px, -48vh, 0) rotate(3deg) scale(1);
+    opacity: 0.95;
+  }
+  88% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(-12px, -118vh, 0) rotate(-3deg) scale(1.03);
+    opacity: 0;
+  }
+}
+
+.ny27-balloon-rise {
+  will-change: transform, opacity;
+  animation: ny27BalloonRise linear infinite;
+}
+
+@keyframes ny27BalloonSway {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-4deg);
+  }
+  50% {
+    transform: translate3d(6px, -12px, 0) rotate(4deg);
+  }
+}
+
+.ny27-balloon-sway {
+  will-change: transform;
+  animation: ny27BalloonSway 5.5s ease-in-out infinite;
+}
+
+@keyframes ny27GlitterFall {
+  0% {
+    transform: translate3d(0, -110%, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  82% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(0, 115vh, 0);
+    opacity: 0;
+  }
+}
+
+.ny27-glitter-fall {
+  will-change: transform, opacity;
+  animation: ny27GlitterFall linear infinite;
+}
+
+@keyframes ny27ConfettiFall {
+  0% {
+    transform: translate3d(0, -24px, 0) rotateZ(0deg) rotateY(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(28px, 95vh, 0) rotateZ(320deg) rotateY(180deg);
+    opacity: 0;
+  }
+}
+
+.ny27-confetti-fall {
+  will-change: transform, opacity;
+  animation: ny27ConfettiFall linear infinite;
+}
+
+@keyframes ny27StarTwinkle {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.7);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+.ny27-star-twinkle {
+  will-change: transform, opacity;
+  animation: ny27StarTwinkle ease-in-out infinite;
+}
+
+@keyframes ny27FairyGlow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+.ny27-fairy-gold {
+  animation: ny27FairyGlow 2.4s ease-in-out infinite;
+}
+
+.ny27-fairy-purple {
+  animation: ny27FairyGlow 2.4s ease-in-out infinite;
+  animation-delay: 1.2s;
+}

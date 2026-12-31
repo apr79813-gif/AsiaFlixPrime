@@ -11,7 +11,20 @@ import {
   applyFestivalThemeToDocument,
   isFestivalGreetingDismissed,
   dismissFestivalGreeting,
+  isNewYear2027WindowActive,
+  isNewYear2027CountdownActive,
+  getNewYear2027CountdownMs,
+  formatCountdownHms,
+  isNewYear2027OwnerPreviewEnabled,
+  hasNewYear2027SplashBeenShown,
+  markNewYear2027SplashShown,
 } from './services/festivalThemeService';
+import {
+  NewYear2027Splash,
+  NewYear2027HomeAtmosphere,
+  NewYear2027CelebrationCard,
+  NewYear2027CountdownPill,
+} from './components/NewYear2027Celebration';
 import { MarqueeNotice } from './components/MarqueeNotice';
 import { AudienceNotificationBanner } from './components/AudienceNotificationBanner';
 import { Navbar } from './components/Navbar';
@@ -53,6 +66,16 @@ const LazyAsiaFlixMusicModal = React.lazy(() => import('./components/AsiaFlixMus
 const LazyAsiaFlixAiChatModal = React.lazy(() => import('./components/AsiaFlixAiChatModal').then((m) => ({ default: m.AsiaFlixAiChatModal })));
 import { AppRequiredGate } from './components/AppRequiredGate';
 import { TelegramChannelGateModal } from './components/TelegramChannelGateModal';
+import {
+  DemoSessionState,
+  clearDemoSession,
+  detectClientDeviceType,
+  detectIsIosDevice,
+  isAnyProtectedNativeApp,
+  loadDemoSession,
+  saveTgVerifyToken,
+  setNativeScreenProtection,
+} from './utils/deviceIdentity';
 import { APP_LANGUAGES, useAppTranslation } from './services/i18nEngine';
 import { isUnder18User } from './services/ageRatingHelper';
 import {
@@ -699,55 +722,27 @@ const buildAndroidInstalledAppIntentUrl = (
   return `intent://${host}${targetPath}#Intent;scheme=${scheme};action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;launchFlags=0x10000000;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
 };
 
-const detectInstalledAppMode = (overrideAdCfg?: Pick<AdConfig, 'allowIosWebApp' | 'allowDesktopApp'>): boolean => {
+const detectInstalledAppMode = (
+  overrideAdCfg?: Pick<AdConfig, 'allowIosWebApp' | 'allowDesktopApp' | 'allowIosSafariFallback'>
+): boolean => {
   if (typeof window === 'undefined') return false;
   try {
-    // 1. Native Android APK wrapper -> ALWAYS unlocked
-    if (Boolean((window as unknown as { AsiaFlixNative?: unknown }).AsiaFlixNative)) {
+    // 1. Real Protected Native App wrapper (Android APK / Windows .EXE / macOS .DMG / iOS Native) -> ALWAYS allowed
+    if (isAnyProtectedNativeApp()) {
       return true;
     }
 
-    const ua = navigator.userAgent || '';
-    const isAndroid = /Android/i.test(ua);
-    const isIos =
-      /iPad|iPhone|iPod/i.test(ua) ||
-      (/Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1);
-    const isDisplayModeStandalone = Boolean(
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-        window.matchMedia?.('(display-mode: fullscreen)').matches ||
-        window.matchMedia?.('(display-mode: minimal-ui)').matches ||
-        (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
-        document.referrer.startsWith('android-app://')
-    );
-    const hasAppModeParam = /[?&]app_mode=1(?:&|$)/i.test(window.location.search || '');
-    let hasPwaSession = false;
-    try {
-      if (isDisplayModeStandalone || hasAppModeParam) {
-        sessionStorage.setItem('asiaflix_pwa_installed_session', '1');
-        hasPwaSession = true;
-      } else {
-        hasPwaSession = sessionStorage.getItem('asiaflix_pwa_installed_session') === '1';
-      }
-    } catch {
-      hasPwaSession = isDisplayModeStandalone || hasAppModeParam;
-    }
-    const isStandaloneDisplay = isDisplayModeStandalone || hasAppModeParam || hasPwaSession;
-
+    // 2. iOS Safari fallback (when Owner enables allowIosSafariFallback; default true)
     const cfg = overrideAdCfg || getLocalAdConfig();
-    const allowIos = cfg.allowIosWebApp !== false;
-    const allowDesktop = cfg.allowDesktopApp !== false;
-
-    // 2. iOS standalone Home Screen Web App (when Owner allows iOS Web App)
-    if (isIos) {
-      return isStandaloneDisplay && allowIos;
+    const allowIosFallback =
+      cfg.allowIosSafariFallback !== undefined
+        ? Boolean(cfg.allowIosSafariFallback)
+        : cfg.allowIosWebApp !== false;
+    if (detectIsIosDevice()) {
+      return allowIosFallback;
     }
 
-    // 3. Desktop standalone PWA window (when Owner allows Desktop App)
-    if (!isAndroid) {
-      return isStandaloneDisplay && allowDesktop;
-    }
-
-    // 4. Android browser or old Android PWA WITHOUT AsiaFlixNative -> locked to APK install/upgrade page
+    // 3. Android / Windows / macOS regular browsers AND ALL standalone/PWA shortcuts -> LOCKED to native app download gate
     return false;
   } catch {
     return false;
@@ -1516,7 +1511,25 @@ function AppContent() {
     const f = detectActiveFestival();
     return f ? isFestivalGreetingDismissed(f.id) : true;
   });
+  const [ny2027PreviewActive, setNy2027PreviewActive] = useState<boolean>(() =>
+    isNewYear2027OwnerPreviewEnabled()
+  );
+  const [ny2027CountdownMs, setNy2027CountdownMs] = useState<number>(() =>
+    getNewYear2027CountdownMs()
+  );
+  const [ny2027CountdownVisible, setNy2027CountdownVisible] = useState<boolean>(() =>
+    isNewYear2027CountdownActive()
+  );
+  const [ny2027SplashOpen, setNy2027SplashOpen] = useState<boolean>(() => {
+    const preview = isNewYear2027OwnerPreviewEnabled();
+    const realWindow = isNewYear2027WindowActive();
+    if (!preview && !realWindow) return false;
+    return !hasNewYear2027SplashBeenShown(preview);
+  });
+  const [ny2027SplashKey, setNy2027SplashKey] = useState<number>(0);
   const restoreAppliedRef = useRef<boolean>(false);
+
+  const isNewYear2027Live = activeFestival?.id === 'new_year';
 
   useEffect(() => {
     applyFestivalThemeToDocument(activeFestival);
@@ -1525,12 +1538,25 @@ function AppContent() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const syncFestival = () => {
-      const f = detectActiveFestival();
+      const now = new Date();
+      const preview = isNewYear2027OwnerPreviewEnabled();
+      setNy2027PreviewActive(preview);
+      const f = detectActiveFestival(now);
       setActiveFestival(f);
       setFestivalGreetingDismissed(f ? isFestivalGreetingDismissed(f.id) : true);
       applyFestivalThemeToDocument(f);
+      setNy2027CountdownVisible(isNewYear2027CountdownActive(now));
+      setNy2027CountdownMs(getNewYear2027CountdownMs(now));
+      if (f?.id === 'new_year' && !hasNewYear2027SplashBeenShown(preview)) {
+        setNy2027SplashKey((k) => k + 1);
+        setNy2027SplashOpen(true);
+      } else if (f?.id !== 'new_year') {
+        setNy2027SplashOpen(false);
+      }
     };
-    const intervalId = window.setInterval(syncFestival, 60_000);
+    // 1-second tick during pre-midnight countdown so midnight IST flips automatically with zero reload
+    const tickMs = ny2027CountdownVisible && !isNewYear2027Live ? 1000 : 30_000;
+    const intervalId = window.setInterval(syncFestival, tickMs);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') syncFestival();
     };
@@ -1541,7 +1567,7 @@ function AppContent() {
       window.removeEventListener('asiaflix:festival-changed', syncFestival);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, []);
+  }, [ny2027CountdownVisible, isNewYear2027Live]);
   const [watchTimestampsVersion, setWatchTimestampsVersion] = useState<number>(0);
   const [followedSeriesMap, setFollowedSeriesMap] = useState<Record<string, FollowedSeriesLocalEntry>>(() =>
     getFollowedSeriesMap()
@@ -2022,14 +2048,6 @@ function AppContent() {
     preloadWatermark.src = '/logo-watermark.png';
     void getTransparentLogoUrl('/logo-watermark.png');
 
-    // Hydrate any beforeinstallprompt captured early by index.html
-    const winWithPrompt = window as unknown as {
-      __deferredInstallPrompt?: { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null;
-    };
-    if (winWithPrompt.__deferredInstallPrompt) {
-      deferredInstallPromptRef.current = winWithPrompt.__deferredInstallPrompt;
-    }
-
     const syncStats = () => setVipStats(getVipStats());
     const syncProfile = () => setVipProfile(loadVipProfile());
     const syncTimestamps = () => setWatchTimestampsVersion((v) => v + 1);
@@ -2096,50 +2114,6 @@ function AppContent() {
     standaloneMq?.addEventListener?.('change', syncDisplayMode);
     fullscreenMq?.addEventListener?.('change', syncDisplayMode);
 
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      const typed = e as unknown as {
-        prompt: () => Promise<void>;
-        userChoice: Promise<{ outcome: string }>;
-      };
-      deferredInstallPromptRef.current = typed;
-      winWithPrompt.__deferredInstallPrompt = typed;
-    };
-    const handleAppInstalled = () => {
-      deferredInstallPromptRef.current = null;
-      winWithPrompt.__deferredInstallPrompt = null;
-      if (installFinishTimerRef.current !== null) {
-        window.clearTimeout(installFinishTimerRef.current);
-        installFinishTimerRef.current = null;
-      }
-      setIsAlreadyInstalledDevice(true);
-      setInstallStatusFeedback('installed');
-      setLiveInstallProgress(100);
-      setLiveInstallStepText('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
-      setInstallGuideToast('✅ Added to Home Screen! Open AsiaFlix from your Home Screen.');
-      void recordAppInstallEvent('pwa');
-      const activeProf = loadVipProfile();
-      void syncAppUserProfileToSupabase({
-        userId: activeProf?.id,
-        email: activeProf?.contact,
-        username: activeProf?.username,
-        name: activeProf?.name,
-        dob: activeProf?.dob,
-        avatar: activeProf?.avatar,
-        isInstalled: true,
-        totalWatchMinutes: getVipStats().totalMinutes,
-      });
-      void logUserInAppActivity({
-        userId: activeProf?.id,
-        activityType: 'app_install',
-        title: 'PWA App Installed',
-        details: 'Added to Home Screen',
-      });
-      window.setTimeout(() => setInstallGuideToast(null), 5000);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', handleAppInstalled);
     return () => {
       if (installFinishTimerRef.current !== null) {
         window.clearTimeout(installFinishTimerRef.current);
@@ -2155,8 +2129,6 @@ function AppContent() {
       window.removeEventListener('popstate', handleHashInstall);
       standaloneMq?.removeEventListener?.('change', syncDisplayMode);
       fullscreenMq?.removeEventListener?.('change', syncDisplayMode);
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-      window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
@@ -2495,10 +2467,10 @@ function AppContent() {
     return await saveAdConfigToSupabase(nextConfig);
   };
 
-  // Re-evaluate platform-smart install mode whenever Owner toggles allowIosWebApp / allowDesktopApp
+  // Re-evaluate native/iOS fallback mode whenever Owner toggles allowIosSafariFallback
   useEffect(() => {
     setIsInstalledApp(detectInstalledAppMode(adConfig));
-  }, [adConfig.allowIosWebApp, adConfig.allowDesktopApp]);
+  }, [adConfig.allowIosSafariFallback, adConfig.allowIosWebApp, adConfig.allowDesktopApp]);
 
   // --- OFFLINE / ?offline_vault=1 SCREEN STATE ---
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(() => {
@@ -2888,47 +2860,148 @@ function AppContent() {
   const [isAdminModeSwitcherOpen, setIsAdminModeSwitcherOpen] = useState<boolean>(false);
   const effectiveAdminUi = isAdminAuthenticated && adminViewMode === 'admin';
 
-  // --- TELEGRAM CHANNEL SUBSCRIBER GATE (OWNER/CO-ADMIN AUTOMATICALLY BYPASSED) ---
+  // --- DEMO ACCOUNT SESSION & STRICT SCREEN-PROTECTION BRIDGE ---
+  const [demoSession, setDemoSession] = useState<DemoSessionState | null>(() => loadDemoSession());
+
+  // Owner Admin Screen-Recording Auto-Unlock Bridge:
+  // ONLY verified Owner Admin inside native APK/Desktop gets screen recording unlocked;
+  // ALL regular users, Demo accounts, unauthenticated visitors, logouts & focus restores stay strictly protected.
+  useEffect(() => {
+    const applyProtection = () => {
+      const isVerifiedOwner = Boolean(isAdminAuthenticated && adminRole === 'owner' && !demoSession);
+      setNativeScreenProtection(!isVerifiedOwner);
+    };
+    applyProtection();
+    document.addEventListener('visibilitychange', applyProtection);
+    window.addEventListener('focus', applyProtection);
+    return () => {
+      document.removeEventListener('visibilitychange', applyProtection);
+      window.removeEventListener('focus', applyProtection);
+    };
+  }, [isAdminAuthenticated, adminRole, demoSession]);
+
+  // --- TELEGRAM CHANNEL SUBSCRIBER GATE (OWNER/CO-ADMIN & ACTIVE DEMO ACCOUNT BYPASSED) ---
   const [tgGateOpen, setTgGateOpen] = useState<boolean>(false);
   const [tgGateStatus, setTgGateStatus] = useState<string>('idle');
+  const [tgGateError, setTgGateError] = useState<string>('');
   const [tgBotUsername, setTgBotUsername] = useState<string>('asiaflix_request_bot');
   const [tgInviteUrl, setTgInviteUrl] = useState<string>('https://t.me/asiaflixprimeofficial');
   const tgRecheckInFlightRef = useRef<boolean>(false);
+
+  const expireDemoSessionNow = useCallback((message?: string) => {
+    try {
+      document.querySelectorAll('video, audio').forEach((el) => {
+        try {
+          (el as HTMLMediaElement).pause();
+        } catch {}
+      });
+    } catch {}
+    clearDemoSession();
+    setDemoSession(null);
+    setNativeScreenProtection(true);
+    setTgGateStatus('demo_expired');
+    setTgGateError(message || 'This Demo Account has expired.');
+    setTgGateOpen(true);
+  }, []);
+
+  // Revalidate active Demo Account every 30s and on visibility restore (plus immediate event from stream API)
+  useEffect(() => {
+    if (!demoSession) return;
+    let cancelled = false;
+    const validateDemo = async () => {
+      if (Date.now() >= demoSession.expiresAt) {
+        if (!cancelled) expireDemoSessionNow('This Demo Account has expired.');
+        return;
+      }
+      try {
+        const resp = await fetch('/api/demo-auth', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'validate',
+            token: demoSession.token,
+            deviceId: getOrCreateDeviceInstallId(),
+            deviceType: detectClientDeviceType(),
+          }),
+        });
+        const data = (await resp.json().catch(() => null)) as { ok?: boolean; valid?: boolean; code?: string; error?: string } | null;
+        if (!cancelled && data && (resp.status === 403 || data.valid === false || data.ok === false)) {
+          expireDemoSessionNow(data.error || 'This Demo Account has expired.');
+        }
+      } catch {
+        // Keep active only until local expiry if offline
+      }
+    };
+    void validateDemo();
+    const intervalId = window.setInterval(() => {
+      void validateDemo();
+    }, 30_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void validateDemo();
+    };
+    const onExpiredEvt = (evt: Event) => {
+      const msg = (evt as CustomEvent<{ message?: string }>).detail?.message;
+      expireDemoSessionNow(msg);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('asiaflix-demo-expired', onExpiredEvt);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('asiaflix-demo-expired', onExpiredEvt);
+    };
+  }, [demoSession, expireDemoSessionNow]);
 
   const runTelegramGateRecheck = useCallback(async () => {
     if (isAdminAuthenticated || effectiveAdminUi || adminRole === 'owner' || adminRole === 'co_admin') {
       setTgGateOpen(false);
       return;
     }
+    if (demoSession && Date.now() < demoSession.expiresAt) {
+      setTgGateOpen(false);
+      return;
+    }
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/install')) {
+      return;
+    }
+    if (!isInstalledApp) {
       return;
     }
     if (tgRecheckInFlightRef.current) return;
     tgRecheckInFlightRef.current = true;
     try {
       const deviceInstallId = getOrCreateDeviceInstallId();
+      const deviceType = detectClientDeviceType();
       const email = supabaseUser?.email || '';
       const resp = await fetch('/api/telegram/verify-member', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({
           action: 'recheck',
+          deviceId: deviceInstallId,
           deviceInstallId,
+          deviceType,
           email,
         }),
       });
-      if (!resp.ok) return;
       const data = (await resp.json().catch(() => null)) as {
         enabled?: boolean;
         verified?: boolean;
         status?: string;
+        code?: string;
+        error?: string;
+        verifyToken?: string;
         botUsername?: string;
         channelInviteUrl?: string;
       } | null;
       if (!data) return;
       if (data.botUsername) setTgBotUsername(data.botUsername);
       if (data.channelInviteUrl) setTgInviteUrl(data.channelInviteUrl);
+      if (data.verifyToken) saveTgVerifyToken(data.verifyToken);
       if (data.enabled && !data.verified) {
         try {
           document.querySelectorAll('video, audio').forEach((el) => {
@@ -2938,9 +3011,11 @@ function AppContent() {
           });
         } catch {}
         setTgGateStatus(data.status || 'unverified');
+        setTgGateError(data.error || '');
         setTgGateOpen(true);
-      } else {
+      } else if (data.verified || data.enabled === false) {
         setTgGateOpen(false);
+        setTgGateError('');
         setTgGateStatus('verified');
       }
     } catch {
@@ -2948,10 +3023,10 @@ function AppContent() {
     } finally {
       tgRecheckInFlightRef.current = false;
     }
-  }, [adminRole, effectiveAdminUi, isAdminAuthenticated, supabaseUser?.email]);
+  }, [adminRole, demoSession, effectiveAdminUi, isAdminAuthenticated, isInstalledApp, supabaseUser?.email]);
 
   useEffect(() => {
-    if (isAdminAuthenticated || effectiveAdminUi) {
+    if (isAdminAuthenticated || effectiveAdminUi || (demoSession && Date.now() < demoSession.expiresAt)) {
       setTgGateOpen(false);
       return;
     }
@@ -2967,7 +3042,7 @@ function AppContent() {
       window.clearInterval(intervalId);
       window.removeEventListener('asiaflix-tg-recheck-request', onRecheckRequest);
     };
-  }, [effectiveAdminUi, isAdminAuthenticated, runTelegramGateRecheck]);
+  }, [demoSession, effectiveAdminUi, isAdminAuthenticated, runTelegramGateRecheck]);
 
   // --- SMART COOLDOWN CLICK-AD & GLOBAL POPUNDER ENGINE ---
   const rotatingDirectAdUrls = useMemo(() => {
@@ -8328,8 +8403,17 @@ function AppContent() {
           botUsername={tgBotUsername}
           channelInviteUrl={tgInviteUrl}
           initialStatus={tgGateStatus}
+          initialError={tgGateError}
           onVerified={() => {
             setTgGateOpen(false);
+            setTgGateError('');
+            setTgGateStatus('verified');
+          }}
+          onDemoVerified={(session) => {
+            setDemoSession(session);
+            setNativeScreenProtection(true);
+            setTgGateOpen(false);
+            setTgGateError('');
             setTgGateStatus('verified');
           }}
         />
@@ -8348,6 +8432,52 @@ function AppContent() {
         <AppLaunchSplash
           logoUrl={customLogoUrl}
           onComplete={() => setShowAppSplash(false)}
+        />
+      )}
+
+      {/* Full-Screen Welcome 2027 Celebration Splash (strict Jan 1 IST 24h window or Owner Preview; paused during video playback) */}
+      {!isInstallPage &&
+        !showAppSplash &&
+        isNewYear2027Live &&
+        ny2027SplashOpen &&
+        !(selectedDrama && !isMiniPlayer) && (
+          <NewYear2027Splash
+            key={`ny27-splash-${ny2027SplashKey}`}
+            isOwnerPreview={ny2027PreviewActive}
+            paused={Boolean(selectedDrama && !isMiniPlayer)}
+            onComplete={() => {
+              markNewYear2027SplashShown(ny2027PreviewActive);
+              setNy2027SplashOpen(false);
+            }}
+          />
+        )}
+
+      {/* Welcome 2027 Home Festive Atmosphere (balloons + gold confetti behind modals; paused/hidden during playback) */}
+      {!isInstallPage && isNewYear2027Live && (
+        <NewYear2027HomeAtmosphere
+          paused={Boolean(
+            (selectedDrama && !isMiniPlayer) ||
+              isClipsOpen ||
+              isMusicOpen ||
+              isAiChatOpen ||
+              isAdminOpen ||
+              isAppDrawerOpen ||
+              isInstantSearchOpen ||
+              isLanguageModalOpen ||
+              isProfileModalOpen ||
+              isFirstTimeProfileGateOpen ||
+              isWatchlistOpen ||
+              isNotificationsOpen ||
+              isRequestOpen ||
+              isSupportOpen ||
+              isArcadeOpen ||
+              isAsiaFlixUseOpen ||
+              isAppDownloadModalOpen ||
+              isAppUpdateModalOpen ||
+              isAdminModeSwitcherOpen ||
+              isBirthdayModalOpen ||
+              rouletteState.isOpen
+          )}
         />
       )}
 
@@ -8382,14 +8512,8 @@ function AppContent() {
         />
       )}
 
-      {!isInstalledApp && !allowInAppWebPlayer && (isInstallPage || Boolean(urlDeepLink?.slug || urlDeepLink?.vcode) || Boolean(webGateSelection)) && (
-        <div
-          className={
-            isInstallRoute
-              ? 'w-full min-h-screen'
-              : 'fixed inset-0 z-[95] overflow-y-auto bg-[#07070c]'
-          }
-        >
+      {!isInstalledApp && !isAdminAuthenticated && !effectiveAdminUi && (
+        <div className="fixed inset-0 z-[9990] overflow-y-auto bg-[#07070c]">
           <AppRequiredGate
             logoUrl={transparentAppLogo}
             clickedDrama={
@@ -8406,72 +8530,7 @@ function AppContent() {
                 : gateDeepLink?.isFullMovie
             )}
             isInstallPage={isInstallRoute}
-            isAlreadyInstalled={isAlreadyInstalledDevice}
-            isOldAndroidPwaUpgrade={detectIsOldAndroidPwaUpgrade()}
-            allowIosWebApp={adConfig.allowIosWebApp !== false}
-            allowDesktopApp={adConfig.allowDesktopApp !== false}
-            installStatus={installStatusFeedback}
-            onWatchHereNow={() => {
-              const targetDrama =
-                webGateSelection?.drama ||
-                (gateDeepLink?.slug ? findDramaBySlug(dramas, gateDeepLink.slug) || null : null);
-              const targetEp = webGateSelection ? webGateSelection.epNum : gateDeepLink?.epNum ?? null;
-              setAllowInAppWebPlayer(true);
-              setIsInstallPage(false);
-              setWebGateSelection(null);
-              if (targetDrama) {
-                setIsMiniPlayer(false);
-                setDeepLinkEpisode(targetEp ?? (isMovieContent(targetDrama) ? 1 : null));
-                setDeepLinkTime(gateDeepLink?.t ?? null);
-                setDeepLinkTrack(gateDeepLink?.track ?? null);
-                setSelectedDrama(targetDrama);
-              }
-            }}
-            onLaunchInstalledApp={() => {
-              const targetSlug = webGateSelection
-                ? createDramaSlug(webGateSelection.drama)
-                : gateDeepLink?.slug;
-              const targetEp = webGateSelection ? webGateSelection.epNum : gateDeepLink?.epNum;
-              if (targetSlug) {
-                savePendingDeepLinkToStorage({
-                  seriesSlug: targetSlug,
-                  episode: targetEp ?? 1,
-                  isFullMovie: Boolean(
-                    webGateSelection ? isMovieContent(webGateSelection.drama) : gateDeepLink?.isFullMovie
-                  ),
-                  track: gateDeepLink?.track ?? null,
-                  t: gateDeepLink?.t ?? null,
-                });
-              }
-              if (/Android/i.test(navigator.userAgent || '')) {
-                void recordAppInstallEvent('standalone');
-                const targetIsMovie = Boolean(
-                  webGateSelection ? isMovieContent(webGateSelection.drama) : gateDeepLink?.isFullMovie
-                );
-                window.location.href = buildAndroidInstalledAppIntentUrl(targetSlug, targetEp, targetIsMovie);
-              } else {
-                setInstallGuideToast(
-                  '📲 Open AsiaFlix Prime from your device Home Screen — your clicked episode will open automatically!'
-                );
-                window.setTimeout(() => setInstallGuideToast(null), 4500);
-              }
-            }}
-            onInstallOfficialApp={() => void handleInstallApp(true)}
-            onBackToPortal={() => {
-              safeSessionRemove(INSTALL_INTENT_SESSION_KEY);
-              setAllowInAppWebPlayer(false);
-              setIsInstallPage(false);
-              setWebGateSelection(null);
-              if (
-                isInstallRouteActive() ||
-                urlDeepLink?.slug ||
-                urlDeepLink?.vcode ||
-                window.location.pathname !== '/' ||
-                window.location.search
-              ) {
-                safeHistoryPushState({}, '', '/', { allowExitInstall: true });
-              }
-            }}
+            allowIosSafariFallback={adConfig.allowIosSafariFallback !== false}
             onOpenAsiaFlixUse={() => setIsAsiaFlixUseOpen(true)}
             installHintToast={installGuideToast}
             installSocialProofBadge={adConfig.installSocialProofBadge}
@@ -8479,7 +8538,7 @@ function AppContent() {
         </div>
       )}
 
-      {(isInstalledApp || allowInAppWebPlayer) && selectedDrama && (
+      {(isInstalledApp || isAdminAuthenticated || effectiveAdminUi) && selectedDrama && (
         <Suspense fallback={null}>
           <LazyDramaDetailModal
             drama={selectedDrama}
@@ -8551,7 +8610,7 @@ function AppContent() {
         </Suspense>
       )}
 
-      {!isInstallRoute && (!isInstalledApp || !selectedDrama || isMiniPlayer) && (
+      {(isInstalledApp || isAdminAuthenticated || effectiveAdminUi) && (!isInstalledApp || !selectedDrama || isMiniPlayer) && (
         <>
           {/* Header / Navbar (Website Mode Only — fixed top-0 with blurred dark glass & quick category strip) */}
           {!isInstalledApp && (
@@ -8593,6 +8652,7 @@ function AppContent() {
               isRouletteOpen={rouletteState.isOpen}
               onOpenLanguage={() => setIsLanguageModalOpen(true)}
               activeAppTab={activeAppTab}
+              isNewYear2027Active={isNewYear2027Live && !(selectedDrama && !isMiniPlayer)}
             />
           )}
 
@@ -8610,82 +8670,102 @@ function AppContent() {
             </div>
           )}
 
-          {/* Auto Indian & Global Festival Obsidian Luxury Celebration Card (Strict Midnight IST Expiry) */}
-          {activeFestival && !festivalGreetingDismissed && !selectedDrama && (() => {
-            const borderGrad =
-              activeFestival.id === 'christmas'
-                ? 'from-amber-300/70 via-rose-500/65 to-amber-200/50'
-                : activeFestival.id === 'new_year'
-                ? 'from-amber-200/80 via-yellow-500/70 to-amber-300/55'
-                : activeFestival.id === 'republic_day' || activeFestival.id === 'independence_day'
-                ? 'from-orange-400/75 via-white/55 to-emerald-400/75'
-                : activeFestival.id === 'eid_ul_fitr' || activeFestival.id === 'eid_ul_adha'
-                ? 'from-emerald-400/70 via-amber-300/60 to-teal-400/55'
-                : activeFestival.id === 'valentine'
-                ? 'from-rose-400/75 via-amber-200/55 to-pink-400/65'
-                : activeFestival.id === 'holi'
-                ? 'from-fuchsia-400/65 via-amber-300/60 to-cyan-400/65'
-                : 'from-amber-300/80 via-amber-500/60 to-orange-400/55';
-            const kickerColor =
-              activeFestival.id === 'republic_day' || activeFestival.id === 'independence_day'
-                ? 'text-amber-200'
-                : activeFestival.id === 'eid_ul_fitr' || activeFestival.id === 'eid_ul_adha'
-                ? 'text-emerald-300'
-                : activeFestival.id === 'valentine'
-                ? 'text-rose-300'
-                : 'text-amber-300';
-            return (
-              <div className={`w-full px-3 sm:px-6 ${isInstalledApp ? 'pt-2.5' : 'pt-1.5'} max-w-[1440px] mx-auto`}>
-                <div className={`relative p-[1px] rounded-2xl bg-gradient-to-r ${borderGrad} shadow-[0_12px_36px_rgba(0,0,0,0.55)]`}>
-                  <div className="relative overflow-hidden flex items-center justify-between gap-3 px-3 sm:px-4 py-2 sm:py-2.5 rounded-[15px] bg-[#0d0f18]/90 backdrop-blur-xl">
-                    {/* Subtle radial corner aura */}
-                    <div
-                      className="pointer-events-none absolute -top-10 -left-10 w-36 h-36 rounded-full blur-2xl opacity-30"
-                      style={{ backgroundColor: activeFestival.accentHex }}
-                    />
-                    <div
-                      className="pointer-events-none absolute -bottom-10 -right-10 w-36 h-36 rounded-full blur-2xl opacity-20"
-                      style={{ backgroundColor: activeFestival.accentHex }}
-                    />
-                    {/* Slow diagonal glass shimmer sheen */}
-                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                      <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-festival-sheen" />
-                    </div>
-
-                    <div className="relative z-10 flex items-center gap-2.5 sm:gap-3 min-w-0">
-                      {/* Left frosted circular emblem badge with halo */}
-                      <div
-                        className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full shrink-0 flex items-center justify-center bg-white/[0.08] border border-white/15 shadow-inner"
-                        style={{ boxShadow: `0 0 18px ${activeFestival.accentHex}44` }}
-                      >
-                        <span className="text-base sm:text-lg leading-none select-none">{activeFestival.emoji}</span>
-                      </div>
-
-                      <div className="min-w-0 flex flex-col leading-tight">
-                        <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.18em] ${kickerColor} truncate`}>
-                          ✨ FESTIVE SPECIAL · ASIAFLIX PRIME
-                        </span>
-                        <span className="text-xs sm:text-sm font-extrabold tracking-tight text-white truncate mt-0.5">
-                          {activeFestival.greeting}
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
+          {/* Pre-Midnight Sleek 2027 Countdown Pill & Festival Celebration Card (Rendered inline on Web/Stream; passed below fixed header into AppHomeFeed on Installed Home) */}
+          {(() => {
+            const festivalBannerNode = (
+              <>
+                {!isNewYear2027Live && ny2027CountdownVisible && !selectedDrama && (
+                  <NewYear2027CountdownPill
+                    countdownText={formatCountdownHms(ny2027CountdownMs)}
+                    className={isInstalledApp ? 'pt-0.5' : 'pt-1.5'}
+                  />
+                )}
+                {activeFestival && !festivalGreetingDismissed && !selectedDrama && (
+                  activeFestival.id === 'new_year' ? (
+                    <NewYear2027CelebrationCard
+                      isOwnerPreview={ny2027PreviewActive}
+                      className={isInstalledApp ? 'pt-0.5' : 'pt-1.5'}
+                      onReplayFireworks={() => {
+                        setNy2027SplashKey((k) => k + 1);
+                        setNy2027SplashOpen(true);
+                      }}
+                      onDismiss={() => {
                         dismissFestivalGreeting(activeFestival.id);
                         setFestivalGreetingDismissed(true);
                       }}
-                      aria-label="Dismiss festival greeting"
-                      className="relative z-10 w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.07] hover:bg-white/[0.16] text-zinc-200 hover:text-white border border-white/10 cursor-pointer shrink-0 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
+                    />
+                  ) : (() => {
+                    const borderGrad =
+                      activeFestival.id === 'christmas'
+                        ? 'from-amber-300/70 via-rose-500/65 to-amber-200/50'
+                        : activeFestival.id === 'republic_day' || activeFestival.id === 'independence_day'
+                        ? 'from-orange-400/75 via-white/55 to-emerald-400/75'
+                        : activeFestival.id === 'eid_ul_fitr' || activeFestival.id === 'eid_ul_adha'
+                        ? 'from-emerald-400/70 via-amber-300/60 to-teal-400/55'
+                        : activeFestival.id === 'valentine'
+                        ? 'from-rose-400/75 via-amber-200/55 to-pink-400/65'
+                        : activeFestival.id === 'holi'
+                        ? 'from-fuchsia-400/65 via-amber-300/60 to-cyan-400/65'
+                        : 'from-amber-300/80 via-amber-500/60 to-orange-400/55';
+                    const kickerColor =
+                      activeFestival.id === 'republic_day' || activeFestival.id === 'independence_day'
+                        ? 'text-amber-200'
+                        : activeFestival.id === 'eid_ul_fitr' || activeFestival.id === 'eid_ul_adha'
+                        ? 'text-emerald-300'
+                        : activeFestival.id === 'valentine'
+                        ? 'text-rose-300'
+                        : 'text-amber-300';
+                    return (
+                      <div className={`w-full px-3 sm:px-6 ${isInstalledApp ? 'pt-0.5' : 'pt-1.5'} max-w-[1440px] mx-auto`}>
+                        <div className={`relative p-[1px] rounded-2xl bg-gradient-to-r ${borderGrad} shadow-[0_12px_36px_rgba(0,0,0,0.55)]`}>
+                          <div className="relative overflow-hidden flex items-center justify-between gap-3 px-3 sm:px-4 py-2 sm:py-2.5 rounded-[15px] bg-[#0d0f18]/90 backdrop-blur-xl">
+                            <div
+                              className="pointer-events-none absolute -top-10 -left-10 w-36 h-36 rounded-full blur-2xl opacity-30"
+                              style={{ backgroundColor: activeFestival.accentHex }}
+                            />
+                            <div
+                              className="pointer-events-none absolute -bottom-10 -right-10 w-36 h-36 rounded-full blur-2xl opacity-20"
+                              style={{ backgroundColor: activeFestival.accentHex }}
+                            />
+                            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                              <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-festival-sheen" />
+                            </div>
+                            <div className="relative z-10 flex items-center gap-2.5 sm:gap-3 min-w-0">
+                              <div
+                                className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full shrink-0 flex items-center justify-center bg-white/[0.08] border border-white/15 shadow-inner"
+                                style={{ boxShadow: `0 0 18px ${activeFestival.accentHex}44` }}
+                              >
+                                <span className="text-base sm:text-lg leading-none select-none">{activeFestival.emoji}</span>
+                              </div>
+                              <div className="min-w-0 flex flex-col leading-tight">
+                                <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.18em] ${kickerColor} truncate`}>
+                                  ✨ FESTIVE SPECIAL · ASIAFLIX PRIME
+                                </span>
+                                <span className="text-xs sm:text-sm font-extrabold tracking-tight text-white truncate mt-0.5">
+                                  {activeFestival.greeting}
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                dismissFestivalGreeting(activeFestival.id);
+                                setFestivalGreetingDismissed(true);
+                              }}
+                              aria-label="Dismiss festival greeting"
+                              className="relative z-10 w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.07] hover:bg-white/[0.16] text-zinc-200 hover:text-white border border-white/10 cursor-pointer shrink-0 transition-colors"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()
+                )}
+              </>
             );
+            return !isInstalledApp || activeAppTab === 'stream' ? festivalBannerNode : null;
           })()}
 
           {isInstalledApp ? (
@@ -8745,6 +8825,7 @@ function AppContent() {
                       setActiveAppTab('stream');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
+                    isNewYear2027Active={isNewYear2027Live && !(selectedDrama && !isMiniPlayer)}
                   />
 
                   <section className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-4 space-y-4">
@@ -9228,6 +9309,31 @@ function AppContent() {
                   setActiveAppTab('stream');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                isNewYear2027Active={isNewYear2027Live && !(selectedDrama && !isMiniPlayer)}
+                topBannerSlot={
+                  <>
+                    {!isNewYear2027Live && ny2027CountdownVisible && !selectedDrama && (
+                      <NewYear2027CountdownPill
+                        countdownText={formatCountdownHms(ny2027CountdownMs)}
+                        className="pt-0.5"
+                      />
+                    )}
+                    {activeFestival && !festivalGreetingDismissed && !selectedDrama && activeFestival.id === 'new_year' && (
+                      <NewYear2027CelebrationCard
+                        isOwnerPreview={ny2027PreviewActive}
+                        className="pt-0.5"
+                        onReplayFireworks={() => {
+                          setNy2027SplashKey((k) => k + 1);
+                          setNy2027SplashOpen(true);
+                        }}
+                        onDismiss={() => {
+                          dismissFestivalGreeting(activeFestival.id);
+                          setFestivalGreetingDismissed(true);
+                        }}
+                      />
+                    )}
+                  </>
+                }
               />
               )}
 

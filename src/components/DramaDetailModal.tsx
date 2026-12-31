@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
+import { buildStreamAuthHeaders } from '../utils/deviceIdentity';
 import { TrailerLightboxModal } from './TrailerLightboxModal';
 import {
   ResolvedTrailer,
@@ -1236,6 +1237,10 @@ function openMobileSafeAdUrl(url?: string | null): boolean {
       nativeBridge.openExternalBrowser(safe);
       return true;
     }
+    if (nativeBridge?.openExternalApp) {
+      nativeBridge.openExternalApp(safe);
+      return true;
+    }
   } catch {}
   try {
     const w = window.open(safe, '_blank', 'noopener,noreferrer');
@@ -1251,15 +1256,6 @@ function openMobileSafeAdUrl(url?: string | null): boolean {
     a.click();
     document.body.removeChild(a);
     return true;
-  } catch {}
-  try {
-    const nativeBridge = (window as unknown as {
-      AsiaFlixNative?: { openExternalApp?: (u: string) => void };
-    }).AsiaFlixNative;
-    if (nativeBridge?.openExternalApp) {
-      nativeBridge.openExternalApp(safe);
-      return true;
-    }
   } catch {}
   return false;
 }
@@ -5518,13 +5514,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         const activeToken = activeRotatedTokenRef.current || tokenFromSrc;
         const qs = new URLSearchParams({ action: 'refresh' });
         if (activeToken) qs.set('st', activeToken);
-        const did = getDeviceId();
+        const authHeaders = buildStreamAuthHeaders();
         fetch(`/api/okru-stream?${qs.toString()}`, {
           credentials: 'same-origin',
           cache: 'no-store',
-          headers: did ? { 'X-AFP-Device-Id': did } : undefined,
+          headers: Object.keys(authHeaders).length ? authHeaders : undefined,
         })
           .then(async (r) => {
+            if (r.status === 403) {
+              const errData = (await r.json().catch(() => null)) as { code?: string; error?: string } | null;
+              if (errData?.code === 'DEMO_EXPIRED') {
+                window.dispatchEvent(new CustomEvent('asiaflix-demo-expired', { detail: { message: errData.error } }));
+              }
+              return;
+            }
             if (!r.ok) return;
             const d = (await r.json().catch(() => null)) as { token?: string } | null;
             if (d?.token) {
@@ -5639,23 +5642,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
       let cancelledDirect = false;
       setResolvedExternalAudioSrc({ rawKey: trackCustomAudio, src: '', isHls, resolving: true });
-      const did = (() => {
-        try {
-          return (
-            localStorage.getItem('asiaflix_device_install_id_v1') ||
-            localStorage.getItem('afp_device_install_id') ||
-            ''
-          );
-        } catch {
-          return '';
-        }
-      })();
+      const authHeaders = buildStreamAuthHeaders();
       fetch(`/api/okru-stream?sign=1&url=${encodeURIComponent(normalized)}`, {
         cache: 'no-store',
         credentials: 'same-origin',
-        headers: did ? { 'X-AFP-Device-Id': did } : undefined,
+        headers: Object.keys(authHeaders).length ? authHeaders : undefined,
       })
         .then(async (r) => {
+          if (r.status === 403) {
+            const errData = (await r.json().catch(() => null)) as { code?: string; error?: string } | null;
+            if (errData?.code === 'DEMO_EXPIRED') {
+              window.dispatchEvent(new CustomEvent('asiaflix-demo-expired', { detail: { message: errData.error } }));
+            }
+          }
           if (!r.ok) throw new Error('sign_failed');
           const data = (await r.json()) as { ok?: boolean; proxiedUrl?: string };
           if (cancelledDirect) return;

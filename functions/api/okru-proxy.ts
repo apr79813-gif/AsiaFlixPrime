@@ -133,7 +133,10 @@ function checkAntiTheftRequest(request: Request, reqUrl: URL): string | null {
       return 'Invalid referer';
     }
   }
-  if (!hasSameOriginProof) {
+  const hasSignedToken = Boolean(
+    reqUrl.searchParams.get('st') || reqUrl.searchParams.get('t')
+  );
+  if (!hasSameOriginProof && !hasSignedToken) {
     return 'Same-origin verification required';
   }
   return null;
@@ -1893,7 +1896,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       !audioTrackParam &&
       /\.(ts|m4s|aac|vtt|key)(\?|$)/i.test(parsedTarget.pathname);
     const upstreamController = new AbortController();
-    const upstreamTimer = setTimeout(() => upstreamController.abort(), 15000);
+    const upstreamTimer = setTimeout(() => upstreamController.abort(), 22000);
     let upstream: Response;
     try {
       const fetchMethod = context.request.method === 'HEAD' ? 'HEAD' : 'GET';

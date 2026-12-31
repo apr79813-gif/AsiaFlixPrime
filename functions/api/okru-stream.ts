@@ -389,7 +389,8 @@ async function buildProxyUrl(
     },
     secret
   );
-  return `/api/okru-proxy?st=${encodeURIComponent(token)}`;
+  const fmtSuffix = /\.m3u8(\?|$)/i.test(targetUrl) ? '&fmt=hls' : '';
+  return `/api/okru-proxy?st=${encodeURIComponent(token)}${fmtSuffix}`;
 }
 
 const MOBILE_UA =

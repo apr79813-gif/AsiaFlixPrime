@@ -118,7 +118,24 @@ export const ZoneSurvivalGame: React.FC<ZoneSurvivalGameProps> = ({
     if (!ctx) return;
     let raf = 0;
 
+    const isMobilePerf =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || navigator.maxTouchPoints > 0 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+    const minFrameMs = isMobilePerf ? 30 : 0;
+    let lastTs = 0;
+
     const loop = () => {
+      const now = performance.now();
+      if (typeof document !== 'undefined' && document.hidden) {
+        lastTs = now;
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      if (minFrameMs > 0 && now - lastTs < minFrameMs) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      lastTs = now;
       const s = ref.current;
       ctx.fillStyle = '#070812';
       ctx.fillRect(0, 0, 340, 340);

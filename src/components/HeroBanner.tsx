@@ -337,7 +337,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectDrama(associatedDrama)}
-                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white font-black shadow-[0_4px_16px_rgba(229,9,20,0.45)] active:scale-[0.98] transition-colors cursor-pointer ${
                   isWebPortal ? 'px-3 py-1.5 md:px-6 md:py-3 text-xs md:text-sm' : 'px-4 py-2 sm:px-6 sm:py-3 text-xs sm:text-sm'
                 }`}
               >
@@ -348,7 +348,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectDrama(featuredDramas[0])}
-                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white font-black shadow-[0_4px_16px_rgba(229,9,20,0.45)] active:scale-[0.98] transition-colors cursor-pointer ${
                   isWebPortal ? 'px-3 py-1.5 md:px-6 md:py-3 text-xs md:text-sm' : 'px-4 py-2 sm:px-6 sm:py-3 text-xs sm:text-sm'
                 }`}
               >
@@ -360,7 +360,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 href={currentSlide.telegramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] hover:from-red-700 hover:to-pink-600 text-white font-extrabold shadow-[0_0_20px_rgba(229,9,20,0.5)] hover:scale-[1.02] active:scale-[0.98] transition-all ${
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white font-black shadow-[0_4px_16px_rgba(229,9,20,0.45)] active:scale-[0.98] transition-colors ${
                   isWebPortal ? 'px-3 py-1.5 md:px-6 md:py-3 text-xs md:text-sm' : 'px-4 py-2 sm:px-6 sm:py-3 text-xs sm:text-sm'
                 }`}
               >
@@ -374,7 +374,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 href={currentSlide.telegramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-white/[0.12] sm:bg-white/[0.08] hover:bg-white/[0.16] text-white font-bold border border-white/15 backdrop-blur-md transition-all hover:scale-[1.02] ${
+                className={`flex items-center gap-1.5 sm:gap-2 rounded-lg md:rounded-xl bg-[#12141c] hover:bg-[#1a1d28] text-white font-bold border border-white/15 transition-colors ${
                   isWebPortal ? 'px-3 py-1.5 md:px-5 md:py-3 text-xs md:text-sm' : 'px-3 py-2 sm:px-5 sm:py-3 text-xs sm:text-sm'
                 }`}
               >
@@ -387,10 +387,10 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             {associatedDrama && (
               <button
                 onClick={() => onToggleWatchlist(associatedDrama)}
-                className={`flex items-center gap-1.5 px-2.5 py-2 sm:px-4 sm:py-3 rounded-lg sm:rounded-xl border text-xs sm:text-sm font-bold backdrop-blur-md transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 sm:px-4 sm:py-3 rounded-lg sm:rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                   inWatchlist
-                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                    : 'bg-white/[0.08] hover:bg-white/[0.12] border-white/15 text-zinc-200 hover:text-white'
+                    ? 'bg-[#2a210b] border-amber-500/50 text-amber-300'
+                    : 'bg-[#12141c] hover:bg-[#1a1d28] border-white/15 text-white'
                 }`}
                 title={inWatchlist ? 'In your Watchlist' : 'Add to Watchlist'}
               >
@@ -410,7 +410,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
             <button
               onClick={handleCopyLink}
-              className="hidden sm:flex items-center gap-1.5 px-3.5 py-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-zinc-400 hover:text-zinc-200 text-xs font-semibold border border-white/[0.08] transition-all cursor-pointer"
+              className="hidden sm:flex items-center gap-1.5 px-3.5 py-3 rounded-xl bg-[#12141c] hover:bg-[#1a1d28] text-zinc-200 hover:text-white text-xs font-semibold border border-white/15 transition-colors cursor-pointer"
               title="Copy Portal Invite Link"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}

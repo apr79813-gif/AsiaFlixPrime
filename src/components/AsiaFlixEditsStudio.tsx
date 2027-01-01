@@ -63,10 +63,13 @@ import {
   resolveUniversalVideoSource,
 } from '../services/vipPlayerHelper';
 
+import { FullSeriesTrailerMaker } from './FullSeriesTrailerMaker';
+
 interface AsiaFlixEditsStudioProps {
   dramas: DramaItem[];
   preselectedDramaId?: string;
   customLogoUrl?: string;
+  initialMode?: 'editor' | 'trailer';
   onSaved?: () => void;
   onClose?: () => void;
 }
@@ -114,9 +117,17 @@ function estimateClipDuration(seedStr: string, fallback = '03:24'): string {
 export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
   dramas,
   preselectedDramaId,
+  customLogoUrl,
+  initialMode = 'editor',
   onSaved,
   onClose,
 }) => {
+  const [studioMode, setStudioMode] = useState<'editor' | 'trailer'>(initialMode);
+
+  useEffect(() => {
+    setStudioMode(initialMode);
+  }, [initialMode]);
+
   // 100% live channel catalog ONLY (zero hardcoded static strings like "Nine to Six")
   const mediaCatalog = useMemo<ChannelMediaItem[]>(() => {
     const items: ChannelMediaItem[] = [];
@@ -600,6 +611,17 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
 
   const primaryDelogoMask = draftProfile.watermarkRemovalMasks?.[0];
 
+  if (studioMode === 'trailer') {
+    return (
+      <FullSeriesTrailerMaker
+        dramas={dramas}
+        customLogoUrl={customLogoUrl}
+        onBackToEditor={() => setStudioMode('editor')}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
     <div
       ref={studioStageRef}
@@ -625,10 +647,25 @@ export const AsiaFlixEditsStudio: React.FC<AsiaFlixEditsStudioProps> = ({
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="text-sm sm:text-base font-black text-white">AsiaFlix</span>
             <span className="text-sm sm:text-base font-black text-[#a855f7]">Prime</span>
-            <span className="ml-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-purple-600/35 to-pink-600/35 border border-purple-400/50 text-purple-200 text-[10px] font-black inline-flex items-center gap-1">
-              <Crown className="w-3 h-3 text-amber-300" />
-              <span>Pro Editor</span>
-            </span>
+            <div className="ml-1 flex items-center bg-black/50 border border-white/15 rounded-lg p-0.5">
+              <button
+                type="button"
+                className="px-2 py-0.5 rounded-md bg-purple-600/45 border border-purple-400/50 text-purple-100 text-[10px] font-black inline-flex items-center gap-1 cursor-default"
+              >
+                <Crown className="w-3 h-3 text-amber-300" />
+                <span>Pro Editor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  monitorVideoRef.current?.pause();
+                  setStudioMode('trailer');
+                }}
+                className="px-2 py-0.5 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <span>🎬 Auto Trailer Maker</span>
+              </button>
+            </div>
           </div>
         </div>
 

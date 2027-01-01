@@ -912,8 +912,8 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
       const parent = canvas.parentElement;
       const cw = parent ? parent.clientWidth : window.innerWidth;
       const ch = parent ? parent.clientHeight : window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-      const maxW = isMobile ? 960 : 1280;
+      const dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+      const maxW = isMobile ? 800 : 1280;
       const targetW = Math.max(320, Math.round(cw * dpr));
       const targetH = Math.max(200, Math.round(ch * dpr));
       const capScale = targetW > maxW ? maxW / targetW : 1;
@@ -938,7 +938,18 @@ export const TurboHighwayGame: React.FC<TurboHighwayGameProps> = ({
     let lastTs = performance.now();
     let hudAccum = 0;
 
+    const minFrameMs = isMobile ? 28 : 0;
+
     const loop = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        lastTs = now;
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
+      if (minFrameMs > 0 && now - lastTs < minFrameMs) {
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       const s = simRef.current;

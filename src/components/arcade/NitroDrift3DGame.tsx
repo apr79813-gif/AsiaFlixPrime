@@ -144,13 +144,18 @@ export const NitroDrift3DGame: React.FC<NitroDrift3DGameProps> = ({ onFinish }) 
     let lastTime = performance.now();
     let hudTimer = 0;
 
+    const isMobilePerf =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || navigator.maxTouchPoints > 0 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+    const minFrameMs = isMobilePerf ? 30 : 0;
+
     const syncCanvasSize = () => {
       const host = containerRef.current || canvas.parentElement;
       const cw = host?.clientWidth || 960;
       const ch = host?.clientHeight || 540;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const targetW = Math.max(480, Math.min(1440, Math.round(cw * dpr)));
-      const targetH = Math.max(270, Math.min(860, Math.round(ch * dpr)));
+      const dpr = isMobilePerf ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+      const targetW = Math.max(480, Math.min(isMobilePerf ? 960 : 1440, Math.round(cw * dpr)));
+      const targetH = Math.max(270, Math.min(isMobilePerf ? 540 : 860, Math.round(ch * dpr)));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -167,6 +172,15 @@ export const NitroDrift3DGame: React.FC<NitroDrift3DGameProps> = ({ onFinish }) 
     const getCurve = (z: number) => Math.sin(z * 0.00075) * 0.85 + Math.cos(z * 0.00032) * 0.55;
 
     const loop = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        lastTime = now;
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      if (minFrameMs > 0 && now - lastTime < minFrameMs) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 

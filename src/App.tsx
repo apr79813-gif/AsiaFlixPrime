@@ -1700,10 +1700,11 @@ function AppContent() {
         (seenBuildHash && liveBuildHash !== seenBuildHash) ||
         (liveAppVersion && installedAppVersion && liveAppVersion !== installedAppVersion))
   );
-  const hasAppUpdate = hasSwWaitingUpdate || hasVersionUpdate || pendingUpdateAck;
+  const hasAppUpdate = isInstalledApp && (hasSwWaitingUpdate || hasVersionUpdate || pendingUpdateAck);
   const autoPromptedHashRef = useRef<string>('');
 
   useEffect(() => {
+    if (!isInstalledApp) return;
     const unsubscribe = subscribeServiceWorkerUpdate((waiting) => {
       setHasSwWaitingUpdate(waiting);
     });
@@ -1815,10 +1816,11 @@ function AppContent() {
       window.clearInterval(intervalId);
       unsubscribe();
     };
-  }, []);
+  }, [isInstalledApp]);
 
   // Push waiting update to Bell drawer + native notification and auto-open Update Available popup modal
   useEffect(() => {
+    if (!isInstalledApp) return;
     const isLiveWaiting =
       pendingUpdateAck ||
       Boolean(liveBuildHash && CURRENT_BUILD_HASH && liveBuildHash !== CURRENT_BUILD_HASH) ||
@@ -1879,9 +1881,10 @@ function AppContent() {
       setIsAppUpdateModalOpen(true);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [showAppSplash, hasAppUpdate, pendingUpdateAck, hasSwWaitingUpdate, liveBuildHash, liveAppVersion]);
+  }, [isInstalledApp, showAppSplash, hasAppUpdate, pendingUpdateAck, hasSwWaitingUpdate, liveBuildHash, liveAppVersion]);
 
   const handleOpenAppUpdateModal = () => {
+    if (!isInstalledApp) return;
     setAppUpdateProgress(0);
     setAppUpdateStepText('');
     setAppUpdateDone(false);
@@ -4415,11 +4418,59 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [notifications, enqueueDeviceAlerts]);
 
-  // Background live sync: automatically check Google Sheet every 4 minutes (240000ms); throttle AdConfig check to 15 min
+  // Background live sync: check Google Sheet & notifications every 60s + on tab focus/visibility + Realtime INSERT push
   useEffect(() => {
     let lastAdConfigPollMs = Date.now();
+    let lastNotifCheckMs = 0;
+
+    const refreshNotificationsQuick = () => {
+      const now = Date.now();
+      if (now - lastNotifCheckMs < 8_000) return;
+      lastNotifCheckMs = now;
+      void fetchNotificationsFromSupabase()
+        .then((cloudRows) => {
+          if (!cloudRows) return;
+          const keepCutoff = Date.now() - 14 * 24 * 3600 * 1000;
+          let storedSheetRel: ReleaseNotification[] = [];
+          try {
+            const rawRel = localStorage.getItem('asiaflix_sheet_release_notifs_v1');
+            if (rawRel) {
+              const parsed = JSON.parse(rawRel);
+              if (Array.isArray(parsed)) storedSheetRel = parsed;
+            }
+          } catch {}
+          setNotifications((prev) => {
+            const localKeep = prev.filter(
+              (n) =>
+                n &&
+                n.id &&
+                (n.id.startsWith('app-update') ||
+                  n.id.startsWith('sheet-issue-') ||
+                  n.id.startsWith('sheet-fixed-') ||
+                  n.id.startsWith('sheet-'))
+            );
+            const map = new Map<string, ReleaseNotification>();
+            [...localKeep, ...storedSheetRel, ...cloudRows].forEach((n) => {
+              if (!n || !n.id) return;
+              if (n.createdAtMs && n.createdAtMs < keepCutoff) return;
+              if (!map.has(n.id)) map.set(n.id, n);
+            });
+            const merged = applyReadStateToNotifs(
+              Array.from(map.values())
+                .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+                .slice(0, 30)
+            );
+            safeStorageSet('asiaflix_notifications', JSON.stringify(merged));
+            enqueueDeviceAlerts(merged);
+            return merged;
+          });
+        })
+        .catch(() => {});
+    };
+
     const pollInterval = setInterval(() => {
       void fetchGoogleSheetData(undefined, true);
+      refreshNotificationsQuick();
       if (Date.now() - lastAdConfigPollMs >= 15 * 60 * 1000) {
         lastAdConfigPollMs = Date.now();
         fetchAdConfigFromSupabase()
@@ -4432,9 +4483,81 @@ function AppContent() {
           })
           .catch(() => {});
       }
-    }, 240000);
-    return () => clearInterval(pollInterval);
-  }, []);
+    }, 60_000);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshNotificationsQuick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+
+    // Supabase Realtime INSERT subscription for 1-2s instant delivery of Admin broadcasts & episode alerts
+    let rtChannel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      rtChannel = supabase
+        .channel('asiaflix-live-notifs')
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'release_notifications' },
+          (payload) => {
+            const row = payload.new as {
+              id?: string;
+              heading?: string;
+              message?: string;
+              created_at?: string;
+              is_published?: boolean;
+            } | null;
+            if (!row || !row.id || row.is_published === false) return;
+            if (!row.heading || row.heading.startsWith('__')) return;
+            const createdMs = row.created_at ? Date.parse(row.created_at) : Date.now();
+            const headingLower = row.heading.toLowerCase();
+            const msgLower = (row.message || '').toLowerCase();
+            const inferredType: ReleaseNotification['type'] =
+              headingLower.includes('issue fixed') || headingLower.includes('✅')
+                ? 'fix'
+                : headingLower.includes('issue reported') || headingLower.includes('⚠️')
+                ? 'issue'
+                : headingLower.includes('new added') || headingLower.includes('new series') || headingLower.includes('new movie')
+                ? 'new_drama'
+                : headingLower.includes('ep ') || headingLower.includes('episode') || msgLower.includes('episode')
+                ? 'new_episode'
+                : 'announcement';
+            const liveNotif: ReleaseNotification = {
+              id: row.id,
+              title: row.heading,
+              message: row.message || '',
+              timestamp: 'Just now',
+              createdAtMs: Number.isFinite(createdMs) ? createdMs : Date.now(),
+              isRead: false,
+              type: inferredType,
+            };
+            setNotifications((prev) => {
+              if (prev.some((n) => n.id === liveNotif.id)) return prev;
+              const next = applyReadStateToNotifs([liveNotif, ...prev].slice(0, 30));
+              safeStorageSet('asiaflix_notifications', JSON.stringify(next));
+              return next;
+            });
+            enqueueDeviceAlerts([liveNotif]);
+          }
+        )
+        .subscribe();
+    } catch {
+      // Realtime optional fallback; 60s poll + focus check handles delivery
+    }
+
+    return () => {
+      clearInterval(pollInterval);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      if (rtChannel) {
+        try {
+          void supabase.removeChannel(rtChannel);
+        } catch {}
+      }
+    };
+  }, [enqueueDeviceAlerts]);
 
   // --- GOOGLE SHEET SYNC STATE ---
   const [sheetSyncState, setSheetSyncState] = useState<{
@@ -4541,13 +4664,43 @@ function AppContent() {
     }
 
     if (notifRes.status === 'fulfilled' && notifRes.value) {
-      const mergedNotifs = applyReadStateToNotifs(notifRes.value);
-      setNotifications(mergedNotifs);
+      const keepCutoff = Date.now() - 14 * 24 * 3600 * 1000;
+      let storedSheetRel: ReleaseNotification[] = [];
       try {
-        localStorage.setItem('asiaflix_notifications', JSON.stringify(mergedNotifs));
-      } catch {
-        // Ignore storage quota overflow
-      }
+        const rawRel = localStorage.getItem('asiaflix_sheet_release_notifs_v1');
+        if (rawRel) {
+          const parsed = JSON.parse(rawRel);
+          if (Array.isArray(parsed)) storedSheetRel = parsed;
+        }
+      } catch {}
+      setNotifications((prev) => {
+        const localKeep = prev.filter(
+          (n) =>
+            n &&
+            n.id &&
+            (n.id.startsWith('app-update') ||
+              n.id.startsWith('sheet-issue-') ||
+              n.id.startsWith('sheet-fixed-') ||
+              n.id.startsWith('sheet-'))
+        );
+        const dedup = new Map<string, ReleaseNotification>();
+        [...localKeep, ...storedSheetRel, ...(notifRes.value || [])].forEach((n) => {
+          if (!n || !n.id) return;
+          if (n.createdAtMs && n.createdAtMs < keepCutoff) return;
+          if (!dedup.has(n.id)) dedup.set(n.id, n);
+        });
+        const mergedNotifs = applyReadStateToNotifs(
+          Array.from(dedup.values())
+            .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+            .slice(0, 30)
+        );
+        try {
+          localStorage.setItem('asiaflix_notifications', JSON.stringify(mergedNotifs));
+        } catch {
+          // Ignore storage quota overflow
+        }
+        return mergedNotifs;
+      });
     }
 
     const sheetSucceeded = sheetRes.status === 'fulfilled' && Boolean(sheetRes.value?.success);
@@ -6145,40 +6298,28 @@ function AppContent() {
         const resolvedMovieTeraBox = parsedMovieTeraBox;
         const resolvedMovieFileNext = parsedMovieFileNext;
 
-        // Available audios strictly from T1/T2/T3 http links OR playable paired streams with Column N custom audio OR PixelDrain/TeraBox/FileNext/Downloads under Hindi Dubbed
+        // Strict Official Hindi Dubbed check: NEVER mark as Hindi Dubbed solely from neutral download/PixelDrain/TeraBox/FileNext links
         const hasHindiPlayable =
           hasHindiHttp ||
+          hindiAudioMap.size > 0 ||
           hindiEpisodes.some((ep) =>
-            Boolean(
-              ep.streamLink ||
-                ep.pixelDrainUrl ||
-                ep.teraBoxUrl ||
-                ep.fileNextUrl ||
-                ep.downloadLinks?.q480 ||
-                ep.downloadLinks?.q720 ||
-                ep.downloadLinks?.q1080
-            )
+            Boolean(ep.streamLink || ep.hindiCustomAudioLink)
           ) ||
-          Boolean(
-            resolvedMovieHindiStream ||
-              resolvedMoviePixelDrain ||
-              resolvedMovieTeraBox ||
-              resolvedMovieFileNext ||
-              resolvedMovieDownloadLinks ||
-              resolvedCompleteZipDownloads
-          );
+          Boolean(resolvedMovieHindiStream);
         const hasFanDubPlayable =
           hasFanDubHttp ||
+          fanDubAudioMap.size > 0 ||
           fanEpisodes.some((ep) =>
-            Boolean(ep.hindiFanDubStreamLink || ep.pixelDrainUrl || ep.teraBoxUrl || ep.fileNextUrl)
+            Boolean(ep.hindiFanDubStreamLink || ep.fanDubCustomAudioLink)
           ) ||
           Boolean(resolvedMovieFanDubStream);
         const hasOrigPlayable =
           hasOrigHttp ||
+          origAudioMap.size > 0 ||
           origEpisodes.some((ep) =>
-            Boolean(ep.engSubStreamLink || ep.pixelDrainUrl || ep.teraBoxUrl || ep.fileNextUrl)
+            Boolean(ep.engSubStreamLink || ep.origCustomAudioLink || ep.pixelDrainUrl || ep.teraBoxUrl || ep.fileNextUrl)
           ) ||
-          Boolean(resolvedMovieOrigStream);
+          Boolean(resolvedMovieOrigStream || resolvedMoviePixelDrain || resolvedMovieTeraBox || resolvedMovieFileNext);
 
         const availableAudios: AudioType[] = [];
         if (hasHindiPlayable) availableAudios.push('Hindi Dubbed');
@@ -6193,7 +6334,7 @@ function AppContent() {
         });
 
         const defaultAudio: AudioType =
-          availableAudios[0] || (filteredComingSoonAudios[0] ? filteredComingSoonAudios[0] : 'Hindi Dubbed');
+          availableAudios[0] || (filteredComingSoonAudios[0] ? filteredComingSoonAudios[0] : 'Original / Eng Sub');
 
         const applyEpisodeThumbnailsAndSubtitles = (eps: EpisodeItem[]) => {
           const hasDramaSubs = Object.keys(dramaSubtitles).length > 0;
@@ -8144,10 +8285,14 @@ function AppContent() {
       if (selectedAudio !== 'all') {
         if (selectedAudio === 'Hindi Dubbed') {
           const hasHindi = Boolean(
-            d.telegramHindi ||
-            d.availableAudios.some((a) => a.toLowerCase().includes('hindi')) ||
-            d.defaultAudio.toLowerCase().includes('hindi') ||
-            d.comingSoonAudios?.includes('Hindi Dubbed')
+            (d.telegramHindi && /https?:\/\//i.test(d.telegramHindi)) ||
+              (d.episodes || []).some(
+                (ep) =>
+                  ep.audio === 'Hindi Dubbed' &&
+                  Boolean(ep.streamLink || ep.hindiCustomAudioLink)
+              ) ||
+              d.movieStreamLink ||
+              (d.availableAudios || []).some((a) => a === 'Hindi Dubbed')
           );
           if (!hasHindi) return false;
         } else if (selectedAudio === 'Fan Dubbed' || selectedAudio === 'Hindi Fan Dubbed') {
@@ -8350,10 +8495,22 @@ function AppContent() {
   }, [dramas]);
   const ongoingDramas = useMemo(() => dramas.filter((d) => d.status.includes('Ongoing') || d.status.includes('Now Streaming')), [dramas]);
   
-  // STRICT: Only include titles that actually have active streaming links in their respective column (T1, T2, T3)
-  const hindiDubbedList = useMemo(() => dramas.filter((d) => 
-    Boolean(d.telegramHindi && d.telegramHindi.toLowerCase().includes('http'))
-  ), [dramas]);
+  // STRICT: Only include titles with verified Official Hindi Dubbed video stream or explicit HD Hindi audio
+  const hindiDubbedList = useMemo(
+    () =>
+      dramas.filter((d) =>
+        Boolean(
+          (d.telegramHindi && /https?:\/\//i.test(d.telegramHindi)) ||
+            d.movieStreamLink ||
+            (d.episodes || []).some(
+              (ep) =>
+                ep.audio === 'Hindi Dubbed' &&
+                Boolean(ep.streamLink || ep.hindiCustomAudioLink)
+            )
+        )
+      ),
+    [dramas]
+  );
   const fanDubbedList = useMemo(() => dramas.filter((d) => 
     Boolean(d.telegramFanDub && d.telegramFanDub.toLowerCase().includes('http'))
   ), [dramas]);
@@ -8710,12 +8867,43 @@ function AppContent() {
           />
         )}
 
-      {/* Welcome 2027 Home Festive Atmosphere (balloons + gold confetti behind modals; paused/hidden during playback) */}
-      {!isInstallPage && isNewYear2027Live && (
-        <NewYear2027HomeAtmosphere
-          paused={Boolean(
-            (selectedDrama && !isMiniPlayer) ||
+      {/* Welcome 2027 Home Festive Atmosphere (completely unmounted behind games/video/modals for zero GPU lag) */}
+      {!isInstallPage &&
+        isNewYear2027Live &&
+        !isArcadeOpen &&
+        !(selectedDrama && !isMiniPlayer) && (
+          <NewYear2027HomeAtmosphere
+            paused={Boolean(
               isClipsOpen ||
+                isMusicOpen ||
+                isAiChatOpen ||
+                isAdminOpen ||
+                isAppDrawerOpen ||
+                isInstantSearchOpen ||
+                isLanguageModalOpen ||
+                isProfileModalOpen ||
+                isFirstTimeProfileGateOpen ||
+                isWatchlistOpen ||
+                isNotificationsOpen ||
+                isRequestOpen ||
+                isSupportOpen ||
+                isAsiaFlixUseOpen ||
+                isAppDownloadModalOpen ||
+                isAppUpdateModalOpen ||
+                isAdminModeSwitcherOpen ||
+                isBirthdayModalOpen ||
+                rouletteState.isOpen
+            )}
+          />
+        )}
+
+      {/* Crisp Falling Particle Ambience Canvas (Completely unmounted behind games/video playback) */}
+      {!isInstallPage && !isArcadeOpen && !(selectedDrama && !isMiniPlayer) && (
+        <SakuraCanvas
+          enabled={Boolean(activeFestival) || particleMode !== 'off'}
+          mode={activeFestival ? activeFestival.particleMode : particleMode}
+          paused={Boolean(
+            isClipsOpen ||
               isMusicOpen ||
               isAiChatOpen ||
               isAdminOpen ||
@@ -8728,7 +8916,6 @@ function AppContent() {
               isNotificationsOpen ||
               isRequestOpen ||
               isSupportOpen ||
-              isArcadeOpen ||
               isAsiaFlixUseOpen ||
               isAppDownloadModalOpen ||
               isAppUpdateModalOpen ||
@@ -8736,37 +8923,6 @@ function AppContent() {
               isBirthdayModalOpen ||
               rouletteState.isOpen
           )}
-        />
-      )}
-
-      {/* Crisp Falling Particle Ambience Canvas (Paused automatically during modals/players for zero lag) */}
-      {!isInstallPage && (
-        <SakuraCanvas
-          enabled={Boolean(activeFestival) || particleMode !== 'off'}
-          mode={activeFestival ? activeFestival.particleMode : particleMode}
-          paused={Boolean(
-          (selectedDrama && !isMiniPlayer) ||
-            isClipsOpen ||
-            isMusicOpen ||
-            isAiChatOpen ||
-            isAdminOpen ||
-            isAppDrawerOpen ||
-            isInstantSearchOpen ||
-            isLanguageModalOpen ||
-            isProfileModalOpen ||
-            isFirstTimeProfileGateOpen ||
-            isWatchlistOpen ||
-            isNotificationsOpen ||
-            isRequestOpen ||
-            isSupportOpen ||
-            isArcadeOpen ||
-            isAsiaFlixUseOpen ||
-            isAppDownloadModalOpen ||
-            isAppUpdateModalOpen ||
-            isAdminModeSwitcherOpen ||
-            isBirthdayModalOpen ||
-            rouletteState.isOpen
-        )}
         />
       )}
 
@@ -8933,7 +9089,7 @@ function AppContent() {
           )}
 
           {!isInstalledApp && (
-            <div className="pt-[96px] md:pt-[116px] w-full overflow-x-hidden">
+            <div className="pt-[84px] md:pt-[104px] w-full overflow-x-hidden">
               {/* Top Notice Running Marquee (Website Mode Only) */}
               <MarqueeNotice noticeText={marqueeText} isLiveSynced={true} />
 
@@ -9623,7 +9779,7 @@ function AppContent() {
 
               {/* App-Exclusive: "Resume Watching" Floating Mini-Bar */}
               {latestResumeItem && !isResumeBarDismissed && (
-                <div className="fixed bottom-20 sm:bottom-24 left-3 right-4 sm:left-auto sm:right-4 sm:w-[340px] z-40 rounded-2xl bg-white/[0.06] backdrop-blur-2xl border border-[#ff1e56]/45 shadow-[0_12px_35px_rgba(0,0,0,0.65)] p-2.5 flex items-center gap-2.5">
+                <div className="fixed bottom-20 sm:bottom-24 left-3 right-4 sm:left-auto sm:right-4 sm:w-[340px] z-40 rounded-2xl bg-[#12141c] border border-[#ff1e56]/50 shadow-[0_12px_35px_rgba(0,0,0,0.8)] p-2.5 flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -9742,34 +9898,34 @@ function AppContent() {
             </>
           ) : (
             <div className="asiaflix-web-portal w-full overflow-x-hidden pb-24 md:pb-8">
-      {/* VIP Perks Bar - Horizontal Strip Below Navbar & Above Hero Banner */}
-      <section className="bg-black border-b border-white/[0.08] py-2.5 md:py-3 px-3 sm:px-6 lg:px-8 relative z-30">
+      {/* VIP Perks Bar - Compact Single-Row Horizontal Strip */}
+      <section className="bg-black border-b border-white/[0.08] py-1.5 px-2.5 sm:px-6 lg:px-8 relative z-30">
         <div className="max-w-[1600px] mx-auto">
-          <div className="grid grid-cols-2 md:flex md:items-center md:justify-center gap-2 md:gap-3.5">
+          <div className="flex items-center md:justify-center gap-1.5 md:gap-3 overflow-x-auto no-scrollbar">
             {/* Perk 1: 100% Free Access */}
-            <div className="flex items-center justify-center gap-1.5 md:gap-2.5 px-2.5 py-1.5 md:px-5 md:py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/15 backdrop-blur-md shadow-md transition-all min-w-0">
-              <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)] shrink-0" />
-              <span className="text-[11px] md:text-[14px] font-black text-white tracking-wide whitespace-nowrap truncate">100% Free Access</span>
+            <div className="flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full bg-[#12141c] border border-white/15 shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+              <span className="text-[10.5px] md:text-xs font-extrabold text-white whitespace-nowrap">100% Free Access</span>
             </div>
 
             {/* Perk 2: Fast Cloud Stream */}
-            <div className="flex items-center justify-center gap-1.5 md:gap-2.5 px-2.5 py-1.5 md:px-5 md:py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/15 backdrop-blur-md shadow-md transition-all min-w-0">
-              <span className="text-xs md:text-sm shrink-0">⚡</span>
-              <span className="text-[11px] md:text-[14px] font-black text-white tracking-wide whitespace-nowrap truncate">Fast Cloud Stream</span>
+            <div className="flex items-center justify-center gap-1 px-2.5 py-1 rounded-full bg-[#12141c] border border-white/15 shrink-0">
+              <span className="text-[10px] shrink-0">⚡</span>
+              <span className="text-[10.5px] md:text-xs font-extrabold text-white whitespace-nowrap">Fast Cloud Stream</span>
             </div>
 
             {/* Perk 3: Zero Ads / Direct Cloud Links */}
-            <div className="flex items-center justify-center gap-1.5 md:gap-2.5 px-2.5 py-1.5 md:px-5 md:py-2 rounded-full bg-gradient-to-r from-red-500/15 to-pink-500/15 hover:from-red-500/25 hover:to-pink-500/25 border border-red-500/30 backdrop-blur-md shadow-md transition-all min-w-0">
-              <span className="text-xs md:text-sm shrink-0">{adConfig.enabled ? '⚡' : '🛡️'}</span>
-              <span className="text-[11px] md:text-[14px] font-black text-red-200 tracking-wide whitespace-nowrap truncate">
+            <div className="flex items-center justify-center gap-1 px-2.5 py-1 rounded-full bg-[#1a0e12] border border-red-500/35 shrink-0">
+              <span className="text-[10px] shrink-0">{adConfig.enabled ? '⚡' : '🛡️'}</span>
+              <span className="text-[10.5px] md:text-xs font-extrabold text-red-200 whitespace-nowrap">
                 {adConfig.enabled ? 'Direct Cloud Links' : 'Zero Ads / No Token'}
               </span>
             </div>
 
             {/* Perk 4: Weekend Drops */}
-            <div className="flex items-center justify-center gap-1.5 md:gap-2.5 px-2.5 py-1.5 md:px-5 md:py-2 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 backdrop-blur-md shadow-md transition-all min-w-0">
-              <span className="text-xs md:text-sm shrink-0">🌸</span>
-              <span className="text-[11px] md:text-[14px] font-black text-amber-300 tracking-wide whitespace-nowrap truncate">Weekend Drops 7 PM</span>
+            <div className="flex items-center justify-center gap-1 px-2.5 py-1 rounded-full bg-[#1a150b] border border-amber-500/35 shrink-0">
+              <span className="text-[10px] shrink-0">🌸</span>
+              <span className="text-[10.5px] md:text-xs font-extrabold text-amber-300 whitespace-nowrap">Weekend Drops 7 PM</span>
             </div>
           </div>
         </div>
@@ -10307,6 +10463,7 @@ function AppContent() {
         onClose={() => setIsSupportOpen(false)}
         tickets={tickets}
         telegramBotSettings={telegramBotSettings}
+        isOwnerAdmin={Boolean(isAdminAuthenticated && adminRole === 'owner' && !demoSession)}
       />
 
       {/* 6. Arcade Hub Modal */}
@@ -11304,7 +11461,7 @@ function AppContent() {
       )}
 
       {/* 19. MANDATORY "NEW UPDATE AVAILABLE!" POPUP CARD (NETWORK-ADAPTIVE MB + % UPDATER) */}
-      {isAppUpdateModalOpen && typeof document !== 'undefined' && createPortal(
+      {isInstalledApp && isAppUpdateModalOpen && typeof document !== 'undefined' && createPortal(
         (() => {
           let canSkipNow = false;
           let hoursLeft = 24;
@@ -11579,7 +11736,7 @@ function AppContent() {
         document.body
       )}
       {/* 19E. POST-UPDATE CONFIRMATION TOAST */}
-      {appUpdatedToast && typeof document !== 'undefined' && createPortal(
+      {isInstalledApp && appUpdatedToast && typeof document !== 'undefined' && createPortal(
         <div
           role="status"
           className="fixed top-5 left-1/2 -translate-x-1/2 z-[100035] max-w-sm w-[calc(100%-2rem)] px-4 py-3 rounded-2xl bg-[#0e1a14]/95 border border-emerald-400/50 text-xs font-extrabold text-emerald-100 shadow-[0_12px_36px_rgba(16,185,129,0.28)] flex items-center justify-center gap-2 backdrop-blur-xl animate-fade-in"

@@ -4728,29 +4728,32 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   {Object.values(activeTransfers).map((tr) => (
                     <div
                       key={tr.key}
-                      className="p-3 rounded-2xl bg-[#10111a]/95 border border-[#ff7a00]/40 space-y-2"
+                      className="p-3.5 rounded-2xl bg-[#12141c] border border-amber-500/45 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-xs font-black text-white truncate">
                             {tr.dramaTitle} • Ep {tr.epNum}
                           </p>
-                          <p className="text-[11px] text-[#ff7a00] font-bold tabular-nums">
+                          <p className="text-[11px] text-amber-300 font-bold tabular-nums">
                             {(tr.loadedBytes / (1024 * 1024)).toFixed(1)} MB
                             {tr.totalBytes > 0 ? ` / ${(tr.totalBytes / (1024 * 1024)).toFixed(1)} MB` : ''} · {tr.pct}% · {(tr.speedBps / (1024 * 1024)).toFixed(1)} MB/s
+                            {tr.speedBps > 0 && tr.totalBytes > tr.loadedBytes
+                              ? ` · ~${Math.max(1, Math.ceil((tr.totalBytes - tr.loadedBytes) / tr.speedBps))}s`
+                              : ''}
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => cancelOfflineTransfer(tr.key)}
-                          className="px-2.5 py-1.5 rounded-xl bg-[#1a070d] border border-[#e50914]/40 text-[#ff4d6d] text-[11px] font-black cursor-pointer shrink-0"
+                          className="px-2.5 py-1.5 rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white text-[11px] font-black cursor-pointer shrink-0 transition-colors"
                         >
                           Cancel
                         </button>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#ff7a00] transition-all duration-150"
+                          className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#f59e0b] transition-all duration-150"
                           style={{ width: `${tr.pct}%` }}
                         />
                       </div>
@@ -4759,7 +4762,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               )}
               {offlineItems.length === 0 && Object.values(activeTransfers).length === 0 ? (
-                <div className="py-12 text-center rounded-2xl bg-[#10111a]/95 border border-white/12 space-y-2">
+                <div className="py-12 text-center rounded-2xl bg-[#12141c] border border-white/15 space-y-2">
                   <Download className="w-8 h-8 text-[#ff1e56] mx-auto" />
                   <p className="text-sm font-black text-white">No Offline Downloads Yet</p>
                   <p className="text-xs text-zinc-400 max-w-xs mx-auto">
@@ -4774,26 +4777,31 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     return (
                       <div
                         key={item.key}
-                        className="flex items-center gap-3 p-3 rounded-2xl bg-[#10111a]/95 border border-white/12"
+                        className="flex items-center gap-3 p-3 rounded-2xl bg-[#12141c] border border-white/15 hover:border-[#e50914]/55 transition-colors"
                       >
                         <img
                           src={item.poster || drama?.poster || ''}
                           alt={item.dramaTitle}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
-                          className="w-12 h-16 rounded-xl object-cover shrink-0 border border-white/10"
+                          className="w-14 h-20 rounded-xl object-cover shrink-0 border border-white/15 bg-zinc-900"
                         />
-                        <div className="min-w-0 flex-1 space-y-1">
+                        <div className="min-w-0 flex-1 space-y-1.5">
                           <h4 className="text-sm font-black text-white truncate">{item.dramaTitle}</h4>
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                            <span className="px-1.5 py-0.5 rounded bg-[#ff1e56]/20 text-pink-200 border border-[#ff1e56]/30">
+                            <span className="px-2 py-0.5 rounded-md bg-[#e50914] text-white text-[10px] font-black">
                               {isItemMovie ? 'Full Movie' : `EP ${item.epNum}`}
                             </span>
-                            <span className="text-zinc-300">{item.track}</span>
-                            <span className="text-zinc-500">•</span>
-                            <span className="text-[#ff7a00]">{formatBytesReadable(item.sizeBytes)}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#1d202c] border border-white/10 text-zinc-200 text-[10px]">
+                              {item.track}
+                            </span>
+                            <span className="text-amber-300 tabular-nums text-[10.5px]">
+                              {formatBytesReadable(item.sizeBytes)}
+                            </span>
                           </div>
                           {item.track.toLowerCase().includes('fan') && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[9.5px] font-extrabold">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0d241b] border border-emerald-500/40 text-emerald-300 text-[9.5px] font-extrabold">
                               🔒 Saved with Hindi Fan-Dub Audio · In-App Only
                             </span>
                           )}
@@ -4802,7 +4810,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           <button
                             type="button"
                             onClick={() => void handlePlayOfflineVaultItem(item)}
-                            className="px-3 py-2 rounded-xl bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white text-xs font-black flex items-center gap-1 cursor-pointer"
+                            className="px-3.5 py-2 rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
                           >
                             <Play className="w-3.5 h-3.5 fill-white" />
                             <span>Play Offline</span>
@@ -4810,7 +4818,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleDeleteOffline(item.key)}
-                            className="p-2 rounded-xl bg-[#1a070d] border border-[#e50914]/40 text-[#ff4d6d] cursor-pointer"
+                            className="p-2 rounded-xl bg-[#1a1d28] hover:bg-[#e50914] border border-white/15 text-zinc-200 hover:text-white cursor-pointer transition-colors"
                             aria-label="Delete Offline Episode"
                           >
                             <Trash2 className="w-4 h-4" />

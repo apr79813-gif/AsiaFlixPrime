@@ -580,7 +580,11 @@ export interface AdConfig {
   videoAdClickUrl?: string;
   videoAdSkipAfterSec?: number;
   defaultPartnerIframeScalePct?: number;
+  defaultPartnerIframeScaleMobilePct?: number;
+  defaultPartnerIframeScaleDesktopPct?: number;
   perSeriesIframeScaleMap?: Record<string, number>;
+  perSeriesIframeScaleMobileMap?: Record<string, number>;
+  perSeriesIframeScaleDesktopMap?: Record<string, number>;
   audioWatermarkEnabled?: boolean;
   audioWatermarkVolume?: number;
   defaultDubbedByName?: string;
@@ -631,7 +635,11 @@ export const DEFAULT_AD_CONFIG: AdConfig = {
   videoAdClickUrl: '',
   videoAdSkipAfterSec: 5,
   defaultPartnerIframeScalePct: 1000,
+  defaultPartnerIframeScaleMobilePct: 1000,
+  defaultPartnerIframeScaleDesktopPct: 1000,
   perSeriesIframeScaleMap: {},
+  perSeriesIframeScaleMobileMap: {},
+  perSeriesIframeScaleDesktopMap: {},
   audioWatermarkEnabled: true,
   audioWatermarkVolume: 0.22,
   defaultDubbedByName: 'AsiaFlix Prime',
@@ -739,22 +747,36 @@ function normalizeAdConfig(raw: any): AdConfig {
       ? Math.max(1, Math.min(30, Math.round(rawSkipSec)))
       : 5;
 
-  const rawDefaultScale = Number(raw.defaultPartnerIframeScalePct);
-  const safeDefaultScalePct =
-    Number.isFinite(rawDefaultScale) && rawDefaultScale >= 100
-      ? Math.max(100, Math.min(1500, Math.round(rawDefaultScale)))
-      : 1000;
-
-  const cleanPerSeriesScaleMap: Record<string, number> = {};
-  if (raw.perSeriesIframeScaleMap && typeof raw.perSeriesIframeScaleMap === 'object' && !Array.isArray(raw.perSeriesIframeScaleMap)) {
-    for (const [k, v] of Object.entries(raw.perSeriesIframeScaleMap)) {
-      const key = typeof k === 'string' ? k.trim() : '';
-      const num = Number(v);
-      if (key && Number.isFinite(num) && num >= 100) {
-        cleanPerSeriesScaleMap[key] = Math.max(100, Math.min(1500, Math.round(num)));
+  const clampScalePct = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 100 ? Math.max(100, Math.min(1500, Math.round(n))) : fallback;
+  };
+  const sanitizeScaleMap = (obj: unknown): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      for (const [k, v] of Object.entries(obj)) {
+        const key = typeof k === 'string' ? k.trim() : '';
+        const num = Number(v);
+        if (key && Number.isFinite(num) && num >= 100) {
+          out[key] = Math.max(100, Math.min(1500, Math.round(num)));
+        }
       }
     }
-  }
+    return out;
+  };
+
+  const safeDefaultScalePct = clampScalePct(raw.defaultPartnerIframeScalePct, 1000);
+  const safeDefaultScaleMobilePct = clampScalePct(
+    raw.defaultPartnerIframeScaleMobilePct,
+    safeDefaultScalePct
+  );
+  const safeDefaultScaleDesktopPct = clampScalePct(
+    raw.defaultPartnerIframeScaleDesktopPct,
+    safeDefaultScalePct
+  );
+  const cleanPerSeriesScaleMap = sanitizeScaleMap(raw.perSeriesIframeScaleMap);
+  const cleanPerSeriesScaleMobileMap = sanitizeScaleMap(raw.perSeriesIframeScaleMobileMap);
+  const cleanPerSeriesScaleDesktopMap = sanitizeScaleMap(raw.perSeriesIframeScaleDesktopMap);
 
   const rawWatermarkVol = Number(raw.audioWatermarkVolume);
   const safeWatermarkVolume =
@@ -828,7 +850,11 @@ function normalizeAdConfig(raw: any): AdConfig {
     videoAdClickUrl: cleanVideoAdClickUrl,
     videoAdSkipAfterSec: safeSkipAfterSec,
     defaultPartnerIframeScalePct: safeDefaultScalePct,
+    defaultPartnerIframeScaleMobilePct: safeDefaultScaleMobilePct,
+    defaultPartnerIframeScaleDesktopPct: safeDefaultScaleDesktopPct,
     perSeriesIframeScaleMap: cleanPerSeriesScaleMap,
+    perSeriesIframeScaleMobileMap: cleanPerSeriesScaleMobileMap,
+    perSeriesIframeScaleDesktopMap: cleanPerSeriesScaleDesktopMap,
     audioWatermarkEnabled:
       raw.audioWatermarkEnabled !== undefined ? Boolean(raw.audioWatermarkEnabled) : true,
     audioWatermarkVolume: safeWatermarkVolume,
@@ -954,51 +980,9 @@ export async function saveAdConfigToSupabase(config: AdConfig): Promise<{ succes
   }
 }
 
-// Purge old spam notifications and historical completed catalog blasts from Supabase
+// Preserve all legitimate series/episode release notifications (no automatic deletions)
 export async function cleanupOldSpamNotificationsFromSupabase(): Promise<boolean> {
-  try {
-    const { data: rows, error: fetchErr } = await supabase
-      .from('release_notifications')
-      .select('id, heading, message')
-      .eq('is_published', true);
-
-    if (fetchErr || !rows || rows.length === 0) return true;
-
-    const spamIds: string[] = [];
-    const oldYearsPattern = /\((?:201[0-9]|202[0-4])\)/; // (2010)-(2024)
-
-    rows.forEach((r) => {
-      if (r.heading?.startsWith('__')) return; // keep system snapshots and accounts
-      const msg = r.message || '';
-      const heading = r.heading || '';
-
-      const isOldSpamTemplate = 
-        msg.includes('Audio Added —') ||
-        msg.includes('New Episodes Added (') ||
-        msg.includes('New Series/Movie Added (') ||
-        msg.includes('Ep Added (') ||
-        msg.includes('Episodes Added (');
-
-      // Purge notifications on old catalog titles (2016-2024) unless they explicitly indicate Coming Soon
-      const isOldCatalogSpam = oldYearsPattern.test(heading) && !msg.toLowerCase().includes('coming soon');
-
-      if (isOldSpamTemplate || isOldCatalogSpam) {
-        spamIds.push(r.id);
-      }
-    });
-
-    if (spamIds.length > 0) {
-      await supabase
-        .from('release_notifications')
-        .delete()
-        .in('id', spamIds);
-    }
-
-    return true;
-  } catch (err) {
-    console.warn('Error cleaning old spam notifications from Supabase:', err);
-    return false;
-  }
+  return true;
 }
 
 // Delete a single notification from Supabase

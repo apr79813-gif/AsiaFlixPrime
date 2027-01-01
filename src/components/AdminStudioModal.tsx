@@ -484,6 +484,7 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
     | 'security'
     | 'voice_studio'
   >(initialTab || 'menu');
+  const [editsInitialMode, setEditsInitialMode] = useState<'editor' | 'trailer'>('editor');
 
   const appInstallEnabled = useAppInstallEnabled();
   const appLockState = useAppLockState();
@@ -922,6 +923,8 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
   const [scaleSeriesSearch, setScaleSeriesSearch] = useState<string>('');
   const [scaleSelectedDramaId, setScaleSelectedDramaId] = useState<string>('');
   const [scaleOverrideInputPct, setScaleOverrideInputPct] = useState<number>(1000);
+  const [scaleOverrideMobilePct, setScaleOverrideMobilePct] = useState<number>(1000);
+  const [scaleOverrideDesktopPct, setScaleOverrideDesktopPct] = useState<number>(1000);
   const [dubberSeriesSearch, setDubberSeriesSearch] = useState<string>('');
   const [dubberSelectedDramaId, setDubberSelectedDramaId] = useState<string>('');
   const [dubberOverrideInputName, setDubberOverrideInputName] = useState<string>('');
@@ -3832,11 +3835,23 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                     },
                     {
                       id: 'edits' as const,
+                      key: 'edits',
                       icon: '🎬',
                       title: 'AsiaFlix Edits (CapCut / Canva Pro Video Editor)',
                       desc: 'Timeline trim, speed curve, LUT color grade, AI delogo masks & watermark placement',
                       badge: 'PRO STUDIO',
                       badgeColor: 'bg-[#ff1e56]/20 text-pink-200 border-[#ff1e56]/40',
+                      mode: 'editor' as const,
+                    },
+                    {
+                      id: 'edits' as const,
+                      key: 'trailer_maker',
+                      icon: '🎞️',
+                      title: 'Full-Series Auto Trailer Maker',
+                      desc: 'Drop 1 or full season episodes — 100% local 3-act cinema trailer with SFX & title slams',
+                      badge: 'AUTO TRAILER',
+                      badgeColor: 'bg-[#e50914]/25 text-red-200 border-[#e50914]/50',
+                      mode: 'trailer' as const,
                     },
                     {
                       id: 'banners' as const,
@@ -3905,9 +3920,14 @@ export const AdminStudioModal: React.FC<AdminStudioModalProps> = ({
                   ] as const
                 ).filter((row) => canAccessTab(row.id) || (row.id === 'banners' && !isOwnerRole && (coPerms.canManageBanners || coPerms.canManageCatalog))).map((row) => (
                   <button
-                    key={row.id}
+                    key={'key' in row ? row.key : row.id}
                     type="button"
-                    onClick={() => setActiveTab(row.id)}
+                    onClick={() => {
+                      if ('mode' in row && row.mode) {
+                        setEditsInitialMode(row.mode);
+                      }
+                      setActiveTab(row.id);
+                    }}
                     className="w-full p-3.5 rounded-2xl bg-white/[0.06] max-md:bg-[#111422] backdrop-blur-xl hover:bg-white/[0.11] border border-white/10 hover:border-[#ff1e56]/50 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -10230,76 +10250,176 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                       </button>
                     </div>
 
-                    {/* Global Default Scale */}
-                    <div className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-white">
-                          Global Default External Frame Scale (%)
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min={100}
-                            max={1500}
-                            value={adDraft.defaultPartnerIframeScalePct ?? 1000}
-                            onChange={(e) => {
-                              const nextVal = Math.max(
-                                100,
-                                Math.min(1500, parseInt(e.target.value, 10) || 100)
-                              );
-                              setAdDraft((prev) => ({ ...prev, defaultPartnerIframeScalePct: nextVal }));
-                            }}
-                            className="w-24 px-2.5 py-1.5 rounded-lg bg-black/70 border border-white/15 text-sky-300 font-mono text-xs text-center outline-none focus:border-sky-400"
-                          />
-                          <span className="text-xs font-bold text-zinc-400">%</span>
+                    {/* Global Default Scales: Separate Phone & Desktop */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {/* 📱 Phone / Mobile Scale */}
+                      <div className="p-3 rounded-xl bg-black/60 border border-sky-400/25 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-white">
+                            📱 Phone / Mobile Scale (%)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={100}
+                              max={1500}
+                              value={
+                                adDraft.defaultPartnerIframeScaleMobilePct ??
+                                adDraft.defaultPartnerIframeScalePct ??
+                                1000
+                              }
+                              onChange={(e) => {
+                                const nextVal = Math.max(
+                                  100,
+                                  Math.min(1500, parseInt(e.target.value, 10) || 100)
+                                );
+                                setAdDraft((prev) => ({
+                                  ...prev,
+                                  defaultPartnerIframeScaleMobilePct: nextVal,
+                                }));
+                              }}
+                              className="w-20 px-2 py-1 rounded-lg bg-black border border-white/15 text-sky-300 font-mono text-xs text-center outline-none focus:border-sky-400"
+                            />
+                            <span className="text-xs font-bold text-zinc-400">%</span>
+                          </div>
+                        </div>
+
+                        <input
+                          type="range"
+                          min={100}
+                          max={1500}
+                          step={10}
+                          value={
+                            adDraft.defaultPartnerIframeScaleMobilePct ??
+                            adDraft.defaultPartnerIframeScalePct ??
+                            1000
+                          }
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({
+                              ...prev,
+                              defaultPartnerIframeScaleMobilePct: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full accent-sky-400 cursor-pointer"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[100, 200, 500, 1000].map((preset) => {
+                            const cur =
+                              adDraft.defaultPartnerIframeScaleMobilePct ??
+                              adDraft.defaultPartnerIframeScalePct ??
+                              1000;
+                            return (
+                              <button
+                                key={`mob-${preset}`}
+                                type="button"
+                                onClick={() =>
+                                  setAdDraft((prev) => ({
+                                    ...prev,
+                                    defaultPartnerIframeScaleMobilePct: preset,
+                                  }))
+                                }
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
+                                  cur === preset
+                                    ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                                    : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {preset}%
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
-                      <input
-                        type="range"
-                        min={100}
-                        max={1500}
-                        step={10}
-                        value={adDraft.defaultPartnerIframeScalePct ?? 1000}
-                        onChange={(e) =>
-                          setAdDraft((prev) => ({
-                            ...prev,
-                            defaultPartnerIframeScalePct: Number(e.target.value),
-                          }))
-                        }
-                        className="w-full accent-sky-400 cursor-pointer"
-                      />
+                      {/* 💻 Desktop / PC Scale */}
+                      <div className="p-3 rounded-xl bg-black/60 border border-amber-400/25 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-white">
+                            💻 Desktop / PC Scale (%)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={100}
+                              max={1500}
+                              value={
+                                adDraft.defaultPartnerIframeScaleDesktopPct ??
+                                adDraft.defaultPartnerIframeScalePct ??
+                                1000
+                              }
+                              onChange={(e) => {
+                                const nextVal = Math.max(
+                                  100,
+                                  Math.min(1500, parseInt(e.target.value, 10) || 100)
+                                );
+                                setAdDraft((prev) => ({
+                                  ...prev,
+                                  defaultPartnerIframeScaleDesktopPct: nextVal,
+                                }));
+                              }}
+                              className="w-20 px-2 py-1 rounded-lg bg-black border border-white/15 text-amber-300 font-mono text-xs text-center outline-none focus:border-amber-400"
+                            />
+                            <span className="text-xs font-bold text-zinc-400">%</span>
+                          </div>
+                        </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                          Presets:
-                        </span>
-                        {[100, 200, 500, 1000].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() =>
-                              setAdDraft((prev) => ({ ...prev, defaultPartnerIframeScalePct: preset }))
-                            }
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                              (adDraft.defaultPartnerIframeScalePct ?? 1000) === preset
-                                ? 'bg-sky-500/25 border-sky-400 text-sky-200'
-                                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
-                            }`}
-                          >
-                            {preset}%
-                          </button>
-                        ))}
+                        <input
+                          type="range"
+                          min={100}
+                          max={1500}
+                          step={10}
+                          value={
+                            adDraft.defaultPartnerIframeScaleDesktopPct ??
+                            adDraft.defaultPartnerIframeScalePct ??
+                            1000
+                          }
+                          onChange={(e) =>
+                            setAdDraft((prev) => ({
+                              ...prev,
+                              defaultPartnerIframeScaleDesktopPct: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[100, 200, 500, 1000].map((preset) => {
+                            const cur =
+                              adDraft.defaultPartnerIframeScaleDesktopPct ??
+                              adDraft.defaultPartnerIframeScalePct ??
+                              1000;
+                            return (
+                              <button
+                                key={`desk-${preset}`}
+                                type="button"
+                                onClick={() =>
+                                  setAdDraft((prev) => ({
+                                    ...prev,
+                                    defaultPartnerIframeScaleDesktopPct: preset,
+                                  }))
+                                }
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
+                                  cur === preset
+                                    ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                                    : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {preset}%
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
 
-                    {/* Per-Series Override Selector */}
-                    <div className="p-3 rounded-xl bg-black/45 border border-white/10 space-y-3">
+                    {/* Per-Series Override Selector (Phone % + Desktop %) */}
+                    <div className="p-3 rounded-xl bg-black/55 border border-white/10 space-y-3">
                       <div className="text-xs font-bold text-white">
-                        Per-Series / Movie Scale Override
+                        Per-Series / Movie Scale Override (Phone &amp; Desktop)
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_110px_auto] gap-2 items-center">
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_92px_92px_auto] gap-2 items-center">
                         <div className="relative">
                           <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                           <input
@@ -10307,7 +10427,7 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                             value={scaleSeriesSearch}
                             onChange={(e) => setScaleSeriesSearch(e.target.value)}
                             placeholder="Filter series/movies..."
-                            className="w-full pl-8 pr-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-white outline-none focus:border-sky-400"
+                            className="w-full pl-8 pr-2.5 py-2 rounded-lg bg-black border border-white/10 text-xs text-white outline-none focus:border-sky-400"
                           />
                         </div>
 
@@ -10316,12 +10436,26 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                           onChange={(e) => {
                             const id = e.target.value;
                             setScaleSelectedDramaId(id);
-                            const existing = adDraft.perSeriesIframeScaleMap?.[id];
-                            setScaleOverrideInputPct(
-                              existing ?? adDraft.defaultPartnerIframeScalePct ?? 1000
-                            );
+                            const existingLegacy = adDraft.perSeriesIframeScaleMap?.[id];
+                            const existingMob = adDraft.perSeriesIframeScaleMobileMap?.[id];
+                            const existingDesk = adDraft.perSeriesIframeScaleDesktopMap?.[id];
+                            const mobVal =
+                              existingMob ??
+                              existingLegacy ??
+                              adDraft.defaultPartnerIframeScaleMobilePct ??
+                              adDraft.defaultPartnerIframeScalePct ??
+                              1000;
+                            const deskVal =
+                              existingDesk ??
+                              existingLegacy ??
+                              adDraft.defaultPartnerIframeScaleDesktopPct ??
+                              adDraft.defaultPartnerIframeScalePct ??
+                              1000;
+                            setScaleOverrideInputPct(existingLegacy ?? mobVal);
+                            setScaleOverrideMobilePct(mobVal);
+                            setScaleOverrideDesktopPct(deskVal);
                           }}
-                          className="w-full px-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-white outline-none focus:border-sky-400"
+                          className="w-full px-2.5 py-2 rounded-lg bg-black border border-white/10 text-xs text-white outline-none focus:border-sky-400"
                         >
                           <option value="">-- Select Series / Movie --</option>
                           {dramas
@@ -10342,13 +10476,30 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                           type="number"
                           min={100}
                           max={1500}
-                          value={scaleOverrideInputPct}
+                          value={scaleOverrideMobilePct}
                           onChange={(e) =>
-                            setScaleOverrideInputPct(
+                            setScaleOverrideMobilePct(
                               Math.max(100, Math.min(1500, parseInt(e.target.value, 10) || 100))
                             )
                           }
-                          className="w-full px-2.5 py-2 rounded-lg bg-black/70 border border-white/10 text-xs text-sky-300 font-mono text-center outline-none focus:border-sky-400"
+                          title="Phone / Mobile Scale %"
+                          placeholder="Phone %"
+                          className="w-full px-2 py-2 rounded-lg bg-black border border-sky-400/30 text-xs text-sky-300 font-mono text-center outline-none focus:border-sky-400"
+                        />
+
+                        <input
+                          type="number"
+                          min={100}
+                          max={1500}
+                          value={scaleOverrideDesktopPct}
+                          onChange={(e) =>
+                            setScaleOverrideDesktopPct(
+                              Math.max(100, Math.min(1500, parseInt(e.target.value, 10) || 100))
+                            )
+                          }
+                          title="Desktop / PC Scale %"
+                          placeholder="PC %"
+                          className="w-full px-2 py-2 rounded-lg bg-black border border-amber-400/30 text-xs text-amber-300 font-mono text-center outline-none focus:border-amber-400"
                         />
 
                         <button
@@ -10356,47 +10507,81 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                           disabled={!scaleSelectedDramaId}
                           onClick={() => {
                             if (!scaleSelectedDramaId) return;
-                            const clamped = Math.max(100, Math.min(1500, Math.round(scaleOverrideInputPct)));
+                            const clampedMob = Math.max(100, Math.min(1500, Math.round(scaleOverrideMobilePct || scaleOverrideInputPct)));
+                            const clampedDesk = Math.max(100, Math.min(1500, Math.round(scaleOverrideDesktopPct || scaleOverrideInputPct)));
                             setAdDraft((prev) => ({
                               ...prev,
-                              perSeriesIframeScaleMap: {
-                                ...(prev.perSeriesIframeScaleMap || {}),
-                                [scaleSelectedDramaId]: clamped,
+                              perSeriesIframeScaleMobileMap: {
+                                ...(prev.perSeriesIframeScaleMobileMap || {}),
+                                [scaleSelectedDramaId]: clampedMob,
+                              },
+                              perSeriesIframeScaleDesktopMap: {
+                                ...(prev.perSeriesIframeScaleDesktopMap || {}),
+                                [scaleSelectedDramaId]: clampedDesk,
                               },
                             }));
                           }}
-                          className="px-3 py-2 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                          className="px-3 py-2 rounded-lg bg-[#e50914] hover:bg-[#ff1e56] disabled:opacity-40 text-white text-xs font-black cursor-pointer"
                         >
                           Apply
                         </button>
                       </div>
 
-                      {adDraft.perSeriesIframeScaleMap &&
-                        Object.keys(adDraft.perSeriesIframeScaleMap).length > 0 && (
+                      {(() => {
+                        const overrideIds = Array.from(
+                          new Set([
+                            ...Object.keys(adDraft.perSeriesIframeScaleMap || {}),
+                            ...Object.keys(adDraft.perSeriesIframeScaleMobileMap || {}),
+                            ...Object.keys(adDraft.perSeriesIframeScaleDesktopMap || {}),
+                          ])
+                        );
+                        if (overrideIds.length === 0) return null;
+                        return (
                           <div className="space-y-1.5 pt-2 border-t border-white/10">
                             <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                              Active Per-Series Overrides
+                              Active Per-Series Overrides ({overrideIds.length})
                             </div>
                             <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
-                              {Object.entries(adDraft.perSeriesIframeScaleMap).map(([dramaId, pct]) => {
+                              {overrideIds.map((dramaId) => {
                                 const matchDrama = dramas.find((d) => d.id === dramaId);
+                                const legacy = adDraft.perSeriesIframeScaleMap?.[dramaId];
+                                const mob = adDraft.perSeriesIframeScaleMobileMap?.[dramaId] ?? legacy;
+                                const desk = adDraft.perSeriesIframeScaleDesktopMap?.[dramaId] ?? legacy;
                                 return (
                                   <div
                                     key={dramaId}
-                                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2 text-xs"
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#12141c] border border-white/10 flex items-center justify-between gap-2 text-xs"
                                   >
                                     <span className="text-white font-semibold truncate">
                                       {matchDrama?.title || dramaId}
                                     </span>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <span className="font-mono text-sky-300 font-bold">{pct}%</span>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      {mob !== undefined && (
+                                        <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 font-mono text-[10px] text-sky-300 font-bold">
+                                          📱 {mob}%
+                                        </span>
+                                      )}
+                                      {desk !== undefined && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 font-mono text-[10px] text-amber-300 font-bold">
+                                          💻 {desk}%
+                                        </span>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => {
                                           setAdDraft((prev) => {
-                                            const nextMap = { ...(prev.perSeriesIframeScaleMap || {}) };
-                                            delete nextMap[dramaId];
-                                            return { ...prev, perSeriesIframeScaleMap: nextMap };
+                                            const nextLegacy = { ...(prev.perSeriesIframeScaleMap || {}) };
+                                            const nextMob = { ...(prev.perSeriesIframeScaleMobileMap || {}) };
+                                            const nextDesk = { ...(prev.perSeriesIframeScaleDesktopMap || {}) };
+                                            delete nextLegacy[dramaId];
+                                            delete nextMob[dramaId];
+                                            delete nextDesk[dramaId];
+                                            return {
+                                              ...prev,
+                                              perSeriesIframeScaleMap: nextLegacy,
+                                              perSeriesIframeScaleMobileMap: nextMob,
+                                              perSeriesIframeScaleDesktopMap: nextDesk,
+                                            };
                                           });
                                         }}
                                         className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
@@ -10410,7 +10595,8 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
                               })}
                             </div>
                           </div>
-                        )}
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -11352,7 +11538,11 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
               <AsiaFlixEditsStudio
                 dramas={localDramas}
                 customLogoUrl={customLogoUrl}
-                onClose={() => setActiveTab('menu')}
+                initialMode={editsInitialMode}
+                onClose={() => {
+                  setEditsInitialMode('editor');
+                  setActiveTab('menu');
+                }}
                 onSaved={() => {
                   setSuccessMessage('✅ AsiaFlix Video Edit Profile saved & applied across all players!');
                   window.setTimeout(() => setSuccessMessage(null), 3500);

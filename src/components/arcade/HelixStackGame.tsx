@@ -87,8 +87,21 @@ export const HelixStackGame: React.FC<HelixStackGameProps> = ({ onFinish }) => {
 
     let raf = 0;
     let last = performance.now();
+    const isMobilePerf =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || navigator.maxTouchPoints > 0 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+    const minFrameMs = isMobilePerf ? 28 : 0;
 
     const loop = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        last = now;
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      if (minFrameMs > 0 && now - last < minFrameMs) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const s = stateRef.current;

@@ -619,7 +619,7 @@ interface NewYear2027CelebrationCardProps {
   className?: string;
 }
 
-/** Rich glassmorphic Midnight Purple & Gold 2027 Celebration Card replacing the old brown banner */
+/** Sleek compact pure-black + gold/crimson 2027 Celebration strip */
 export const NewYear2027CelebrationCard: React.FC<NewYear2027CelebrationCardProps> = ({
   onReplayFireworks,
   onDismiss,
@@ -628,75 +628,46 @@ export const NewYear2027CelebrationCard: React.FC<NewYear2027CelebrationCardProp
 }) => (
   <div
     data-testid="ny2027-celebration-card"
-    className={`w-full px-3 sm:px-6 max-w-[1440px] mx-auto ${className}`}
+    className={`w-full px-2.5 sm:px-6 max-w-[1440px] mx-auto ${className}`}
   >
-    <div className="ny27-border-sweep relative p-[1.5px] rounded-2xl shadow-[0_14px_40px_rgba(88,28,135,0.45),0_0_24px_rgba(251,191,36,0.2)]">
-      <div
-        className="relative overflow-hidden flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-3.5 sm:px-5 py-3 sm:py-3.5 rounded-[14.5px] backdrop-blur-xl"
-        style={{
-          background:
-            'linear-gradient(125deg, rgba(16, 12, 42, 0.95) 0%, rgba(46, 16, 101, 0.92) 52%, rgba(15, 23, 58, 0.95) 100%)',
-        }}
-      >
-        {/* Subtle cosmic radial highlights */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-12 -left-10 w-44 h-44 rounded-full blur-2xl opacity-40"
-          style={{ background: 'radial-gradient(circle, #fbbf24 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-12 -right-10 w-48 h-48 rounded-full blur-2xl opacity-40"
-          style={{ background: 'radial-gradient(circle, #a855f7 0%, transparent 70%)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden"
+    <div className="relative flex items-center justify-between gap-2 bg-[#08090d] border border-amber-400/25 rounded-xl py-1.5 px-3">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="text-sm leading-none shrink-0 select-none" aria-hidden="true">
+          ✨
+        </span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[11px] sm:text-xs font-black tracking-wide text-amber-300 whitespace-nowrap shrink-0">
+            2027
+          </span>
+          {isOwnerPreview && (
+            <span className="text-[8px] font-black text-amber-200 border border-amber-400/40 bg-[#e50914]/25 px-1 py-0.5 rounded shrink-0">
+              PREVIEW
+            </span>
+          )}
+          <span className="text-[11px] sm:text-xs font-semibold text-zinc-200 truncate">
+            Happy New Year 2027 — Fresh 1080p Premieres
+          </span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={onReplayFireworks}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#e50914] hover:bg-[#ff1e56] text-white text-[10px] sm:text-[11px] font-black whitespace-nowrap cursor-pointer transition-colors"
         >
-          <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-amber-200/18 to-transparent animate-festival-sheen" />
-        </div>
-
-        <div className="relative z-10 flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center bg-gradient-to-br from-amber-400/25 via-purple-600/35 to-indigo-700/35 border border-amber-300/45 shadow-[0_0_20px_rgba(251,191,36,0.35)]">
-            <span className="text-lg leading-none select-none" aria-hidden="true">
-              🎉
-            </span>
-          </div>
-          <div className="min-w-0 flex flex-col leading-tight">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[10px] sm:text-xs font-black tracking-[0.16em] text-amber-300 truncate">
-                HAPPY NEW YEAR 2027 &bull; ASIAFLIX PRIME
-              </span>
-              {isOwnerPreview && (
-                <span className="text-[9px] font-black text-purple-200 border border-purple-400/50 bg-purple-500/25 px-1.5 py-0.5 rounded shrink-0">
-                  PREVIEW
-                </span>
-              )}
-            </div>
-            <span className="text-xs sm:text-sm font-bold text-white/95 truncate mt-0.5">
-              Welcome to 2027 — celebrate with fresh 1080p premieres &amp; exclusive drops
-            </span>
-          </div>
-        </div>
-
-        <div className="relative z-10 flex items-center gap-2 shrink-0 ml-auto">
-          <button
-            type="button"
-            onClick={onReplayFireworks}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-500/25 to-purple-500/30 hover:from-amber-400/40 hover:to-purple-500/45 border border-amber-300/55 text-amber-100 hover:text-white text-[11px] sm:text-xs font-extrabold whitespace-nowrap cursor-pointer transition-all shadow-[0_0_14px_rgba(251,191,36,0.22)]"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Replay Fireworks 🎆</span>
-          </button>
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Close 2027 celebration banner"
-            className="w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.18] text-zinc-200 hover:text-white border border-white/15 cursor-pointer shrink-0 transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
+          <RotateCcw className="w-2.5 h-2.5" />
+          <span className="hidden sm:inline">Replay</span>
+          <span>🎆</span>
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Close 2027 celebration banner"
+          className="w-6 h-6 rounded-full flex items-center justify-center bg-[#151722] hover:bg-[#222534] text-zinc-300 hover:text-white border border-white/15 cursor-pointer shrink-0 transition-colors"
+        >
+          <X className="w-3 h-3" />
+        </button>
       </div>
     </div>
   </div>
@@ -714,16 +685,16 @@ export const NewYear2027CountdownPill: React.FC<NewYear2027CountdownPillProps> =
 }) => (
   <div
     data-testid="ny2027-countdown-pill"
-    className={`w-full px-3 sm:px-6 max-w-[1440px] mx-auto flex justify-center sm:justify-start ${className}`}
+    className={`w-full px-2.5 sm:px-6 max-w-[1440px] mx-auto flex justify-center sm:justify-start ${className}`}
   >
-    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#130e2a]/90 via-[#1f1344]/90 to-[#111834]/90 border border-amber-300/35 shadow-[0_6px_22px_rgba(15,10,40,0.55),0_0_14px_rgba(168,85,247,0.22)]">
-      <span className="text-xs font-extrabold text-amber-200 whitespace-nowrap">
+    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#08090d] border border-amber-400/25">
+      <span className="text-[11px] font-extrabold text-amber-300 whitespace-nowrap">
         ✨ 2027 Countdown
       </span>
       <span aria-hidden="true" className="text-amber-300/60">
         &bull;
       </span>
-      <span className="font-mono tabular-nums text-xs font-black text-white tracking-wider">
+      <span className="font-mono tabular-nums text-[11px] font-black text-white tracking-wider">
         {countdownText}
       </span>
     </div>

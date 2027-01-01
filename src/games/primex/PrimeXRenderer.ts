@@ -142,15 +142,41 @@ export function detectSoftwareGl(gl?: WebGLRenderingContext | WebGL2RenderingCon
   }
 }
 
+const isMobileViewport = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window.innerWidth < 900 || navigator.maxTouchPoints > 0 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+
+let lastMobileFrameScheduledAt = 0;
+
 export function scheduleNextFrame(
   isSoftwareGl: boolean,
   rafRef: { current: number },
   tick: () => void
 ): void {
-  if (isSoftwareGl) {
-    rafRef.current = window.requestAnimationFrame(() => {
+  if (typeof document !== 'undefined' && document.hidden) {
+    const resume = () => {
+      if (!document.hidden) {
+        document.removeEventListener('visibilitychange', resume);
+        scheduleNextFrame(isSoftwareGl, rafRef, tick);
+      }
+    };
+    document.addEventListener('visibilitychange', resume);
+    return;
+  }
+  const mobile = isMobileViewport();
+  if (isSoftwareGl || mobile) {
+    const minIntervalMs = isSoftwareGl ? 33 : 28; // ~30-35 FPS cap on mobile/software GL to prevent overheating
+    const elapsed = performance.now() - lastMobileFrameScheduledAt;
+    const wait = Math.max(0, minIntervalMs - elapsed);
+    const run = () => {
+      lastMobileFrameScheduledAt = performance.now();
       rafRef.current = window.requestAnimationFrame(tick);
-    });
+    };
+    if (wait > 4) {
+      window.setTimeout(run, wait);
+    } else {
+      rafRef.current = window.requestAnimationFrame(run);
+    }
   } else {
     rafRef.current = window.requestAnimationFrame(tick);
   }
@@ -167,21 +193,19 @@ export function createPrimeXWebGL(
   maxAnisotropy: number;
   dispose: () => void;
 } {
-  const isMobile =
-    typeof window !== 'undefined' &&
-    (window.innerWidth < 900 || navigator.maxTouchPoints > 0);
+  const isMobile = isMobileViewport();
   const renderer = new THREE.WebGLRenderer({
     antialias: !isMobile && preset !== 'Low',
-    powerPreference: 'high-performance',
+    powerPreference: isMobile ? 'low-power' : 'high-performance',
     alpha: false,
   });
   const isSoftwareGl = detectSoftwareGl(renderer.getContext());
   const dprCap = isSoftwareGl || isMobile
     ? 1.0
     : preset === 'Ultra' || preset === 'High'
-    ? 1.25
+    ? 1.5
     : 1.0;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+  renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
   renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

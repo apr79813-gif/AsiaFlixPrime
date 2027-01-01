@@ -1164,7 +1164,21 @@ export const CyberBladeDuelGame: React.FC<CyberBladeDuelGameProps> = ({
       }
     };
 
+    const isMobilePerf =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || navigator.maxTouchPoints > 0 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+    const minFrameMs = isMobilePerf ? 28 : 0;
+
     const loop = (ts: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        lastTs = ts;
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      if (minFrameMs > 0 && ts - lastTs < minFrameMs) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
       const s = simRef.current;

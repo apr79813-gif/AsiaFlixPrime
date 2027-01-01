@@ -727,8 +727,8 @@ export const DramaCard: React.FC<DramaCardProps> = React.memo(({
             onClick={() => onSelect(drama)}
             className={
               isWebPortal
-                ? 'flex-1 min-w-0 bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-center transition-all flex items-center justify-center cursor-pointer py-1.5 px-2 rounded-lg text-[11px] font-bold whitespace-nowrap'
-                : `w-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/10 text-center transition-all flex items-center justify-center cursor-pointer ${
+                ? 'flex-1 min-w-0 bg-[#12141c] hover:bg-[#1a1d28] text-white border border-white/15 text-center transition-colors flex items-center justify-center cursor-pointer py-1.5 px-2 rounded-lg text-[11px] font-bold whitespace-nowrap'
+                : `w-full bg-[#12141c] hover:bg-[#1a1d28] text-white border border-white/15 text-center transition-colors flex items-center justify-center cursor-pointer ${
                     effectiveIsPhone ? 'py-4 px-3 rounded-xl text-[17px] font-black' : 'py-1.5 px-2 rounded-lg text-xs font-bold'
                   }`
             }

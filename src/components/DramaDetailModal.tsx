@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import { buildStreamAuthHeaders } from '../utils/deviceIdentity';
 import { TrailerLightboxModal } from './TrailerLightboxModal';
+import { CaptureQuotaPanel } from './CaptureQuotaPanel';
 import {
   ResolvedTrailer,
   NativeOkRuTrailerStream,
@@ -1355,6 +1356,7 @@ function getEpisodeSeasonNum(ep: EpisodeItem): number {
 }
 
 function getStreamLinkForTrack(ep: EpisodeItem, track: AudioType, dramaObj?: DramaItem): string | undefined {
+  // Step 1: Return this track's own direct real video stream if present
   const direct =
     track === 'Hindi Dubbed'
       ? ep.streamLink
@@ -1373,19 +1375,35 @@ function getStreamLinkForTrack(ep: EpisodeItem, track: AudioType, dramaObj?: Dra
     (dramaObj.seasons?.length || 0) > 1 ||
     new Set((dramaObj.episodes || []).map((candidate) => getEpisodeSeasonNum(candidate))).size > 1;
 
-  // 1. Always look for the ONE real shared video URL across all track rows for this episode/season
   const matchingEpisodes = (dramaObj.episodes || []).filter(
     (candidate) =>
       extractNumericEp(candidate.episodeNumber) === epNum &&
       (!dramaHasMultiSeasons || getEpisodeSeasonNum(candidate) === epSeason)
   );
+
+  // Step 2: Check whether THIS specific track has its own custom audio link
+  const customField =
+    track === 'Hindi Dubbed'
+      ? 'hindiCustomAudioLink'
+      : track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed'
+      ? 'fanDubCustomAudioLink'
+      : 'origCustomAudioLink';
+  const ownCustomAudio =
+    ep[customField] ||
+    matchingEpisodes.find((candidate) => Boolean(candidate[customField]))?.[customField];
+  const hasOwnCustomAudio = Boolean(ownCustomAudio && /^(?:https?|afp_vault):\/\//i.test(ownCustomAudio.trim()));
+
+  // Never borrow another track's video for a track that has neither its own video stream nor its own custom audio link
+  if (!hasOwnCustomAudio) return undefined;
+
+  // Step 3: Track has its own custom audio link -> borrow shared real video URL from matching (epNum, season) rows
   for (const candidate of matchingEpisodes) {
     const candidates = [candidate.streamLink, candidate.engSubStreamLink, candidate.hindiFanDubStreamLink];
     const validVideo = candidates.find((url) => isRealVideoStreamUrl(url));
     if (validVideo) return validVideo;
   }
 
-  // 2. For movies (or Ep 1 movie fallback), check movie-level shared video URLs
+  // For movies (or Ep 1 movie fallback), borrow movie-level shared video URLs
   if (isMovieContent(dramaObj) || epNum === 1) {
     const movieCandidates = [
       dramaObj.movieStreamLink,
@@ -1396,19 +1414,8 @@ function getStreamLinkForTrack(ep: EpisodeItem, track: AudioType, dramaObj?: Dra
     if (validMovieVideo) return validMovieVideo;
   }
 
-  // 3. Only if NO real video stream exists anywhere, check custom audio fallback only for non-audio-file links
-  const customField =
-    track === 'Hindi Dubbed'
-      ? 'hindiCustomAudioLink'
-      : track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed'
-      ? 'fanDubCustomAudioLink'
-      : 'origCustomAudioLink';
-  const customAudio =
-    ep[customField] ||
-    matchingEpisodes.find((candidate) => Boolean(candidate[customField]))?.[customField];
-
-  if (customAudio && isRealVideoStreamUrl(customAudio)) {
-    return customAudio;
+  if (ownCustomAudio && isRealVideoStreamUrl(ownCustomAudio)) {
+    return ownCustomAudio;
   }
 
   return undefined;
@@ -2110,16 +2117,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       }
     });
 
-    const movieFallbackStream = [
+    const ownMovieStream =
       track === 'Hindi Dubbed'
         ? drama.movieStreamLink
         : track === 'Hindi Fan Dubbed' || track === 'Fan Dubbed'
         ? drama.movieFanDubStreamLink
-        : drama.movieEngSubStreamLink,
-      drama.movieStreamLink,
-      drama.movieEngSubStreamLink,
-      drama.movieFanDubStreamLink,
-    ].find((url) => isRealVideoStreamUrl(url));
+        : drama.movieEngSubStreamLink;
+    const hasMovieTrackCustomAudio = workingPool.some((ep) => {
+      const epNum = extractNumericEp(ep.episodeNumber);
+      const isMovieRow = epNum === 1 || /full\s*movie/i.test(String(ep.episodeNumber || ''));
+      const customAudio = ep[customField];
+      return isMovieRow && Boolean(customAudio && /^(?:https?|afp_vault):\/\//i.test(customAudio.trim()));
+    });
+    const movieFallbackStream = isRealVideoStreamUrl(ownMovieStream)
+      ? ownMovieStream
+      : hasMovieTrackCustomAudio
+      ? [drama.movieStreamLink, drama.movieEngSubStreamLink, drama.movieFanDubStreamLink].find((url) =>
+          isRealVideoStreamUrl(url)
+        )
+      : undefined;
 
     if (list.length === 0 && movieFallbackStream && /^(?:https?|afp_vault):\/\//i.test(movieFallbackStream)) {
       list.push({
@@ -2142,9 +2158,19 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     'Original / Eng Sub': extractCleanTrackTelegram('Original / Eng Sub'),
   };
 
+  const hasOfficialHindiEvidence = Boolean(
+    (audioLinkMap['Hindi Dubbed'] && audioLinkMap['Hindi Dubbed']!.startsWith('http')) ||
+      (drama?.movieStreamLink && isRealVideoStreamUrl(drama.movieStreamLink)) ||
+      (drama?.episodes || []).some(
+        (ep) => ep.audio === 'Hindi Dubbed' && Boolean(ep.streamLink || ep.hindiCustomAudioLink)
+      ) ||
+      (drama?.episodes || []).some((ep) => Boolean(ep.hindiCustomAudioLink && /^(?:https?|afp_vault):\/\//i.test(ep.hindiCustomAudioLink)))
+  );
+
   // Strict Rule A: ONLY expose audio tracks that have an actual HTTP link or verified streamable episode
   const availableTrackList = (['Hindi Dubbed', 'Hindi Fan Dubbed', 'Original / Eng Sub'] as AudioType[]).filter(
     (audio) => {
+      if (audio === 'Hindi Dubbed' && !hasOfficialHindiEvidence) return false;
       const link = audioLinkMap[audio];
       if (link && link.startsWith('http')) return true;
       if (getStreamableEpisodesForTrack(audio).length > 0) return true;
@@ -2154,17 +2180,25 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
 
   // If availableTrackList is empty but drama has a valid telegramUrl, ensure at least defaultAudio is available
   if (availableTrackList.length === 0 && drama?.telegramUrl && drama.telegramUrl.startsWith('http')) {
-    const fallback = drama.defaultAudio === 'Fan Dubbed' ? 'Hindi Fan Dubbed' : drama.defaultAudio || 'Hindi Dubbed';
-    availableTrackList.push(fallback as AudioType);
-    if (!audioLinkMap[fallback]) {
-      audioLinkMap[fallback] = drama.telegramUrl;
+    const rawFallback =
+      drama.defaultAudio === 'Fan Dubbed'
+        ? 'Hindi Fan Dubbed'
+        : drama.defaultAudio === 'Hindi Dubbed' && !hasOfficialHindiEvidence
+        ? 'Original / Eng Sub'
+        : drama.defaultAudio || 'Original / Eng Sub';
+    availableTrackList.push(rawFallback as AudioType);
+    if (!audioLinkMap[rawFallback]) {
+      audioLinkMap[rawFallback] = drama.telegramUrl;
     }
   }
 
   // Determine initial active audio track based on what's available
   const [activeAudio, setActiveAudio] = useState<AudioType>(() => {
-    if (!drama) return 'Hindi Dubbed';
-    if (audioLinkMap['Hindi Dubbed']?.startsWith('http') || getStreamableEpisodesForTrack('Hindi Dubbed').length > 0)
+    if (!drama) return 'Original / Eng Sub';
+    if (
+      hasOfficialHindiEvidence &&
+      (audioLinkMap['Hindi Dubbed']?.startsWith('http') || getStreamableEpisodesForTrack('Hindi Dubbed').length > 0)
+    )
       return 'Hindi Dubbed';
     if (
       audioLinkMap['Hindi Fan Dubbed']?.startsWith('http') ||
@@ -2176,7 +2210,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       getStreamableEpisodesForTrack('Original / Eng Sub').length > 0
     )
       return 'Original / Eng Sub';
-    return availableTrackList[0] || drama.defaultAudio || 'Hindi Dubbed';
+    return availableTrackList[0] || (hasOfficialHindiEvidence ? 'Hindi Dubbed' : 'Original / Eng Sub');
   });
 
   // Protected IMAX Cyber-Cinema Player State
@@ -3134,6 +3168,7 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
   // Flagship OTT Features 1-6 States
   const [offlineItems, setOfflineItems] = useState<OfflineVaultItem[]>(() => getOfflineDownloadsSync());
   const [downloadProgressMap, setDownloadProgressMap] = useState<Record<string, number>>({});
+  const [isCaptureQuotaOpen, setIsCaptureQuotaOpen] = useState<boolean>(false);
   const [activeTransferMap, setActiveTransferMap] = useState<Record<string, OfflineDownloadProgressState>>(() =>
     Object.fromEntries(getActiveOfflineTransfers().map((t) => [t.key, t]))
   );
@@ -5853,14 +5888,28 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
     !forceBuiltinAudio &&
     !isSameExternalAndMain &&
     (isOfflineFanDubAudioActive || resolvedPlayerSource?.type === 'video' || isIframeFallbackActive || resolvedPlayerSource?.type === 'iframe');
-  const activeEpForMode =
-    activeStreamEp !== null
-      ? drama?.episodes?.find(
-          (ep) =>
-            extractNumericEp(ep.episodeNumber) === activeStreamEp &&
-            (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason)
-        ) || drama?.episodes?.find((ep) => extractNumericEp(ep.episodeNumber) === activeStreamEp)
-      : undefined;
+  const activeEpForMode = (() => {
+    if (activeStreamEp === null || !drama?.episodes?.length) return undefined;
+    const seasonMatches = drama.episodes.filter(
+      (ep) =>
+        extractNumericEp(ep.episodeNumber) === activeStreamEp &&
+        (!hasMultipleSeasons || getEpisodeSeasonNum(ep) === selectedSeason)
+    );
+    const pool =
+      seasonMatches.length > 0
+        ? seasonMatches
+        : drama.episodes.filter((ep) => extractNumericEp(ep.episodeNumber) === activeStreamEp);
+    return (
+      pool.find((ep) => ep.fanDubAudioMode === 'voice_only') ||
+      pool.find(
+        (ep) =>
+          (ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed') &&
+          Boolean(ep.fanDubCustomAudioLink)
+      ) ||
+      pool.find((ep) => ep.audio === 'Hindi Fan Dubbed' || ep.audio === 'Fan Dubbed') ||
+      pool[0]
+    );
+  })();
   const isVoiceOnlyAdMode =
     isExternalAudioActive &&
     !isOfflineFanDubAudioActive &&
@@ -8379,11 +8428,9 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
       /(?:ok\.ru|odnoklassniki\.ru|vk\.com|vkvideo\.ru)/i.test(rawDlUrl);
     const tiers = isAdaptiveHost
       ? [
-          { quality: '144p', label: '144p (Data Saver)', approxMb: '~60 MB', desc: 'Ultra-low data usage' },
-          { quality: '360p', label: '360p (Standard)', approxMb: '~140 MB', desc: 'Fast mobile download' },
-          { quality: '480p', label: '480p (SD)', approxMb: '~260 MB', desc: 'Balanced clear playback' },
-          { quality: '720p', label: '720p (HD)', approxMb: '~520 MB', desc: 'Crisp HD clarity (Recommended)' },
-          { quality: '1080p', label: '1080p (Full HD)', approxMb: '~950 MB', desc: 'Maximum theatre quality' },
+          { quality: '480p', label: '480p Data Saver', approxMb: '~260 MB', desc: 'Fast download • Low mobile data usage' },
+          { quality: '720p', label: '720p HD', approxMb: '~520 MB', desc: 'Balanced crisp clarity (Recommended)' },
+          { quality: '1080p', label: '1080p Full HD', approxMb: '~950 MB', desc: 'Maximum theatre quality & sharp detail' },
         ]
       : [
           {
@@ -8393,13 +8440,16 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
             desc: 'This host provides a single fixed-resolution stream file.',
           },
         ];
+    const activePromptKey = makeOfflineVaultKey(drama.id, pendingDownloadPrompt.epNum, activeAudio);
+    const activePromptTransfer = activeTransferMap[activePromptKey];
+    const isAlreadySavedOffline = offlineItems.some((it) => it.key === activePromptKey);
     return (
       <div
         onClick={(e) => {
           e.stopPropagation();
           setPendingDownloadPrompt(null);
         }}
-        className="fixed inset-0 z-[260] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        className="fixed inset-0 z-[260] bg-black/85 flex items-center justify-center p-4"
         role="dialog"
         aria-label="Choose Download Quality"
       >
@@ -8408,26 +8458,60 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
           className="w-full max-w-sm rounded-2xl bg-[#0e1018] border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.95)] p-5 space-y-4"
         >
           <div className="flex items-start justify-between gap-3">
-            <div>
-              <h4 className="text-base font-black text-white">Choose Download Quality</h4>
-              <p className="text-xs text-zinc-400 mt-0.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h4 className="text-base font-black text-white">Download Center</h4>
+                {isAlreadySavedOffline && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                    Saved Offline ✓
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-400 mt-0.5 truncate">
                 {drama.title} • Ep {pendingDownloadPrompt.epNum} • Saved 7 days offline
               </p>
               {pendingDownloadPrompt.rawAudioUrl && (
-                <p className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-[10px] font-black text-rose-200">
-                  <span>🎙️ Includes {activeAudio} Audio + Subtitles (In-App Offline)</span>
+                <p className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full bg-[#2a0c14] border border-rose-500/45 text-[10px] font-black text-rose-200">
+                  <span>🎙️ Includes {activeAudio} Audio + Subtitles</span>
                 </p>
               )}
             </div>
             <button
               type="button"
               onClick={() => setPendingDownloadPrompt(null)}
-              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-300 cursor-pointer"
+              className="p-1.5 rounded-lg bg-[#1a1d28] hover:bg-[#e50914] text-white border border-white/15 cursor-pointer shrink-0 transition-colors"
               aria-label="Close quality picker"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {activePromptTransfer && (
+            <div className="rounded-xl bg-[#12141c] border border-amber-500/40 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span className="text-white tabular-nums">
+                  {activePromptTransfer.pct}% · {(activePromptTransfer.speedBps / (1024 * 1024)).toFixed(1)} MB/s
+                  {activePromptTransfer.speedBps > 0 && activePromptTransfer.totalBytes > activePromptTransfer.loadedBytes
+                    ? ` · ~${Math.max(1, Math.ceil((activePromptTransfer.totalBytes - activePromptTransfer.loadedBytes) / activePromptTransfer.speedBps))}s left`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCancelEpisodeDownload(activePromptKey)}
+                  className="px-2 py-0.5 rounded bg-[#e50914] hover:bg-[#ff1e56] text-white text-[10px] font-black cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#e50914] via-[#ff1e56] to-[#f59e0b] transition-all duration-150"
+                  style={{ width: `${activePromptTransfer.pct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             {tiers.map((tier) => (
               <button
@@ -8456,20 +8540,20 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                     tier.quality
                   );
                 }}
-                className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-white/[0.05] hover:bg-[#e50914]/20 border border-white/10 hover:border-[#e50914]/50 text-left transition-all cursor-pointer"
+                className="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-[#12141c] hover:bg-[#1e1217] border border-white/15 hover:border-[#e50914] text-left transition-colors cursor-pointer"
               >
                 <div>
                   <div className="text-sm font-black text-white">{tier.label}</div>
                   <div className="text-[11px] text-zinc-400">{tier.desc}</div>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] font-extrabold text-amber-300 shrink-0 tabular-nums">
+                <span className="px-2.5 py-1 rounded-lg bg-[#1d202c] border border-amber-400/35 text-[11px] font-extrabold text-amber-300 shrink-0 tabular-nums">
                   {tier.approxMb}
                 </span>
               </button>
             ))}
           </div>
-          <p className="text-[10.5px] text-zinc-500 text-center">
-            Actual download size adjusts automatically based on the video host&apos;s available stream resolution.
+          <p className="text-[10.5px] text-zinc-400 text-center">
+            Actual download size adjusts automatically based on the host&apos;s available stream resolution.
           </p>
         </div>
       </div>
@@ -12218,9 +12302,17 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 Math.min(
                   1500,
                   Number(
-                    adConfig?.perSeriesIframeScaleMap?.[drama.id] ??
-                      adConfig?.defaultPartnerIframeScalePct ??
-                      1000
+                    isMobileView
+                      ? adConfig?.perSeriesIframeScaleMobileMap?.[drama.id] ??
+                          adConfig?.defaultPartnerIframeScaleMobilePct ??
+                          adConfig?.perSeriesIframeScaleMap?.[drama.id] ??
+                          adConfig?.defaultPartnerIframeScalePct ??
+                          1000
+                      : adConfig?.perSeriesIframeScaleDesktopMap?.[drama.id] ??
+                          adConfig?.defaultPartnerIframeScaleDesktopPct ??
+                          adConfig?.perSeriesIframeScaleMap?.[drama.id] ??
+                          adConfig?.defaultPartnerIframeScalePct ??
+                          1000
                   ) || 1000
                 )
               );
@@ -13497,12 +13589,24 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
               bumpPlayerControlsActivity();
               handleFullscreen();
             }}
-            className="px-3 h-7.5 rounded-full bg-white/12 hover:bg-[#e50914] text-white border border-white/20 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-colors"
+            className="px-3 h-7.5 rounded-full bg-[#12141c] hover:bg-[#e50914] text-white border border-white/20 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-colors"
             aria-label="Fullscreen"
           >
             <Maximize className="w-3 h-3" />
             <span>{isFullscreenActive ? 'Exit Fullscreen' : 'Fullscreen'}</span>
           </button>
+
+          {!isAdmin && (
+            <button
+              type="button"
+              onClick={() => setIsCaptureQuotaOpen((prev) => !prev)}
+              className="px-3 h-7.5 rounded-full bg-[#12141c] hover:bg-[#1a1d28] text-amber-200 border border-amber-400/40 flex items-center gap-1 text-[10.5px] font-black shrink-0 cursor-pointer whitespace-nowrap transition-colors"
+              title="Report Issue Capture (Daily device allowance)"
+            >
+              <Camera className="w-3 h-3" />
+              <span>Report Issue Capture</span>
+            </button>
+          )}
 
           {isAdmin && (
             <button
@@ -16057,10 +16161,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                       key={`stream-tab-${audio}`}
                       type="button"
                       onClick={() => setActiveAudio(audio)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black border transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                         isSelected
-                          ? 'bg-gradient-to-r from-[#e50914] to-[#ff1e56] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-                          : 'bg-white/[0.05] max-md:bg-[#0c0e18] backdrop-blur-xl hover:bg-[#171928] text-zinc-300 border-white/10'
+                          ? 'bg-[#e50914] text-white border-[#ff4d6d] shadow-[0_4px_14px_rgba(229,9,20,0.4)]'
+                          : 'bg-[#12141c] hover:bg-[#1a1d28] text-zinc-200 border-white/15'
                       }`}
                     >
                       <span>{icon}</span>
@@ -16328,10 +16432,10 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
                 return (
                   <div
                     key={`sec-ep-${ep.id}`}
-                    className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3 rounded-xl border transition-all ${
+                    className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3 rounded-xl border transition-colors ${
                       isCurrentlyPlaying
-                        ? 'bg-[#e50914]/15 border-[#e50914] shadow-[0_0_18px_rgba(229,9,20,0.22)]'
-                        : 'bg-white/[0.05] max-md:bg-[#0c0e18] backdrop-blur-xl hover:bg-[#141724] border-white/[0.08]'
+                        ? 'bg-[#250a10] border-[#e50914]'
+                        : 'bg-[#12141c] hover:bg-[#1a1d28] border-white/15'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -18010,6 +18114,39 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         )}
         {renderDownloadQualityPickerModal()}
         {renderDirectDownloadQualityModal()}
+        {isCaptureQuotaOpen && !isAdmin && (
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsCaptureQuotaOpen(false);
+            }}
+            className="fixed inset-0 z-[270] bg-black/85 flex items-center justify-center p-4"
+            role="dialog"
+            aria-label="Report Issue Capture"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-[#0e1018] border border-white/15 p-4 space-y-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-black text-white">Report Issue Capture</h4>
+                <button
+                  type="button"
+                  onClick={() => setIsCaptureQuotaOpen(false)}
+                  className="p-1.5 rounded-lg bg-[#1a1d28] hover:bg-[#e50914] text-white border border-white/15 cursor-pointer"
+                  aria-label="Close capture dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <CaptureQuotaPanel
+                isOwnerAdmin={isStrictOwner}
+                compact
+                onStatusMessage={(msg) => showHudFeedback(msg)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     );
     return typeof document !== 'undefined'
@@ -18988,6 +19125,39 @@ export const DramaDetailModal: React.FC<DramaDetailModalProps> = ({
         )}
         {renderDownloadQualityPickerModal()}
         {renderDirectDownloadQualityModal()}
+        {isCaptureQuotaOpen && !isAdmin && (
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsCaptureQuotaOpen(false);
+            }}
+            className="fixed inset-0 z-[270] bg-black/85 flex items-center justify-center p-4"
+            role="dialog"
+            aria-label="Report Issue Capture"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-[#0e1018] border border-white/15 p-4 space-y-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-black text-white">Report Issue Capture</h4>
+                <button
+                  type="button"
+                  onClick={() => setIsCaptureQuotaOpen(false)}
+                  className="p-1.5 rounded-lg bg-[#1a1d28] hover:bg-[#e50914] text-white border border-white/15 cursor-pointer"
+                  aria-label="Close capture dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <CaptureQuotaPanel
+                isOwnerAdmin={isStrictOwner}
+                compact
+                onStatusMessage={(msg) => showHudFeedback(msg)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

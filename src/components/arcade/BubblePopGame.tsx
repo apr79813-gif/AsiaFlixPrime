@@ -218,7 +218,21 @@ export const BubblePopGame: React.FC<BubblePopGameProps> = ({ onFinish }) => {
       setHud({ score: s.score, level: s.level, nextColor: s.nextColor, special: s.curSpecial });
     };
 
+    const isMobilePerf =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || navigator.maxTouchPoints > 0 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+    const minFrameMs = isMobilePerf ? 28 : 0;
+
     const loop = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        last = now;
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      if (minFrameMs > 0 && now - last < minFrameMs) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const dt = Math.min(0.04, (now - last) / 1000);
       last = now;
       const s = stateRef.current;

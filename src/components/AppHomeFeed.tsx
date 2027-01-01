@@ -414,7 +414,7 @@ interface AppCatalogRowProps {
   rowAudio?: 'hindi' | 'fandub' | 'orig';
 }
 
-const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
+const AppCatalogRow: React.FC<AppCatalogRowProps> = React.memo(({
   id,
   title,
   subtitle,
@@ -442,7 +442,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
     <section id={id} className="afp-cv-row space-y-3 px-3 sm:px-6 max-w-[1440px] mx-auto w-full">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-1 h-5 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0 shadow-[0_0_10px_rgba(255,30,86,0.5)]" />
+          <span className="w-1 h-5 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0" />
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate">
               {title}
@@ -463,7 +463,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
               onViewAll?.({ title, dramas: uniqueList, rowAudio });
             }
           }}
-          className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 max-md:bg-[#0c0e18] hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
+          className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#12141c] hover:bg-[#e50914] border border-white/15 hover:border-[#ff1e56] text-[11px] font-bold text-white shrink-0 cursor-pointer transition-colors"
         >
           <span>View All ({uniqueList.length})</span>
           <ChevronRight className="w-3.5 h-3.5 text-[#ff3b6b]" />
@@ -485,7 +485,7 @@ const AppCatalogRow: React.FC<AppCatalogRowProps> = ({
       </div>
     </section>
   );
-};
+});
 
 interface AppHomeFeedProps {
   dramas: DramaItem[];
@@ -823,7 +823,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 max-md:bg-[#0c0e18]/95 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#12141c] hover:bg-[#1a1d28] border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
           aria-label="Search Dramas"
         >
           <Search className="w-4 h-4" />
@@ -833,10 +833,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppUpdate}
-          className={`hidden sm:flex relative h-9 px-3 rounded-full backdrop-blur-md border text-[11px] font-extrabold items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+          className={`hidden sm:flex relative h-9 px-3 rounded-full border text-[11px] font-extrabold items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
             hasAppUpdate
-              ? 'bg-amber-500/25 hover:bg-amber-500/35 border-amber-400/70 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
-              : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
+              ? 'bg-[#2a1f08] hover:bg-[#3a2a0b] border-amber-400/70 text-amber-200'
+              : 'bg-[#092119] hover:bg-[#0d2e22] border-emerald-400/45 text-emerald-200'
           }`}
           aria-label={t('appUpdate')}
           title={hasAppUpdate ? 'New OTA Update Ready' : 'App Updated'}
@@ -863,7 +863,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenLanguage}
-          className="hidden sm:flex w-9 h-9 rounded-full bg-black/45 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="hidden sm:flex w-9 h-9 rounded-full bg-[#12141c] hover:bg-[#1a1d28] border border-white/15 text-white items-center justify-center transition-colors cursor-pointer shrink-0"
           aria-label="App Language"
           title="App Language"
         >
@@ -874,7 +874,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenNotifications}
-          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 max-md:bg-[#0c0e18]/95 hover:bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#12141c] hover:bg-[#1a1d28] border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
           aria-label="Notifications"
         >
           <Bell className="w-4 h-4" />
@@ -916,7 +916,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenAppMenu}
-          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-black/45 max-md:bg-[#0c0e18]/95 hover:bg-[#e50914] backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#12141c] hover:bg-[#e50914] border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           aria-label="Open Categories & Tools Menu"
           title="Categories & Guide Menu"
         >
@@ -957,7 +957,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
             className={`px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
               isActive
                 ? 'bg-[#e50914] text-white font-bold border-[#e50914] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-                : 'bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md text-zinc-200 font-semibold border-white/15 hover:border-[#ff1e56]/40'
+                : 'bg-[#12141c] text-zinc-200 font-semibold border-white/15 hover:bg-[#1a1d28] hover:border-[#ff1e56]/50'
             }`}
           >
             {pill.label}
@@ -968,7 +968,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenStreamTab}
-          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md text-rose-200 border-[#ff1e56]/35 hover:bg-[#e50914] hover:text-white hover:border-[#e50914]"
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer bg-[#12141c] text-rose-200 border-[#ff1e56]/40 hover:bg-[#e50914] hover:text-white hover:border-[#e50914]"
         >
           📡 Stream
         </button>
@@ -977,10 +977,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenMusic}
-          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
             isMusicOpen
-              ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-              : 'bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+              ? 'bg-[#e50914] text-white border-[#ff4d6d]'
+              : 'bg-[#12141c] border-white/15 text-zinc-200 hover:bg-[#1a1d28] hover:text-white'
           }`}
           title="Open AsiaFlix Music OST Studio"
         >
@@ -991,7 +991,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenWatchlist}
-          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md text-gray-300 border-white/10 hover:bg-white/[0.12] hover:text-white transition-all cursor-pointer"
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border bg-[#12141c] text-zinc-200 border-white/15 hover:bg-[#1a1d28] hover:text-white transition-colors cursor-pointer"
         >
           ⭐ {t('myList')}
         </button>
@@ -1000,10 +1000,10 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
         <button
           type="button"
           onClick={onSurpriseMe}
-          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border inline-flex items-center gap-1 transition-all cursor-pointer ${
+          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border inline-flex items-center gap-1 transition-colors cursor-pointer ${
             isRouletteOpen
-              ? 'bg-gradient-to-r from-[#e50914] to-[#ff7a00] text-white border-[#ff4d6d] shadow-[0_0_16px_rgba(229,9,20,0.45)]'
-              : 'bg-white/[0.06] max-md:bg-[#0c0e18]/95 backdrop-blur-md border-white/10 text-gray-300 hover:bg-white/[0.12] hover:text-white'
+              ? 'bg-[#e50914] text-white border-[#ff4d6d]'
+              : 'bg-[#12141c] border-white/15 text-zinc-200 hover:bg-[#1a1d28] hover:text-white'
           }`}
           title="Play a surprise top-rated series or movie"
         >
@@ -1025,9 +1025,9 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
   const transparentLogoSrc = useTransparentLogo(logoUrl || OFFICIAL_WATERMARK_LOGO_URL);
 
   return (
-    <div className="flex-1 w-full pt-[108px] sm:pt-[116px] pb-28 lg:pb-14 space-y-5 bg-black">
+    <div className="flex-1 w-full pt-[84px] sm:pt-[96px] pb-28 lg:pb-14 space-y-3 bg-black">
       {/* Unified Fixed Top App Bar + Horizontal Category Pill Bar */}
-      <div className="fixed top-0 left-0 right-0 z-50 bg-black/95 border-b border-white/12 shadow-[0_10px_30px_rgba(0,0,0,0.6)] transition-all">
+      <div className="fixed top-0 left-0 right-0 z-50 bg-black border-b border-white/12 shadow-[0_8px_24px_rgba(0,0,0,0.65)] transition-all">
         {isNewYear2027Active && <NewYear2027FairyGarland />}
         <header className="max-w-[1440px] mx-auto w-full px-2.5 sm:px-6 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 sm:gap-3 overflow-hidden">
           <button
@@ -1076,9 +1076,12 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               const spotAge = spotAnime ? getAgeRatingMeta(spotAnime.ageRating) : null;
               const hasDub = spotAnime
                 ? Boolean(
-                    spotAnime.telegramHindi ||
-                      spotAnime.telegramFanDub ||
-                      (spotAnime.availableAudios || []).some((a) => a.toLowerCase().includes('hindi') || a.toLowerCase().includes('fan'))
+                    (spotAnime.telegramHindi && /https?:\/\//i.test(spotAnime.telegramHindi)) ||
+                      (spotAnime.episodes || []).some(
+                        (ep) => ep.audio === 'Hindi Dubbed' && Boolean(ep.streamLink || ep.hindiCustomAudioLink)
+                      ) ||
+                      spotAnime.movieStreamLink ||
+                      (spotAnime.availableAudios || []).some((a) => a === 'Hindi Dubbed')
                   )
                 : false;
               const hasSub = spotAnime
@@ -1185,7 +1188,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectDrama(spotAnime)}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white text-xs font-black shadow-[0_6px_22px_rgba(139,92,246,0.45)] hover:brightness-110 active:scale-95 transition-all cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white text-xs font-black shadow-[0_4px_16px_rgba(229,9,20,0.45)] active:scale-95 transition-colors cursor-pointer"
                             >
                               <Play className="w-3.5 h-3.5 fill-white" />
                               Watch Now
@@ -1194,7 +1197,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setTrailerDrama(spotAnime)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#12141c] hover:bg-[#1a1d28] border border-amber-400/50 text-amber-200 text-xs font-black active:scale-95 transition-colors cursor-pointer"
                               >
                                 <Film className="w-3.5 h-3.5 text-amber-300" />
                                 Trailer
@@ -1206,7 +1209,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                                 isWatchlisted(spotAnime.id)
                                   ? 'bg-amber-400 text-black border-amber-200'
-                                  : 'bg-black/50 text-white border-white/20 hover:bg-white/15'
+                                  : 'bg-[#12141c] text-white border-white/20 hover:bg-[#1a1d28]'
                               }`}
                             >
                               {isWatchlisted(spotAnime.id) ? (
@@ -1724,7 +1727,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                 <button
                   type="button"
                   onClick={() => openCategoryExplorer({ title: t('top10Trending'), dramas: top10Spotlight })}
-                  className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#0b0d16]/85 max-md:bg-[#0c0e18] hover:bg-[#e50914]/20 backdrop-blur-xl border border-white/[0.11] hover:border-[#ff1e56]/55 text-[11px] font-bold text-zinc-200 hover:text-white shrink-0 cursor-pointer transition-all"
+                  className="inline-flex items-center gap-0.5 px-3 py-1.5 rounded-full bg-[#12141c] hover:bg-[#e50914] border border-white/15 hover:border-[#ff1e56] text-[11px] font-bold text-white shrink-0 cursor-pointer transition-colors"
                 >
                   <span>View All ({top10Spotlight.length})</span>
                   <ChevronRight className="w-3.5 h-3.5 text-[#ff3b6b]" />
@@ -1959,7 +1962,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectDrama(spotAnime)}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#e50914] via-[#8b5cf6] to-[#06b6d4] text-white text-xs font-black shadow-[0_6px_22px_rgba(139,92,246,0.45)] hover:brightness-110 active:scale-95 transition-all cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#e50914] hover:bg-[#ff1e56] text-white text-xs font-black shadow-[0_4px_16px_rgba(229,9,20,0.45)] active:scale-95 transition-colors cursor-pointer"
                           >
                             <Play className="w-3.5 h-3.5 fill-white" />
                             Watch Now
@@ -1968,7 +1971,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                             <button
                               type="button"
                               onClick={() => setTrailerDrama(spotAnime)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-amber-300/45 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.22)] active:scale-95 transition-all cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#12141c] hover:bg-[#1a1d28] border border-amber-400/50 text-amber-200 text-xs font-black active:scale-95 transition-colors cursor-pointer"
                             >
                               <Film className="w-3.5 h-3.5 text-amber-300" />
                               Trailer
@@ -1980,7 +1983,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
                             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black border transition-colors cursor-pointer ${
                               isWatchlisted(spotAnime.id)
                                 ? 'bg-amber-400 text-black border-amber-200'
-                                : 'bg-black/55 text-white border-white/20 hover:bg-white/15'
+                                : 'bg-[#12141c] text-white border-white/20 hover:bg-[#1a1d28]'
                             }`}
                           >
                             {isWatchlisted(spotAnime.id) ? (
@@ -2269,11 +2272,11 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
       {/* Full-Screen Frosted Category Explorer Grid Modal */}
       {expandedRow && (
         <div
-          className="fixed inset-0 z-[100060] bg-black/88 max-md:bg-[#06070d] backdrop-blur-2xl flex flex-col overflow-hidden"
+          className="fixed inset-0 z-[100060] bg-[#06070d] flex flex-col overflow-hidden"
           role="dialog"
           aria-modal="true"
         >
-          <div className="shrink-0 bg-[#080a12]/92 max-md:bg-[#07080f] backdrop-blur-2xl border-b border-white/[0.1] px-3 sm:px-6 py-3 space-y-2.5">
+          <div className="shrink-0 bg-[#0b0d15] border-b border-white/[0.1] px-3 sm:px-6 py-3 space-y-2.5">
             <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="w-1 h-6 rounded-full bg-gradient-to-b from-[#ff1e56] to-[#e50914] shrink-0" />
@@ -2290,7 +2293,7 @@ export const AppHomeFeed: React.FC<AppHomeFeedProps> = ({
               <button
                 type="button"
                 onClick={() => setExpandedRow(null)}
-                className="w-9 h-9 rounded-full bg-white/[0.07] hover:bg-[#e50914] text-white border border-white/[0.12] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                className="w-9 h-9 rounded-full bg-[#12141c] hover:bg-[#e50914] text-white border border-white/15 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
                 aria-label="Close Explorer Grid"
               >
                 <X className="w-4 h-4" />
